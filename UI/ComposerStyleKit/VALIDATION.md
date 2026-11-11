@@ -1,5 +1,13 @@
 # Validation
 
+## UI10 Fix 7 soft depth — 2026-11-11
+
+- `paintControlBody` / `controlBody` / `paintRecessedCues` (`ControlDepth::raised | recessed`):
+  raised buttons, slots, combos and chips; recessed text editors, value labels, segment tracks and
+  fader grooves; `controlEdge` on hover only; lit and pressed flat; disabled flat with divider.
+- `StyleTests`: top light and under-shadow on a raised button, hover edge, recessed inner shadow and
+  bottom light, flat lit state, divider groove rim. Passed.
+
 ## UI10 lighter field — 2026-11-11 (tokens 1.11.0)
 
 - `field` #1F2F32 (1.16:1 on panel; text 11.2, secondary 6.5, danger 4.65, disabled 3.53 on it).

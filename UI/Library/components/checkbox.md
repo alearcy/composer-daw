@@ -24,4 +24,4 @@ Split), so it can be bound to a key; the tooltip shows the live binding.
 ## Do / Don't
 - Don't use a checkbox for a mode with more than two values; use a segmented control.
 
-Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).
+The box keeps its 1-pixel `controlEdge` edge (`divider` while disabled). See control depth in [foundations](../foundations.md).

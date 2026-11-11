@@ -203,7 +203,7 @@ private:
     };
     EditorDivider editorDivider;
     // UI10: the lower-panel switch is flat text in the status row, divided by short divider ticks.
-    style::TextToggle editorButton { "EDITOR", palette::secondary, style::metrics::small };
+    style::TextToggle editorButton { "EDITOR", palette::secondary, style::metrics::body };
     style::ToolButton closeEditorButton { style::Icon::close, "Close MIDI editor" };
     // D91: the editor's fits, lit while pressing again would return to the previous view.
     style::ToolButton rollFitWidthButton { style::Icon::fitWidth, "Fit piano roll width" },
@@ -240,10 +240,10 @@ private:
     juce::Viewport inspectorViewport;
     ChannelStrip strip;
     Mixer mixer { session };
-    style::TextToggle mixerButton { "MIXER", palette::secondary, style::metrics::small };
+    style::TextToggle mixerButton { "MIXER", palette::secondary, style::metrics::body };
     juce::TextButton mixerSectionsButton { "Sections" };
     RackEditor rackEditor { session };
-    style::TextToggle racksButton { "FX RACKS", palette::secondary, style::metrics::small };
+    style::TextToggle racksButton { "FX RACKS", palette::secondary, style::metrics::body };
     // D53: the playlist docked right of the arrangement; view state, not saved.
     PlaylistPanel playlistPanel { session };
     bool playlistVisible = false;
@@ -254,7 +254,7 @@ private:
     Browser browser { session };
     bool browserVisible = false;
     // The status row's right end: flat text, accent while the Browser shows (UI10, as the panel switch).
-    style::TextToggle browserButton { "BROWSER", palette::text, style::metrics::small };
+    style::TextToggle browserButton { "BROWSER", palette::text, style::metrics::body };
     PresetSaver trackSaver;
     juce::ScopedMessageBox instrumentQuestion;
     void updateMonitorFx();
@@ -288,7 +288,7 @@ private:
         void paintButton(juce::Graphics&, bool over, bool down) override;
         takes::Mode mode = takes::Mode::merge;
     } recordModeButton;
-    static constexpr int recordModeWidth = 84;
+    static constexpr int recordModeWidth = 96; // 11-px words: "REC New take ▾" fits
     // Count-in chip after the metronome: lit with the bars while on; a click opens its menu.
     juce::TextButton countInButton;
     static constexpr int countInWidth = 48;

@@ -498,7 +498,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     session.onTap = [this] { tapFlashTicks = 4; tapButton.setToggleState(true, juce::dontSendNotification); };
     session.onTapTriggerLearned = [this]
     { showStatus("MIDI tap trigger: " + session.tapTrigger()->describe()); refresh(); };
-    tapButton.setColour(juce::TextButton::buttonOnColourId, palette::accent);
+    tapButton.setColour(juce::TextButton::buttonOnColourId, palette::content);
     addAndMakeVisible(conductorButton);
     conductorButton.setTitle("Conductor");
     conductorButton.setMouseClickGrabsKeyboardFocus(false);
@@ -509,7 +509,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     monitorFxButton.setTitle("Monitor FX");
     monitorFxButton.setMouseClickGrabsKeyboardFocus(false);
     monitorFxButton.onClick = [this] { commands.invoke(command::toggleMonitorFxPanel); };
-    monitorFxButton.setColour(juce::TextButton::buttonOnColourId, palette::accent);
+    monitorFxButton.setColour(juce::TextButton::buttonOnColourId, palette::content);
     // The on/off glyph lives inside MONITOR so the bypass reads as Monitor's own.
     monitorFxButton.addAndMakeVisible(monitorBypassButton);
     monitorBypassButton.onAccentFill = true;
@@ -589,7 +589,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     addAndMakeVisible(countInButton);
     countInButton.setTitle("Count-in");
     countInButton.setMouseClickGrabsKeyboardFocus(false);
-    countInButton.setColour(juce::TextButton::buttonOnColourId, palette::accent);
+    countInButton.setColour(juce::TextButton::buttonOnColourId, palette::content);
     countInButton.onClick = [this] { showCountInMenu(); };
     // The metronome sits beside the loop glyph: both are transport states, both lit in the accent.
     metronomeButton.onClick = [this]
@@ -656,6 +656,8 @@ juce::PopupMenu MainComponent::settingsMenu(bool header) const
 juce::PopupMenu::Options MainComponent::menuOptions(juce::Component* clicked, std::initializer_list<juce::String> kinds)
 {
     if (clicked != nullptr) return menuAnchor::options(clicked);
+    if (auto* requested = menuAnchor::requested().getComponent(); requested != nullptr && menuAnchor::onScreen(*requested))
+        return menuAnchor::options(requested);
     const auto shown = mixer.stripFor(session.selectedTrackIdentity());
     for (const auto& kind : kinds)
         for (auto* root : { static_cast<juce::Component*>(&strip), shown })
@@ -1462,7 +1464,7 @@ void MainComponent::showEffectPicker(int at, juce::Component* clicked)
             safe->refresh();
         });
     picker->setLeadingAction("New rack", "an empty FX rack in this slot", [safe] { if (safe) safe->commands.invoke(command::newRack); });
-    PluginPicker::launch(std::move(picker), PluginPicker::beside(clicked));
+    PluginPicker::launch(std::move(picker), PluginPicker::beside(clicked != nullptr ? clicked : menuAnchor::requested().getComponent()));
 }
 void MainComponent::showInstrumentPicker(juce::Component* clicked)
 {
@@ -1487,7 +1489,7 @@ void MainComponent::showInstrumentPicker(juce::Component* clicked)
         });
     if (session.instrumentName() == "None")
         picker->setLeadingAction("New instrument rack", "a rack in FX 1", [safe, selectTarget] { if (safe && selectTarget()) safe->putInstrumentRack(false); });
-    PluginPicker::launch(std::move(picker), PluginPicker::beside(clicked));
+    PluginPicker::launch(std::move(picker), PluginPicker::beside(clicked != nullptr ? clicked : menuAnchor::requested().getComponent()));
 }
 bool MainComponent::createSendWithEffect(const juce::PluginDescription& description)
 {
@@ -1914,11 +1916,11 @@ void MainComponent::paint(juce::Graphics& g)
     // No section rules: the menu row, the transport bar and the channel strip are separated by
     // margins and their own surfaces, never by a long thin line.
     if (roll.isVisible()) g.drawVerticalLine(roll.getRight() + 14, static_cast<float>(roll.getY()), static_cast<float>(getHeight() - 36));
-    // UI10: a 1 × 10 divider tick between the panel switch's words: the control's own separator.
+    // UI10: a 1 × 12 divider tick between the panel switch's words: the control's own separator.
     g.setColour(palette::divider);
     for (const auto* left : { static_cast<const juce::Component*>(&editorButton), static_cast<const juce::Component*>(&mixerButton) })
         if (left->isVisible())
-            g.fillRect(left->getRight() + 4, left->getBounds().getCentreY() - 5, 1, 10);
+            g.fillRect(left->getRight() + 5, left->getBounds().getCentreY() - 6, 1, 12);
 }
 void MainComponent::paintOverChildren(juce::Graphics& g)
 {
@@ -2069,15 +2071,15 @@ void MainComponent::resized()
     // UI10: EDITOR | MIXER | FX RACKS, flat text centred as one group; paint() draws the ticks between.
     {
         const auto widthOf = [](const juce::Button& b)
-        { return juce::roundToInt(juce::GlyphArrangement::getStringWidth(style::font(style::metrics::small), b.getButtonText())) + 16; };
-        const int y = getHeight() - 33, h = 24, gap = 9; // the status row's line, as BROWSER
+        { return juce::roundToInt(juce::GlyphArrangement::getStringWidth(style::font(style::metrics::body), b.getButtonText())) + 20; };
+        const int y = getHeight() - 34, h = 26, gap = 11; // the status row's line, as BROWSER
         const int total = widthOf(editorButton) + widthOf(mixerButton) + widthOf(racksButton) + gap * 2;
         int x = getWidth() / 2 - total / 2;
         for (auto* b : { static_cast<juce::Button*>(&editorButton), static_cast<juce::Button*>(&mixerButton), static_cast<juce::Button*>(&racksButton) })
         { b->setBounds(x, y, widthOf(*b), h); x = b->getRight() + gap; }
     }
     // D94: BROWSER closes the status row at the right, lit while the Browser shows.
-    browserButton.setBounds(getWidth() - 18 - 76, getHeight() - 33, 76, 24);
+    browserButton.setBounds(getWidth() - 18 - 92, getHeight() - 34, 92, 26);
     browserButton.setToggleState(browserVisible, juce::dontSendNotification);
     status.setBounds(racksButton.getRight() + 12, getHeight() - 33, browserButton.getX() - racksButton.getRight() - 24, 24);
     // Both tabs keep their geometry while hidden, so commands that read it stay meaningful.
@@ -2139,21 +2141,20 @@ void MainComponent::timerCallback()
 void MainComponent::RecordModeChip::paintButton(juce::Graphics& g, bool over, bool down)
 {
     const auto area = getLocalBounds().toFloat();
-    g.setColour((over || down) && isEnabled() ? palette::field.brighter(0.08f) : palette::field);
-    g.fillRoundedRectangle(area, 2.0f);
-    style::paintControlEdge(g, getLocalBounds(), isEnabled());
+    style::paintControlBody(g, getLocalBounds(), (over || down) && isEnabled() ? palette::field.brighter(0.08f) : palette::field,
+                            style::ControlDepth::raised, isEnabled(), over);
     const auto word = takes::name(mode);
     const auto wordColour = !isEnabled() ? palette::disabled : mode == takes::Mode::replace ? palette::danger
                           : mode == takes::Mode::newTake ? palette::accent : palette::secondary;
     const auto ink = isEnabled() ? palette::secondary : palette::disabled;
-    g.setFont(10.0f);
-    auto text = getLocalBounds().reduced(7, 0);
+    g.setFont(style::font(style::metrics::small)); // the same 11 px as the automation mode chips
+    auto text = style::controlBody(getLocalBounds(), style::ControlDepth::raised).reduced(7, 0);
     g.setColour(ink);
-    g.drawText("REC", text.removeFromLeft(20), juce::Justification::centredLeft, false);
+    g.drawText("REC", text.removeFromLeft(24), juce::Justification::centredLeft, false);
     g.drawText(juce::String::fromUTF8("\xe2\x96\xbe"), text.removeFromRight(8), juce::Justification::centredRight, false);
     g.setColour(wordColour);
     g.drawText(word, text.withTrimmedLeft(2), juce::Justification::centredLeft, false);
-    if (hasKeyboardFocus(false))
+    if (style::showsFocusRing(*this))
     {
         g.setColour(palette::accent.withAlpha(0.8f));
         g.drawRoundedRectangle(area.reduced(0.75f), 2.0f, 1.5f);
@@ -2911,11 +2912,13 @@ struct StartupLoadingView final : juce::Component
     }
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(palette::canvas);
         constexpr int width = 440, shown = 12;
         const int rows = std::min(static_cast<int>(plugins.size()), shown) + (static_cast<int>(plugins.size()) > shown ? 1 : 0);
         const int height = 18 + 26 + 18 + 14 + 18 + 18 + rows * 26 + 14 + 18;
         auto area = getLocalBounds().withSizeKeepingCentre(width, height);
+        // The same damask canvas and startup panel as the chooser (UI10 startup revision).
+        style::paintStartupBackdrop(g, getLocalBounds());
+        style::paintStartupPanel(g, area.expanded(style::startupPanelPadX, style::startupPanelPadY));
         const auto line = [&](int h, const juce::String& text, float size, juce::Colour colour, bool bold = false)
         {
             g.setColour(colour);

@@ -14,7 +14,7 @@ snapshot: pending
 Post-fader level: peak, hold tick and a clipped flag.
 
 ## Anatomy
-A `background` well with an `accent` fill, a 1-pixel `text` hold line and a 2-pixel `danger` clip bar at the top; stereo meters sit in a `divider` outline. The host supplies the facts, the kit paints them.
+A `background` well with an `accent` fill, a 1-pixel `text` hold line and a 2-pixel `danger` clip bar at the top; stereo meters sit in a `divider` outline, except the track header's 9-pixel meter, which has none. The host supplies the facts, the kit paints them.
 
 ## Metrics
 9 pixels wide at the right edge of every channel header, full row height; 14 in mixer strips beside

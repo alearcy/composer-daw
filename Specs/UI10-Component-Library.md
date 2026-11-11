@@ -301,3 +301,35 @@ plugin editor UIs.
   formerly the "…" button's "A"/"A!", is the monitor glyph's badge (`TrackStateButton::setBadge`).
   Tests: no overflow button, 8 px meter clearance, every former entry and the sections in the menu,
   no record/input entries on a bus. Kit 1/1, app ctest 9/9, header render checked.
+- **Fix 7 · Soft depth instead of the edge (2026-11-11):** variant C of the board's "Fix 7 · Soft
+  depth instead of edge" artboard, chosen by the user: buttons, slots, combos and chips are raised
+  (1 px top light, 2 px soft shadow under a body 2 px shorter than the bounds); text fields, value
+  boxes, editable values, segment tracks and fader grooves are recessed (inner top shadow, bottom
+  light); the `controlEdge` edge shows on hover only (checkboxes keep it); lit and pressed sit flat;
+  disabled is flat panel with a divider edge. Difference from the board: the shadow sits inside the
+  control's bounds (JUCE paints within a component), so the raised body is 2 px shorter. Accepted
+  trade-off: 1.54:1 top light and 1.38:1 shadow at rest instead of the edge's 1.81:1. Kit tests for
+  raised, recessed, hover edge and the flat lit state; kit 1/1, app ctest 9/9; mixer and inspector
+  renders checked against the board.
+- **Focus ring only from the keyboard (2026-11-11, after the user's app check):** a click left the
+  accent focus ring on the clicked button (e.g. S). The kit's `showsFocusRing` remembers the last
+  pressed component (global mouse listener) and draws the ring only for focus that came another way
+  (Tab, arrows, commands); every kit control, the record-mode chip, the automation chips and the
+  arrangement's own small buttons use it. Text fields keep their focus edge. Builds and tests pass;
+  the behaviour is visible only in the running app (not automatable headless).
+- **Route slot menus open beside the slot (2026-11-11, after the user's app check):** the header's
+  In, Out and FX slots ran their registry command, which anchored its menu to the inspector's copy.
+  `menuAnchor::ScopedAnchor` lets a control name itself as the anchor for the command it runs;
+  `menuOptions` and the plugin pickers use it before the inspector and mixer fallbacks. Shortcuts
+  still open beside the inspector. App ctest 9/9; placement visible only in the running app.
+- **One body height for every control state (2026-11-11, after the user's app check):** lit and
+  pressed buttons filled the shadow strip and recessed fields used the full height, so buttons and
+  fields no longer lined up. Every opaque button now uses `controlBody` in every state, keeping its
+  shadow when lit or pressed (only the top light goes); recessed editors, value boxes and labels and
+  the segment track use the same body; value boxes lose their own outline. Kit tests for one body
+  height and the lit shadow; kit 1/1, app 9/9; transport and inspector renders checked.
+- **Raised fields, readable mode chips, one lit colour (2026-11-11, after the user's app check):**
+  text fields, value boxes and editable values are raised like buttons (variant B for fields, user
+  decision); recessed stays for fader grooves and segment tracks. The automation mode word is 11 px
+  (was 8-10). COUNT / 1 BAR, TAP and MONITOR FX lit in `accent`, unlike READ and the other lit
+  chips; they now light in `peacock`, as approved for lit chips. Kit 1/1, app 9/9, renders checked.

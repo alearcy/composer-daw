@@ -31,4 +31,4 @@ Search fields carry the `search` glyph at the left.
 - Don't open a dialog to rename.
 - Don't restyle a text field with a track colour.
 
-Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).
+Raised (UI10 Fix 7, variant B for fields): the same body, top light and under-shadow as a raised button (`ControlDepth::raised`); hover adds the `controlEdge` edge, focus the `accent` edge while typing. See control depth in [foundations](../foundations.md).

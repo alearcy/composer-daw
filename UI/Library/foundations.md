@@ -31,13 +31,13 @@ Use the role, never the hex. In `Source/` the roles are `composer::palette::<rol
 | secondary | secondary | #A4B5AE | Captions, units, inactive values, shortcut hints |
 | disabled | disabled | #74847D | Disabled text and glyphs, unavailable data (3.5:1 on field) |
 | accent | accent | #78B5AA | Active control glyph, focus, selection edge, play lamp, audio pins |
-| peacock | content | #336A64 | Filled active control (primary button, lit segment, lit chip, highlighted menu row), default content; text on it 5.0:1 |
+| peacock | content | #336A64 | Filled active control (primary button, lit segment, lit chip and every lit transport button: READ, 1 BAR, TAP, MONITOR FX), highlighted menu row, default content; text on it 5.0:1 |
 | oxblood | selection | #882820 | Selected notes/points fill, mute lamp, FX role accent |
 | danger | danger | #C7847C | Readable error/destructive text, record lamp, Write mode, punch |
 | solo | — (kit) | #D8B23C | Solo lamp only, with a dark label |
 | divider | divider | #2B3B3D | Menu and call-out edges, separators, a disabled control's edge. Never a region rule |
 | grid | grid | #243236 | Beat and subdivision lines |
-| barLine | barLine, controlEdge | #3A4D50 | Bar lines, dashed empty-node edges; as `controlEdge` the 1-pixel edge of every unlit field control (1.8:1 on panel) |
+| barLine | barLine, controlEdge | #3A4D50 | Bar lines, dashed empty-node edges; as `controlEdge` the hover edge of field controls and the checkbox box (1.8:1 on panel) |
 | cap | cap | #CCD3D1 | Fader cap and knob body satin |
 | capLight | — (kit) | #EDF1EF | Cap highlight |
 | capDark | modulation | #8C9994 | Cap shade, modulation cables and arcs, LFO curves |
@@ -143,19 +143,35 @@ Corners: 2 pixels on ordinary controls (`rounded.control`). Track heights follow
 
 ## Depth
 
-Depth belongs to the satin fader caps, knob bodies and recessed travel slots, plus soft shadows
+Depth belongs to the satin fader caps, knob bodies, recessed travel slots and (since UI10 Fix 7)
+the raised and recessed field controls described below, plus soft shadows
 drawn only by the kit ([shadows](components/shadows.md)): caps and knobs carry a short shadow kept
 inside their own bounds; black piano keys cast a faint shadow on the white deck; notes and parts lift
-while dragged; the transport bar casts a short falloff into its margin. Never a shadow on menus,
+while dragged; the transport bar casts a short falloff into its margin. The startup screens' panel and damask backdrop ([startup](views/startup.md)) are the one bounded
+container and the one texture in the app. Never a shadow on menus,
 popups or cards, never a shadow used as a rule. Every linear travel is a `field` groove with a
-`controlEdge` rim, because a bare fill disappears on one of the two dark surfaces.
+`divider` rim and an inner shadow, because a bare fill disappears on one of the two dark surfaces.
 
-**Control edge.** `field` is only 1.1:1 against `panel`, so a fill alone never carries a control's
-shape. Every unlit field control (text and slot buttons, mute/solo at rest, combo boxes, text fields
-and editable values, segmented controls, mode chips, checkboxes, knob rims, fader grooves) draws a
-1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`; `divider` while disabled). Lit
-fills (peacock, oxblood mute, solo, accent) carry no edge. Glyph-only buttons (tools, power, arm,
-monitor, tap) stay bare glyphs. This is a control's own edge, never a region rule.
+**Control depth (UI10 Fix 7).** `field` is only 1.16:1 against `panel`, so a fill alone never
+carries a control's shape; soft depth does, painted by the kit (`paintControlBody`):
+- **Raised** — every field control you press or type into: text and slot buttons, mute/solo at
+  rest, combo boxes, menu buttons, mode chips, text fields, value boxes and editable values (the
+  user moved fields from recessed to raised, variant B, on 2026-11-11). A 1-pixel top light (white
+  9 %, 1.54:1 on panel) and a 2-pixel soft shadow under the body (black 55 % fading out).
+- **Recessed** — only travels and tracks other controls sit in: fader grooves and segment tracks.
+  An inner top shadow (black 50 % over 3 px) and a 1-pixel bottom light (white 7 %).
+- **One body height.** Raised and recessed controls share `controlBody`, 2 px shorter than the
+  bounds, in every state; the strip under a raised body holds its shadow and stays empty under a
+  recessed one, so buttons and fields side by side line up.
+- **Hover** adds the 1-pixel `controlEdge` edge (1.81:1); keyboard focus keeps its `accent` edge.
+- **Lit** fills (peacock, oxblood mute, solo, accent) and pressed buttons keep the body and its
+  shadow and drop the top light, so they read as pushed in without changing size. **Disabled** is flat `panel` with a `divider` edge.
+- Checkboxes keep their `controlEdge` box; knobs keep their cap shadow with a `divider` rim
+  (`controlEdge` on hover). Glyph-only buttons (tools, power, arm, monitor, tap) stay bare glyphs.
+
+Trade-off, accepted by the user: at rest the cues reach 1.54:1 (top light) and 1.38:1 (shadow
+against the body), below the always-on edge's 1.81:1; the label, the depth and the hover edge carry
+the target. Depth is a control's own, never a region rule or a card.
 
 ## Separation
 
@@ -177,14 +193,14 @@ and the 2-pixel pinned-block seam.
 | active / on | Glyph turns `accent` (or its lamp colour); filled controls use `peacock` |
 | selected (row, header, strip) | The [selection edge](components/selection-edge.md): 1.5-pixel `accent` at 80 % inside the bounds; headers and strips keep `panel`, text-only rows add `field` |
 | selected (content) | Oxblood fill (notes, points, segments) |
-| focus (keyboard) | A separate focus circle or ring, only for keyboard navigation; never used as selected decoration |
+| focus (keyboard) | A separate focus circle or ring, only for keyboard navigation (`showsFocusRing`: a focus given by a click draws none, since the click already changes the control's state and colour; text fields keep their focus edge while typing); never used as selected decoration |
 | disabled | `disabled` colour, still semantically disabled for accessibility |
 | unavailable data | Dash or "unavailable" in `disabled`/`secondary`, never a fake value |
 | destructive | Menu entries starting with Delete, Remove, Clear (and Replace/Write where marked) in `danger` |
 
 Contrast (kit-tested): primary and secondary text at least 4.5:1 on every surface, text on
 `peacock` at least 4.5:1, active non-text glyphs at least 3:1, `disabled` at least 3.5:1 on `field`
-(readable but clearly below `secondary`), and the control edge at least 1.8:1 on `panel`.
+(readable but clearly below `secondary`), and the hover edge at least 1.8:1 on `panel`.
 
 ## Pointer
 

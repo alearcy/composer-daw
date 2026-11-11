@@ -14,7 +14,7 @@ snapshot: pending (kit test already renders slider-travel.png)
 Level and other linear values with a physical feel; the character element of the UI.
 
 ## Anatomy
-A recessed 6-pixel travel slot (`field` groove with a `controlEdge` rim, readable on `background` and
+A recessed 6-pixel travel slot (`field` groove with a `divider` rim and an inner shadow along its top or left, readable on `background` and
 `panel`), a vector satin cap (vertical gradient `capLight` → `capDark`) with a central index line in
 `background` at 65 % and a short contained shadow; keyboard focus adds an `accent` edge. A host-set thumb colour
 tints the satin (routing channels use their role colour).

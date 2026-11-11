@@ -86,7 +86,9 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(palette::canvas);
+        // The damask canvas with the content in the startup panel (UI10 startup revision).
+        style::paintStartupBackdrop(g, getLocalBounds());
+        style::paintStartupPanel(g, content().expanded(style::startupPanelPadX, style::startupPanelPadY));
         const auto area = details();
         auto text = area;
         // Never squeezed: a long line wraps onto a second line when it has room, else ends in an ellipsis.
@@ -154,7 +156,8 @@ private:
     juce::Rectangle<int> content() const
     {
         const int height = 28 + 16 + 22 + ProjectSession::maximumRecentDocuments * rowHeight + 16 + 24;
-        return getLocalBounds().withSizeKeepingCentre(std::min(contentWidth, getWidth() - 32), std::min(height, getHeight() - 32));
+        return getLocalBounds().withSizeKeepingCentre(std::min(contentWidth, getWidth() - 32 - 2 * style::startupPanelPadX),
+                                                      std::min(height, getHeight() - 32 - 2 * style::startupPanelPadY));
     }
     juce::Rectangle<int> details() const
     {
@@ -204,7 +207,8 @@ private:
             auto area = getLocalBounds().reduced(0, 1);
             if (isSelected)
             {
-                g.setColour(palette::surface);
+                // `field`, not `surface`: the list now sits on the startup panel, which is `surface`.
+                g.setColour(palette::field);
                 g.fillRoundedRectangle(area.toFloat(), 2.0f);
                 g.setColour(palette::accent.withAlpha(0.8f));
                 g.drawRoundedRectangle(area.toFloat().reduced(0.75f), 2.0f, 1.5f);

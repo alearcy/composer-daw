@@ -22,9 +22,12 @@ FX return and master rows. It stays fixed during horizontal scroll.
   11 px compact. Folder rows add a chevron and folder glyph, name on the top line, subtitle under it.
 - Controls, right to left before the meter: Solo, Mute (MONO on master), monitor, arm, the
   automation mode chip, A n, T n, ◆N, inline notes (see Layout). No overflow button: since UI10
-  Fix 6 the row's context menu holds every track action. Input, Output and FX route slots on large rows.
+  Fix 6 the row's context menu holds every track action. Input, Output and FX route slots on large rows; their menus and pickers open beside the slot
+  itself (`menuAnchor::ScopedAnchor`), never beside the inspector's copy.
 - A 9-pixel stereo [level meter](../components/level-meter.md) fixed at the right edge, full height,
-  8 pixels clear of the last control.
+  8 pixels clear of the last control, with no frame around its two bars.
+- The list always keeps the arm and monitor columns, since the master's MONO spans them; a list
+  with only the master never lets MONO cover the mode chip.
 - Selected: `panel` with the [selection edge](../components/selection-edge.md); never a colour wash.
 
 ## Density

@@ -38,6 +38,14 @@ Extends [D97](D97-Startup-Session.md) (remember, loading screen, crash guard) an
    Remove recent session from list (both enabled only while the chooser shows a selection), Clear recent sessions.
    The list's Return and Delete run the same commands.
 
+## Revision 2026-11-11
+
+Approved by the user ("Approvato, implementa"): board "Startup · framed panel and background texture" of the same
+canvas. The chooser and the D97 loading screen sit in one panel over a barely visible damask (`text` at 2 %, outlines
+only, dense 60 × 79 repeat). The selected recent row takes `field`, since the panel is `surface`. The board's sweeping
+loading bar is not implemented: the load blocks the message thread, so the window cannot repaint until the session
+loads off it (Tracktion `EditLoader`), a separate task; the bar stays the static D97 band.
+
 ## Difference from the board
 
 The board's note mapped a stored D97 "on" to Reopen last; it maps to Show chooser instead (2026-11-10, found in the

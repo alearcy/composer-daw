@@ -31,8 +31,8 @@ inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canva
     sidechain { 0xffa98bd0 },
     // D59: MIDI pins and cables in a rack graph; audio stays accent, so the two never mix.
     midi { 0xffc08a4e };
-// UI10 contrast pass: an unlit field control (button, slot, combo, field, knob rim) carries a 1 px
-// edge in the bar-line tone, 1.8:1 on panel, so its shape survives on every dark surface.
+// The field control's hover edge (and the checkbox box), in the bar-line tone: 1.8:1 on panel.
+// UI10 Fix 7: at rest controls read by their raised or recessed depth instead.
 inline const juce::Colour controlEdge = barLine;
 // Nine muted hues. Minimum pairwise CIELAB distance is 19.4 so adjacent tracks never merge;
 // every colour keeps a >= 4.9:1 label and stays visible against the canvas.
@@ -106,6 +106,15 @@ private:
     juce::Colour activeColour { colours::accent };
 };
 
+// Startup surfaces (D97 loading, D98 chooser; UI10 startup revision, 2026-11-11): the canvas carries a
+// barely visible damask (one symmetric line ornament in a half-drop repeat, 60 x 79, `text` at 2 %), and
+// the content sits in the one bounded panel of the app (`panel`, 1 px `divider` edge, 4 px corners, no
+// shadow). Never used on the workspace.
+inline constexpr float startupDamaskAlpha = 0.02f;
+inline constexpr int startupDamaskWidth = 60, startupDamaskHeight = 79, startupPanelPadX = 22, startupPanelPadY = 20;
+void paintStartupBackdrop(juce::Graphics&, juce::Rectangle<int>);
+void paintStartupPanel(juce::Graphics&, juce::Rectangle<int>);
+
 // UI10: a section heading inside a panel (channel strip, settings, browser groups): small uppercase
 // secondary text with spacing above it, never a rule.
 void paintSectionHeading(juce::Graphics&, juce::Rectangle<int> area, const juce::String& title);
@@ -123,6 +132,17 @@ public:
     bool onAccentFill = false;
     // The glyph alone, for surfaces that paint their rows instead of hosting buttons (D60).
     static void paintGlyph(juce::Graphics&, juce::Rectangle<float> area, bool on, bool available, bool over);
+};
+
+// UI10: the − / + of a stepped value field (JUCE IncDecButtons): a bare glyph like the power button,
+// `secondary` at rest, `text` under the pointer, with the shared glyph hover. The LookAndFeel creates it.
+class StepButton : public juce::Button
+{
+public:
+    explicit StepButton(bool increment);
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    bool increment;
 };
 
 // A send's pre/post-fader switch as the sendPre / sendPost glyph (toggle on = pre-fader, lit accent).
@@ -262,10 +282,16 @@ private:
     juce::VBlankAttachment vblank { this, [this] { easeTowardValue(); } };
 };
 
+// UI10: the focus ring is for keyboard navigation only. True when `c` (or, with `orChild`, one of
+// its children) has keyboard focus that did not come from a click on it; a click changes the
+// control's own state and colour, so it needs no ring. Tab, arrows and shortcuts still show it.
+bool showsFocusRing(const juce::Component& c, bool orChild = false);
+
 class LookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
     LookAndFeel();
+    ~LookAndFeel() override;
     // The system UI typeface (SF Pro on macOS) for every default sans font, regular and bold, as UI/Library/foundations.md's system
     // sans asks; JUCE's own default would be Lucida Grande.
     juce::Typeface::Ptr getTypefaceForFont(const juce::Font&) override;
@@ -274,12 +300,17 @@ public:
     int getSliderThumbRadius(juce::Slider& s) override { return s.getSliderStyle() == juce::Slider::LinearVertical ? 21 : 14; }
     void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
     void drawLabel(juce::Graphics&, juce::Label&) override;
+    void fillTextEditorBackground(juce::Graphics&, int, int, juce::TextEditor&) override;
+    void drawTextEditorOutline(juce::Graphics&, int, int, juce::TextEditor&) override;
+    void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
     void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
     void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool, bool) override;
     void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
     void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
                           juce::Slider::SliderStyle, juce::Slider&) override;
     void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
+    // IncDecButtons sliders step with glyph StepButtons, never two joined text buttons.
+    juce::Button* createSliderButton(juce::Slider&, bool isIncrement) override;
     void drawScrollbar(juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
     void drawTabButton(juce::TabBarButton&, juce::Graphics&, bool, bool) override;
     // Flat in-window menu bar; the window chrome stays native, the menu surface does not.
@@ -508,8 +539,21 @@ enum class ChannelRole { track, fxReturn, bus, master };
 inline constexpr float trackWashAlpha = 0.24f;
 // The one selection cue for headers, strips and rows: 1.5 px accent at 80 % inside the bounds.
 void paintSelectionEdge(juce::Graphics&, juce::Rectangle<int>);
-// The unlit field control's own 1 px edge (controlEdge; divider while disabled).
+// The field control's own 1 px edge (controlEdge; divider while disabled). UI10 Fix 7: shown on
+// hover and on checkboxes; at rest a control reads by its depth instead.
 void paintControlEdge(juce::Graphics&, juce::Rectangle<int>, bool enabled = true);
+// UI10 Fix 7: soft depth for field controls. Raised and recessed share one body, 2 px shorter than
+// the bounds, so a button and a field line up in every state. Raised (things you press: buttons,
+// slots, combos, chips) has a 1 px top light and a 2 px shadow under the body; lit or pressed keeps
+// the shadow and drops the light. Recessed (things you type or read: text fields, value boxes,
+// segment tracks) has an inner top shadow and a 1 px bottom light. Hover adds the control edge;
+// disabled is flat.
+enum class ControlDepth { raised, recessed };
+juce::Rectangle<int> controlBody(juce::Rectangle<int> bounds, ControlDepth);
+void paintControlBody(juce::Graphics&, juce::Rectangle<int> bounds, juce::Colour fill, ControlDepth,
+                      bool enabled = true, bool over = false, bool lit = false);
+// The recessed cues alone, over a fill something else painted (a JUCE label's background).
+void paintRecessedCues(juce::Graphics&, juce::Rectangle<int> bounds, bool enabled = true, bool over = false);
 void paintChannelBackground(juce::Graphics&, juce::Rectangle<int>, ChannelRole,
                             juce::Colour trackColour, bool selected);
 struct LevelMeterState

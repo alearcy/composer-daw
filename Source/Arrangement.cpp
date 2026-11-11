@@ -143,8 +143,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
             void paint(juce::Graphics& g) override
             {
-                g.setColour(palette::divider);
-                g.drawRect(getLocalBounds(), 1);
+                // No frame: the two bars stand on the header's own background.
                 const auto bar = getLocalBounds().toFloat().reduced(1.0f).withWidth(3.0f);
                 style::paintLevelMeter(g, bar, style::LevelMeterState { ballistics.peakL, ballistics.holdL, clipped });
                 style::paintLevelMeter(g, bar.withX(5.0f), style::LevelMeterState { ballistics.peakR, ballistics.holdR, clipped });
@@ -189,9 +188,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             arm.onClick = [this] { run(command::trackArm); };
             monitor.onClick = [this] { run(command::monitor); };
             notes.onClick = [this] { run(command::inlineEditing); };
-            input.onClick = [this] { run(hybrid() ? command::trackInput : command::trackSends); };
-            output.onClick = [this] { run(hybrid() || isMaster() ? command::trackOutput : command::trackBusOutput); };
-            fx.onClick = [this] { run(hybrid() ? command::instruments : command::trackEffect); };
+            // The route slots' menus open beside the slot itself, not beside the inspector's copy.
+            input.onClick = [this] { const menuAnchor::ScopedAnchor at(input); run(hybrid() ? command::trackInput : command::trackSends); };
+            output.onClick = [this] { const menuAnchor::ScopedAnchor at(output); run(hybrid() || isMaster() ? command::trackOutput : command::trackBusOutput); };
+            fx.onClick = [this] { const menuAnchor::ScopedAnchor at(fx); run(hybrid() ? command::instruments : command::trackEffect); };
             // The master listens in mono from its own header row, exactly like mute sits there.
             mono.onClick = [this] { run(command::masterMono); };
         }
@@ -711,10 +711,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         auto& s = owner.session;
         style::HeaderColumns columns;
+        // The master is always listed and its MONO spans the arm and monitor columns, so the list
+        // keeps them even without a clip track; otherwise MONO would cover the mode chip.
+        columns.arm = true;
         for (int i = 0; i < s.trackNames().size(); ++i)
         {
             const auto identity = s.trackIdentity(i);
-            if (trackRole::acceptsClips(s.role(identity))) columns.arm = columns.notes = true;
+            if (trackRole::acceptsClips(s.role(identity))) columns.notes = true;
             if (s.trackTakeCount(identity) >= 2) columns.takes = true;
             if (s.hasPinnedMacros(identity)) columns.macros = true;
         }
@@ -1004,7 +1007,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.setColour(over || down ? palette::text : palette::secondary);
             g.setFont(10.0f);
             g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centredLeft, false);
-            if (hasKeyboardFocus(false)) { g.setColour(palette::accent); g.drawRect(getLocalBounds(), 1); }
+            if (style::showsFocusRing(*this)) { g.setColour(palette::accent); g.drawRect(getLocalBounds(), 1); }
         }
     };
     std::map<juce::String, std::unique_ptr<AddLaneButton>> addLaneButtons;
@@ -1021,7 +1024,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 g.setColour(over || down ? palette::text : palette::secondary);
                 g.setFont(10.0f);
                 g.drawText(juce::String::fromUTF8("\xe2\x96\xbe"), getLocalBounds(), juce::Justification::centred, false);
-                if (hasKeyboardFocus(false)) { g.setColour(palette::accent); g.drawRect(getLocalBounds(), 1); }
+                if (style::showsFocusRing(*this)) { g.setColour(palette::accent); g.drawRect(getLocalBounds(), 1); }
             }
         };
         TakeLaneHeader() : juce::Button("Take") { addAndMakeVisible(menu); setWantsKeyboardFocus(true); }

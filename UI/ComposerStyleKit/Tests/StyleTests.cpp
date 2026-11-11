@@ -130,9 +130,36 @@ int main(int argc, char** argv)
             const auto rim = juce::jmax(image.getPixelAt(40, 0).getPerceivedBrightness(), image.getPixelAt(40, 1).getPerceivedBrightness());
             return rim - image.getPixelAt(40, 4).getPerceivedBrightness();
         };
-        check(edgeLift() > 0.03f, "An unlit field button draws its control edge");
+        check(edgeLift() > 0.02f, "An unlit field button is raised: a top light over its body");
+        {
+            auto image = juce::Image(juce::Image::ARGB, 80, 20, true);
+            { juce::Graphics g(image); g.fillAll(colours::panel); button.paintEntireComponent(g, false); }
+            check(image.getPixelAt(40, 18).getPerceivedBrightness() < colours::panel.getPerceivedBrightness() - 0.01f,
+                  "A raised button casts a soft shadow under its body");
+        }
+        {
+            // UI10 Fix 7: the control edge appears on hover; recessed fields darken their top edge.
+            auto rest = juce::Image(juce::Image::ARGB, 80, 20, true), hover = juce::Image(juce::Image::ARGB, 80, 20, true),
+                 sunk = juce::Image(juce::Image::ARGB, 80, 20, true);
+            { juce::Graphics g(rest); g.fillAll(colours::panel); paintControlBody(g, { 80, 20 }, colours::field, ControlDepth::raised, true, false); }
+            { juce::Graphics g(hover); g.fillAll(colours::panel); paintControlBody(g, { 80, 20 }, colours::field, ControlDepth::raised, true, true); }
+            { juce::Graphics g(sunk); g.fillAll(colours::panel); paintControlBody(g, { 80, 20 }, colours::field, ControlDepth::recessed, true, false); }
+            const auto side = [](const juce::Image& i) { return juce::jmax(i.getPixelAt(0, 9).getPerceivedBrightness(), i.getPixelAt(1, 9).getPerceivedBrightness()); };
+
+            check(side(hover) > side(rest) + 0.01f,
+                  "Hover adds the control edge to a raised control");
+            check(sunk.getPixelAt(40, 0).getPerceivedBrightness() < sunk.getPixelAt(40, 8).getPerceivedBrightness()
+                  && sunk.getPixelAt(40, 17).getPerceivedBrightness() > sunk.getPixelAt(40, 8).getPerceivedBrightness(),
+                  "A recessed field has an inner top shadow and a bottom light");
+            check(controlBody({ 80, 20 }, ControlDepth::raised) == controlBody({ 80, 20 }, ControlDepth::recessed)
+                  && sunk.getPixelAt(40, 19) == colours::panel, "Raised and recessed controls share one body height");
+            auto lit = juce::Image(juce::Image::ARGB, 80, 20, true);
+            { juce::Graphics g(lit); g.fillAll(colours::panel); paintControlBody(g, { 80, 20 }, colours::peacock, ControlDepth::raised, true, false, true); }
+            check(lit.getPixelAt(40, 18).getPerceivedBrightness() < colours::panel.getPerceivedBrightness() - 0.01f
+                  && lit.getPixelAt(40, 0) == lit.getPixelAt(40, 8), "A lit button keeps its shadow and drops the top light");
+        }
         button.setToggleState(true, juce::dontSendNotification);
-        check(edgeLift() < 0.01f, "A lit button carries no edge");
+        check(edgeLift() < 0.01f, "A lit button sits flat, without top light or edge");
         button.setColour(juce::TextButton::buttonOnColourId, colours::accent);
         {
             auto image = juce::Image(juce::Image::ARGB, 80, 20, true);
@@ -264,6 +291,26 @@ int main(int argc, char** argv)
         const auto off = render(power, 26, 26);
         check(count(on, colours::accent) > 10 && count(off, colours::accent) == 0 && count(off, colours::secondary) > 10,
               "Power glyph: accent while on, secondary while bypassed");
+        {
+            // The startup damask is barely there: canvas everywhere, the ornament only a few levels above it.
+            juce::Image backdrop(juce::Image::ARGB, 240, 240, true);
+            { juce::Graphics g(backdrop); paintStartupBackdrop(g, backdrop.getBounds()); }
+            int inked = 0, maxDelta = 0;
+            for (int y = 0; y < backdrop.getHeight(); ++y) for (int x = 0; x < backdrop.getWidth(); ++x)
+            {
+                const auto delta = backdrop.getPixelAt(x, y).getGreen() - colours::canvas.getGreen();
+                maxDelta = std::max(maxDelta, std::abs(delta)); inked += delta > 0 ? 1 : 0;
+            }
+            check(inked > 200 && maxDelta <= 6 && backdrop.getPixelAt(0, 120) .getAlpha() == 255,
+                  "Startup damask: an ornament on canvas, never more than a few levels above it");
+        }
+        StepButton plus(true);
+        const auto step = render(plus, 22, 24);
+        int inked = 0;
+        for (int y = 0; y < step.getHeight(); ++y) for (int x = 0; x < step.getWidth(); ++x)
+            inked += step.getPixelAt(x, y).getBrightness() > colours::panel.getBrightness() + 0.2f ? 1 : 0;
+        check(inked > 10 && step.getPixelAt(2, 2) == colours::panel,
+              "Stepper +/- is a bare secondary glyph, not a filled button");
         TapButton tap("Send placement");
         tap.setPreFader(true);
         check(tap.getToggleState() && tap.getTooltip().startsWith("Pre-fader") && count(render(tap, 22, 22), colours::accent) > 5,
@@ -900,7 +947,7 @@ int main(int argc, char** argv)
             {
                 const auto pixel = image.getPixelAt(x, y);
                 if (pixel == colours::field) ++groove;
-                if (pixel == colours::controlEdge) ++rim;
+                if (pixel == colours::divider) ++rim;
             }
         return groove > 100 && rim > 100;
     };
@@ -908,7 +955,7 @@ int main(int argc, char** argv)
     const auto horizontalOnPanel = travelImage(juce::Slider::LinearHorizontal, colours::panel, 240, 26);
     const auto verticalOnPanel = travelImage(juce::Slider::LinearVertical, colours::panel, 26, 180);
     check(travelReads(horizontalOnBackground) && travelReads(horizontalOnPanel) && travelReads(verticalOnPanel),
-          "Slider travel paints a field groove with a control-edge rim on every surface");
+          "Slider travel paints a recessed field groove with a divider rim on every surface");
     example::Gallery gallery;
     const auto image = gallery.createComponentSnapshot(gallery.getLocalBounds(), true, 1.0f);
     const auto output = juce::File(juce::String::fromUTF8(argv[2])).getChildFile("ComposerStylePreview.png");

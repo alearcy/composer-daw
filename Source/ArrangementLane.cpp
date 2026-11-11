@@ -117,18 +117,17 @@ void ArrangementLane::paint(juce::Graphics& g)
     g.fillRect(viewX + labelWidth - 88, 0, 88, height);
     const auto chip = [&](juce::Rectangle<int> area, bool on)
     {
-        g.setColour(on ? palette::accent : palette::field);
-        g.fillRoundedRectangle(area.toFloat(), 3);
-        if (!on) style::paintControlEdge(g, area);
+        if (on) { g.setColour(palette::accent); g.fillRoundedRectangle(style::controlBody(area, style::ControlDepth::raised).toFloat(), 3); }
+        else style::paintControlBody(g, area, palette::field, style::ControlDepth::raised);
         return on ? foregroundOn(palette::accent) : palette::secondary;
     };
     const bool welded = session.arrangementWelded();
     const auto weldInk = chip(weldButton(), welded);
     style::drawIcon(g, welded ? style::Icon::chain : style::Icon::chainBroken,
-                    weldButton().toFloat().withSizeKeepingCentre(16, 16), weldInk);
+                    style::controlBody(weldButton(), style::ControlDepth::raised).toFloat().withSizeKeepingCentre(16, 16), weldInk);
     g.setColour(chip(playlistButton(), playlistShown));
     g.setFont(9.0f);
-    g.drawText("LIST", playlistButton(), juce::Justification::centred);
+    g.drawText("LIST", style::controlBody(playlistButton(), style::ControlDepth::raised), juce::Justification::centred);
     style::drawIcon(g, style::Icon::plus, addButton().toFloat().withSizeKeepingCentre(12, 12), palette::secondary);
 }
 

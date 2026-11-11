@@ -67,7 +67,7 @@ public:
     tracktion::AutomationMode mode() const { return static_cast<tracktion::AutomationMode>(static_cast<int>(current)); }
     bool writing() const { return writingNow; }
     void paintButton(juce::Graphics& g, bool over, bool) override
-    { style::paintAutomationModeChip(g, getLocalBounds(), current, writingNow, read && isEnabled(), over, hasKeyboardFocus(false)); }
+    { style::paintAutomationModeChip(g, getLocalBounds(), current, writingNow, read && isEnabled(), over, style::showsFocusRing(*this)); }
     // The word, ▾ and the writing dot at this height.
     static constexpr int width = 58;
 private:

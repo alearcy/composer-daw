@@ -1,7 +1,7 @@
 ---
 name: Power button
 kind: component
-kit: composer::style::PowerButton
+kit: composer::style::PowerButton, composer::style::StepButton
 status: kit
 tokens: [accent, secondary, disabled]
 used-in: [channel-strip, mixer, fx-rack, side-drawers, plugin-window]
@@ -17,6 +17,11 @@ On/off (bypass) for inserts, sends, racks, nodes, Monitor FX slots and the sidec
 The power glyph only: `accent` when on, `secondary` when bypassed, `disabled` when unavailable.
 `paintGlyph` paints it for surfaces that draw rows instead of hosting buttons. `onAccentFill` inverts
 it inside an accent-filled control.
+
+Stepper: `composer::style::StepButton` is the same bare-glyph treatment for the − / + of a stepped
+value field (the channel strip's Delay, the Add Tracks count): `secondary` at rest, `text` under the
+pointer, the shared glyph hover. The LookAndFeel creates it for every `IncDecButtons` slider, so a
+stepper is never two joined text buttons.
 
 ## Metrics
 Channel strip column 26; mixer insert 16, mixer send 14.

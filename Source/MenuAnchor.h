@@ -30,6 +30,20 @@ inline juce::Component* find(juce::Component& root, const juce::String& kind)
     return nullptr;
 }
 
+// A control that runs a registry command which opens a menu names itself as that menu's anchor for
+// the duration of the call, so the menu opens beside it rather than beside the inspector's copy.
+inline juce::Component::SafePointer<juce::Component>& requested()
+{
+    static juce::Component::SafePointer<juce::Component> anchor;
+    return anchor;
+}
+struct ScopedAnchor
+{
+    explicit ScopedAnchor(juce::Component& control) : previous(requested()) { requested() = &control; }
+    ~ScopedAnchor() { requested() = previous; }
+    juce::Component::SafePointer<juce::Component> previous;
+};
+
 // The control under the pointer: menu buttons are pointer-only, so during their click this is the button.
 inline juce::Component* clicked() { return juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse(); }
 

@@ -4,17 +4,26 @@ kind: view
 status: app-local
 source: [Source/StartupChooser.h, Source/MainComponent.cpp (StartupLoadingView)]
 components: [list-row, text-button]
+kit: composer::style::paintStartupBackdrop, paintStartupPanel
 snapshot: pending
 ---
 
 # Startup (D97, D98)
 
-- **Chooser** on `canvas`: a 760-pixel centred column, "Composer DAW" 20 bold; "Recent sessions"
+- **Backdrop and panel** (approved 2026-11-11, board "Startup · framed panel and background texture" of
+  [Settings and Startup Loading](https://claude.ai/artifact/Hq7LePESbpfweCnZLE7aFC)): both screens paint
+  `paintStartupBackdrop`, `canvas` with a damask of one symmetric line ornament (outlines only, half-drop,
+  60 × 79 tile) in `text` at 2 %, so faint it reads as a surface; the content sits in
+  `paintStartupPanel`, `panel` with a 1-pixel `divider` edge and 4-pixel corners, no shadow, padded 22 × 20.
+  This panel is the app's one bounded container, an explicit exception to "no decorative cards"; never
+  reuse either on the workspace.
+- **Chooser**: a 760-pixel centred column, "Composer DAW" 20 bold; "Recent sessions"
   (440 wide, caption 13) of 44-pixel rows (name 14, path 12 `secondary`, date 12 `secondary`; the
-  selected row `panel` with the selection edge, its date replaced by a `peacock` **Open ↩** and a
+  selected row `field` with the selection edge, its date replaced by a `peacock` **Open ↩** and a
   close glyph; missing files `disabled` "(Not found)"); right of it the selected session's details
   and plugins; bottom right `field` buttons Audio/MIDI settings…, Open…, New session with live
   bindings.
-- **Loading** on `canvas`: a 440-pixel column, "Opening last session" 13, the name 20 bold, the path
-  13, a static `accent` band at 35 %, active plugins at 14 in 26-pixel rows (place at 12
+- **Loading**: a 440-pixel column, "Opening last session" 13, the name 20 bold, the path
+  13, a static `accent` band at 35 % (the board's sweeping bar waits for an off-thread load: until then the
+  window cannot repaint while Tracktion loads), active plugins at 14 in 26-pixel rows (place at 12
   `secondary`), at most twelve then "… and N more".
