@@ -40,6 +40,7 @@ const Commands::Entry* Commands::find(int id) const
 }
 bool Commands::enabled(int id) const
 {
+    if (suspended && suspended()) return false;
     const auto* entry = find(id);
     return entry && (!entry->enabled || entry->enabled());
 }

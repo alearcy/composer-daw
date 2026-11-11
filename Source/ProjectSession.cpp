@@ -748,6 +748,9 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
 
 ProjectSession::~ProjectSession()
 {
+    // An async open's Edit not yet adopted goes while the engine exists; the owner released the loader
+    // handle (joining its thread) before destroying the session.
+    if (pendingOpen) { const std::scoped_lock hold(pendingOpen->lock); pendingOpen->edit.reset(); }
     monitor.reset();
     engine->getDeviceManager().removeChangeListener(this);
     engine->getDeviceManager().deviceManager.removeChangeListener(this);
@@ -5709,13 +5712,49 @@ juce::Result ProjectSession::save(const juce::File& file)
 juce::Result ProjectSession::open(const juce::File& file)
 {
     endTrackStateGesture();
+    juce::ValueTree state;
+    if (auto result = readDocument(file, state); result.failed()) return result;
+    te::Edit::Options options { *engine, state, te::ProjectItemID::createNewID(te::ProjectID {}) };
+    options.editFileRetriever = [file] { return file; };
+    return adoptOpened(te::Edit::createEdit(std::move(options)), file);
+}
+
+std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::File& file, std::function<void(juce::Result)> done)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    endTrackStateGesture();
+    juce::ValueTree state;
+    if (auto result = readDocument(file, state); result.failed()) { done(result); return {}; }
+    te::Edit::Options options { *engine, state, te::ProjectItemID::createNewID(te::ProjectID {}) };
+    options.editFileRetriever = [file] { return file; };
+    const std::weak_ptr<int> alive = lifetime;
+    auto pending = std::make_shared<PendingOpen>();
+    pendingOpen = pending;
+    return te::EditLoader::loadEdit(std::move(options), [this, alive, pending, file, done = std::move(done)](std::unique_ptr<te::Edit> loaded)
+    {
+        // On the loader thread: only park the Edit. The message thread adopts it; if the session has gone
+        // by then, its destructor already freed the parked Edit while the engine existed.
+        { const std::scoped_lock hold(pending->lock); pending->edit = std::move(loaded); }
+        juce::MessageManager::callAsync([this, alive, pending, file, done]
+        {
+            if (alive.expired()) return;
+            std::unique_ptr<te::Edit> built;
+            { const std::scoped_lock hold(pending->lock); built = std::move(pending->edit); }
+            if (pendingOpen == pending) pendingOpen.reset();
+            done(adoptOpened(std::move(built), file));
+        });
+    });
+}
+
+juce::Result ProjectSession::readDocument(const juce::File& file, juce::ValueTree& state)
+{
     if (!file.existsAsFile() || file.getSize() > 64 * 1024 * 1024)
         return juce::Result::fail("Document missing or larger than the 64 MB limit.");
     auto xml = juce::XmlDocument::parse(file);
     if (!xml || !xml->hasTagName("EDIT")
         || !juce::isPositiveAndNotGreaterThan(xml->getIntAttribute("composerSchemaVersion"), 3))
         return juce::Result::fail("Unrecognised format. Open a Composer document, version 1, 2 or 3.");
-    auto state = juce::ValueTree::fromXml(*xml);
+    state = juce::ValueTree::fromXml(*xml);
     if (auto result = articulation::validate(state, state); result.failed()) return result;
     if (auto result = directions::validateTree(state); result.failed()) return result;
     // Validate audio positions before Tracktion constructs clips and normalises invalid values.
@@ -5730,9 +5769,12 @@ juce::Result ProjectSession::open(const juce::File& file)
                         || start + length > te::Edit::getMaximumEditEnd().inSeconds())
                         return juce::Result::fail("Invalid audio clip position, offset or length.");
                 }
-    te::Edit::Options options { *engine, state, te::ProjectItemID::createNewID(te::ProjectID {}) };
-    options.editFileRetriever = [file] { return file; };
-    auto candidate = te::Edit::createEdit(std::move(options));
+    return juce::Result::ok();
+}
+
+juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, const juce::File& file)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
     if (!candidate)
         return juce::Result::fail("Could not read the document.");
     te::MidiClip::Ptr midi;

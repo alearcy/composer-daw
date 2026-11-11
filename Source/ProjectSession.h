@@ -19,6 +19,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 #include <vector>
 #include <optional>
+#include <mutex>
 #include <set>
 #include <map>
 #include <array>
@@ -473,6 +474,13 @@ public:
     // empty part is the fixture the session starts on before a document is chosen.
     juce::Result newComposition(bool starterPianoPart = true);
     juce::Result open(const juce::File&);
+    // D97 revision (2026-11-11): the same open with Tracktion's Edit built on its EditLoader thread, so
+    // the message thread keeps running (the loading screen animates). Each plugin still instantiates on
+    // the message thread, one at a time. The file is read and validated here; `done` runs later on the
+    // message thread with the result of the open, unless the session is gone by then. A document that
+    // fails to read calls `done` before this returns and gives no handle. Keep the handle for the whole
+    // load: releasing it cancels the load and waits for the loader thread.
+    std::shared_ptr<tracktion::EditLoader::Handle> openAsync(const juce::File&, std::function<void(juce::Result)> done);
     juce::Result save(const juce::File&);
     std::vector<PartInfo> parts() const;
     juce::StringArray trackNames() const;
@@ -1253,6 +1261,16 @@ public:
     juce::File file() const { return documentFile; }
 
 private:
+    // D97 revision: open's halves around Tracktion's Edit construction. The first reads and validates the
+    // file, the second validates the built Edit and makes it the session's document.
+    juce::Result readDocument(const juce::File&, juce::ValueTree& state);
+    juce::Result adoptOpened(std::unique_ptr<tracktion::Edit>, const juce::File&);
+    // Expires with the session, so a load that completes after it is dropped.
+    std::shared_ptr<int> lifetime = std::make_shared<int>(0);
+    // The Edit an async open built, parked until the message thread adopts it. The session's destructor
+    // frees a parked Edit while the engine still exists (the loader thread has been joined by then).
+    struct PendingOpen { std::mutex lock; std::unique_ptr<tracktion::Edit> edit; };
+    std::shared_ptr<PendingOpen> pendingOpen;
     // One message-thread client on the selected channel's own meter plugin.
     struct MeterClient;
     std::vector<std::unique_ptr<MeterClient>> meterClients;

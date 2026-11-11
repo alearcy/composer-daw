@@ -1026,6 +1026,7 @@ void MainComponent::initialiseCommands()
     add(command::addNote, "Add MIDI note", "Piano Roll", "Insert a note at the visible grid start", {key('N')}, [this] { roll.addNote(); }, notes);
 
     commands.onError = [this](auto message) { showStatus(message, true); };
+    commands.suspended = [this] { return loadingView != nullptr; };
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
     commands.initialise(std::move(entries));
     installMacMenu();

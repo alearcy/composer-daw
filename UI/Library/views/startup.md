@@ -24,6 +24,7 @@ snapshot: pending
   and plugins; bottom right `field` buttons Audio/MIDI settings…, Open…, New session with live
   bindings.
 - **Loading**: a 440-pixel column, "Opening last session" 13, the name 20 bold, the path
-  13, a static `accent` band at 35 % (the board's sweeping bar waits for an off-thread load: until then the
-  window cannot repaint while Tracktion loads), active plugins at 14 in 26-pixel rows (place at 12
+  13, a `field` track 4 high with an indeterminate `accent` sweep (a 30 % highlight with soft ends crosses
+  it every 1.6 s, eased at both ends, only the bar repainting at 60 Hz; it pauses while one plugin
+  instantiates on the message thread), active plugins at 14 in 26-pixel rows (place at 12
   `secondary`), at most twelve then "… and N more".

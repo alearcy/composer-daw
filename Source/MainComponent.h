@@ -25,7 +25,8 @@ public:
     void startup();
     std::function<void(juce::String)> onTitleChanged;
     void refresh();
-    void focusEditor() { roll.focusEditor(); }
+    // The piano roll when it shows, else the arrangement timeline: never left on whichever control JUCE picks.
+    void focusEditor() { if (roll.isShowing()) roll.focusEditor(); else arrangement.focusTimeline(); }
 
 private:
     friend struct CommandChecks;
@@ -328,6 +329,8 @@ private:
     std::unique_ptr<juce::DialogWindow> settingsWindow, markerListWindow, addTracksWindow;
     int lastSettingsCategory = settingsAudio;
     std::unique_ptr<juce::Component> loadingView; // D97
+    // D97 revision: the async open in flight behind the loading screen; released first on destruction.
+    std::shared_ptr<tracktion::EditLoader::Handle> loadHandle;
     std::unique_ptr<StartupChooser> chooserView; // D98
     juce::String lastLoadStatus;
     int statusTicks = 0;

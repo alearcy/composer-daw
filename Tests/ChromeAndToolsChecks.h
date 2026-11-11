@@ -74,7 +74,16 @@ struct ChromeChecks
                     && main.commands.invoke(command::openRecentSession), "D98: the open command runs while the chooser shows a session");
         for (int i = 0; i < 20 && main.loadingView == nullptr; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         require(main.loadingView != nullptr && main.chooserView == nullptr, "D98: opening hands over to the loading screen");
+        require(main.loadHandle != nullptr && !main.commands.enabled(command::newDocument) && !main.commands.enabled(command::openDocument),
+                "D97 revision: the session loads on Tracktion's loader thread and every command waits for it");
         pump(main);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20); // the finished loader is released asynchronously
+        require(main.loadHandle == nullptr && main.commands.enabled(command::newDocument), "D97 revision: the loader is released and commands return");
+        {
+            // No control comes up selected: focus lands in the editor, never on a transport button.
+            auto* focused = juce::Component::getCurrentlyFocusedComponent();
+            require(focused == nullptr || dynamic_cast<juce::Button*>(focused) == nullptr, "Opening a session leaves no button focused");
+        }
         require(main.loadingView == nullptr && main.chooserView == nullptr && main.session.file() == file && main.session.parts().size() == 1
                     && !main.session.startupLoadInterrupted() && !main.commands.enabled(command::openRecentSession),
                 "D98: the chosen session opens and both screens go away");

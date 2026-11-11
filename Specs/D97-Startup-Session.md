@@ -16,9 +16,8 @@ chooser; reopening the last session is its Reopen last choice.
    document still exists, it is opened. Otherwise the app starts on an empty session.
 3. **Loading screen.** Before the load the main window shows "Opening last session", the session name, its path and
    the active plugins that will load (instrument, inserts, rack nodes), each with its place ("Strings Hi · FX 1");
-   more than twelve show the first twelve and "… and N more". Tracktion loads the session in one blocking step, so
-   the list is painted once and does not tick per plugin; live per-plugin progress needs asynchronous plugin
-   loading and is out of scope.
+   more than twelve show the first twelve and "… and N more". The list does not tick per plugin. Revised
+   2026-11-11 (see D98, Revision): the Edit builds on Tracktion's loader thread and the bar sweeps meanwhile.
    2026-11-10 fix: the playback graph (each plugin prepared) is built inside the open, behind the screen, and nothing
    heavy follows it: a plugin's burst of parameter reports after loading (Kontakt) no longer searches every
    parameter per report, and the channel strip counts automated parameters without building their names.

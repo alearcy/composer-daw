@@ -613,6 +613,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
 }
 MainComponent::~MainComponent()
 {
+    loadHandle.reset(); // cancels an open in flight and joins its thread while the session still exists
     // Nothing may hold keyboard focus while members are destroyed: JUCE would hand it to a surviving child
     // (the articulation band), whose focus callback reaches the inspector after its fields are gone.
     if (hasKeyboardFocus(true)) juce::Component::unfocusAllComponents();
@@ -2897,19 +2898,29 @@ void MainComponent::documentOpened()
     if (notice.isNotEmpty()) status.add(notice);
     if (session.pluginWarnings().isNotEmpty()) status.add(session.pluginWarnings());
     showStatus(status.isEmpty() ? "Composition reopened." : status.joinIntoString("\n"), !status.isEmpty());
+    // An opened document starts in its editor, with no control selected.
+    focusEditor();
 }
 namespace
 {
 // D97: the launch screen over the workspace while the last session loads: its name, path and the
 // plugins it will instantiate. Painted once; Tracktion's load that follows blocks the message thread.
-struct StartupLoadingView final : juce::Component
+struct StartupLoadingView final : juce::Component, private juce::Timer
 {
     StartupLoadingView(const juce::File& file, juce::String heading, std::vector<ProjectSession::PluginPlace> list)
         : session(file), verb(std::move(heading)), plugins(std::move(list))
     {
         setTitle(verb + " " + file.getFileNameWithoutExtension());
         setInterceptsMouseClicks(true, true); // nothing underneath takes a click while it loads
+        startTimerHz(60);
     }
+    // Indeterminate sweep (approved board): a 30 % highlight crosses the track every 1.6 s, eased at both
+    // ends. Only the bar repaints. While one plugin instantiates on the message thread it pauses.
+    static constexpr double sweepSeconds = 1.6;
+    double phase() const { return std::fmod((juce::Time::getMillisecondCounterHiRes() - started) / 1000.0, sweepSeconds) / sweepSeconds; }
+    void timerCallback() override { if (!barArea.isEmpty()) repaint(barArea.getSmallestIntegerContainer()); }
+    const double started = juce::Time::getMillisecondCounterHiRes();
+    juce::Rectangle<float> barArea;
     void paint(juce::Graphics& g) override
     {
         constexpr int width = 440, shown = 12;
@@ -2930,8 +2941,21 @@ struct StartupLoadingView final : juce::Component
         line(18, session.getFullPathName(), 13.0f, palette::secondary);
         area.removeFromTop(6);
         auto bar = area.removeFromTop(4).toFloat();
+        barArea = bar;
         g.setColour(palette::field); g.fillRoundedRectangle(bar, 2.0f);
-        g.setColour(palette::accent.withAlpha(0.35f)); g.fillRoundedRectangle(bar, 2.0f);
+        {
+            juce::Graphics::ScopedSaveState clip(g);
+            juce::Path track; track.addRoundedRectangle(bar, 2.0f);
+            g.reduceClipRegion(track);
+            const auto t = phase();
+            const auto eased = t * t * (3.0 - 2.0 * t);
+            const auto width = bar.getWidth() * 0.3f;
+            const auto x = bar.getX() - width + static_cast<float>(eased) * (bar.getWidth() + width);
+            juce::ColourGradient glow(palette::accent.withAlpha(0.0f), x, 0, palette::accent.withAlpha(0.0f), x + width, 0, false);
+            glow.addColour(0.5, palette::accent);
+            g.setGradientFill(glow);
+            g.fillRect(bar.withX(x).withWidth(width));
+        }
         area.removeFromTop(14);
         line(18, plugins.empty() ? juce::String("No plugins to load")
                                  : "Loading " + juce::String(plugins.size()) + (plugins.size() == 1 ? " active plugin" : " active plugins"),
@@ -3008,19 +3032,27 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
 {
     const auto heading = fromChooser ? juce::String("Opening session") : juce::String("Opening last session");
     loadingView = std::make_unique<StartupLoadingView>(file, heading, ProjectSession::activePlugins(file));
-    chooserView.reset();
     addAndMakeVisible(*loadingView);
     loadingView->setBounds(getLocalBounds());
     loadingView->toFront(false);
+    // The screen holds keyboard focus while it shows: a closing chooser would otherwise hand its focus to
+    // the first focusable control behind it (the transport's Back to start), drawn with a focus ring.
+    loadingView->setWantsKeyboardFocus(true);
+    loadingView->grabKeyboardFocus();
+    chooserView.reset();
+    menuModel->menuItemsChanged(); // the registry is suspended while the screen shows
     juce::Component::SafePointer<MainComponent> safe(this);
-    // shortcut: a fixed delay lets the window paint the list before the blocking load; a paint-completion hook would be exact.
-    juce::Timer::callAfterDelay(150, [safe, file, fromChooser]
+    // The Edit builds on Tracktion's loader thread, so the screen keeps painting its sweeping bar;
+    // plugins still instantiate on the message thread one at a time, where the bar pauses.
+    session.markStartupLoad(file);
+    loadHandle = session.openAsync(file, [safe, file, fromChooser](juce::Result result)
     {
         if (!safe) return;
-        safe->session.markStartupLoad(file);
-        const auto result = safe->session.open(file);
         safe->session.markStartupLoad({});
         safe->loadingView.reset();
+        safe->menuModel->menuItemsChanged();
+        // Release the finished loader later: this callback may run before openAsync has returned it.
+        juce::MessageManager::callAsync([safe] { if (safe && safe->loadingView == nullptr) safe->loadHandle.reset(); });
         if (result.wasOk()) { safe->documentOpened(); return; }
         safe->showResult(safe->session.newComposition(false));
         safe->roll.resetProposedNoteLength();
@@ -3028,6 +3060,7 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
         safe->showStatus((fromChooser ? "The session could not be opened: " : "The last session could not be opened: ")
                          + result.getErrorMessage(), true);
         if (fromChooser) safe->showStartupChooser({});
+        else safe->focusEditor();
     });
 }
 void MainComponent::openRecent(const juce::File& file)

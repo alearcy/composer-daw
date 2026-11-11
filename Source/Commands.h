@@ -153,6 +153,9 @@ public:
     juce::Result saveMappings();
     juce::ApplicationCommandManager manager;
     std::function<void()> onMappingsChanged;
+    // D97 revision: while it returns true every command is unavailable (a session is loading behind the
+    // loading screen); menus grey out and keys do nothing.
+    std::function<bool()> suspended;
     std::function<void(juce::String)> onError;
 
 private:
