@@ -2,7 +2,8 @@
 
 ## Status
 
-Requested and interviewed 2026-11-11. Spec approved by the user 2026-11-11 ("Approvo, fai il mockup"). Mockup
+Requested and interviewed 2026-11-11. Spec approved by the user 2026-11-11 ("Approvo, fai il mockup"). Done 2026-11-12 (GUI
+acceptance by the user). Mockup
 approved 2026-11-11 ("Variante A"): [Plugin Quarantine (D88)](https://claude.ai/artifact/5W86cB31xSVHVKFFW5Q2UE),
 three boards (slot states, open notice, Settings list). Variant A is the slot treatment: `field` body, 1.5-pixel
 `danger` outline, warning glyph, `danger` label; variant B on the board is rejected (Claude Design, required
@@ -122,7 +123,9 @@ this task; it would need its own request, the E03 probe and a spec that keeps AR
 - Real-component snapshots compared with the approved board by the agent: `UI/Library/snapshots/quarantine-slot.png`,
   `quarantine-mixer-slot.png`, `quarantine-notice.png`, `quarantine-list.png`. They match variant A apart from the
   two named differences. The rack node was not rendered.
-- Not verified: GUI gestures by hand in the app (steps in `TEST_GUI.md`), any real third-party plugin, a real
+- GUI by hand, 2026-11-12: the user ran the steps in `TEST_GUI.md` in the app and confirmed them ("fatto test GUI,
+  tutto corretto"). Acceptance met; the task is closed.
+- Not verified by the agent: any real third-party plugin, a real
   plugin crash during load (only the leftover marker is simulated), listening, the rack node's look and its
   pass-through inside a rack graph, automation of a quarantined slot across save and reopen.
 - Known risks: `quarantinePlugin` flushes plugin state through the undo manager, so quarantining by hand may add an
