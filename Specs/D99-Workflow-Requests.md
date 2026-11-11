@@ -2,7 +2,7 @@
 
 ## Status
 
-Requested 2026-11-11 (items 10–16 of the user's list). Interview 2026-11-11: follow playhead means the views scroll
+DONE 2026-11-11. Requested 2026-11-11 (items 10–16 of the user's list). Interview 2026-11-11: follow playhead means the views scroll
 with the playhead; the count-in is one or two bars of click alone. The other items were specified in the request.
 No mockup: each surface reuses an existing control (the record-mode chip, the transport glyph button, settings rows,
 menu items). Extends [D30](D30-Metronome.md), [D66](D66-MIDI-Takes.md), [D96](D96-Settings-Window.md),
@@ -81,4 +81,6 @@ outside the loop; the hosted test player cannot reproduce the pre-roll race, so 
   follow playhead paging, plugin windows on load (insert and Monitor FX), Settings › General, the Commands glyph,
   the track menu, File › Close; New take on a part with two drawn notes: Take 1 keeps them (not in the comp), the
   part and editor are empty, a drawn note lands in Take 2, two undos restore the part.
-- Listening: the user heard the click alone before the start (2026-11-11).
+- Listening: the user heard the click alone before the start (2026-11-11), and again on the final build in Play,
+  Record and loop Record with the playhead outside the loop: click only, the music enters cleanly.
+- Accepted by the user 2026-11-11.
