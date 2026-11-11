@@ -192,6 +192,17 @@ int main(int argc, char** argv)
         juce::TextButton coloured("Replace");
         coloured.setColour(juce::TextButton::textColourOffId, colours::danger);
         check(count(render(coloured, 90, 24), colours::danger) > 5, "A button's own text colour is honoured");
+        juce::Image heading(juce::Image::ARGB, 120, 16, true);
+        { juce::Graphics g(heading); g.fillAll(colours::panel); paintSectionHeading(g, { 0, 0, 120, 16 }, "Track"); }
+        bool ruled = false;
+        for (int y = 0; y < 16; ++y)
+        {
+            int marked = 0;
+            for (int x = 0; x < 120; ++x) if (heading.getPixelAt(x, y) != colours::panel) ++marked;
+            ruled = ruled || marked > 90; // a rule would mark the whole width
+        }
+        check(count(heading, colours::secondary) > 5 && !ruled,
+              "A section heading is secondary text with no rule");
         int headerWidth = 0, headerHeight = 0, rowWidth = 0, rowHeight = 0;
         widgetLook.getIdealPopupMenuSectionHeaderSizeWithOptions("Timeline rows", 26, headerWidth, headerHeight, juce::PopupMenu::Options());
         widgetLook.getIdealPopupMenuItemSize("Timeline rows", false, 26, rowWidth, rowHeight);

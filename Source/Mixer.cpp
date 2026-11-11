@@ -14,10 +14,13 @@ using channelText::dbText;
 using channelText::panText;
 using channelText::widthText;
 
-constexpr int gutter = 4, row = 20, rowGap = 2, topGap = 4, nameHeight = 24, barHeight = 20;
-constexpr int knobHeight = 34, faderMinimum = 210, valueHeight = 16, panRowHeight = knobHeight + valueHeight, muteSoloHeight = 22, outputHeight = 24;
+// UI10.4 spacing (approved board): 8 px above the first section, 5 px sides, 3 px between the rows of a
+// group and 12 px between groups; never a rule between them.
+constexpr int gutter = 5, row = 20, rowGap = 3, topGap = 8, sectionGap = 12, nameHeight = 24, barHeight = 20;
+constexpr int knobHeight = 34, faderMinimum = 210, valueHeight = 16, panRowHeight = knobHeight + valueHeight + sectionGap,
+    muteSoloHeight = 22, outputHeight = 24;
 // D62: the automation mode chip, under the inserts and sends, above pan; never scrolled away.
-constexpr int modeRowHeight = row + rowGap;
+constexpr int modeRowHeight = row + sectionGap;
 constexpr int powerWidth = 16, sendKnobWidth = 20, tapWidth = 12, sendPowerWidth = 14, faderWidth = 38, meterWidth = 14;
 
 style::ChannelRole paintRole(ProjectSession::TrackRole role)
@@ -407,19 +410,20 @@ public:
     struct Metrics { int sections = 0, inserts = 1, sends = 0, scroll = 0, sectionHeight = 0; };
     static int sectionsHeight(const Metrics& m)
     {
-        const auto rows = [](int count) { return count * (row + rowGap) + 4; };
+        const auto rows = [](int count) { return count * (row + rowGap) - rowGap + sectionGap; };
         int height = 0;
+        // UI10.4: TRACK (arm, monitor) opens the strip, then the signal chain.
+        if (m.sections & ProjectSession::mixerRecord) height += rows(1);
         if (m.sections & ProjectSession::mixerInput) height += rows(2);
-        if (m.sections & ProjectSession::mixerTrim) height += knobHeight + valueHeight;
+        if (m.sections & ProjectSession::mixerTrim) height += knobHeight + valueHeight + sectionGap;
         if (m.sections & ProjectSession::mixerInserts) height += rows(m.inserts);
         if (m.sections & ProjectSession::mixerSends) height += rows(juce::jmax(2, m.sends));
-        if (m.sections & ProjectSession::mixerRecord) height += rows(1);
         return height;
     }
     static int bottomMinimum(const Metrics& m)
     {
-        return modeRowHeight + panRowHeight + muteSoloHeight + 4 + faderMinimum + valueHeight + ((m.sections & ProjectSession::mixerOutput) ? outputHeight : 0)
-             + nameHeight + 4;
+        return modeRowHeight + panRowHeight + faderMinimum + valueHeight + muteSoloHeight + 6
+             + ((m.sections & ProjectSession::mixerOutput) ? outputHeight + sectionGap : sectionGap) + nameHeight + 6;
     }
     void setMetrics(const Metrics& m) { metrics = m; resized(); }
 
@@ -438,9 +442,17 @@ public:
                 if (i < static_cast<int>(list.size())) place(list[static_cast<size_t>(i)], y);
                 y += row + rowGap;
             }
-            y += 4;
+            y += sectionGap - rowGap;
         };
         const auto hide = [](std::initializer_list<juce::Component*> list) { for (auto* c : list) c->setBounds({}); };
+        // UI10.4: TRACK (arm, monitor) opens the strip, as in the inspector.
+        if (show(ProjectSession::mixerRecord))
+        {
+            arm.setBounds(x, y, row + 2, row);
+            monitor.setBounds(x + row + 6, y, row + 2, row);
+            y += row + sectionGap;
+        }
+        else hide({ &arm, &monitor });
         for (auto* c : inputRows) c->setVisible(show(ProjectSession::mixerInput));
         if (show(ProjectSession::mixerInput))
             rowsFor(inputRows, 2, [&](juce::Component* c, int top) { c->setBounds(x, top, w, row); });
@@ -448,7 +460,7 @@ public:
         {
             trim.setBounds(x + (w - knobHeight) / 2, y, knobHeight, knobHeight);
             trimValue.setBounds(x, y + knobHeight, w, valueHeight);
-            y += knobHeight + valueHeight;
+            y += knobHeight + valueHeight + sectionGap;
         }
         else hide({ &trim, &trimValue });
         const auto pair = [&](const std::pair<juce::Component*, juce::Component*>& p, int top, int side)
@@ -466,7 +478,7 @@ public:
         {
             // Two rows per send so the name keeps the full width: pre/post glyph, knob and level
             // above; slot and power below. The empty "+" send has no power and spans the strip.
-            const int end = y + juce::jmax(2, metrics.sends) * (row + rowGap) + 4;
+            const int end = y + juce::jmax(2, metrics.sends) * (row + rowGap) - rowGap + sectionGap;
             for (size_t i = 0; i < sendRows.size(); ++i)
             {
                 const auto& p = sendRows[i];
@@ -482,13 +494,6 @@ public:
             }
             y = end;
         }
-        if (show(ProjectSession::mixerRecord))
-        {
-            arm.setBounds(x, y, row + 2, row);
-            monitor.setBounds(x + row + 6, y, row + 2, row);
-            y += row + rowGap + 4;
-        }
-        else hide({ &arm, &monitor });
         // Fixed bottom, never scrolled: pan beside width (shrinking together when the strip is narrow;
         // the master has no width), then M/S, fader, readout, output and name.
         y = topGap + metrics.sectionHeight;
@@ -508,10 +513,16 @@ public:
             widthValue.setBounds(x + half + 4, y + knobHeight, half, valueHeight);
         }
 
-        // The fixed bottom: M/S, the fader with its scale and meter, the dB readout, the output and
-        // the name in its colour box.
-        auto bottom = getLocalBounds().withTop(topGap + metrics.sectionHeight + modeRowHeight + panRowHeight).withTrimmedLeft(x).withWidth(w);
-        auto states = bottom.removeFromTop(muteSoloHeight + 4).withTrimmedTop(4);
+        // The fixed bottom (UI10.4, as the inspector): the fader with its scale and meter, the dB
+        // readout, M/S, then the output and the name in its colour box.
+        auto bottom = getLocalBounds().withTop(topGap + metrics.sectionHeight + modeRowHeight + panRowHeight)
+                          .withTrimmedBottom(6).withTrimmedLeft(x).withWidth(w);
+        name.setBounds(bottom.removeFromBottom(nameHeight).withTrimmedTop(2));
+        output.setVisible(show(ProjectSession::mixerOutput));
+        if (show(ProjectSession::mixerOutput)) output.setBounds(bottom.removeFromBottom(outputHeight).withTrimmedBottom(2));
+        bottom.removeFromBottom(sectionGap);
+        auto states = bottom.removeFromBottom(muteSoloHeight);
+        bottom.removeFromBottom(6);
         if (macros.isVisible())
         {
             macros.setBounds(states.removeFromRight(22));
@@ -519,15 +530,12 @@ public:
         }
         if (role == ProjectSession::TrackRole::master) mute.setBounds(states);
         else { mute.setBounds(states.removeFromLeft((states.getWidth() - 4) / 2)); solo.setBounds(states.withTrimmedLeft(4)); }
-        name.setBounds(bottom.removeFromBottom(nameHeight).withTrimmedTop(2).withTrimmedBottom(2));
-        output.setVisible(show(ProjectSession::mixerOutput));
-        if (show(ProjectSession::mixerOutput)) output.setBounds(bottom.removeFromBottom(outputHeight).withTrimmedTop(4));
         faderValue.setBounds(bottom.removeFromBottom(valueHeight));
         bottom.removeFromBottom(2);
-        fader.setBounds(bottom.removeFromLeft(faderWidth).withTrimmedTop(4));
+        fader.setBounds(bottom.removeFromLeft(faderWidth));
         // The meter spans exactly the fader's travel (the cap's inset), so one scale reads both.
         const int inset = getLookAndFeel().getSliderThumbRadius(fader);
-        meterArea = bottom.removeFromRight(meterWidth + 2).withTrimmedRight(2).withTrimmedTop(4 + inset).withTrimmedBottom(inset);
+        meterArea = bottom.removeFromRight(meterWidth + 2).withTrimmedRight(2).withTrimmedTop(inset).withTrimmedBottom(inset);
     }
 
     void paint(juce::Graphics& g) override

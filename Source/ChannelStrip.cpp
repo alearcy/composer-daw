@@ -8,7 +8,7 @@ namespace
 {
 constexpr int gutter = 10, headingHeight = 16, columnGap = 6;
 constexpr int faderMinimumHeight = 208;
-constexpr int knobSize = 44, knobColumn = 46, iconSize = 22, placementColumn = 40, powerColumn = 26;
+constexpr int knobSize = 44, knobColumn = 46, iconSize = 22, placementColumn = 40, powerColumn = 26, captionColumn = 62;
 // Send rows match the insert rows, so their level knob stays modest.
 constexpr int sendRowHeight = 26, sendKnobColumn = 28, sendValueColumn = 40, valueColumn = 44, placementColumnSend = 22;
 
@@ -248,14 +248,8 @@ void ChannelStrip::paint(juce::Graphics& g)
     const auto role = target.isValid() ? session.role(target) : ProjectSession::TrackRole::hybrid;
     // The surface stays neutral; a track colour never washes it.
     style::paintChannelBackground(g, getLocalBounds(), paintRole(role), juce::Colours::transparentBlack, false);
-    g.setFont(style::font(style::metrics::small));
     for (const auto& [title, y] : headingRows)
-    {
-        // Letterspaced caption only: section titles carry no disabled divider rule.
-        g.setColour(palette::secondary);
-        g.drawText(title.toUpperCase(), gutter, y, getWidth() - gutter * 2, headingHeight - 4,
-                   juce::Justification::centredLeft, true);
-    }
+        style::paintSectionHeading(g, { gutter, y, getWidth() - gutter * 2, headingHeight - 4 }, title);
     if (empty) return;
     if (!meterArea.isEmpty())
     {
@@ -519,6 +513,80 @@ void ChannelStrip::rebuild()
         pushControl(nameLabel, 24, 4);
     }
 
+    // ---- UI10.4: the TRACK block. What is not signal path (record mode, timing, lanes) sits under
+    // the name, before the chain; the chain then reads Input → … → Output as on a mixer strip.
+    const auto caption = [this](const juce::String& text)
+    {
+        auto label = std::make_unique<juce::Label>();
+        label->setText(text, juce::dontSendNotification);
+        label->setTitle(text);
+        label->setFont(style::font(style::metrics::small));
+        label->setColour(juce::Label::textColourId, palette::secondary);
+        makePointerOnly(*label);
+        addAndMakeVisible(*label);
+        auto& shown = *label;
+        owned.push_back(std::move(label));
+        return &shown;
+    };
+    pushHeading("Track");
+    if (hybrid)
+    {
+        // D66: the track's record mode (UI10.4: in the Track block); Global shows the global word.
+        const auto own = session.trackRecordMode(target);
+        const auto mode = own.value_or(session.recordMode());
+        auto& record = addButton((own ? takes::name(mode) : "Global (" + takes::name(mode) + ")") + juce::String::fromUTF8(" \xe2\x96\xbe"),
+                                 "Record mode of this track: Global follows the transport's", {});
+        record.onClick = [this, &record] { if (onRecordModeMenu) onRecordModeMenu(target, record); };
+        record.setTitle("Record mode: " + record.getButtonText());
+        record.setColour(juce::TextButton::textColourOffId, !own ? palette::secondary : mode == takes::Mode::replace ? palette::danger
+                                                            : mode == takes::Mode::newTake ? palette::accent : palette::secondary);
+        auto label = std::make_unique<juce::Label>();
+        label->setText("Record", juce::dontSendNotification);
+        label->setTitle("Record");
+        label->setFont(style::font(style::metrics::small));
+        label->setColour(juce::Label::textColourId, palette::secondary);
+        makePointerOnly(*label);
+        addAndMakeVisible(*label);
+        auto* recordCaption = label.get();
+        owned.push_back(std::move(label));
+        pushRow({ { recordCaption, captionColumn }, { &record, 0 } }, 24, own && *own != session.recordMode() ? 2 : 4);
+        if (own && *own != session.recordMode())
+        {
+            auto note = std::make_unique<juce::Label>();
+            note->setText("Overrides global " + takes::name(session.recordMode()), juce::dontSendNotification);
+            note->setTitle(note->getText());
+            note->setFont(style::font(10.0f));
+            note->setColour(juce::Label::textColourId, palette::secondary);
+            makePointerOnly(*note);
+            addAndMakeVisible(*note);
+            auto& shown = *note;
+            owned.push_back(std::move(note));
+            pushControl(shown, 14, 4);
+        }
+    }
+    const auto latency = session.trackLatency(target);
+    const auto text = [&](int samples)
+    {
+        return juce::String(samples) + " smp / " + juce::String(samples * 1000.0 / latency.sampleRate, 2) + " ms";
+    };
+    timeOffset.setValue(session.trackTimeOffsetMs(target), juce::dontSendNotification);
+    timeOffset.setEnabled(!session.isRecording());
+    pushControl(timeOffset, 24, 4);
+    chainLatency.setText("Chain: " + (latency.sampleRate > 0 ? text(latency.chainSamples) : juce::String("Unavailable")), juce::dontSendNotification);
+    pdcWait.setText("PDC wait: " + (latency.pdcWaitSamples >= 0 && latency.sampleRate > 0 ? text(latency.pdcWaitSamples) : juce::String("No playback graph")), juce::dontSendNotification);
+    pdcWait.setTooltip("Largest actual balancing delay across this channel's output paths. Downstream plugin processing is separate.");
+    pushControl(chainLatency, 18, 0); pushControl(pdcWait, 18, 4);
+    {
+        juce::StringArray names;
+        for (const auto& item : session.automationTargets(target))
+            if (item.automated) names.add(item.name);
+        auto* lanes = caption(names.isEmpty() ? juce::String("none") : "A " + juce::String(names.size()) + juce::String::fromUTF8(" \xc2\xb7 ") + names.joinIntoString(", "));
+        lanes->setColour(juce::Label::textColourId, palette::text);
+        lanes->setTooltip("Parameters with a curve on this channel");
+        lanes->setTitle("Automation lanes: " + lanes->getText());
+        pushRow({ { caption("Lanes"), captionColumn }, { lanes, 0 } }, 18, 6);
+    }
+
     // ---- Input: a master sums channels instead of taking an input ------------------------
     if (!master)
     {
@@ -539,38 +607,6 @@ void ChannelStrip::rebuild()
             menuAnchor::mark(midi, "input");
             menuAnchor::mark(audio, "input");
             pushRow({ { &midi, 0 }, { &audio, 0 } }, 24, 4);
-            // D66, the board: the track's record mode under the input; Global shows the global word.
-            const auto own = session.trackRecordMode(target);
-            const auto mode = own.value_or(session.recordMode());
-            auto& record = addButton((own ? takes::name(mode) : "Global (" + takes::name(mode) + ")") + juce::String::fromUTF8(" \xe2\x96\xbe"),
-                                     "Record mode of this track: Global follows the transport's", {});
-            record.onClick = [this, &record] { if (onRecordModeMenu) onRecordModeMenu(target, record); };
-            record.setTitle("Record mode: " + record.getButtonText());
-            record.setColour(juce::TextButton::textColourOffId, !own ? palette::secondary : mode == takes::Mode::replace ? palette::danger
-                                                                : mode == takes::Mode::newTake ? palette::accent : palette::secondary);
-            auto label = std::make_unique<juce::Label>();
-            label->setText("Record", juce::dontSendNotification);
-            label->setTitle("Record");
-            label->setFont(style::font(style::metrics::small));
-            label->setColour(juce::Label::textColourId, palette::secondary);
-            makePointerOnly(*label);
-            addAndMakeVisible(*label);
-            auto* recordCaption = label.get();
-            owned.push_back(std::move(label));
-            pushRow({ { recordCaption, 70 }, { &record, 0 } }, 24, own && *own != session.recordMode() ? 2 : 4);
-            if (own && *own != session.recordMode())
-            {
-                auto note = std::make_unique<juce::Label>();
-                note->setText("Overrides global " + takes::name(session.recordMode()), juce::dontSendNotification);
-                note->setTitle(note->getText());
-                note->setFont(style::font(10.0f));
-                note->setColour(juce::Label::textColourId, palette::secondary);
-                makePointerOnly(*note);
-                addAndMakeVisible(*note);
-                auto& shown = *note;
-                owned.push_back(std::move(note));
-                pushControl(shown, 14, 4);
-            }
         }
         else
         {
@@ -805,47 +841,11 @@ void ChannelStrip::rebuild()
         }
     }
 
-    // D62, the board: under the sends, the mode chip and the lanes with a curve.
-    {
-        const auto caption = [this](const juce::String& text)
-        {
-            auto label = std::make_unique<juce::Label>();
-            label->setText(text, juce::dontSendNotification);
-            label->setTitle(text);
-            label->setFont(style::font(style::metrics::small));
-            label->setColour(juce::Label::textColourId, palette::secondary);
-            makePointerOnly(*label);
-            addAndMakeVisible(*label);
-            auto& shown = *label;
-            owned.push_back(std::move(label));
-            return &shown;
-        };
-        modeChip.onClick = [this] { if (onAutomationModeMenu) onAutomationModeMenu(target, modeChip); };
-        syncMode();
-        pushRow({ { caption("Automation"), 70 }, { &modeChip, 0 } }, 24, 4);
-        juce::StringArray names;
-        for (const auto& item : session.automationTargets(target))
-            if (item.automated) names.add(item.name);
-        auto* lanes = caption(names.isEmpty() ? juce::String("none") : "A " + juce::String(names.size()) + juce::String::fromUTF8(" \xc2\xb7 ") + names.joinIntoString(", "));
-        lanes->setColour(juce::Label::textColourId, palette::text);
-        lanes->setTooltip("Parameters with a curve on this channel");
-        lanes->setTitle("Automation lanes: " + lanes->getText());
-        pushRow({ { caption("Lanes"), 70 }, { lanes, 0 } }, 18, 6);
-    }
-
-    pushHeading("Timing");
-    const auto latency = session.trackLatency(target);
-    const auto text = [&](int samples)
-    {
-        return juce::String(samples) + " smp / " + juce::String(samples * 1000.0 / latency.sampleRate, 2) + " ms";
-    };
-    chainLatency.setText("Chain: " + (latency.sampleRate > 0 ? text(latency.chainSamples) : juce::String("Unavailable")), juce::dontSendNotification);
-    pdcWait.setText("PDC wait: " + (latency.pdcWaitSamples >= 0 && latency.sampleRate > 0 ? text(latency.pdcWaitSamples) : juce::String("No playback graph")), juce::dontSendNotification);
-    pdcWait.setTooltip("Largest actual balancing delay across this channel's output paths. Downstream plugin processing is separate.");
-    pushControl(chainLatency, 18, 0); pushControl(pdcWait, 18, 4);
-    timeOffset.setValue(session.trackTimeOffsetMs(target), juce::dontSendNotification);
-    timeOffset.setEnabled(!session.isRecording());
-    pushControl(timeOffset, 24, 8);
+    // ---- Automation: the channel's mode chip, the full strip width (D62) ---------------------
+    pushHeading("Automation");
+    modeChip.onClick = [this] { if (onAutomationModeMenu) onAutomationModeMenu(target, modeChip); };
+    syncMode();
+    pushControl(modeChip, 24, 6);
 
     // ---- Pan and width, immediately before the fader ------------------------------------
     // The master keeps the ordinary pan and no width control: listening in mono is the MONO button.

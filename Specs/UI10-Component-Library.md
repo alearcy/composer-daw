@@ -1,6 +1,6 @@
 # UI10 — Component library, kit consolidation and layout fixes
 
-Status: approved 2026-11-11 (interview and approval the same day). UI10.1, UI10.2 and UI10.3 done 2026-11-11; next: UI10.4 channel strip.
+Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.4 done 2026-11-11; next: UI10.5 track header.
 
 ## Goal
 
@@ -221,4 +221,17 @@ plugin editor UIs.
   (1.5 × the 26-pixel row and 1.25 × the width), which padded every sectioned menu; the kit now sizes
   them as 22-pixel caption rows (kit test). Six command names with "…" rendered as mojibake and are
   now UTF-8. Kit tests 1/1, app ctest 9/9. User GUI check of UI10.3: approved except these margins.
+- **UI10.4 done (2026-11-11).** Inspector: name with arm/monitor, then a Track block (record mode,
+  offset, Chain, PDC wait, Lanes), then Input, Trim, Inserts, Sends, Automation (mode chip, full
+  width, no caption), Pan / Width, fader and meter, Mute / Solo, Output. Mixer strip: the Record
+  section is TRACK at the top of the sections (menu entry "Mixer: show track (arm and monitor)"), Mute
+  / Solo under the fader readout, the approved spacing (8 / 5 / 6 px padding, 3 px rows, 12 px
+  between groups). Both strips keep the kit components of UI10.3; the inspector's headings use the new
+  kit `paintSectionHeading`. Decision: the order is shared by convention and by these two builders,
+  not by a new layout engine, since the mixer's fixed bottom and shared row heights differ from the
+  inspector's scrolling column; the knob cell stays knob + labels laid out by each host. Proof: kit
+  tests 1/1 (heading check), app ctest 9/9, real-component renders
+  (`UI/Library/snapshots/channel-strip.png`, `mixer.png`) compared with board "Fix 1": order, the
+  Track block, the full-width automation chip and M/S under the fader match. Not verified: the
+  running app and gestures.
 

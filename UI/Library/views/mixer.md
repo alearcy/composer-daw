@@ -5,7 +5,7 @@ kit: paintChannelBackground, ChannelRole, paintLevelMeter, channelWidth, channel
 status: mixed
 source: [Source/Mixer.cpp, Source/Mixer.h, Source/ProjectSession.h (MixerSection)]
 components: [slot-button, power-button, tap-button, knob, width-knob, fader, level-meter, mute-solo, track-state-button, automation-mode-chip, chip, knob-cell, range-overlay, menus]
-snapshot: pending
+snapshot: snapshots/mixer.png
 ---
 
 # Mixer
@@ -18,12 +18,12 @@ band under the strips in role accents, lit when they touch the selection. Range 
 [range overlay](../components/range-overlay.md).
 
 ## Strip, top to bottom
-Scrolling part, by the **Sections** toggles (saved view state, default Inserts + Output): Input
-(2 rows), Trim (34 knob + value), Inserts (slot + power, 20-pixel rows), Sends (two rows each: tap
-glyph, level knob and dB above; slot and power below; the empty "+" keeps the upper row disabled),
-Record (arm, monitor). Fixed bottom, never scrolled: automation mode chip, Pan and Width (master: pan
-only), M/S (MONO on master) and ◆, fader 38 wide with a 14-pixel meter on its law, dB readout,
-output, and the name box tinted by the track or role colour. A macro column (72 wide, 3-pixel cap,
+Scrolling part, by the **Sections** toggles (saved view state, default Inserts + Output): TRACK
+(arm, monitor), Input (2 rows), Trim (34 knob + value), Inserts (slot + power, 20-pixel rows), Sends
+(two rows each: tap glyph, level knob and dB above; slot and power below; the empty "+" keeps the
+upper row disabled). Fixed bottom, never scrolled: automation mode chip, Pan and Width (master: pan
+only), the fader 38 wide with its dB scale and a 14-pixel meter on its law, the dB readout, M/S (MONO
+on master) and ◆, output, and the name box tinted by the track or role colour (UI10.4). A macro column (72 wide, 3-pixel cap,
 ◂ to close) can open right of a strip.
 
 ## Rules
@@ -34,5 +34,3 @@ output, and the name box tinted by the track or role colour. A macro column (72 
   [selection edge](../components/selection-edge.md).
 - Fader caps of routing channels take their role colour.
 - The Sections menu stays open while toggling (UI10.6, approved); each toggle is a registry command.
-- Approved (UI10.4): the Record section becomes TRACK at the top of the strip, and Mute / Solo move
-  under the fader readout, above the output.

@@ -354,6 +354,13 @@ void strokePowerGlyph(juce::Graphics& g, juce::Rectangle<float> area, juce::Colo
 }
 }
 
+void paintSectionHeading(juce::Graphics& g, juce::Rectangle<int> area, const juce::String& title)
+{
+    g.setFont(font(metrics::small));
+    g.setColour(colours::secondary);
+    g.drawText(title.toUpperCase(), area, juce::Justification::centredLeft, true);
+}
+
 PowerButton::PowerButton(const juce::String& accessibleName) : juce::Button(accessibleName)
 {
     setTitle(accessibleName); setTooltip(accessibleName); setDescription(accessibleName);

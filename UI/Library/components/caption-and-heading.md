@@ -1,8 +1,8 @@
 ---
 name: Caption and heading
 kind: component
-kit: composer::style::font
-status: app-local
+kit: composer::style::paintSectionHeading, composer::style::font
+status: mixed
 source: [Source/ChannelStrip.cpp (pushHeading, caption), Source/RackEditor.cpp, Source/SettingsPanel.h]
 tokens: [text, secondary]
 used-in: [channel-strip, fx-rack, settings, side-drawers, startup]
@@ -18,7 +18,6 @@ snapshot: pending
 - **Readout**: a value with its unit in `secondary` small text ("Latency: 128 smp / 2.90 ms").
 - **Page heading**: 16 px `text`.
 
-Open issue (UI10.4): each surface builds its own captions and headings; one kit helper.
 
-## Plan
-Section headings and captions become one kit helper with UI10.4's shared strip sections.
+## Kit (UI10.4)
+Section headings are painted by `paintSectionHeading` (the channel strip uses it). Captions stay `juce::Label`s in `secondary` small text; the channel strip's caption column is 62 pixels.

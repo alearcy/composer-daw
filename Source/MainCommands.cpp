@@ -902,7 +902,7 @@ void MainComponent::initialiseCommands()
         { command::mixerSectionTrim, ProjectSession::mixerTrim, "trim" },
         { command::mixerSectionInserts, ProjectSession::mixerInserts, "plugin and inserts" },
         { command::mixerSectionSends, ProjectSession::mixerSends, "sends" },
-        { command::mixerSectionRecord, ProjectSession::mixerRecord, "record and monitor" },
+        { command::mixerSectionRecord, ProjectSession::mixerRecord, "track (arm and monitor)" },
         { command::mixerSectionOutput, ProjectSession::mixerOutput, "output" } };
     for (const auto& [id, section, label] : sections)
         add(id, "Mixer: show " + juce::String(label), "Mixer", "Show or hide the " + juce::String(label) + " section on every mixer strip", {},

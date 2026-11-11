@@ -103,6 +103,10 @@ private:
     juce::Colour activeColour { colours::accent };
 };
 
+// UI10: a section heading inside a panel (channel strip, settings, browser groups): small uppercase
+// secondary text with spacing above it, never a rule.
+void paintSectionHeading(juce::Graphics&, juce::Rectangle<int> area, const juce::String& title);
+
 // UI10: channel and status controls shared by several surfaces. They paint themselves; the host's
 // command registry or session owns their state, actions, shortcuts and undo.
 
