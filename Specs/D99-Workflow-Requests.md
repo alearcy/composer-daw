@@ -57,12 +57,15 @@ Count-in: Off / 1 bar / 2 bars / also on Play, Follow playhead, Open plugin wind
 
 Independent review (subagent, 2026-11-11) found: `removeIf` could reallocate on the audio thread, an armed gate
 cut the latency-length start of every loop pass, and external MIDI lost controllers in the count-in. All three are
-fixed as described above. The user listened in the app and heard the click alone before the start (2026-11-11).
+fixed as described above. A second review of the fixes confirmed them and found the Record gate armed at the
+playhead instead of the loop start when looping (a pre-roll blip); it is now armed where Tracktion starts the take.
+Also: the gate fades in over 5 ms at the start, preview edits are never gated, and a low-latency buffer restart
+during a count-in keeps its clicks. The user listened in the app and heard the click alone before the start (2026-11-11).
 
 ## Limits
 
 - No Play count-in while the loop is on (Tracktion jumps a looped Play into the loop).
-- A note that starts inside the count-in and sustains past the start is heard from the start on, without a fade.
+- A note that starts inside the count-in and sustains past the start is heard from the start on (it fades in over 5 ms).
 
 ## Acceptance
 

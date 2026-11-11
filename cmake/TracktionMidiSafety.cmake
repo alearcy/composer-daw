@@ -116,7 +116,7 @@ composer_replace_unique(builder "    node = makeNode<RackInstanceNode> (rackInst
     "    if (rackInstance.getSidechainSourceID().isValid() && rackInstance.type != nullptr && rackInstance.type->getInputNames().size() >= 5)\n        for (int i = 0; i < 2; ++i)\n            sendChannelMap.push_back ({ i + 2, i + 2, rackInstance.getInputGainParam (i) });\n\n    node = makeNode<RackInstanceNode> (rackInstance, std::move (node), std::move (sendChannelMap), processState, sampleRateAndBlockSize);")
 # Count-in: each output device's mix is silent before the start position; the click is summed in after it.
 composer_replace_unique(builder "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));"
-    "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));\n            node = makeNode<ComposerCountInGate> (std::move (node), params.processState, params.sampleRate);")
+    "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));\n            if (! edit.getIsPreviewEdit())\n                node = makeNode<ComposerCountInGate> (std::move (node), params.processState, params.sampleRate);")
 file(WRITE "${_te_generated}/ComposerEditNodeBuilder.cpp" "${builder}")
 file(READ "${_te_module}/playback/graph/tracktion_PluginNode.cpp" pluginNode)
 composer_replace_unique(pluginNode "            // Process the plugin"

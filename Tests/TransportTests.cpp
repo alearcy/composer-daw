@@ -166,6 +166,15 @@ static void checkCountInAudio(const juce::File& directory)
     }
     auto music = player->process(beatSamples);
     require(between(music, 0) > 0.05f, "D99 the music sounds from the start position");
+    {
+        // The tone already sounding at the start fades in: no sample-to-sample step at the gate's opening.
+        std::vector<float> edge;
+        for (int i = barSamples - 2048; i < barSamples; ++i) edge.push_back(counted.getSample(0, i));
+        for (int i = 0; i < 2048; ++i) edge.push_back(music.getSample(0, i));
+        float step = 0;
+        for (size_t i = 1; i < edge.size(); ++i) step = std::max(step, std::abs(edge[i] - edge[i - 1]));
+        require(step < 0.01f, "D99 the start fades in instead of stepping in");
+    }
     require(!std::isfinite(composer::countIn::silenceUntilSeconds.load()), "D99 the gate disarms once the start is reached (loop passes play untouched)");
     session.stop();
 

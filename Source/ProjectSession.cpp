@@ -1381,9 +1381,10 @@ juce::Result ProjectSession::record()
             device->replaceExistingClips = false;
         }
     // Tracktion counts in before a take (countInMode); the gate keeps that pre-roll silent but for the click.
+    // Armed before Tracktion pre-rolls, at the start it will pick: the loop start when looping, else the playhead.
     if (edit->getNumCountInBeats() > 0)
-        countIn::silenceUntilSeconds.store(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(recordingStartBeat)).inSeconds(),
-                                          std::memory_order_relaxed);
+        countIn::silenceUntilSeconds.store(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(
+            loopEnabled ? loopRangeInBeats().startBeats : recordingStartBeat)).inSeconds(), std::memory_order_relaxed);
     else countIn::open();
     edit->getTransport().record(false);
     if (edit->getNumCountInBeats() > 0)

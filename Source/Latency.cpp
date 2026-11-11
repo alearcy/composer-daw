@@ -1,5 +1,6 @@
 #include "ProjectSession.h"
 #include "TrackLatency.h"
+#include "CountIn.h"
 #include <cmath>
 
 namespace te = tracktion;
@@ -152,6 +153,7 @@ juce::Result ProjectSession::updateLowLatency()
     const auto oldSetup = setup;
     const bool playing = isPlaying();
     const auto position = edit->getTransport().getPosition();
+    const auto clickRange = edit->getClickTrackRange(); // a running count-in keeps its clicks across the restart
     edit->getTransport().freePlaybackContext();
     setup.bufferSize = desired;
     auto error = manager.setAudioDeviceSetup(setup, false);
@@ -171,7 +173,11 @@ juce::Result ProjectSession::updateLowLatency()
     engine->getDeviceManager().dispatchPendingUpdates();
     edit->getTransport().ensureContextAllocated();
     edit->getTransport().setPosition(position);
-    if (playing && manager.getCurrentAudioDevice()) edit->getTransport().play(false);
+    if (playing && manager.getCurrentAudioDevice())
+    {
+        edit->getTransport().play(false);
+        if (std::isfinite(countIn::silenceUntilSeconds.load(std::memory_order_relaxed))) edit->setClickTrackRange(clickRange);
+    }
     return lowLatencyError.isEmpty() ? juce::Result::ok() : juce::Result::fail(lowLatencyError);
 }
 double ProjectSession::playbackLatencySeconds() const

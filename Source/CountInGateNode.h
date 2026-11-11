@@ -24,6 +24,8 @@ public:
     void prepareToPlay (const tracktion::graph::PlaybackInitialisationInfo&) override
     {
         latencySeconds = input->getNodeProperties().latencyNumSamples / sampleRate;
+        rampLength = std::max (1, static_cast<int> (sampleRate * 0.005));
+        rampDone = rampLength;
         preparedMidi.reserve (4096);
     }
     void process (ProcessContext& pc) override
@@ -45,11 +47,15 @@ public:
                 composer::countIn::silenceUntilSeconds.compare_exchange_strong (until, -std::numeric_limits<double>::infinity(),
                                                                                 std::memory_order_relaxed);
             out.copyFrom (source.midi);
+            fadeIn (pc.buffers.audio, 0);
             return;
         }
         const auto frames = pc.buffers.audio.getNumFrames();
         const auto silent = static_cast<choc::buffer::FrameCount> (juce::jlimit<double> (0.0, frames, std::ceil (silentSeconds * sampleRate)));
         if (silent > 0) pc.buffers.audio.getStart (silent).clear();
+        // Whatever sounds at the start (a held note, a tail) fades in over 5 ms instead of stepping in.
+        rampDone = 0;
+        fadeIn (pc.buffers.audio, silent);
         // Only notes are silenced: controllers, programs and bends before the start still reach an external device.
         out.clear();
         for (const auto& m : source.midi)
@@ -57,7 +63,17 @@ public:
     }
 
 private:
+    template <typename View> void fadeIn (View& audio, choc::buffer::FrameCount from)
+    {
+        const auto frames = audio.getNumFrames();
+        for (auto frame = from; frame < frames && rampDone < rampLength; ++frame, ++rampDone)
+        {
+            const auto gain = static_cast<float> (rampDone) / static_cast<float> (rampLength);
+            for (choc::buffer::ChannelCount c = 0; c < audio.getNumChannels(); ++c) audio.getSample (c, frame) *= gain;
+        }
+    }
     std::unique_ptr<Node> input;
+    int rampLength = 1, rampDone = 1;
     double sampleRate = 44100.0, latencySeconds = 0.0;
     MidiMessageArray preparedMidi;
     bool prepared = false;
