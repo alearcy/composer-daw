@@ -663,25 +663,40 @@ void ProjectSession::resetMeterClient()
 ProjectSession::MeterReading ProjectSession::trackMeter(const juce::ValueTree& identity, int reader)
 {
     MeterReading reading;
-    auto* track = resolveTrack(identity);
-    const auto existing = std::find_if(meterClients.begin(), meterClients.end(),
-        [&](const auto& c) { return c->track == identity && c->reader == reader; });
-    auto* meter = edit == nullptr || track == nullptr ? nullptr : track->pluginList.findFirstPluginOfType<te::LevelMeterPlugin>();
-    if (existing != meterClients.end() && (meter == nullptr || (*existing)->measurer != &meter->measurer))
-        meterClients.erase(existing);
-    if (meter == nullptr) return reading;
     auto found = std::find_if(meterClients.begin(), meterClients.end(),
         [&](const auto& c) { return c->track == identity && c->reader == reader; });
-    if (found == meterClients.end())
+    // Polled per strip at 25 Hz: a client whose plugin is still this live channel's first level
+    // meter is kept without resolving the track, which walks every channel.
+    const auto stillFirstMeter = [&]
     {
-        auto created = std::make_unique<MeterClient>();
-        created->plugin = meter;
-        created->measurer = &meter->measurer;
-        created->track = identity;
-        created->reader = reader;
-        meter->measurer.addClient(created->client);
-        meterClients.push_back(std::move(created));
-        found = std::prev(meterClients.end());
+        const auto& meterState = (*found)->plugin->state;
+        if (edit == nullptr || !identity.isValid() || sidechain::tagged(identity) || !identity.isAChildOf(edit->state)
+            || meterState.getParent() != identity) return false;
+        for (const auto& child : identity)
+            if (child == meterState) return true;
+            else if (child.hasType(te::IDs::PLUGIN) && child[te::IDs::type].toString() == te::LevelMeterPlugin::xmlTypeName) return false;
+        return false;
+    };
+    if (found == meterClients.end() || !stillFirstMeter())
+    {
+        auto* track = resolveTrack(identity);
+        auto* meter = edit == nullptr || track == nullptr ? nullptr : track->pluginList.findFirstPluginOfType<te::LevelMeterPlugin>();
+        if (found != meterClients.end() && (meter == nullptr || (*found)->measurer != &meter->measurer))
+            meterClients.erase(found);
+        if (meter == nullptr) return reading;
+        found = std::find_if(meterClients.begin(), meterClients.end(),
+            [&](const auto& c) { return c->track == identity && c->reader == reader; });
+        if (found == meterClients.end())
+        {
+            auto created = std::make_unique<MeterClient>();
+            created->plugin = meter;
+            created->measurer = &meter->measurer;
+            created->track = identity;
+            created->reader = reader;
+            meter->measurer.addClient(created->client);
+            meterClients.push_back(std::move(created));
+            found = std::prev(meterClients.end());
+        }
     }
     auto& client = (*found)->client;
     reading.leftDb = client.getAndClearAudioLevel(0).dB;
@@ -2220,9 +2235,8 @@ juce::Result ProjectSession::scrub(double beat)
 {
     // A drag repeats this call on every mouse move: halt playback once, then move without re-stopping.
     if (isPlaying() || isRecording()) return seek(beat);
-    auto result = moveTransport (beat);
-    if (result.wasOk()) refreshMidiChase();
-    return result;
+    // D31: the chase snapshot does not depend on the position; the press's seek() and play() publish it.
+    return moveTransport (beat);
 }
 juce::Result ProjectSession::seekInSelectedPart(double localBeat)
 {

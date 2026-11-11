@@ -1118,7 +1118,9 @@ void ChannelStrip::syncMode()
 void ChannelStrip::timerCallback()
 {
     if (empty || !target.isValid() || !isShowing()) return;
-    refresh();
+    // Selection and model changes made outside the strip converge here without fighting a drag;
+    // the signature costs ~30 session queries, so it is compared every 4th tick only.
+    if (++tick % 4 == 0 && !gestureActive() && modelSignature() != renderedSignature) rebuild();
     syncMode();
     const auto reading = session.trackMeter(target);
     ballistics.update(reading);
@@ -1126,8 +1128,6 @@ void ChannelStrip::timerCallback()
     else if (clipTicks > 0) --clipTicks;
     if (meterArea.isEmpty()) repaint();
     else repaint(meterArea.expanded(0, 18));
-    // Selection and model changes made outside the strip converge here without fighting a drag.
-    if (++tick % 4 == 0 && !gestureActive() && modelSignature() != renderedSignature) rebuild();
 }
 
 juce::String ChannelStrip::selectedChannelName() const { return renderedName; }
