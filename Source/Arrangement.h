@@ -233,6 +233,7 @@ private:
     // Declared after the timeline: it listens to it, so it goes first.
     ZoomScrollBars scrollBars { *this, viewport, "arrangement" };
     std::vector<PartInfo> displayed;
+    juce::Rectangle<int> recordingArea; // the recording preview's last painted area in the timeline
     juce::ScopedMessageBox deleteConfirmation, folderConfirmation, cutConfirmation;
     bool awaitingTrackDeletion = false, awaitingFolderDecision = false;
     void confirmFolderDecision(const juce::String&, const juce::String& title, const juce::String& message,

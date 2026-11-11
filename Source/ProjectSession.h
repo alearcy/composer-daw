@@ -1389,6 +1389,20 @@ private:
     int nextBlockId() const;
     bool playlistOn = false, playlistStarted = false, playlistPosted = false;
     int playlistEntry = -1, playlistIdleTicks = 0;
+    // The follower's copy of the playlist and blocks, re-read only after a change under the arrangement list.
+    struct PlaylistWatch : juce::ValueTree::Listener
+    {
+        juce::ValueTree list;
+        bool stale = true;
+        void watch(const juce::ValueTree& tree) { if (tree == list) return; list.removeListener(this); list = tree; list.addListener(this); stale = true; }
+        void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override { stale = true; }
+        void valueTreeChildAdded(juce::ValueTree&, juce::ValueTree&) override { stale = true; }
+        void valueTreeChildRemoved(juce::ValueTree&, juce::ValueTree&, int) override { stale = true; }
+        void valueTreeChildOrderChanged(juce::ValueTree&, int, int) override { stale = true; }
+        ~PlaylistWatch() override { list.removeListener(this); }
+    } playlistWatch;
+    std::vector<int> playlistEntries;
+    std::vector<arrangementTrack::Block> playlistBlocks;
     void setPlaylistPlayback(bool);
     std::unique_ptr<juce::TimedCallback> playlistFollower;
     juce::Result preparePlayback();

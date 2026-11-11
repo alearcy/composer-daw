@@ -1720,10 +1720,21 @@ void PianoRoll::setPlayhead(double projectBeat)
     }
     if (session.isRecording())
     {
-        resized();
-        repaintAll();
+        // The take's preview notes only widen the canvas and draw in the note and velocity areas.
+        if (std::max(viewport->getMaximumVisibleWidth(), juce::roundToInt(displayLengthInBeats() * pixelsPerQuarter)) != canvas->getWidth()) resized();
+        canvas->repaint();
+        if (velocity) velocity->repaint();
     }
-    if (!regionLanes.empty() && laneHeaders) laneHeaders->repaint();
+    // D61.2: a Region header shows the value at the playhead; repaint only when one of those texts changes.
+    bool regionChanged = regionValues.size() != regionLanes.size();
+    regionValues.resize(regionLanes.size());
+    for (size_t i = 0; i < regionLanes.size(); ++i)
+        if (auto text = session.automationValueText(regionTrack, regionLanes[i].key, session.automationCurrentValue(regionTrack, regionLanes[i].key)); text != regionValues[i])
+        {
+            regionValues[i] = std::move(text);
+            regionChanged = true;
+        }
+    if (regionChanged && laneHeaders) laneHeaders->repaint();
     if (beat == playheadBeat) return;
     const auto invalidate = [this](double position)
     {

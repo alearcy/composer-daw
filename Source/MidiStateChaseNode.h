@@ -49,17 +49,20 @@ public:
         if (! prepared) { out.swapWith (preparedOutput); prepared = true; }
         out.clear();
 
-        const auto* snapshot = composer::chase::acquire (*slot);
+        bool raced = false;
+        const auto* snapshot = composer::chase::acquire (*slot, &raced);
         const auto editTime = getEditTimeRange();
         const auto startSeconds = editTime.isEmpty() ? 0.0 : editTime.getStart().inSeconds();
         // A stopped transport also reports start 0, so the at-zero locate fires on arriving there,
         // not on every parked block; starting playback is a playhead jump anyway.
         const bool atZero = startSeconds <= 0.00001;
-        const bool locate = createMessagesForTime
+        const bool locate = locatePending || createMessagesForTime
                          || ! getPlayHeadState().isContiguousWithPreviousBlock()
                          || (atZero && ! wasAtZero);
         createMessagesForTime = false;
         wasAtZero = atZero;
+        // A publish racing the acquire leaves the locate for the next block, resolved at its start.
+        locatePending = locate && raced;
 
         if (snapshot != nullptr && locate && source.midi.size() <= 2048)
             composer::chase::resolve (*snapshot, startSeconds, [&out] (const composer::chase::Event& event)
@@ -77,6 +80,6 @@ private:
     std::unique_ptr<Node> input;
     std::shared_ptr<composer::chase::Slot> slot;
     MidiMessageArray preparedOutput;
-    bool prepared = false, createMessagesForTime = true, wasAtZero = false;
+    bool prepared = false, createMessagesForTime = true, wasAtZero = false, locatePending = false;
 };
 }

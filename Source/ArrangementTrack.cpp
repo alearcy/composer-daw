@@ -458,8 +458,11 @@ void ProjectSession::followPlaylist()
     }
     playlistStarted = true;
     playlistIdleTicks = 0;
-    const auto entries = playlist();
-    const auto blocks = arrangementBlocks();
+    // The list itself is re-looked-up each tick: undo can replace it, and a new document brings another.
+    playlistWatch.watch(edit->state.getChildWithName(arr::list));
+    if (std::exchange(playlistWatch.stale, false)) { playlistEntries = playlist(); playlistBlocks = arrangementBlocks(); }
+    const auto& entries = playlistEntries;
+    const auto& blocks = playlistBlocks;
     const auto blockAt = [&](int entry) -> std::optional<Block>
     {
         if (entry < 0 || entry >= static_cast<int>(entries.size())) return {};

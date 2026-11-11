@@ -5743,12 +5743,16 @@ void Arrangement::setPlayhead(double projectBeat)
     timeline->lane.setPlayhead(projectBeat);
     timeline->markers.setPlayhead(projectBeat);
     timeline->blocks.setPlayhead(projectBeat);
+    juce::Rectangle<int> area;
     if (const auto recording = session.recordingPreview())
     {
         timeline->setSize(std::max(timeline->getWidth(), juce::roundToInt(timeline->labelWidth
             + (recording->part.start + recording->part.length + 4) * timeline->scale)), timeline->getHeight());
-        timeline->repaint();
+        if (const auto rect = timeline->bounds(recording->part); !rect.isEmpty()) area = rect.getSmallestIntegerContainer().expanded(2);
     }
+    // Only the growing take changes; its previous area also clears a shrink (a loop pass) and the end of recording.
+    if (!area.isEmpty() || !recordingArea.isEmpty()) timeline->repaint(area.getUnion(recordingArea));
+    recordingArea = area;
 }
 void Arrangement::showNoteLength(double beats)
 {

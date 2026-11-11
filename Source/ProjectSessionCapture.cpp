@@ -87,11 +87,14 @@ const std::optional<capture::Phrase>& ProjectSession::pendingCapture()
     const auto summary = te::composerRetrospectiveSummary(*device);
     const auto consumed = captureConsumed.find(device->getDeviceID());
     // Whole seconds keep held notes and the 60 s window current without copying the buffer every tick.
+    // The playhead only places a phrase played while stopped, so it joins the key only when stopped: each copy
+    // holds the buffer's lock, and the MIDI thread drops incoming messages it cannot try-lock.
+    auto& transport = edit->getTransport();
     const auto key = target.getProperty(te::IDs::id).toString() + "|" + device->getDeviceID() + "|"
         + juce::String(summary.size) + "|" + juce::String(summary.last, 6) + "|" + juce::String(captureNotBefore, 6) + "|"
         + juce::String(consumed != captureConsumed.end() ? consumed->second : 0.0, 6) + "|"
         + juce::String(captureSegments.size()) + "|" + juce::String((int) *now) + "|"
-        + juce::String(edit->getTransport().getPosition().inSeconds(), 6);
+        + (transport.isPlaying() ? juce::String("playing") : juce::String(transport.getPosition().inSeconds(), 6));
     if (key != captureCacheKey)
     {
         captureCacheKey = key;

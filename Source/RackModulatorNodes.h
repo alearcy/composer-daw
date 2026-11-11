@@ -28,8 +28,8 @@ public:
     void restart() { running = wasPlaying = false; freeBeat = expected = 0.0; }
     Now advance(const tracktion::PluginRenderContext& fc, double sampleRate)
     {
-        Now now;
-        now.beat = freeBeat;
+        // A failed try-lock (adopt on the message thread) keeps the last tempo and the free clock's beat.
+        Now now { freeBeat, lastBpm, lastBarBeats };
         {
             const juce::SpinLock::ScopedTryLockType lock(tempoLock);
             if (lock.isLocked() && tempo != nullptr)
@@ -39,6 +39,8 @@ public:
                 const auto signature = tempo->getTimeSignature();
                 now.barBeats = 4.0 * signature.numerator / std::max(1, signature.denominator);
                 if (fc.isPlaying || wasPlaying || !running) now.beat = tempo->getBeats().inBeats();
+                lastBpm = now.bpm;
+                lastBarBeats = now.barBeats;
             }
         }
         now.started = fc.isPlaying && !wasPlaying;
@@ -52,7 +54,7 @@ public:
 private:
     juce::SpinLock tempoLock;
     std::unique_ptr<tracktion::tempo::Sequence::Position> tempo;
-    double freeBeat = 0.0, expected = 0.0;
+    double freeBeat = 0.0, expected = 0.0, lastBpm = 120.0, lastBarBeats = 4.0;
     bool wasPlaying = false, running = false;
 };
 

@@ -216,13 +216,15 @@ struct Slot
     std::atomic<const Snapshot*> hazard { nullptr };
 };
 
-inline const Snapshot* acquire (Slot& slot) noexcept
+// raced, when given, tells a publish that landed between the loads apart from an empty slot.
+inline const Snapshot* acquire (Slot& slot, bool* raced = nullptr) noexcept
 {
     const auto* snapshot = slot.current.load (std::memory_order_seq_cst);
     slot.hazard.store (snapshot, std::memory_order_seq_cst);
     // A publish may have landed between the two loads; skip this block rather than guess.
-    if (slot.current.load (std::memory_order_seq_cst) != snapshot) return nullptr;
-    return snapshot;
+    const bool changed = slot.current.load (std::memory_order_seq_cst) != snapshot;
+    if (raced != nullptr) *raced = changed;
+    return changed ? nullptr : snapshot;
 }
 
 inline void release (Slot& slot) noexcept

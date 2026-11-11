@@ -1058,7 +1058,8 @@ public:
         if (unlatch.exchange(false) && keysDown == 0) { held.clear(); clearContributions(); }
         // The project grid: beats at the block's start, from the timeline while playing and from a
         // clock running at the project tempo while stopped.
-        double beat = freeBeat, bpm = 120.0, barStart = 0.0, barLength = 4.0;
+        // A failed try-lock (adopt on the message thread) keeps the last grid and the free clock's beat.
+        double beat = freeBeat, bpm = lastBpm, barStart = lastBarStart, barLength = lastBarLength;
         {
             const juce::SpinLock::ScopedTryLockType lock(tempoLock);
             if (lock.isLocked() && tempo != nullptr)
@@ -1071,6 +1072,7 @@ public:
                 barStart = here - tempo->getBarsBeats().beats.inBeats();
                 if (fc.isPlaying) beat = here;
                 else if (wasPlaying || !clockStarted) beat = here;
+                lastBpm = bpm; lastBarStart = barStart; lastBarLength = barLength;
             }
         }
         // Directed clip ownership ends on a transport discontinuity; live contributors remain held.
@@ -1411,7 +1413,7 @@ private:
     std::int64_t played = 0, clock = 0;
     double lastStart = -std::numeric_limits<double>::infinity(), retriggerBeat = 0.0; // beats
     bool retriggerPending = false, wasPlaying = false, clockStarted = false;
-    double rate = 44100.0, freeBeat = 0.0, expectedBeat = 0.0;
+    double rate = 44100.0, freeBeat = 0.0, expectedBeat = 0.0, lastBpm = 120.0, lastBarStart = 0.0, lastBarLength = 4.0;
     std::atomic<bool> unlatch { false };
     bool declared = false;
     juce::Random dice { 59 };

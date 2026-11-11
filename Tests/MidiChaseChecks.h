@@ -132,9 +132,11 @@ static void checkMidiChase (const juce::File& directory)
 
     require (session.setMidiChaseEnabled (false).wasOk(), "Turn chase off");
     {
-        const auto* published = chase::acquire (*slot);
+        bool raced = true;
+        const auto* published = chase::acquire (*slot, &raced);
         chase::release (*slot);
         require (published == nullptr, "The setting publishes no chase state");
+        require (! raced, "An empty slot is not mistaken for a racing publish, so no locate stays pending");
     }
     require (session.setMidiChaseEnabled (true).wasOk(), "Turn chase back on");
     {

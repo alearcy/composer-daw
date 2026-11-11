@@ -254,6 +254,7 @@ private:
     struct RegionLane;
     juce::ValueTree regionTrack;
     std::vector<ProjectSession::AutomationLane> regionLanes;
+    std::vector<juce::String> regionValues; // the value text each Region header last showed
     std::vector<std::unique_ptr<RegionLane>> regionContent;
     std::vector<juce::Rectangle<int>> regionRects;
     int focusedRegion = -1;
