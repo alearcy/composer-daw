@@ -55,7 +55,7 @@ int main(int argc, char** argv)
         const auto micro = at(320, 24, HeaderRowKind::track), normal = at(320, 48, HeaderRowKind::track),
                    large = at(320, 80, HeaderRowKind::track), folder = at(320, 32, HeaderRowKind::folder),
                    master = at(320, 48, HeaderRowKind::master), bus = at(320, 48, HeaderRowKind::routing);
-        for (const auto s : { HeaderSlot::overflow, HeaderSlot::solo, HeaderSlot::mute, HeaderSlot::arm, HeaderSlot::monitor })
+        for (const auto s : { HeaderSlot::solo, HeaderSlot::mute, HeaderSlot::arm, HeaderSlot::monitor })
             check(micro.slot(s).getCentreX() == normal.slot(s).getCentreX() && normal.slot(s).getCentreX() == large.slot(s).getCentreX(),
                   "Header columns keep their centres at every row height");
         check(folder.slot(HeaderSlot::mute) == normal.slot(HeaderSlot::mute).withY(folder.slot(HeaderSlot::mute).getY())
@@ -148,6 +148,27 @@ int main(int argc, char** argv)
             check(dark > 20 && light == 0, "A lit accent button writes its label dark, not light");
         }
         button.setLookAndFeel(nullptr);
+        // UI10 Fix 6: the monitor glyph's audio badge paints in its corner and clears again.
+        TrackStateButton monitor(TrackStateButton::Kind::monitor); monitor.setSize(22, 20); monitor.setLookAndFeel(&look);
+        const auto render = [&monitor] {
+            auto image = juce::Image(juce::Image::ARGB, 22, 20, true);
+            { juce::Graphics g(image); g.fillAll(colours::panel); monitor.paintEntireComponent(g, false); }
+            return image;
+        };
+        const auto bare = render();
+        monitor.setBadge("A", colours::accent);
+        const auto marked = render();
+        int changed = 0, accentish = 0;
+        for (int y = 0; y < 20; ++y) for (int x = 0; x < 22; ++x)
+            if (marked.getPixelAt(x, y) != bare.getPixelAt(x, y))
+            {
+                ++changed;
+                if (x >= 12 && y >= 10 && marked.getPixelAt(x, y).getGreen() > marked.getPixelAt(x, y).getRed() + 20) ++accentish;
+            }
+        monitor.setBadge({}, colours::accent);
+        check(changed > 4 && accentish > 2 && render().getPixelAt(18, 16) == bare.getPixelAt(18, 16),
+              "The monitor badge paints an accent mark in its corner and clears");
+        monitor.setLookAndFeel(nullptr);
     }
     for (const auto c : colours::tracks)
         check(contrast(foregroundFor(c), c) >= 4.5, "Every track colour gets a readable note label");

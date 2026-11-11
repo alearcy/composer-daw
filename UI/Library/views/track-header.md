@@ -20,26 +20,27 @@ FX return and master rows. It stays fixed during horizontal scroll.
   12 pixels per depth as a whole.
 - Name ([inline rename](../components/text-field.md) on double-click), 13 px at full density,
   11 px compact. Folder rows add a chevron and folder glyph, name on the top line, subtitle under it.
-- Controls, right to left before the meter: overflow "…", Solo, Mute (MONO on master), the
-  automation mode chip, T n, A n, ◆N; record arm, monitor and inline-notes buttons at the left under
-  the name on tall rows. Input, Output and FX route slots on wide or large rows.
-- A 9-pixel stereo [level meter](../components/level-meter.md) fixed at the right edge, full height.
+- Controls, right to left before the meter: Solo, Mute (MONO on master), monitor, arm, the
+  automation mode chip, A n, T n, ◆N, inline notes (see Layout). No overflow button: since UI10
+  Fix 6 the row's context menu holds every track action. Input, Output and FX route slots on large rows.
+- A 9-pixel stereo [level meter](../components/level-meter.md) fixed at the right edge, full height,
+  8 pixels clear of the last control.
 - Selected: `panel` with the [selection edge](../components/selection-edge.md); never a colour wash.
 
 ## Density
 `HeaderDensity`: at 30 pixels and above, controls are 20-pixel targets with 13-px names; below 30,
-16-pixel targets with 11-px names. Below `minimumHeaderWidth` 160 the controls go to an accessible
-overflow rather than overlapping the name. Folder rows use the track row heights (`folderHeight` 24
+16-pixel targets with 11-px names. Below `minimumHeaderWidth` 160 the columns leave rather than overlap the name;
+their commands stay in the context menu. Folder rows use the track row heights (`folderHeight` 24
 is only the floor).
 
 ## Rules
 - Controls occupy fixed columns, so they line up down the whole track list.
-- Controls that do not fit leave for the overflow and the track menu, which offer the same commands.
+- Controls that do not fit leave for the track context menu, which offers the same commands.
 - Every channel header carries the meter; controls always sit left of it.
 
 ## Layout (UI10.5)
 `layoutHeaderControls` places every control on the name line in fixed right-aligned columns, right
-to left before the meter: … (22), S, M (22 each), monitor, arm (22 each), automation mode (58), A n
+to left, ending 8 pixels before the meter: S, M (22 each), monitor, arm (22 each), automation mode (58), A n
 (32), T n (30), ◆N (30), inline notes (22), 2 pixels apart. The arrangement computes the list's
 `HeaderColumns` once (arm and notes if any track takes input, T n if any has two takes, ◆N if any pins
 macros) and every row keeps those columns, so a row without a control leaves its column empty.
@@ -50,4 +51,16 @@ indent never removes a column. Targets are 20 pixels on every D18 height, centre
 route slots (In, Out, FX) on a second line. Folders show M, S and A n; routing rows no arm, monitor,
 notes or T n; the master shows MONO across the arm and monitor columns, M, the mode and A n. The
 default header column is 320 pixels (user decision, 2026-11-11). Hidden controls stay in the
-overflow and the track menu as the same commands.
+track context menu as the same commands.
+
+## Context menu (UI10 Fix 6)
+Right-click on a header (or a mixer strip) opens one menu, `Arrangement::trackMenu`, in sections:
+the track's name (Rename, Track Height ▸, colours); **Play and Record** (Mute, Solo or MONO on the
+master, Record Enable and MIDI Monitoring on MIDI tracks, Record Mode ▸, take lanes, New Take);
+**Input** on MIDI tracks (MIDI Input…, Audio Input…, Audio Input Monitoring, Configure Audio Input
+Groups…); **Routing** (FX 1 (VI), Audio Effects…, Sends…, Output…, Audio Interface Output… on MIDI
+tracks, Route to New Bus, Send to New FX Track; the master only its effects and output);
+**Editing** (Inline Note Editing, Inline Velocity Lane); **Organise** (preset, hide, pin, folders);
+then Delete Track in `danger` (never on the master). On/off entries carry a tick, every entry is a
+registry command with its live shortcut. Audio input monitoring shows as the monitor glyph's badge
+(see [track state button](../components/track-state-button.md)).

@@ -416,6 +416,12 @@ void TrackStateButton::setCapturing(bool value)
     capturing = value;
     repaint();
 }
+void TrackStateButton::setBadge(const juce::String& text, juce::Colour colour)
+{
+    if (badge == text && badgeColour == colour) return;
+    badge = text; badgeColour = colour;
+    repaint();
+}
 juce::Colour TrackStateButton::glyphColour(Kind k, bool on, bool enabled)
 {
     const auto c = !on ? colours::text : k == Kind::record ? colours::danger : colours::accent;
@@ -457,6 +463,17 @@ void TrackStateButton::paintButton(juce::Graphics& g, bool over, bool down)
             g.strokePath(wave, juce::PathStrokeType(1.5f));
         }
         else g.drawLine(cx + 3, cy - 4, cx + 7, cy + 4, 1.5f);
+    }
+    if (badge.isNotEmpty())
+    {
+        // The mark sits in the glyph's lower-right corner, inside the target, over a panel knock-out
+        // so it stays legible over the speaker.
+        g.setFont(font(8.0f).boldened());
+        const auto w = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), badge) + 2;
+        const auto mark = getLocalBounds().removeFromBottom(9).removeFromRight(w);
+        g.setColour(colours::panel); g.fillRect(mark);
+        g.setColour(isEnabled() ? badgeColour : colours::disabled);
+        g.drawText(badge, mark, juce::Justification::centred, false);
     }
     if (hasKeyboardFocus(true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
 }
@@ -1061,14 +1078,14 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
     if (large) r.routes = row.withTrimmedTop(26).withHeight(20);
     constexpr int gap = 2, pitch = 22;
     struct Column { HeaderSlot slot; int width; bool present; int needs; };
-    const std::array<Column, 10> order {{
-        { HeaderSlot::overflow, pitch, true, 0 }, { HeaderSlot::solo, pitch, true, 0 }, { HeaderSlot::mute, pitch, true, 0 },
+    const std::array<Column, static_cast<size_t>(HeaderSlot::count)> order {{
+        { HeaderSlot::solo, pitch, true, 0 }, { HeaderSlot::mute, pitch, true, 0 },
         { HeaderSlot::monitor, pitch, columns.arm, 0 }, { HeaderSlot::arm, pitch, columns.arm, 0 },
         { HeaderSlot::mode, 58, columns.mode, 300 }, { HeaderSlot::automation, 32, columns.automation, 300 },
         { HeaderSlot::takes, 30, columns.takes, 360 }, { HeaderSlot::macros, 30, columns.macros, 400 },
         { HeaderSlot::notes, pitch, columns.notes && columns.arm, 440 } }};
     // Which columns the list keeps at this width: whole columns, from the end, until the name fits.
-    std::array<int, 10> x {};
+    std::array<int, static_cast<size_t>(HeaderSlot::count)> x {};
     int kept = 0;
     {
         const int decide = listWidth > 0 ? listWidth : row.getWidth();
@@ -1098,8 +1115,8 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
         {
             case HeaderRowKind::track:   return true;
             case HeaderRowKind::routing: return s != HeaderSlot::arm && s != HeaderSlot::monitor && s != HeaderSlot::notes && s != HeaderSlot::takes;
-            case HeaderRowKind::folder:  return s == HeaderSlot::overflow || s == HeaderSlot::mute || s == HeaderSlot::solo || s == HeaderSlot::automation;
-            case HeaderRowKind::master:  return s == HeaderSlot::overflow || s == HeaderSlot::mute || s == HeaderSlot::mode || s == HeaderSlot::automation;
+            case HeaderRowKind::folder:  return s == HeaderSlot::mute || s == HeaderSlot::solo || s == HeaderSlot::automation;
+            case HeaderRowKind::master:  return s == HeaderSlot::mute || s == HeaderSlot::mode || s == HeaderSlot::automation;
         }
         return false;
     };
@@ -1113,8 +1130,9 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
     {
         // MONO spans the arm and monitor columns (or sits beside M when the list has no arm column).
         const auto mute = r.slot(HeaderSlot::mute);
-        const int right = (columns.arm && x[3] >= 0) ? x[3] + pitch : mute.getX() - gap;
-        const int left = (columns.arm && x[4] >= 0) ? x[4] : right - 44;
+        const auto monitorX = x[static_cast<size_t>(HeaderSlot::monitor)], armX = x[static_cast<size_t>(HeaderSlot::arm)];
+        const int right = (columns.arm && monitorX >= 0) ? monitorX + pitch : mute.getX() - gap;
+        const int left = (columns.arm && armX >= 0) ? armX : right - 44;
         r.mono = juce::Rectangle<int>(left, y, right - left, targetHeight).getIntersection(row);
         r.nameRight = juce::jmin(r.nameRight, r.mono.getX() - 4);
     }

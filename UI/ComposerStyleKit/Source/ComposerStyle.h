@@ -156,12 +156,18 @@ public:
     // A recording take squares the armed target.
     void setCapturing(bool);
     bool isCapturing() const { return capturing; }
+    // A second state on the same glyph, as a small bold corner mark (the monitor's "A" for audio
+    // input monitoring, danger "A!" when that input is missing). An empty text hides it.
+    void setBadge(const juce::String& text, juce::Colour colour);
+    const juce::String& badgeText() const { return badge; }
     void paintButton(juce::Graphics&, bool over, bool down) override;
     // The glyph's colour for a state, so hosts and tests read the same lamp.
     static juce::Colour glyphColour(Kind, bool on, bool enabled);
 private:
     Kind iconKind;
     bool capturing = false;
+    juce::String badge;
+    juce::Colour badgeColour { colours::accent };
 };
 
 // Mute and solo, the only filled lamps everywhere: mute oxblood, solo yellow with a dark label.
@@ -318,8 +324,9 @@ TrackHeaderRects layoutTrackHeader(juce::Rectangle<int>, int folderDepth);
 
 // UI10.5: the arrangement header's controls on the name line, in fixed right-aligned columns shared
 // by the whole track list, so M, S, arm and the chips line up from the first track to the master.
-// Right to left: overflow, solo, mute, monitor, arm, automation mode, A n, T n, macros, inline notes.
-enum class HeaderSlot { overflow, solo, mute, monitor, arm, mode, automation, takes, macros, notes, count };
+// Right to left: solo, mute, monitor, arm, automation mode, A n, T n, macros, inline notes. There is no
+// overflow button: the row's context menu holds every track action (UI10 Fix 6).
+enum class HeaderSlot { solo, mute, monitor, arm, mode, automation, takes, macros, notes, count };
 enum class HeaderRowKind { track, routing, folder, master };
 // Which optional columns any visible row of the list uses; a column exists for every row once one
 // row needs it, so a row without that control keeps the column empty instead of shifting the rest.

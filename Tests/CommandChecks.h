@@ -117,9 +117,15 @@ struct CommandChecks
                     require(b->getTooltip().contains(main.commands.shortcut(command::trackArm)), "Arm hint uses live binding");
                 }
                 if (b->getTitle().contains("Monitoring")) ++monitors;
-                if (b->getTitle().contains("controls")) ++overflow;
+                // UI10 Fix 6: no overflow button; every track action lives in the context menu.
+                if (b->getButtonText() == "..." || b->getTitle().contains(": track controls")) ++overflow;
                 if (b->isVisible() && b->getParentComponent() != timeline)
                 {
+                    // UI10 Fix 6: the header controls end at least 8 px left of the row's meter.
+                    for (auto* sibling : b->getParentComponent()->getChildren())
+                        if (auto* tip = dynamic_cast<juce::SettableTooltipClient*>(sibling); tip != nullptr && sibling->isVisible()
+                            && dynamic_cast<juce::Button*>(sibling) == nullptr && tip->getTooltip().startsWith("Post-fader level"))
+                            require(b->getRight() + 8 <= sibling->getX(), "Header controls keep 8 px from the meter");
                     require(b->getParentComponent()->getLocalBounds().contains(b->getBounds()), "Controls fit every height");
                     require(b->getParentComponent()->getX() == viewport->getViewPositionX(), "Controls stay fixed horizontally");
                     for (auto* other : buttons)
@@ -133,9 +139,9 @@ struct CommandChecks
                         }
                 }
             }
-            // D29: two musical channels plus the pinned master each own one overflow menu; the
-            // master's record and monitor controls exist but stay hidden.
-            require(arms == 3 && monitors == 3 && overflow == 3, "Each track has independent controls at every height");
+            // D29: two musical channels plus the pinned master; the master's record and monitor
+            // controls exist but stay hidden. UI10 Fix 6: no row has an overflow button.
+            require(arms == 3 && monitors == 3 && overflow == 0, "Each track has independent controls at every height, without an overflow button");
         }
         const auto oldWidth = main.arrangement.trackColumnWidth();
         require(main.commands.invoke(command::trackColumnNarrower)

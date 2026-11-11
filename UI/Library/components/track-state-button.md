@@ -28,3 +28,8 @@ record fills `oxblood`; monitor and notes fill `accent` with a dark glyph when o
 No filled tile: the glyph is the lamp, as in the transport. Armed turns the target `danger` with a
 filled centre, a recording take squares it, monitor on turns the speaker `accent`. M and S stay the
 only filled lamps. Implemented in UI10.3 (`TrackStateButton::glyphColour` gives the lamp colour for a state).
+
+## Badge (UI10 Fix 6)
+`setBadge(text, colour)` adds a second state as an 8-px bold mark in the glyph's lower-right corner,
+on a `panel` knock-out. The header monitor shows an `accent` **A** while audio input monitoring is
+on and a `danger` **A!** when that input is unavailable; `disabled` while the button is disabled.

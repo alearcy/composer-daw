@@ -178,7 +178,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             modeChip.onClick = [this] { if (timeline.owner.onAutomationModeMenu) timeline.owner.onAutomationModeMenu(target, modeChip); };
             meter.setTitle("Track level");
             meter.setTooltip("Post-fader level. Click to clear the clip indicator.");
-            for (auto* button : std::initializer_list<juce::Button*> {&mute, &solo, &arm, &monitor, &notes, &more, &input, &output, &fx, &mono})
+            for (auto* button : std::initializer_list<juce::Button*> {&mute, &solo, &arm, &monitor, &notes, &input, &output, &fx, &mono})
             {
                 addAndMakeVisible(button);
                 button->setWantsKeyboardFocus(true);
@@ -194,60 +194,6 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             fx.onClick = [this] { run(hybrid() ? command::instruments : command::trackEffect); };
             // The master listens in mono from its own header row, exactly like mute sits there.
             mono.onClick = [this] { run(command::masterMono); };
-            more.onClick = [this]
-            {
-                juce::PopupMenu menu;
-                const auto add = [&](int id, juce::String name, bool enabled, bool ticked = false)
-                {
-                    juce::PopupMenu::Item item(name);
-                    item.itemID = id; item.isEnabled = enabled; item.isTicked = ticked;
-                    if (timeline.owner.commandShortcut) item.shortcutKeyDescription = timeline.owner.commandShortcut(id);
-                    menu.addItem(std::move(item));
-                };
-                auto& session = timeline.owner.session;
-                menu.addSectionHeader(session.trackName(target));
-                add(command::trackMute, "Toggle Track Mute", true, session.trackMuted(target));
-                // The master is the end of the mix: no solo, no sends, no instrument, no record.
-                if (isMaster())
-                {
-                    add(command::masterMono, session.masterMono() ? "MONO listening: On" : "MONO listening: Off",
-                        true, session.masterMono());
-                    add(command::trackEffect, "Audio effects...", true);
-                    add(command::trackOutput, "Audio Output: " + session.audioOutputName(target) + "...", true);
-                }
-                else
-                {
-                    add(command::trackSolo, "Toggle Track Solo", true, session.trackSoloed(target));
-                }
-                if (hybrid())
-                {
-                    add(command::trackArm, "Record enable", !session.isRecording(), session.armedTrackIdentity() == target);
-                    add(command::monitor, "MIDI monitoring", !session.isRecording(), session.monitoring(target));
-                    add(command::inlineEditing, "Inline note editing", true, session.inlineEditing(target));
-                    const int takes = session.trackTakeCount(target);
-                    add(command::takeLanes, takes >= 2 ? "Show take lanes (" + juce::String(takes) + ")" : juce::String("Show take lanes"),
-                        takes >= 2, session.takeLanesShown(target));
-                    add(command::takeNew, "New take", !session.isRecording() && !session.partsWithTake(target, -1).empty());
-                    add(command::inlineVelocityLane, "Inline velocity lane", session.inlineEditing(target), session.inlineVelocityLane(target));
-                    add(command::trackInput, "Choose MIDI Input...", !session.isRecording());
-                    add(command::trackAudioInput, "Audio Input: " + session.audioInputName(target) + "...", !session.isRecording());
-                    add(command::trackAudioMonitor, session.audioMonitoring(target) ? "Audio Input Monitoring: On" : "Audio Input Monitoring: Off", !session.isRecording(), session.audioMonitoring(target));
-                    add(command::audioInputGroups, "Configure Audio Input Groups...", !session.isRecording());
-                    add(command::trackOutput, "Choose Track Audio Output...", true);
-                    add(command::trackSends, "Sends...", !session.isRecording());
-                    add(command::trackEffect, "Audio effects...", true);
-                    add(command::instruments, "FX 1 (VI)...", true);
-                }
-                else if (!isMaster())
-                {
-                    add(command::trackSends, "Sends...", !session.isRecording() && trackRole::acceptsSends(session.role(target)));
-                    add(command::trackEffect, "Audio effects...", true);
-                    add(command::trackBusOutput, "Output: " + session.audioOutputName(target) + "...", true);
-                }
-                juce::Component::SafePointer<Controls> safe(this);
-                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(more),
-                    [safe](int id) { if (safe && id) safe->run(id); });
-            };
         }
         void focusOfChildComponentChanged(juce::Component::FocusChangeType) override
         {
@@ -277,10 +223,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             {
                 const auto r = layout.slot(slot);
                 c.setVisible(wanted && !r.isEmpty());
-                // A hidden control keeps an intact 22 × 20 target, reached again by keyboard and overflow.
+                // A hidden control keeps an intact 22 × 20 target, reached again by keyboard and the context menu.
                 c.setBounds(r.isEmpty() ? juce::Rectangle<int>(0, 0, 22, 20) : r);
             };
-            place(more, style::HeaderSlot::overflow);
             place(mute, style::HeaderSlot::mute);
             place(solo, style::HeaderSlot::solo, !masterRow);
             mono.setVisible(masterRow && !layout.mono.isEmpty());
@@ -370,7 +315,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             mute.setDescription("Toggle Track Mute. Hold and sweep the M column to apply the same state.");
             solo.setDescription("Toggle Track Solo. Solo is additive. Hold and sweep the S column to apply the same state.");
             hint(arm, command::trackArm, recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
-            hint(monitor, command::monitor, recording ? "Monitoring (recording override)" : s.monitoring(target) ? "Monitoring on" : "Monitoring off");
+            hint(monitor, command::monitor, juce::String(recording ? "Monitoring (recording override)" : s.monitoring(target) ? "Monitoring on" : "Monitoring off")
+                 + (s.audioMonitoring(target) ? " | Audio input monitoring on: " + s.audioInputName(target) : juce::String()));
             notes.setToggleState(s.inlineEditing(target), juce::dontSendNotification);
             hint(notes, command::inlineEditing, s.inlineEditing(target) ? "Inline note editing on" : "Inline note editing off");
             auto inputName = juce::String("None");
@@ -397,11 +343,6 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 mono.setToggleState(s.masterMono(), juce::dontSendNotification);
                 hint(mono, command::masterMono, s.masterMono() ? "Mono listening on" : "Mono listening off");
                 mono.setDescription("Listen to the master in mono. The fold is applied after the fader and shown by the master meter.");
-                more.setButtonText("...");
-                more.setToggleState(false, juce::dontSendNotification);
-                more.setTitle(name + ": master controls");
-                more.setTooltip(name + " | Audio output: " + outputName + " | Mono listening: "
-                    + (s.masterMono() ? "On" : "Off") + " | Master controls");
                 return;
             }
             if (hybrid())
@@ -422,14 +363,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 hint(output, command::trackBusOutput, "Output: " + outputName);
                 arm.setEnabled(false); monitor.setEnabled(false);
             }
-            more.setButtonText(s.audioMonitoring(target) ? (s.audioInputName(target).startsWith("Unavailable:") ? "A!" : "A") : "...");
-            more.setToggleState(s.audioMonitoring(target), juce::dontSendNotification);
-            more.setTitle(name + ": track controls");
-            more.setTooltip(name + " | MIDI Input: " + inputName + " | Audio Input: " + s.audioInputName(target)
-                + " | Audio monitoring: " + (s.audioMonitoring(target) ? "On" : "Off")
-                + " | Output: " + outputName + " | More track controls");
-            more.setTitle(name + ": track controls; audio input " + s.audioInputName(target)
-                + "; audio monitoring " + (s.audioMonitoring(target) ? "on" : "off"));
+            // UI10 Fix 6: audio input monitoring marks the monitor glyph ("A!" when its input is missing).
+            if (hybrid())
+                monitor.setBadge(!s.audioMonitoring(target) ? juce::String()
+                                 : s.audioInputName(target).startsWith("Unavailable:") ? juce::String("A!") : juce::String("A"),
+                                 s.audioInputName(target).startsWith("Unavailable:") ? palette::danger : palette::accent);
         }
         Timeline& timeline;
         juce::ValueTree target;
@@ -438,7 +376,6 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         StateButton mute {*this, false}, solo {*this, true};
         style::TrackStateButton arm { style::TrackStateButton::Kind::record }, monitor { style::TrackStateButton::Kind::monitor },
             notes { style::TrackStateButton::Kind::notes };
-        juce::TextButton more {"..."};
         RouteButton input {"In"}, output {"Out"}, fx {"FX 1"};
         juce::TextButton mono {"MONO"};
     };
@@ -791,8 +728,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // The header's controls for a row of `width` (the controls' own width, meter included).
     style::HeaderControls headerLayout(int width, int height, style::HeaderRowKind kind) const
     {
-        return style::layoutHeaderControls({ 0, 0, std::max(0, width - Controls::HeaderMeter::width - 3), height }, 6, kind, listColumns,
-                                           std::max(0, labelWidth - Controls::HeaderMeter::width - 3));
+        // UI10 Fix 6: the controls end 8 px left of the meter (meter width plus its 2 px inset).
+        constexpr int meterReserve = Controls::HeaderMeter::width + 2 + 8;
+        return style::layoutHeaderControls({ 0, 0, std::max(0, width - meterReserve), height }, 6, kind, listColumns,
+                                           std::max(0, labelWidth - meterReserve));
     }
     int headerNameWidth(int width, int height, ProjectSession::TrackRole role, bool folder = false) const
     {
@@ -5138,108 +5077,119 @@ void Arrangement::applyHeightCommand(int id, const juce::ValueTree& target)
 }
 juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
 {
+    // UI10 Fix 6: the one menu for a track (header or mixer strip), in sections; the header has no
+    // overflow button. Every entry is a registry command with its live shortcut; on/off entries tick.
     juce::PopupMenu menu;
     const bool single = session.selectedTrackIdentities().size() == 1 && identity.isValid();
-    juce::PopupMenu::Item rename("Rename Track");
-    rename.itemID = 1;
-    rename.isEnabled = single && session.role(identity) != ProjectSession::TrackRole::master;
-    if (commandShortcut) rename.shortcutKeyDescription = commandShortcut(command::renameTrack);
-    menu.addItem(std::move(rename));
-    menu.addSubMenu("Track Height", heightMenu(identity));
-    juce::PopupMenu::Item colour("Track Colour...");
-    colour.itemID = command::chooseTrackColour;
-    colour.isEnabled = single;
-    if (commandShortcut) colour.shortcutKeyDescription = commandShortcut(command::chooseTrackColour);
-    menu.addItem(std::move(colour));
-    juce::PopupMenu::Item reset("Reset Track Colour");
-    reset.itemID = command::resetTrackColour;
-    reset.isEnabled = single;
-    if (commandShortcut) reset.shortcutKeyDescription = commandShortcut(command::resetTrackColour);
-    menu.addItem(std::move(reset));
-    juce::PopupMenu::Item random(session.selectedTrackIdentities().size() > 1 ? "Random Track Colours" : "Random Track Colour");
-    random.itemID = command::randomTrackColours;
-    random.isEnabled = identity.isValid();
-    if (commandShortcut) random.shortcutKeyDescription = commandShortcut(command::randomTrackColours);
-    menu.addItem(std::move(random));
+    const bool several = session.selectedTrackIdentities().size() > 1;
     const auto role = session.role(identity);
     const bool master = role == ProjectSession::TrackRole::master;
-    if (identity.isValid())
+    const bool hybrid = role == ProjectSession::TrackRole::hybrid;
+    const bool recording = session.isRecording();
+    const auto add = [&](int id, const juce::String& label, bool enabled, bool ticked = false, juce::Colour colour = {})
     {
-        const auto add = [&](int id, const juce::String& label, bool enabled)
+        juce::PopupMenu::Item item(label);
+        item.itemID = id;
+        item.isEnabled = enabled;
+        item.isTicked = ticked;
+        if (!colour.isTransparent()) item.colour = colour;
+        // Rename and Delete carry the registry's shortcuts under their local menu ids.
+        const int bound = id == 1 ? command::renameTrack : id == 2 ? command::deleteSelection : id;
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(bound);
+        menu.addItem(std::move(item));
+    };
+
+    menu.addSectionHeader(identity.isValid() ? session.trackName(identity) : juce::String("Track"));
+    add(1, "Rename Track", single && !master);
+    menu.addSubMenu("Track Height", heightMenu(identity));
+    add(command::chooseTrackColour, "Track Colour...", single);
+    add(command::resetTrackColour, "Reset Track Colour", single);
+    add(command::randomTrackColours, several ? "Random Track Colours" : "Random Track Colour", identity.isValid());
+    if (!identity.isValid()) return menu;
+
+    menu.addSectionHeader("Play and Record");
+    add(command::trackMute, "Mute", true, session.trackMuted(identity));
+    if (master) add(command::masterMono, "MONO Listening", true, session.masterMono());
+    else add(command::trackSolo, "Solo", true, session.trackSoloed(identity));
+    if (hybrid)
+    {
+        add(command::trackArm, "Record Enable", !recording, session.armedTrackIdentity() == identity);
+        add(command::monitor, "MIDI Monitoring", !recording, session.monitoring(identity));
+    }
+    if (trackRole::acceptsClips(role))
+    {
+        // D66: the track's record mode (Global follows the transport's) and its take lanes.
+        juce::PopupMenu modes;
+        const auto own = session.trackRecordMode(identity);
+        for (const auto& [id, mode, label] : { std::tuple { command::trackRecordModeGlobal, std::optional<takes::Mode>(), "Global (" + takes::name(session.recordMode()) + ")" },
+                                               std::tuple { command::trackRecordModeMerge, std::optional(takes::Mode::merge), juce::String("Merge") },
+                                               std::tuple { command::trackRecordModeReplace, std::optional(takes::Mode::replace), juce::String("Replace") },
+                                               std::tuple { command::trackRecordModeNewTake, std::optional(takes::Mode::newTake), juce::String("New take") } })
         {
             juce::PopupMenu::Item item(label);
             item.itemID = id;
-            item.isEnabled = enabled;
-            item.shortcutKeyDescription = commandShortcut ? commandShortcut(id) : juce::String();
-            menu.addItem(std::move(item));
-        };
-        menu.addSeparator();
-        // The master ends the mix: no sends, no instrument and no folders, only inserts and output.
-        if (master)
-        {
-            add(command::masterMono, session.masterMono() ? "MONO Listening: On" : "MONO Listening: Off", true);
-            add(command::trackEffect, "Master audio effects...", true);
-            add(command::trackOutput, "Audio Output: " + session.audioOutputName(identity) + "...", true);
+            item.isTicked = own == mode;
+            item.isEnabled = single && !recording;
+            if (mode == takes::Mode::replace) item.colour = palette::danger;
+            if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+            modes.addItem(std::move(item));
+            if (id == command::trackRecordModeGlobal) modes.addSeparator();
         }
-        else
-        {
-            add(command::trackSends, "Sends...", trackRole::acceptsSends(role) && !session.isRecording());
-            add(command::trackEffect, "Audio effects...", true);
-            add(command::trackBusOutput, "Output: " + session.audioOutputName(identity) + "...", true);
-            // D93: the Tracks-menu actions on the clicked selection, one undo step each.
-            const bool several = session.selectedTrackIdentities().size() > 1;
-            add(command::routeSelectionToNewBus, several ? "Route Selected to New Bus" : "Route to New Bus", !session.isRecording());
-            add(command::sendSelectionToNewFx, several ? "Send Selected to New FX Track" : "Send to New FX Track",
-                trackRole::acceptsSends(role) && !session.isRecording());
-            if (trackRole::acceptsClips(role))
-            {
-                // D66: the track's record mode (Global follows the transport's) and its take lanes.
-                juce::PopupMenu modes;
-                const auto own = session.trackRecordMode(identity);
-                for (const auto& [id, mode, label] : { std::tuple { command::trackRecordModeGlobal, std::optional<takes::Mode>(), "Global (" + takes::name(session.recordMode()) + ")" },
-                                                       std::tuple { command::trackRecordModeMerge, std::optional(takes::Mode::merge), juce::String("Merge") },
-                                                       std::tuple { command::trackRecordModeReplace, std::optional(takes::Mode::replace), juce::String("Replace") },
-                                                       std::tuple { command::trackRecordModeNewTake, std::optional(takes::Mode::newTake), juce::String("New take") } })
-                {
-                    juce::PopupMenu::Item item(label);
-                    item.itemID = id;
-                    item.isTicked = own == mode;
-                    item.isEnabled = single && !session.isRecording();
-                    if (mode == takes::Mode::replace) item.colour = palette::danger;
-                    if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
-                    modes.addItem(std::move(item));
-                    if (id == command::trackRecordModeGlobal) modes.addSeparator();
-                }
-                menu.addSubMenu("Record Mode: " + (own ? takes::name(*own) : juce::String("Global")), modes, !session.isRecording());
-                // Always listed, so the take lanes are found before a track has two takes.
-                const int takes = session.trackTakeCount(identity);
-                juce::PopupMenu::Item lanes(takes >= 2 ? "Show Take Lanes (" + juce::String(takes) + ")" : juce::String("Show Take Lanes"));
-                lanes.itemID = command::takeLanes;
-                lanes.isTicked = session.takeLanesShown(identity);
-                lanes.isEnabled = takes >= 2;
-                if (commandShortcut) lanes.shortcutKeyDescription = commandShortcut(command::takeLanes);
-                menu.addItem(std::move(lanes));
-                add(command::takeNew, "New Take", single && !session.isRecording() && !session.partsWithTake(identity, -1).empty());
-                add(command::instruments, "FX 1 (VI): " + session.instrumentName(identity) + "...", true);
-                add(command::inlineEditing, session.inlineEditing(identity) ? "Inline Note Editing: On" : "Inline Note Editing: Off", true);
-                add(command::inlineVelocityLane, session.inlineVelocityLane(identity) ? "Inline Velocity Lane: On" : "Inline Velocity Lane: Off",
-                    session.inlineEditing(identity));
-            }
-            add(command::saveTrackPreset, juce::String::fromUTF8("Save Track as Preset…"), single);
-            add(command::hideSelectedTracks, session.selectedTrackIdentities().size() > 1 ? "Hide Selected Tracks" : "Hide Track", true);
-            add(command::pinToTop, session.pinnedTop(identity) ? "Unpin from Top" : "Pin to Top",
-                !trackRole::isPinned(role) && session.trackFolder(identity).isEmpty());
-            add(command::newFolder, "Group in New Folder", !trackRole::isPinned(role));
-            add(command::moveFolderMembership, "Move to Folder...", !trackRole::isPinned(role));
-        }
-        menu.addSeparator();
+        menu.addSubMenu("Record Mode: " + (own ? takes::name(*own) : juce::String("Global")), modes, !recording);
+        // Always listed, so the take lanes are found before a track has two takes.
+        const int takes = session.trackTakeCount(identity);
+        add(command::takeLanes, takes >= 2 ? "Show Take Lanes (" + juce::String(takes) + ")" : juce::String("Show Take Lanes"),
+            takes >= 2, session.takeLanesShown(identity));
+        add(command::takeNew, "New Take", single && !recording && !session.partsWithTake(identity, -1).empty());
     }
+
+    if (hybrid)
+    {
+        menu.addSectionHeader("Input");
+        add(command::trackInput, "MIDI Input...", !recording);
+        add(command::trackAudioInput, "Audio Input: " + session.audioInputName(identity) + "...", !recording);
+        add(command::trackAudioMonitor, "Audio Input Monitoring", !recording, session.audioMonitoring(identity));
+        add(command::audioInputGroups, "Configure Audio Input Groups...", !recording);
+    }
+
+    menu.addSectionHeader("Routing");
+    // The master ends the mix: no sends, no instrument and no folders, only inserts and output.
+    if (master)
+    {
+        add(command::trackEffect, "Master Audio Effects...", true);
+        add(command::trackOutput, "Audio Output: " + session.audioOutputName(identity) + "...", true);
+    }
+    else
+    {
+        if (trackRole::acceptsClips(role)) add(command::instruments, "FX 1 (VI): " + session.instrumentName(identity) + "...", true);
+        add(command::trackEffect, "Audio Effects...", true);
+        add(command::trackSends, "Sends...", trackRole::acceptsSends(role) && !recording);
+        add(command::trackBusOutput, "Output: " + session.audioOutputName(identity) + "...", true);
+        if (hybrid) add(command::trackOutput, "Audio Interface Output...", true);
+        // D93: the Tracks-menu actions on the clicked selection, one undo step each.
+        add(command::routeSelectionToNewBus, several ? "Route Selected to New Bus" : "Route to New Bus", !recording);
+        add(command::sendSelectionToNewFx, several ? "Send Selected to New FX Track" : "Send to New FX Track",
+            trackRole::acceptsSends(role) && !recording);
+    }
+
+    if (trackRole::acceptsClips(role))
+    {
+        menu.addSectionHeader("Editing");
+        add(command::inlineEditing, "Inline Note Editing", true, session.inlineEditing(identity));
+        add(command::inlineVelocityLane, "Inline Velocity Lane", session.inlineEditing(identity), session.inlineVelocityLane(identity));
+    }
+
     // Deleting the master is never offered: it is the document's fixed output stage.
     if (master) return menu;
-    juce::PopupMenu::Item remove(session.selectedTrackIdentities().size() > 1 ? "Delete Selected Tracks" : "Delete Track");
-    remove.itemID = 2;
-    if (commandShortcut) remove.shortcutKeyDescription = commandShortcut(command::deleteSelection);
-    menu.addItem(std::move(remove));
+    menu.addSectionHeader("Organise");
+    add(command::saveTrackPreset, juce::String::fromUTF8("Save Track as Preset…"), single);
+    add(command::hideSelectedTracks, several ? "Hide Selected Tracks" : "Hide Track", true);
+    add(command::pinToTop, session.pinnedTop(identity) ? "Unpin from Top" : "Pin to Top",
+        !trackRole::isPinned(role) && session.trackFolder(identity).isEmpty());
+    add(command::newFolder, "Group in New Folder", !trackRole::isPinned(role));
+    add(command::moveFolderMembership, "Move to Folder...", !trackRole::isPinned(role));
+    menu.addSeparator();
+    add(2, several ? "Delete Selected Tracks" : "Delete Track", true, false, palette::danger);
     return menu;
 }
 void Arrangement::showTrackMenu(const juce::ValueTree& identity, juce::Point<int> position)
@@ -5268,15 +5218,10 @@ void Arrangement::showTrackMenu(const juce::ValueTree& identity, juce::Point<int
             if (result == command::randomTrackColours) safe->apply(safe->session.randomiseTrackColours(targets));
             if (result >= command::trackMicro && result <= command::trackJumbo)
                 safe->applyHeightCommand(result, identity);
-            if (result == command::trackSends || result == command::trackEffect
-                || result == command::trackBusOutput || result == command::instruments
-                || result == command::newFolder || result == command::moveFolderMembership
-                || result == command::inlineEditing || result == command::inlineVelocityLane
-                || result == command::pinToTop || result == command::hideSelectedTracks
-                || result == command::routeSelectionToNewBus || result == command::sendSelectionToNewFx
-                || result == command::saveTrackPreset || result == command::takeLanes || result == command::takeNew
-                || (result >= command::trackRecordModeGlobal && result <= command::trackRecordModeNewTake))
-                if (safe->onTrackCommand) safe->onTrackCommand(result, identity);
+            // Every other entry is a registry command on the clicked track.
+            const bool local = result <= 2 || result == command::chooseTrackColour || result == command::resetTrackColour
+                            || result == command::randomTrackColours || (result >= command::trackMicro && result <= command::trackJumbo);
+            if (!local && safe->onTrackCommand) safe->onTrackCommand(result, identity);
         });
 }
 void Arrangement::confirmDeleteTracks(const std::vector<juce::ValueTree>& targets)

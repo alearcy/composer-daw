@@ -292,3 +292,12 @@ plugin editor UIs.
 - **Lighter field (2026-11-11):** approved on "Fix 5b · Lighter field": `field` #1F2F32, 1.16:1 on
   panel (1.10 before), the lightest value that keeps danger (4.65) and disabled (3.53) above their
   floors; edge on field 1.56, its kit floor now 1.5. Tokens 1.11.0.
+- **Fix 6 · Header without "…" (2026-11-11):** approved on the board's "Fix 6 · Header without …
+  (merged menu)" artboard. The overflow button and `HeaderSlot::overflow` are gone; the controls end
+  8 px before the meter (1 px before); the track context menu absorbs the overflow entries (mute,
+  solo, record enable, MIDI monitoring, MIDI and audio input, audio input monitoring, input groups,
+  audio interface output) in sections Play and Record · Input · Routing · Editing · Organise, with
+  ticks for on/off entries; every non-local entry goes to the registry. Audio input monitoring,
+  formerly the "…" button's "A"/"A!", is the monitor glyph's badge (`TrackStateButton::setBadge`).
+  Tests: no overflow button, 8 px meter clearance, every former entry and the sections in the menu,
+  no record/input entries on a bus. Kit 1/1, app ctest 9/9, header render checked.

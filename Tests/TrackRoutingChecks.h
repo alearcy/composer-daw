@@ -257,6 +257,19 @@ static void checkTrackRouting(const juce::File& directory, const juce::File& ren
         "Hybrid track keeps its instrument slot and gains sends");
     require(hybridMenu.contains("Route to New Bus") && hybridMenu.contains("Send to New FX Track"),
         "D93: the track menu offers route-to-bus and send-to-FX");
+    // UI10 Fix 6: the former overflow entries live in the one sectioned context menu.
+    for (const auto* entry : { "Mute", "Solo", "Record Enable", "MIDI Monitoring", "MIDI Input...",
+                               "Audio Input Monitoring", "Configure Audio Input Groups...", "Audio Interface Output..." })
+        require(hybridMenu.contains(entry), "Track menu holds every former overflow entry");
+    {
+        juce::StringArray headers;
+        const auto sectioned = ArrangementChecks::trackMenu(arrangement, session.trackIdentity(0));
+        for (juce::PopupMenu::MenuItemIterator it(sectioned); it.next();)
+            if (it.getItem().isSectionHeader) headers.add(it.getItem().text);
+        require(headers.contains("Play and Record") && headers.contains("Input") && headers.contains("Routing")
+                && headers.contains("Editing") && headers.contains("Organise"), "Track menu is split into sections");
+    }
+    require(!busMenu.contains("Record Enable") && !busMenu.contains("MIDI Input..."), "A bus menu has no record or input entries");
 
     // Channel headers render for every role; the snapshot is visual evidence only.
     arrangement.setSize(980, 420);
