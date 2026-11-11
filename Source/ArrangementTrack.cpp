@@ -491,10 +491,13 @@ void ProjectSession::followPlaylist()
     if (playlistPosted) return;
     const auto current = *blockAt(playlistEntry);
     const auto next = blockAt(playlistEntry + 1);
+    // An entry starting where this one ends needs no jump, and Tracktion runs a jump to its own time at once.
+    const bool adjacent = next && std::abs(next->start - current.end) < 1.0e-9;
     if (now < current.end - 1.0e-4)
     {
         // The engine jumps sample-accurately at the block end; the last entry stops from here.
-        if (next)
+        if (adjacent) {}
+        else if (next)
         {
             context->postPosition(timeOf(*edit, next->start), timeOf(*edit, current.end));
             playlistPosted = true;
@@ -506,7 +509,7 @@ void ProjectSession::followPlaylist()
     if (next)
     {
         ++playlistEntry;
-        if (moveTransport(next->start).wasOk()) refreshMidiChase();
+        if (!adjacent && moveTransport(next->start).wasOk()) refreshMidiChase();
     }
     else stopPlaylist();
 }

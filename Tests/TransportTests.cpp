@@ -289,6 +289,19 @@ static void checkPlaylistPlayback(const juce::File& directory)
     session.stop();
     pump(60);
     require(!session.playlistPlayback(), "A transport stop ends playlist playback");
+    // An entry that starts exactly where the previous one ends needs no jump: the first one still plays through.
+    int c = 0, d = 0;
+    require(session.addArrangementBlock(8, 8.25, "C", &c).wasOk() && session.addArrangementBlock(8.25, 8.5, "D", &d).wasOk()
+            && session.setPlaylist({ c, d }).wasOk() && session.startPlaylist().wasOk(), "Playlist of two adjacent blocks");
+    pump(15);
+    require(session.playlistCurrentEntry() == 0 && session.positionInBeats() < 8.2, "The first of two adjacent entries plays, not skipped");
+    entries.clear();
+    for (int i = 0; i < 200 && session.playlistPlayback(); ++i)
+    {
+        pump(15);
+        if (const auto entry = session.playlistCurrentEntry(); entry >= 0 && (entries.empty() || entries.back() != entry)) entries.push_back(entry);
+    }
+    require(entries == std::vector<int> { 0, 1 } && !session.isPlaying(), "Adjacent entries play in order and stop after the last");
 }
 int main(int argc, char** argv)
 {
