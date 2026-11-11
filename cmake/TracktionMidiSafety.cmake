@@ -114,6 +114,9 @@ composer_replace_unique(builder "    // Send — use numInputChannels"
     "    if (rackInstance.getSidechainSourceID().isValid() && rackInstance.type != nullptr\n        && rackInstance.type->getInputNames().size() >= 5 && node->getNodeProperties().numberOfChannels > 0)\n    {\n        ChannelMap composerSidechainMap;\n        composerSidechainMap.entries.emplace_back (0, 2);\n        composerSidechainMap.entries.emplace_back (1, 3);\n        auto composerSidechain = makeNode<ReturnNode> (getSidechainBusID (rackInstance.getSidechainSourceID()),\n                                                       std::make_optional (static_cast<size_t> (rackInstance.itemID.getRawID())));\n        composerSidechain = makeNode<ChannelRemappingNode> (std::move (composerSidechain), std::move (composerSidechainMap));\n        node = makeSummingNode ({ node.release(), composerSidechain.release() });\n    }\n\n    // Send — use numInputChannels")
 composer_replace_unique(builder "    node = makeNode<RackInstanceNode> (rackInstance, std::move (node), std::move (sendChannelMap), processState, sampleRateAndBlockSize);"
     "    if (rackInstance.getSidechainSourceID().isValid() && rackInstance.type != nullptr && rackInstance.type->getInputNames().size() >= 5)\n        for (int i = 0; i < 2; ++i)\n            sendChannelMap.push_back ({ i + 2, i + 2, rackInstance.getInputGainParam (i) });\n\n    node = makeNode<RackInstanceNode> (rackInstance, std::move (node), std::move (sendChannelMap), processState, sampleRateAndBlockSize);")
+# Count-in: each output device's mix is silent before the start position; the click is summed in after it.
+composer_replace_unique(builder "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));"
+    "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));\n            node = makeNode<ComposerCountInGate> (std::move (node), params.processState, params.sampleRate);")
 file(WRITE "${_te_generated}/ComposerEditNodeBuilder.cpp" "${builder}")
 file(READ "${_te_module}/playback/graph/tracktion_PluginNode.cpp" pluginNode)
 composer_replace_unique(pluginNode "            // Process the plugin"
@@ -181,7 +184,7 @@ composer_replace_unique(playback "#include \"playback/graph/tracktion_MidiNode.c
 composer_replace_unique(playback "#include \"playback/graph/tracktion_LoopingMidiNode.cpp\""
     "#include \"${_te_generated}/ComposerLoopingMidiNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_EditNodeBuilder.cpp\""
-    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
+    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_PluginNode.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/RackPerformanceNodes.h\"\n#include \"${_te_generated}/ComposerPluginNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_RackNode.cpp\""

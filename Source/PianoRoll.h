@@ -67,6 +67,8 @@ public:
     void paint(juce::Graphics&) override;
     void paintOverChildren(juce::Graphics&) override;
     void setPlayhead(double projectBeat);
+    // Follow playhead: scrolls by a page when the playhead leaves the visible time range.
+    void revealPlayhead(double projectBeat);
     void resized() override;
     void refresh();
     // The four editing tools, independent from the arrangement's own tool state.

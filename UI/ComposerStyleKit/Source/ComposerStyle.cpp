@@ -118,6 +118,9 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             // D65 Capture MIDI: a back chevron and a record dot; neither the full Record dot nor the Loop cycle.
             p.startNewSubPath(7.5f, 4); p.lineTo(2.5f, 10); p.lineTo(7.5f, 16);
             solid.addEllipse(8.5f, 5, 10, 10); break;
+        case Icon::search:
+            // A magnifying glass: command search.
+            p.addEllipse(3, 3, 10, 10); p.startNewSubPath(11.6f, 11.6f); p.lineTo(17, 17); break;
         case Icon::conductor:
             // D41: a baton held at its grip, with the arc of its beat; no case, so not the metronome.
             p.startNewSubPath(6.2f, 13.8f); p.lineTo(16.8f, 3.2f);

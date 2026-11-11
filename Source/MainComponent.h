@@ -85,6 +85,9 @@ private:
     void showAutomationModeMenu(const juce::ValueTree& track, juce::Component& chip);
     // D66: the global record mode menu on the transport chip, and a track's own on any anchor.
     void showRecordModeMenu();
+    void showCountInMenu();
+    void followPlayhead(double beat);
+    void updateCountInButton();
     void showTrackRecordModeMenu(const juce::ValueTree& track, juce::Component& anchor);
     void showAutomationSettings();
     // D45: marker navigation and the marker list window.
@@ -96,6 +99,7 @@ private:
     void showStatus(juce::String, bool error = false);
     bool showResult(const juce::Result&);
     void confirmDiscard(std::function<void()>);
+    void closeDocument();
     void saveDocument(bool saveAs, std::function<void(bool)> completion = {});
     void openDocument();
     void documentOpened();
@@ -110,7 +114,7 @@ private:
     void midiDocument(bool exporting);
     void showAudioSettings();
     // D96: the one Settings window, on a category; the legacy settings commands open their page.
-    enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup };
+    enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup, settingsGeneral };
     void showSettings(int category = -1);
     std::unique_ptr<AudioSettingsPanel> makeAudioSettingsPanel();
     AudioSettingsPanel* audioSettingsPanel() const;
@@ -212,7 +216,7 @@ private:
     std::optional<CommandContext> commandContextOverride;
     CommandContext paletteContext = CommandContext::parts;
     juce::Component::SafePointer<juce::Component> palettePreviousFocus;
-    juce::TextButton commandsButton { "Commands..." };
+    style::ToolButton commandsButton { style::Icon::search, "Commands" };
     juce::MenuBarComponent menuBar;
     std::unique_ptr<AppMenuModel> menuModel;
     juce::Rectangle<int> transportBounds;
@@ -286,6 +290,9 @@ private:
         takes::Mode mode = takes::Mode::merge;
     } recordModeButton;
     static constexpr int recordModeWidth = 84;
+    // Count-in chip after the metronome: lit with the bars while on; a click opens its menu.
+    juce::TextButton countInButton;
+    static constexpr int countInWidth = 48;
     juce::Label tempoLabel;
     // D44: the primary readout's format chip, and the secondary readout; each click opens its format menu.
     juce::TextButton positionFormatButton, secondaryPosition;

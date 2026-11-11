@@ -116,7 +116,13 @@ enum ID
     // D96: the one Settings window.
     settings,
     // D98: the startup chooser and File › Open Recent.
-    openRecentSession, removeRecentSession, clearRecentSessions
+    openRecentSession, removeRecentSession, clearRecentSessions,
+    closeDocument,
+    takeNew,
+    // Count-in beside the metronome.
+    countInOff, countInOneBar, countInTwoBars, countInOnPlay,
+    // Settings › General toggles.
+    toggleFollowPlayhead, toggleOpenPluginOnLoad
 };
 }
 

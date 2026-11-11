@@ -245,6 +245,26 @@ juce::Result ProjectSession::deleteTake(const std::vector<juce::ValueTree>& part
     modified = true;
     return juce::Result::ok();
 }
+juce::Result ProjectSession::newTake(const std::vector<juce::ValueTree>& parts)
+{
+    if (isRecording()) return juce::Result::fail("Stop recording before adding a take.");
+    auto& history = edit->getUndoManager();
+    bool begun = false;
+    for (const auto& identity : parts)
+        if (auto* midi = findPart(identity))
+        {
+            if (!begun) history.beginNewTransaction("New take");
+            begun = true;
+            // An empty take plays across the whole part; what played before stays as the earlier takes.
+            const double origin = contentStart(*midi);
+            const auto [from, to] = beatRange(*midi);
+            takes::addTake(*midi, {}, from - origin, to - origin, &history);
+            if (auto* track = midi->getTrack()) track->state.setProperty(takes::lanesID, true, nullptr);
+        }
+    if (!begun) return juce::Result::fail("Select a MIDI part to add a take to.");
+    modified = true;
+    return juce::Result::ok();
+}
 juce::Result ProjectSession::flattenComp(const std::vector<juce::ValueTree>& parts)
 {
     if (isRecording()) return juce::Result::fail("Stop recording before flattening.");

@@ -120,7 +120,7 @@ int main(int argc, char** argv)
     check(tool.getTitle() == "Select" && !tool.getTooltip().isEmpty(), "Icon-only tool retains accessible name and tooltip");
     // Chrome glyphs: each icon paints inside its target and leaves the border untouched, so no
     // transport or settings control becomes a tile.
-    for (const auto icon : { Icon::rewind, Icon::loop, Icon::metronome, Icon::punch, Icon::minus, Icon::fitWidth, Icon::fitHeight, Icon::settings, Icon::play, Icon::stop, Icon::record, Icon::marker, Icon::arrangement, Icon::chain, Icon::chainBroken, Icon::sendPre, Icon::sendPost, Icon::shape, Icon::capture })
+    for (const auto icon : { Icon::rewind, Icon::loop, Icon::metronome, Icon::punch, Icon::minus, Icon::fitWidth, Icon::fitHeight, Icon::settings, Icon::play, Icon::stop, Icon::record, Icon::marker, Icon::arrangement, Icon::chain, Icon::chainBroken, Icon::sendPre, Icon::sendPost, Icon::shape, Icon::capture, Icon::search })
     {
         juce::Image glyphImage(juce::Image::ARGB, metrics::toolTarget, metrics::toolTarget, true);
         {

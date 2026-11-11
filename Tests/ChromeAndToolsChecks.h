@@ -949,7 +949,7 @@ struct ChromeChecks
         }
         const std::vector<int> fileIDs { command::newDocument, command::openDocument,
                                          0, // D98: the Open Recent submenu
-                                         command::save, command::saveAs,
+                                         command::save, command::saveAs, command::closeDocument, // D99
                                          command::importMidi, command::exportMidi };
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.
         const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,
@@ -1039,8 +1039,11 @@ struct ChromeChecks
             auto* panel = main.settingsWindow ? dynamic_cast<SettingsPanel*>(main.settingsWindow->getContentComponent()) : nullptr;
             require(panel != nullptr && panel->category() == MainComponent::settingsEditing && panel->page() != nullptr,
                     "D96: Settings opens on the requested category with its page");
-            require(panel->visibleCategories() == juce::StringArray { "Audio", "MIDI", "Plugins", "Editing", "Automation", "Keyboard shortcuts", "Startup" },
+            require(panel->visibleCategories() == juce::StringArray { "Audio", "MIDI", "Plugins", "Editing", "Automation", "Keyboard shortcuts", "Startup", "General" },
                     "D96: every category is listed without a query");
+            panel->setSearch("follow playhead");
+            require(panel->matches() == juce::StringArray { "General/Follow playhead" }, "D99: Follow playhead is found in General");
+            panel->setSearch({});
             panel->setSearch("latency");
             require(panel->visibleCategories() == juce::StringArray { "Audio", "Plugins" } && !panel->page()->isVisible(),
                     "D96: the search narrows the categories and hides the page behind the results");
@@ -1216,12 +1219,19 @@ struct ChromeChecks
                 && main.transportBounds.getX() >= style::metrics::workspacePadding,
                 "Chrome stays inside the window at every supported width");
            #if JUCE_MAC
-            require(main.secondaryPosition.getRight() <= main.monitorFxButton.getX()
-                && main.monitorBypassButton.getRight() <= main.commandsButton.getX()
-                && main.commandsButton.getRight() <= main.transportBounds.getRight()
+            require(main.secondaryPosition.getRight() <= main.commandsButton.getX()
+                && main.commandsButton.getRight() <= main.monitorFxButton.getX()
                 && main.transportBounds.contains(main.commandsButton.getBounds()),
-                "F05: Commands... sits at the right end of the transport bar without overlap");
+                "F05: the Commands search glyph sits just before MONITOR FX without overlap");
            #endif
+            // D99: the count-in chip follows the metronome and keeps clear of READ.
+            require(main.countInButton.getX() > main.metronomeButton.getRight()
+                    && main.countInButton.getRight() < main.automationReadButton.getX(), "D99: count-in chip after the metronome");
+            {
+                juce::MemoryOutputStream png;
+                juce::PNGImageFormat().writeImageToStream(main.createComponentSnapshot(main.transportBounds), png);
+                juce::File("/tmp/d99-transport-" + juce::String(width) + ".png").replaceWithData(png.getData(), png.getDataSize());
+            }
             // D65: Capture MIDI follows Record directly; the time counter yields only when it cannot fit.
             // D66: the record-mode chip follows Capture MIDI, before Punch, and the counters still fit at 1024 px.
             require(main.recordModeButton.getX() == main.captureButton.getRight() + 2 && main.punchButton.getX() == main.recordModeButton.getRight() + 4

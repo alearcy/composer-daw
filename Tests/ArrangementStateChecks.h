@@ -444,11 +444,7 @@ struct ArrangementStateChecks
         require(main.monitorFxButton.getButtonText() == "MONITOR FX" && !main.monitorFxButton.getToggleState()
                 && !main.monitorBypassButton.getToggleState() && main.commands.enabled(command::bypassMonitorFx),
                 "Monitor starts off and can be switched on");
-       #if JUCE_MAC
-        const int monitorRight = main.commandsButton.getX() - 6; // F05: Commands... and settings close the bar.
-       #else
-        const int monitorRight = main.transportBounds.getRight() - 8;
-       #endif
+        const int monitorRight = main.transportBounds.getRight() - 8; // MONITOR FX closes the bar; Commands sits before it.
         // D60 (final): the power glyph lives inside the MONITOR FX button, at its right end.
         require(main.monitorFxButton.getRight() == monitorRight && main.monitorBypassButton.getParentComponent() == &main.monitorFxButton
                 && main.monitorBypassButton.getRight() == main.monitorFxButton.getWidth(), "MONITOR and its glyph sit at the right end");

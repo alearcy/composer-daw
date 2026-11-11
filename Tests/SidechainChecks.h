@@ -131,6 +131,8 @@ static void runInterface(const juce::File& directory)
     SidechainEffect().fillInPluginDescription(description);
     require(session.addTrack().wasOk(), "Interface fixture: a kick channel");
     const auto strings = session.trackIdentity(0), kick = session.trackIdentity(1);
+    // D99: the window waits for a double-click only with "Open plugin on load" off.
+    require(session.setOpenPluginOnLoad(false).wasOk(), "Interface fixture: plugin windows open on demand");
     require(session.loadEffect(description, strings).wasOk(), "Interface fixture: a ducker on the strings");
     const auto plugin = session.effectPluginState(0, strings);
     require(!main.commands.enabled(command::pluginSidechainSources) && !main.commands.enabled(command::pluginSidechainToggle),
@@ -174,6 +176,11 @@ static void runInterface(const juce::File& directory)
     strip = main.mixer.stripFor(strings);
     slot = strip ? findTitled<juce::TextButton>(*strip, "D58 sidechain effect") : nullptr;
     require(slot && !static_cast<bool>(slot->getProperties()["composerSidechain"]), "An off sidechain drops the outline");
+    // D99: with "Open plugin on load" on (the default), a loaded effect shows its window at once.
+    const int windows = juce::Desktop::getInstance().getNumComponents();
+    require(session.setOpenPluginOnLoad(true).wasOk() && session.loadEffect(description, kick).wasOk()
+            && juce::Desktop::getInstance().getNumComponents() == windows + 1, "D99 a loaded plugin opens its window");
+    require(session.removeEffect(0, kick).wasOk() && juce::Desktop::getInstance().getNumComponents() == windows, "D99 removing it closes the window");
     te::Engine::getEngines()[0]->getPluginManager().createPluginInstance = previous;
 }
 

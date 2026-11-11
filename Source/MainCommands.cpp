@@ -52,10 +52,12 @@ void MainComponent::initialiseCommands()
     { entries.push_back({id, std::move(name), std::move(category), std::move(description), std::move(defaults), std::move(run), std::move(enabled)}); };
     add(command::palette, "Search actions", "Application", "Quick command palette Spotlight search", {key('P', cmd | shift)}, [this] { showCommandPalette(); });
     add(command::keybindings, "Configure keyboard shortcuts", "Application", "Edit keybindings and reset defaults", {key('K', cmd | alt)}, [this] { showKeybindings(); });
-    add(command::newDocument, "New composition", "File", "Create a document", {key('N', cmd)}, [this] { this->newDocument(); });
-    add(command::openDocument, "Open composition", "File", "Load a saved project", {key('O', cmd)}, [this] { this->openDocument(); });
-    add(command::save, "Save composition", "File", "Save project", {key('S', cmd)}, [this] { saveDocument(false); });
-    add(command::saveAs, "Save composition as", "File", "Save project to another file", {key('S', cmd | shift)}, [this] { saveDocument(true); });
+    add(command::newDocument, "New", "File", "Create a document", {key('N', cmd)}, [this] { this->newDocument(); });
+    add(command::openDocument, "Open", "File", "Load a saved project", {key('O', cmd)}, [this] { this->openDocument(); });
+    add(command::save, "Save", "File", "Save project", {key('S', cmd)}, [this] { saveDocument(false); });
+    add(command::saveAs, "Save as", "File", "Save project to another file", {key('S', cmd | shift)}, [this] { saveDocument(true); });
+    add(command::closeDocument, "Close", "File", "Close the document and return to the startup chooser", {key('W', cmd)},
+        [this] { this->closeDocument(); }, [this] { return chooserView == nullptr && loadingView == nullptr; });
     add(command::openRecentSession, "Open selected recent session", "File", "Open the session selected in the startup chooser", {},
         [this] { if (chooserView) chooserView->openSelected(); }, [this] { return chooserView != nullptr && chooserView->canOpenSelected(); });
     add(command::removeRecentSession, "Remove recent session from list", "File", "Remove the session selected in the startup chooser from the recent list; the file is kept", {},
@@ -174,6 +176,21 @@ void MainComponent::initialiseCommands()
         [this] { if (showResult(session.setProjectEnd(std::nullopt))) { refresh(); showStatus("The project end follows the content"); } },
         [this, editable] { return editable() && !session.projectEndFollowsContent(); });
     add(command::metronome, "Toggle metronome", "Transport", "Click track that follows the tempo with a bar-one accent; its level lives in Audio settings", {key('K')}, [this] { metronomeButton.onClick(); }, editable);
+    // Count-in beside the metronome: the click alone before the start position.
+    for (const auto& [id, bars, label] : { std::tuple { command::countInOff, ProjectSession::CountIn::off, "Count-in: Off" },
+                                           std::tuple { command::countInOneBar, ProjectSession::CountIn::oneBar, "Count-in: 1 bar" },
+                                           std::tuple { command::countInTwoBars, ProjectSession::CountIn::twoBars, "Count-in: 2 bars" } })
+        add(id, label, "Transport", "The click alone before Record (and Play, when chosen) starts", {},
+            [this, bars = bars] { showResult(session.setCountIn(bars)); updateTransport(); },
+            [this] { return !session.isPlaying() && !session.isRecording(); });
+    add(command::toggleFollowPlayhead, "Follow playhead", "View", "Arrangement and piano roll scroll to keep the playhead in view (Settings › General)", {},
+        [this] { showResult(session.setFollowPlayhead(!session.followPlayhead())); showStatus(session.followPlayhead() ? "Follow playhead on" : "Follow playhead off"); });
+    add(command::toggleOpenPluginOnLoad, "Open plugin window on load", "Track", "A loaded instrument or effect opens its window at once (Settings › General)", {},
+        [this] { showResult(session.setOpenPluginOnLoad(!session.openPluginOnLoad()));
+                 showStatus(session.openPluginOnLoad() ? "Plugin windows open on load" : "Plugin windows open on double-click only"); });
+    add(command::countInOnPlay, "Count-in: also on Play", "Transport", "Count in before Play too, not only before Record; never while the loop is on", {},
+        [this] { showResult(session.setCountInOnPlay(!session.countInOnPlay())); updateTransport(); },
+        [this] { return !session.isPlaying() && !session.isRecording(); });
     // F03: the two play-start modes. The caret beside Play projects them; both stay assignable.
     // Their availability follows the document, not the focused field, so the caret's menu is not
     // dead while the composer is typing in the note inspector.
@@ -325,6 +342,18 @@ void MainComponent::initialiseCommands()
     add(command::takeLanes, "Show take lanes", "Track", "Show or hide the selected track's take lanes", {},
         arrange(command::takeLanes), [this, hasTrack] { return hasTrack() && session.trackTakeCount(session.selectedTrackIdentity()) >= 2; });
     const auto takeReady = [this, editable] { return editable() && !session.isRecording() && arrangement.focusedTakeLane().has_value(); };
+    // The selected parts on the selected track, or all of its MIDI parts when none of them is selected.
+    const auto newTakeParts = [this]
+    {
+        const auto all = session.partsWithTake(session.selectedTrackIdentity(), -1);
+        std::vector<juce::ValueTree> parts;
+        for (const auto& part : session.selectedParts())
+            if (std::find(all.begin(), all.end(), part) != all.end()) parts.push_back(part);
+        return parts.empty() ? all : parts;
+    };
+    add(command::takeNew, "Takes: New take", "Track", "Add an empty take to the selected track's selected parts (or all its parts) without recording; it plays over the whole part", {},
+        [this, newTakeParts] { showResult(session.newTake(newTakeParts())); refresh(); },
+        [this, editable, newTakeParts] { return editable() && !session.isRecording() && !newTakeParts().empty(); });
     add(command::takeUseWhole, "Takes: Use whole take", "Track", "The take lane pressed last plays in all of its parts", {},
         arrange(command::takeUseWhole), takeReady);
     add(command::takeDelete, "Takes: Delete take", "Track", "Remove the take lane pressed last; its sections pass to the previous take", {},

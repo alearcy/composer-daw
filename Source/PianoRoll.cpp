@@ -1747,6 +1747,13 @@ void PianoRoll::setPlayhead(double projectBeat)
     playheadBeat = beat;
     invalidate(playheadBeat);
 }
+void PianoRoll::revealPlayhead(double projectBeat)
+{
+    const int x = juce::roundToInt((projectBeat - session.editorOriginInBeats()) * pixelsPerQuarter);
+    const int viewX = viewport->getViewPositionX();
+    if (x >= viewX && x < viewX + viewport->getMaximumVisibleWidth() - 8) return;
+    viewport->setViewPosition(std::max(0, x - 24), viewport->getViewPositionY());
+}
 int PianoRoll::pitchAtRow(float canvasY) const
 {
     if (!std::isfinite(canvasY) || canvasY < 0.0f || canvasY >= (float) (128 * rowHeight)) return -1;

@@ -1,5 +1,15 @@
 # Provare la GUI
 
+## Richieste 10–16 del 2026-11-11 (D99)
+
+1. **Count-in**: chip COUNT dopo il metronomo; scegliere 1 bar. Rec: si sente solo il click per una battuta, poi parte la registrazione dal playhead. Con "Also on Play" anche Play conta (non con il loop attivo). Stop durante il count-in lascia il playhead al punto di partenza.
+2. **Settings › General › Follow playhead**: in play l'arrangiamento e il piano roll girano pagina quando il playhead esce dalla vista; spento, restano fermi.
+3. **Settings › General › Open plugin on load**: caricare un instrument o un effetto apre subito la sua finestra; spento, serve il doppio click sullo slot.
+4. Il pulsante Commands è una lente subito a sinistra di MONITOR FX.
+5. Menu contestuale traccia MIDI: "Show Take Lanes" sempre presente (grigio sotto due take) e "New Take".
+6. Menu File: New, Open, Save, Save as, Close (⌘W). Close chiede di salvare e mostra il chooser.
+7. Selezionare una parte, Takes: New take (Commands o menu traccia): la parte diventa muta, si aprono le take lane con una take vuota; le note disegnate vanno nella nuova take; un Annulla ripristina.
+
 ## Settings, avvio e correzioni del 2026-11-09 (D96, D97)
 
 1. Menu dell'app: c'è solo **Settings…** (⌘,). Si apre sulla categoria usata l'ultima volta; scrivere "latency" lascia Audio (3) e Plugins (1); un risultato apre la sua pagina; Escape svuota la ricerca, un secondo Escape chiude. Audio settings (⌘⌥,), Configure keyboard shortcuts e Discover plugins aprono la stessa finestra sulla loro pagina.

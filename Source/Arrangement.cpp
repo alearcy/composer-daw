@@ -224,8 +224,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     add(command::trackArm, "Record enable", !session.isRecording(), session.armedTrackIdentity() == target);
                     add(command::monitor, "MIDI monitoring", !session.isRecording(), session.monitoring(target));
                     add(command::inlineEditing, "Inline note editing", true, session.inlineEditing(target));
-                    if (const int takes = session.trackTakeCount(target); takes >= 2)
-                        add(command::takeLanes, "Show take lanes (" + juce::String(takes) + ")", true, session.takeLanesShown(target));
+                    const int takes = session.trackTakeCount(target);
+                    add(command::takeLanes, takes >= 2 ? "Show take lanes (" + juce::String(takes) + ")" : juce::String("Show take lanes"),
+                        takes >= 2, session.takeLanesShown(target));
+                    add(command::takeNew, "New take", !session.isRecording() && !session.partsWithTake(target, -1).empty());
                     add(command::inlineVelocityLane, "Inline velocity lane", session.inlineEditing(target), session.inlineVelocityLane(target));
                     add(command::trackInput, "Choose MIDI Input...", !session.isRecording());
                     add(command::trackAudioInput, "Audio Input: " + session.audioInputName(target) + "...", !session.isRecording());
@@ -5247,14 +5249,15 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
                     if (id == command::trackRecordModeGlobal) modes.addSeparator();
                 }
                 menu.addSubMenu("Record Mode: " + (own ? takes::name(*own) : juce::String("Global")), modes, !session.isRecording());
-                if (const int takes = session.trackTakeCount(identity); takes >= 2)
-                {
-                    juce::PopupMenu::Item lanes("Show Take Lanes (" + juce::String(takes) + ")");
-                    lanes.itemID = command::takeLanes;
-                    lanes.isTicked = session.takeLanesShown(identity);
-                    if (commandShortcut) lanes.shortcutKeyDescription = commandShortcut(command::takeLanes);
-                    menu.addItem(std::move(lanes));
-                }
+                // Always listed, so the take lanes are found before a track has two takes.
+                const int takes = session.trackTakeCount(identity);
+                juce::PopupMenu::Item lanes(takes >= 2 ? "Show Take Lanes (" + juce::String(takes) + ")" : juce::String("Show Take Lanes"));
+                lanes.itemID = command::takeLanes;
+                lanes.isTicked = session.takeLanesShown(identity);
+                lanes.isEnabled = takes >= 2;
+                if (commandShortcut) lanes.shortcutKeyDescription = commandShortcut(command::takeLanes);
+                menu.addItem(std::move(lanes));
+                add(command::takeNew, "New Take", single && !session.isRecording() && !session.partsWithTake(identity, -1).empty());
                 add(command::instruments, "FX 1 (VI): " + session.instrumentName(identity) + "...", true);
                 add(command::inlineEditing, session.inlineEditing(identity) ? "Inline Note Editing: On" : "Inline Note Editing: Off", true);
                 add(command::inlineVelocityLane, session.inlineVelocityLane(identity) ? "Inline Velocity Lane: On" : "Inline Velocity Lane: Off",
@@ -5309,7 +5312,7 @@ void Arrangement::showTrackMenu(const juce::ValueTree& identity, juce::Point<int
                 || result == command::inlineEditing || result == command::inlineVelocityLane
                 || result == command::pinToTop || result == command::hideSelectedTracks
                 || result == command::routeSelectionToNewBus || result == command::sendSelectionToNewFx
-                || result == command::saveTrackPreset || result == command::takeLanes
+                || result == command::saveTrackPreset || result == command::takeLanes || result == command::takeNew
                 || (result >= command::trackRecordModeGlobal && result <= command::trackRecordModeNewTake))
                 if (safe->onTrackCommand) safe->onTrackCommand(result, identity);
         });
@@ -5753,6 +5756,16 @@ void Arrangement::setPlayhead(double projectBeat)
     // Only the growing take changes; its previous area also clears a shrink (a loop pass) and the end of recording.
     if (!area.isEmpty() || !recordingArea.isEmpty()) timeline->repaint(area.getUnion(recordingArea));
     recordingArea = area;
+}
+void Arrangement::revealPlayhead(double projectBeat)
+{
+    const int x = juce::roundToInt(timeline->labelWidth + projectBeat * timeline->scale);
+    const int viewX = viewport.getViewPositionX();
+    if (x >= viewX + timeline->labelWidth && x < viewX + viewport.getMaximumVisibleWidth() - 8) return;
+    // Past the content the timeline grows by a page, as it does for a recording, so the view can follow.
+    if (const int needed = x + viewport.getMaximumVisibleWidth(); timeline->getWidth() < needed)
+        timeline->setSize(needed, timeline->getHeight());
+    viewport.setViewPosition(std::max(0, x - timeline->labelWidth - 24), viewport.getViewPositionY());
 }
 void Arrangement::showNoteLength(double beats)
 {

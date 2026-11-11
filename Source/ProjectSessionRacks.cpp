@@ -562,6 +562,7 @@ juce::Result ProjectSession::addRackPlugin(const juce::String& rackID, const juc
     const bool placed = description.isInstrument ? addToInstrumentRack(*type, *plugin, position) : type->addPlugin(plugin, position, false);
     if (!placed) return juce::Result::fail("The plugin cannot live in a rack.");
     modified = true;
+    showOnLoad(*plugin);
     return juce::Result::ok();
 }
 
@@ -2415,6 +2416,7 @@ juce::Result ProjectSession::replaceRackNode(const juce::String& rackID, const j
     recable(*type, plugin->itemID, held);
     history.beginNewTransaction();
     modified = true;
+    showOnLoad(*plugin);
     return juce::Result::ok();
 }
 

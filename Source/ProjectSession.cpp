@@ -4,6 +4,7 @@
 #include "AudioInputRouting.h"
 #include "InputTrimPlugin.h"
 #include "MidiChaseState.h"
+#include "CountIn.h"
 #include "StereoWidthPlugin.h"
 #include "ChannelMutePlugin.h"
 #include "ParameterAction.h"
@@ -1379,10 +1380,18 @@ juce::Result ProjectSession::record()
             device->mergeRecordings = false;
             device->replaceExistingClips = false;
         }
+    // Tracktion counts in before a take (countInMode); the gate keeps that pre-roll silent but for the click.
+    if (edit->getNumCountInBeats() > 0)
+        countIn::silenceUntilSeconds.store(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(recordingStartBeat)).inSeconds(),
+                                          std::memory_order_relaxed);
+    else countIn::open();
     edit->getTransport().record(false);
+    if (edit->getNumCountInBeats() > 0)
+        countIn::silenceUntilSeconds.store(edit->getTransport().getTimeWhenStarted().inSeconds(), std::memory_order_relaxed);
     startAutomationPass();
     if (!isRecording())
     {
+        countIn::open();
         takePunch.reset();
         restoreTakeInput();
         unmuteTakeParts();
@@ -1442,6 +1451,11 @@ void ProjectSession::stop()
     liveNotes.clear();
     auditionKeyUpAll();
     markAutomationStop(); // D62: the pass ends here; it lands after a take has committed its own step
+    // A Stop during the count-in returns to where the music was to start, not into the count-in bars.
+    const auto countInStart = countIn::silenceUntilSeconds.load(std::memory_order_relaxed);
+    countIn::open();
+    if (audibleStop && std::isfinite(countInStart) && audibleStop->inSeconds() < countInStart)
+        audibleStop = te::TimePosition::fromSeconds(countInStart);
     edit->getTransport().stop(false, false, false);
     // Native Stop may leave the processing/latency-countdown position in transport state.
     // Keep the time actually heard; recording has already committed using its native sync point.
@@ -1605,11 +1619,22 @@ juce::Result ProjectSession::play()
         if (std::abs(startBeat - positionInBeats()) > 1e-9)
             edit->getTransport().setPosition(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat)));
     }
+    // shortcut: no Play count-in while the loop is on (Tracktion jumps a looped Play into the loop); a roll-in would allow it.
+    const int countBeats = countInOnPlay() && !loopEnabled ? edit->getNumCountInBeats() : 0;
+    const auto startTime = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat));
+    if (countBeats > 0) edit->getTransport().setPosition(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat - countBeats)));
     // D31: publish the state that is in force at the play position before the first block runs.
     refreshMidiChase();
+    // Always set: a gate left armed by a transport that stopped itself must never silence this run.
+    if (countBeats > 0) countIn::silenceUntilSeconds.store(startTime.inSeconds(), std::memory_order_relaxed);
+    else countIn::open();
     edit->getTransport().play(false);
+    // Play clears the click range; set after it, the count-in bars click even with the metronome off.
+    if (countBeats > 0)
+        edit->setClickTrackRange({ edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat - countBeats)),
+                                   edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat - 0.5)) });
     startAutomationPass();
-    if (!isPlaying()) return juce::Result::fail("Playback could not start. Check Audio settings.");
+    if (!isPlaying()) { countIn::open(); return juce::Result::fail("Playback could not start. Check Audio settings."); }
     playAnchor = startBeat;
     const auto project = projectRange();
     stopAtEnd = project.end > project.start && startBeat < project.end;
@@ -1905,6 +1930,7 @@ void ProjectSession::timerCallback()
                 }
                 modified = true;
                 loadStatus = "Added " + plugin->getName() + " to " + rack->type->rackName.get();
+                if (instrumentQueue.empty()) showOnLoad(*plugin);
                 break;
             }
             edit->getUndoManager().beginNewTransaction("Replace instrument");
@@ -1914,6 +1940,8 @@ void ProjectSession::timerCallback()
             if (midiRoute(*track).isNotEmpty()) routeToMainOutput(*track);
             modified = true;
             loadStatus = "Loaded " + plugin->getName();
+            // A multi-track load opens only the last instrument's window.
+            if (instrumentQueue.empty()) showOnLoad(*plugin);
             break;
         }
     pendingInstrument = nullptr;
@@ -2014,6 +2042,56 @@ void ProjectSession::applyMetronome()
     edit->clickTrackEmphasiseBars = true;
     edit->setClickTrackVolume(metronomeGain);
     if (wasClean) edit->resetChangedStatus();
+}
+ProjectSession::CountIn ProjectSession::countIn() const
+{
+    const int stored = engine->getPropertyStorage().getProperty(te::SettingID::countInMode);
+    return stored == static_cast<int>(te::Edit::CountIn::oneBar) ? CountIn::oneBar
+         : stored == static_cast<int>(te::Edit::CountIn::twoBar) ? CountIn::twoBars : CountIn::off;
+}
+juce::Result ProjectSession::setCountIn(CountIn bars)
+{
+    if (isPlaying() || isRecording()) return juce::Result::fail("Stop the transport before changing the count-in.");
+    // Tracktion's own setting: its Record counts in from it, and Play reads the same bars.
+    engine->getPropertyStorage().setProperty(te::SettingID::countInMode, static_cast<int>(
+        bars == CountIn::oneBar ? te::Edit::CountIn::oneBar : bars == CountIn::twoBars ? te::Edit::CountIn::twoBar : te::Edit::CountIn::none));
+    return juce::Result::ok();
+}
+bool ProjectSession::openPluginOnLoad() const
+{
+    return engine->getPropertyStorage().getPropertiesFile().getBoolValue("openPluginOnLoad", true);
+}
+juce::Result ProjectSession::setOpenPluginOnLoad(bool open)
+{
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
+    properties.setValue("openPluginOnLoad", open);
+    return properties.saveIfNeeded() ? juce::Result::ok() : juce::Result::fail("The plugin setting could not be saved.");
+}
+bool ProjectSession::followPlayhead() const
+{
+    return engine->getPropertyStorage().getPropertiesFile().getBoolValue("followPlayhead", true);
+}
+juce::Result ProjectSession::setFollowPlayhead(bool follow)
+{
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
+    properties.setValue("followPlayhead", follow);
+    return properties.saveIfNeeded() ? juce::Result::ok() : juce::Result::fail("The playhead setting could not be saved.");
+}
+void ProjectSession::showOnLoad(te::Plugin& plugin)
+{
+    if (!openPluginOnLoad()) return;
+    if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin); external && external->getAudioPluginInstance())
+        external->showWindowExplicitly();
+}
+bool ProjectSession::countInOnPlay() const
+{
+    return engine->getPropertyStorage().getPropertiesFile().getBoolValue("countInOnPlay", false);
+}
+juce::Result ProjectSession::setCountInOnPlay(bool onPlay)
+{
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
+    properties.setValue("countInOnPlay", onPlay);
+    return properties.saveIfNeeded() ? juce::Result::ok() : juce::Result::fail("The count-in setting could not be saved.");
 }
 juce::Result ProjectSession::setMetronomeEnabled(bool enabled)
 {
@@ -3431,6 +3509,7 @@ juce::Result ProjectSession::loadEffect(const juce::PluginDescription& descripti
     plugin->initialiseFully();
     track->pluginList.insertPlugin(plugin, index < 0 ? track->pluginList.size() : index, nullptr);
     modified = true;
+    showOnLoad(*plugin);
     return juce::Result::ok();
 }
 juce::Result ProjectSession::addRack(const juce::ValueTree& identity)
@@ -5620,7 +5699,9 @@ juce::Result ProjectSession::save(const juce::File& file)
     rememberDocument(file);
     edit->resetChangedStatus();
     modified = false;
-    pluginsShownSinceSave.clear(); // plugin editors count again from here
+    pluginsShownSinceSave.clear(); // plugin editors count again from here; an editor still open keeps counting
+    for (auto* p : te::getAllPlugins(*edit, false))
+        if (p->windowState != nullptr && p->windowState->isWindowShowing()) pluginsShownSinceSave.add(p->itemID);
     return juce::Result::ok();
 }
 

@@ -16,6 +16,8 @@ public:
     void paint(juce::Graphics&) override;
     void refresh();
     void setPlayhead(double projectBeat);
+    // Follow playhead: scrolls by a page when the playhead leaves the visible time range.
+    void revealPlayhead(double projectBeat);
     std::function<void()> onChanged, onSeek, onOpenEditor;
     std::function<void(juce::String)> onError;
     std::function<bool(const juce::KeyPress&, bool partTarget)> onCommandKey;

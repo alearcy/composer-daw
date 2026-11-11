@@ -167,6 +167,11 @@ struct TakesChecks
         require(s.compTake(track.state, 1, 4, 8).wasOk() && s.flattenComp({ whole->state }).wasOk() && takes::count(whole->state) == 0
                 && pitches(*whole) == std::vector<int> { 60, 76, 72, 64, 65 }, "D66 flatten keeps what plays");
         require(s.undo() && takes::count(whole->state) == 2, "D66 undo flatten");
+        // D99: a take added without recording is empty, plays over the whole part and opens the lanes.
+        const auto playedBefore = pitches(*whole);
+        require(s.newTake({ whole->state }).wasOk() && takes::count(whole->state) == 3 && pitches(*whole).empty()
+                && s.takeLanesShown(track.state) && s.takeNotes(whole->state, 2).empty(), "D99 new take is empty and plays");
+        require(s.undo() && takes::count(whole->state) == 2 && pitches(*whole) == playedBefore, "D99 undo new take");
 
         // Take to new track: take 2 as a normal part on a track below.
         const int tracksBefore = channelTracks(*s.edit).size();

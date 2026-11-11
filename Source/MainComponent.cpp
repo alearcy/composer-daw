@@ -359,6 +359,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
         const auto beat = session.positionInBeats();
         roll.setPlayhead(beat);
         arrangement.setPlayhead(beat);
+        followPlayhead(beat);
         updateTransport();
         showStatus("Playhead moved | Playback stopped");
     };
@@ -578,6 +579,11 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
         showStatus(session.automationRead() ? "Automation read on: every lane plays its curve"
                                             : "Automation read off: curves are ignored and controls stay where they are put");
     };
+    addAndMakeVisible(countInButton);
+    countInButton.setTitle("Count-in");
+    countInButton.setMouseClickGrabsKeyboardFocus(false);
+    countInButton.setColour(juce::TextButton::buttonOnColourId, palette::accent);
+    countInButton.onClick = [this] { showCountInMenu(); };
     // The metronome sits beside the loop glyph: both are transport states, both lit in the accent.
     metronomeButton.onClick = [this]
     {
@@ -694,7 +700,8 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::newDocument); add(command::openDocument);
         // D98: the recent sessions, newest first; a missing file is listed but cannot be opened.
         menu.addSubMenu("Open Recent", owner.recentMenu());
-        add(command::save); add(command::saveAs, true);
+        add(command::save); add(command::saveAs);
+        add(command::closeDocument, true);
         add(command::importMidi, true); add(command::exportMidi);
        #if !JUCE_MAC
         // macOS keeps the settings in the app menu; elsewhere File is their menu-bar home.
@@ -982,6 +989,28 @@ void MainComponent::showSettings(int category)
             const auto last = safe->session.lastDocument();
             rows->add("On launch", std::move(choice),
                       last == juce::File() ? juce::String("No session opened or saved yet") : "Last: " + last.getFullPathName());
+            return rows;
+        } });
+    categories.push_back({ "General", {
+        Setting { "Follow playhead", "Arrangement and piano roll scroll with the playhead", "follow playhead scroll sync arrangement piano roll" },
+        Setting { "Open plugin window on load", "A loaded plugin shows its window at once", "plugin window open load editor" } },
+        [safe]() -> std::unique_ptr<juce::Component>
+        {
+            if (!safe) return nullptr;
+            auto rows = std::make_unique<SettingsRows>();
+            const auto toggle = [safe, &rows](const juce::String& label, int id, std::function<bool()> state, const juce::String& caption)
+            {
+                auto button = std::make_unique<juce::ToggleButton>("On");
+                button->setTitle(label);
+                button->setToggleState(state(), juce::dontSendNotification);
+                auto* raw = button.get();
+                button->onClick = [safe, raw, id, state] { if (!safe) return; safe->commands.invoke(id); raw->setToggleState(state(), juce::dontSendNotification); };
+                rows->add(label, std::move(button), caption);
+            };
+            toggle("Follow playhead", command::toggleFollowPlayhead, [safe] { return safe && safe->session.followPlayhead(); },
+                   "During playback, recording and after a locate, the arrangement and the piano roll scroll to keep the playhead in view");
+            toggle("Open plugin on load", command::toggleOpenPluginOnLoad, [safe] { return safe && safe->session.openPluginOnLoad(); },
+                   "A loaded instrument or effect opens its window at once; off, a double-click on its slot opens it");
             return rows;
         } });
     auto panel = std::make_unique<SettingsPanel>(std::move(categories), category);
@@ -1890,7 +1919,7 @@ void MainComponent::resized()
     transportBounds = { pad, menuY, getWidth() - pad * 2, style::metrics::transportHeight };
    #else
     menuBar.setBounds(pad, menuY, 132, style::metrics::menuBarHeight);
-    commandsButton.setBounds(getWidth() - pad - 108, menuY + 2, 108, style::metrics::menuBarHeight - 4);
+    commandsButton.setBounds(getWidth() - pad - 28, menuY, 28, style::metrics::menuBarHeight);
     subtitle.setBounds(menuBar.getRight() + 12, menuY, commandsButton.getX() - menuBar.getRight() - 24,
                        style::metrics::menuBarHeight);
     transportBounds = { pad, menuBar.getBottom() + 4, getWidth() - pad * 2, style::metrics::transportHeight };
@@ -1916,6 +1945,11 @@ void MainComponent::resized()
             recordModeButton.setBounds(x, ty + 2, recordModeWidth, style::metrics::toolTarget - 4);
             x += recordModeWidth + 4;
         }
+        if (button == &metronomeButton)
+        {
+            countInButton.setBounds(x, ty + 2, countInWidth, style::metrics::toolTarget - 4);
+            x += countInWidth + 4;
+        }
     }
     x += 4;
     auto transport = [&](juce::Component& component, int width)
@@ -1934,21 +1968,20 @@ void MainComponent::resized()
     // D65: the time counter yields to the transport glyphs when the right-hand group would overlap it.
     const int rightGroup = transportBounds.getRight() - 8 - 112 - 6
    #if JUCE_MAC
-        - 76 - 6
+        - style::metrics::toolTarget - 6
    #endif
         ;
     secondaryPosition.setVisible(x + 112 <= rightGroup);
     if (secondaryPosition.isVisible()) transport(secondaryPosition, 112);
     else secondaryPosition.setBounds({});
     // D60: MONITOR and its on/off glyph sit at the right end of the transport bar
-    // (F05: on macOS, left of Commands...; D93 removed the settings glyph, settings live in the app menu).
-    int monitorRight = transportBounds.getRight() - 8;
-   #if JUCE_MAC
-    commandsButton.setBounds(monitorRight - 76, ty + 2, 76, style::metrics::toolTarget - 4);
-    monitorRight = commandsButton.getX() - 6;
-   #endif
+    // (F05: on macOS the Commands search glyph sits just before it; D93 removed the settings glyph, settings live in the app menu).
     const int monitorHeight = style::metrics::toolTarget - 4;
-    monitorFxButton.setBounds(monitorRight - 112, ty + 2, 112, monitorHeight);
+    monitorFxButton.setBounds(transportBounds.getRight() - 8 - 112, ty + 2, 112, monitorHeight);
+   #if JUCE_MAC
+    commandsButton.setBounds(monitorFxButton.getX() - 6 - style::metrics::toolTarget, ty,
+                             style::metrics::toolTarget, style::metrics::toolTarget);
+   #endif
     monitorBypassButton.setBounds(112 - monitorHeight, 0, monitorHeight, monitorHeight);
     const int toolbarY = getHeight() - 44 - lowerPanelHeight() + 12;
     // The lower panels live between the side drawers, which take the whole height.
@@ -2035,6 +2068,13 @@ void MainComponent::resized()
     deleteButton.setBounds(inspectorX + 100, y + 4, 92, 28);
     help.setBounds(inspectorX, y + 48, 200, std::max(0, getHeight() - y - 96));
 }
+void MainComponent::followPlayhead(double beat)
+{
+    // shortcut: reads the setting from the properties file each tick; cache it if profiling shows the cost.
+    if (!session.followPlayhead()) return;
+    arrangement.revealPlayhead(beat);
+    if (editorOpen) roll.revealPlayhead(beat);
+}
 void MainComponent::timerCallback()
 {
     session.updateRecordingPreview();
@@ -2049,6 +2089,7 @@ void MainComponent::timerCallback()
     const auto beat = session.displayPositionInBeats();
     roll.setPlayhead(beat);
     arrangement.setPlayhead(beat);
+    if (session.isPlaying() || session.isRecording()) followPlayhead(beat);
     if (++statusTicks < 6) return;
     statusTicks = 0;
     const auto status = session.instrumentLoadStatus();
@@ -2106,6 +2147,43 @@ void MainComponent::showRecordModeMenu()
     {
         if (safe != nullptr && chosen != 0) safe->commands.invoke(chosen);
     });
+}
+void MainComponent::showCountInMenu()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&look);
+    const auto bars = session.countIn();
+    const bool idle = !session.isPlaying() && !session.isRecording();
+    const auto add = [&](int id, const juce::String& text, bool ticked)
+    {
+        juce::PopupMenu::Item item(text);
+        item.itemID = id;
+        item.isTicked = ticked;
+        item.isEnabled = idle;
+        item.shortcutKeyDescription = commands.shortcut(id);
+        menu.addItem(std::move(item));
+    };
+    add(command::countInOff, "Off", bars == ProjectSession::CountIn::off);
+    add(command::countInOneBar, "1 bar", bars == ProjectSession::CountIn::oneBar);
+    add(command::countInTwoBars, "2 bars", bars == ProjectSession::CountIn::twoBars);
+    menu.addSeparator();
+    add(command::countInOnPlay, "Also on Play (not only Record)", session.countInOnPlay());
+    juce::Component::SafePointer<MainComponent> safe(this);
+    menu.showMenuAsync(menuAnchor::options(&countInButton), [safe](int chosen)
+    {
+        if (safe != nullptr && chosen != 0) safe->commands.invoke(chosen);
+    });
+}
+void MainComponent::updateCountInButton()
+{
+    const auto bars = session.countIn();
+    const bool on = bars != ProjectSession::CountIn::off;
+    countInButton.setButtonText(bars == ProjectSession::CountIn::oneBar ? "1 BAR" : bars == ProjectSession::CountIn::twoBars ? "2 BARS" : "COUNT");
+    countInButton.setToggleState(on, juce::dontSendNotification);
+    countInButton.setEnabled(!session.isPlaying() && !session.isRecording());
+    countInButton.setTooltip(on ? juce::String("Count-in: ") + (bars == ProjectSession::CountIn::oneBar ? "1 bar" : "2 bars")
+                                    + (session.countInOnPlay() ? " before Play and Record" : " before Record") + " (click only)"
+                                : juce::String("Count-in off"));
 }
 void MainComponent::showTrackRecordModeMenu(const juce::ValueTree& track, juce::Component& anchor)
 {
@@ -2166,6 +2244,7 @@ void MainComponent::updateTransport()
     recordModeButton.setTitle("Record mode: " + takes::name(session.recordMode()));
     recordModeButton.setTooltip("Record mode: " + takes::name(session.recordMode()) + " (tracks on Global follow it)");
     recordModeButton.repaint();
+    updateCountInButton();
     if (!session.checkMidiConnection()) showStatus("Legacy MIDI unavailable; route retained. Load VirtualExternal in FX 1 and configure its MIDI/audio return.", true);
     if (const auto warning = session.takeArticulationPlaybackError(); warning.isNotEmpty()) showStatus(warning, true);
     playButton.setEnabled(session.canPlay() && !session.isPlaying());
@@ -2739,6 +2818,17 @@ void MainComponent::newDocument()
             safe->refresh();
             safe->showStatus("Nuova composizione vuota.");
         }
+    });
+}
+void MainComponent::closeDocument()
+{
+    juce::Component::SafePointer<MainComponent> safe(this);
+    confirmDiscard([safe]
+    {
+        if (!safe || !safe->showResult(safe->session.newComposition(false))) return;
+        safe->roll.resetProposedNoteLength();
+        safe->refresh();
+        safe->showStartupChooser({});
     });
 }
 void MainComponent::openDocument()

@@ -171,6 +171,8 @@ public:
     // Each acts on the given parts that hold the take (one undo step).
     juce::Result useWholeTake(const std::vector<juce::ValueTree>& parts, int take);
     juce::Result deleteTake(const std::vector<juce::ValueTree>& parts, int take);
+    // An empty take added to each MIDI part and played over all of it, without recording; take lanes open.
+    juce::Result newTake(const std::vector<juce::ValueTree>& parts);
     juce::Result flattenComp(const std::vector<juce::ValueTree>& parts);
     juce::Result takeToNewTrack(const std::vector<juce::ValueTree>& parts, int take);
     // The parts of a track that hold the take.
@@ -205,6 +207,19 @@ public:
     // F03: where a Play press starts. Resume keeps the playhead; previousStart replays the passage
     // from the position the last run began at, until the composer moves the playhead. The mode is
     // document view state: it reopens with the project and never dirties it or joins the history.
+    // Count-in: the click alone for one or two bars (of the first meter) before the start position. Record
+    // always counts in when it is on; Play only with countInOnPlay and the loop off. Machine settings.
+    enum class CountIn { off, oneBar, twoBars };
+    CountIn countIn() const;
+    juce::Result setCountIn(CountIn);
+    bool countInOnPlay() const;
+    juce::Result setCountInOnPlay(bool);
+    // Machine settings (Settings › General): a loaded plugin opens its window at once; the arrangement and
+    // the piano roll scroll to keep the playhead in view. Both default on.
+    bool openPluginOnLoad() const;
+    juce::Result setOpenPluginOnLoad(bool);
+    bool followPlayhead() const;
+    juce::Result setFollowPlayhead(bool);
     enum class PlayStartMode { resume, previousStart };
     PlayStartMode playStartMode() const { return playStartModeState; }
     void setPlayStartMode(PlayStartMode);
@@ -1378,6 +1393,8 @@ private:
     tracktion::AudioTrack* sidechainBus(const tracktion::Plugin&) const;
     // Drops links whose plugin, sources or bus are gone, inside the caller's transaction.
     void pruneSidechains();
+    // Opens a just-loaded plugin's window when openPluginOnLoad is on.
+    void showOnLoad(tracktion::Plugin&);
     // D53 helpers (ArrangementTrack.cpp).
     juce::ValueTree arrangementList(bool create);
     juce::ValueTree findBlockTree(int id) const;

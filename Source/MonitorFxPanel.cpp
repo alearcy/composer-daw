@@ -231,12 +231,12 @@ void MonitorFxPanel::showAddMenu(const MonitorFx::Pair& pair, int beforeSlot)
                 PluginPicker::launch(std::make_unique<PluginPicker>("Monitor FX " + safe->session.monitorFx().pairName(pair), available,
                     "Audio effects", "Monitoring only: never rendered", "Add",
                     [safe, pair, beforeSlot](const juce::PluginDescription& plugin)
-                    { if (safe) safe->apply(safe->session.monitorFx().addPlugin(pair, plugin, beforeSlot)); }),
+                    { if (safe) safe->addPlugin(pair, plugin, beforeSlot); }),
                     PluginPicker::atPointer());
                 return;
             }
             if (juce::isPositiveAndBelow(id - 10, available.size()))
-                safe->apply(safe->session.monitorFx().addPlugin(pair, available[id - 10], beforeSlot));
+                safe->addPlugin(pair, available[id - 10], beforeSlot);
         });
 }
 void MonitorFxPanel::showSlotMenu(const MonitorFx::Pair& pair, int slot)
@@ -269,6 +269,16 @@ void MonitorFxPanel::showSlotMenu(const MonitorFx::Pair& pair, int slot)
             else if (id == 5) safe->showAddMenu(pair, slot);
             else if (id == 6) monitor.removePlugin(pair, slot);
         });
+}
+void MonitorFxPanel::addPlugin(const MonitorFx::Pair& pair, const juce::PluginDescription& plugin, int beforeSlot)
+{
+    auto& fx = session.monitorFx();
+    const auto result = fx.addPlugin(pair, plugin, beforeSlot);
+    // D99: with Open plugin on load, the new slot opens its editor at once.
+    if (result.wasOk() && session.openPluginOnLoad())
+        if (const auto* chain = fx.chain(pair); chain != nullptr && !chain->slots.empty())
+            fx.showEditor(pair, beforeSlot >= 0 && beforeSlot < static_cast<int>(chain->slots.size()) ? beforeSlot : static_cast<int>(chain->slots.size()) - 1);
+    apply(result);
 }
 void MonitorFxPanel::apply(const juce::Result& result)
 {

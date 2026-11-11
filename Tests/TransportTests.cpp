@@ -38,6 +38,7 @@ void checkPlaybackStartup();
 #include "TapTempoChecks.h"
 #include "ConductorChecks.h"
 #include "CaptureChecks.h"
+#include "CountIn.h"
 #include "TakesNativeChecks.h"
 // D30: the click is Tracktion's own click node, summed at the output-device boundary. This renders
 // the graph through the engine's hosted device, so tempo alignment, the level setting and the
@@ -103,6 +104,107 @@ static void checkMetronomeAudio(const juce::File& directory)
     require(offAgain.getMagnitude(0, 0, offAgain.getNumSamples()) < 1e-6f,
         "Switching the metronome off silences the click");
     std::cout << "D30 metronome render PASS; listening NOT VERIFIED\n";
+}
+// D99: a count-in plays the click alone. The live graph is rendered through the engine's hosted device: a
+// note inside the count-in bar would sound without the gate, and the music sounds once the start is reached.
+static void checkCountInAudio(const juce::File& directory)
+{
+    struct Tone : composer::HeldNoteInstrument
+    {
+        void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
+        {
+            HeldNoteInstrument::processBlock(audio, midi);
+            if (held)
+                for (int c = 0; c < audio.getNumChannels(); ++c)
+                    juce::FloatVectorOperations::fill(audio.getWritePointer(c), 0.125f, audio.getNumSamples());
+        }
+    };
+    ProjectSession session(directory.getChildFile("CountInAudio"));
+    require(session.setOpenPluginOnLoad(false).wasOk(), "D99 count-in: no plugin window in the fixture");
+    require(session.addPart(0, 0).wasOk(), "D99 count-in: a part");
+    std::vector<juce::ValueTree> added;
+    // One note inside the count-in bar (beats 0-4) and one from the start (beat 4): the tone never stops.
+    require(session.addNotes({ { 0, 4, 64, 100 }, { 4, 8, 60, 100 } }, added).wasOk(), "D99 count-in: notes");
+    te::Engine* engine = nullptr;
+    for (auto* candidate : te::Engine::getEngines())
+        if (!candidate->getActiveEdits().getEdits().isEmpty()) { engine = candidate; break; }
+    require(engine != nullptr, "D99 count-in: the session engine");
+    engine->getPluginManager().createPluginInstance = [](const juce::PluginDescription& description, double, int, juce::String&)
+        -> std::unique_ptr<juce::AudioPluginInstance>
+    { return description.name == "D08 test instrument" ? std::make_unique<Tone>() : nullptr; };
+    juce::PluginDescription description;
+    HeldNoteInstrument().fillInPluginDescription(description);
+    require(session.loadInstrument(description).wasOk(), "D99 count-in: host the tone instrument");
+    for (int i = 0; i < 40 && session.instrumentName() == "None"; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(25);
+    require(session.instrumentName() != "None", "D99 count-in: the tone instrument is in the slot");
+    auto* edit = engine->getActiveEdits().getEdits()[0];
+    const te::HostedAudioDeviceInterface::Parameters params {
+        .sampleRate = 44100.0, .blockSize = 512, .useMidiDevices = false, .inputChannels = 0, .outputChannels = 2 };
+    auto player = te::test_utilities::createEnginePlayer(*edit, params);
+    const int beatSamples = 22050, barSamples = 88200;
+    const auto between = [&](const juce::AudioBuffer<float>& b, int beat) { return peakIn(b, beat * beatSamples + beatSamples / 2, beatSamples / 5); };
+    const auto onBeat = [&](const juce::AudioBuffer<float>& b, int beat) { return peakIn(b, beat * beatSamples, beatSamples / 10); };
+    require(!session.metronomeEnabled(), "D99 count-in: metronome off");
+    session.stop(); // the player starts the transport; the session starts it itself below
+
+    // Control: without a count-in the note in bar 1 sounds.
+    require(session.setCountIn(ProjectSession::CountIn::off).wasOk(), "D99 count-in off");
+    require(session.seek(0).wasOk(), "D99 control seek");
+    { const auto played = session.play(); if (played.failed()) std::cout << played.getErrorMessage() << "\n"; require(played.wasOk(), "D99 control play"); }
+    auto plain = player->process(barSamples);
+    require(between(plain, 1) > 0.05f, "D99 control: the note in bar 1 sounds without a count-in");
+    session.stop();
+
+    // One bar of count-in on Play from beat 4: the bar before is click only, then the music.
+    require(session.setCountIn(ProjectSession::CountIn::oneBar).wasOk() && session.setCountInOnPlay(true).wasOk(), "D99 count-in on Play");
+    require(session.seek(4).wasOk() && session.play().wasOk() && session.positionInBeats() < 1.0, "D99 Play starts a bar early");
+    auto counted = player->process(barSamples);
+    for (int beat = 0; beat < 4; ++beat)
+    {
+        require(onBeat(counted, beat) > 0.05f, "D99 each count-in beat clicks with the metronome off");
+        require(between(counted, beat) < 1.0e-4f, "D99 between the clicks the count-in is silent");
+    }
+    auto music = player->process(beatSamples);
+    require(between(music, 0) > 0.05f, "D99 the music sounds from the start position");
+    require(!std::isfinite(composer::countIn::silenceUntilSeconds.load()), "D99 the gate disarms once the start is reached (loop passes play untouched)");
+    session.stop();
+
+    // Stop during the count-in returns to the start.
+    require(session.seek(4).wasOk() && session.play().wasOk(), "D99 Play again");
+    player->process(beatSamples);
+    session.stop();
+    require(std::abs(session.positionInBeats() - 4.0) < 1.0e-3, "D99 Stop in the count-in returns to the start");
+
+    // Record-only count-in: Play starts at the playhead and sounds at once.
+    require(session.setCountInOnPlay(false).wasOk() && session.seek(0).wasOk() && session.play().wasOk()
+            && session.positionInBeats() < 0.1, "D99 Record-only count-in leaves Play alone");
+    auto direct = player->process(beatSamples);
+    require(between(direct, 0) > 0.05f, "D99 Play without its count-in sounds at once");
+    session.stop();
+    // Record counts in through Tracktion (rec-only setting): the bar before the take is click only, then the
+    // existing material plays (Merge) while the take records from the playhead.
+    juce::String inputID;
+    session.updateMidiInputs(); pump(250);
+    // The hosted test device lists the "Any" input; nothing is played into it.
+    for (const auto& d : session.midiInputs()) if (d.name == "Any") inputID = d.identifier;
+    require(inputID.isNotEmpty() && session.setMidiInput(inputID).wasOk(), "D99 count-in: a MIDI input to record from");
+    require(session.seek(4).wasOk(), "D99 record seek");
+    { const auto recorded = session.record(); if (recorded.failed()) std::cout << recorded.getErrorMessage() << "\n";
+      require(recorded.wasOk() && session.isRecording(), "D99 record with a count-in"); }
+    auto preRecord = player->process(barSamples + beatSamples);
+    // Tracktion's count-in starts half a beat earlier than the bar; its clicks are on the bar's beats.
+    const int lead = beatSamples / 2;
+    for (int beat = 0; beat < 4; ++beat)
+    {
+        require(peakIn(preRecord, lead + beat * beatSamples, beatSamples / 10) > 0.05f, "D99 each record count-in beat clicks");
+        require(peakIn(preRecord, lead + beat * beatSamples + beatSamples / 2, beatSamples / 5) < 1.0e-4f,
+                "D99 between the record count-in clicks it is silent");
+    }
+    require(peakIn(preRecord, lead + barSamples + beatSamples / 4, beatSamples / 5) > 0.05f, "D99 the take's material sounds from the start");
+    session.stop();
+    require(!session.isRecording(), "D99 the take stops");
+    require(session.setCountIn(ProjectSession::CountIn::off).wasOk(), "D99 count-in off again");
+    std::cout << "D99 count-in render PASS (Play and Record); listening NOT VERIFIED\n";
 }
 // UI08: a press on the piano-roll keybed sounds that pitch through the selected track's own
 // instrument, at the velocity of the press position. The engine graph is rendered here, so the note
@@ -849,6 +951,7 @@ int main(int argc, char** argv)
             std::cout << "Native software MIDI loopback PASS; physical timing/listening NOT VERIFIED\n";
         }
         checkMetronomeAudio(directory);
+        checkCountInAudio(directory);
         checkKeybedAudition(directory);
         checkInstrumentRackLive(directory);
         directory.deleteRecursively();
