@@ -203,6 +203,7 @@ static void checkCountInAudio(const juce::File& directory)
     auto preRecord = player->process(barSamples + beatSamples);
     // Tracktion's count-in starts half a beat earlier than the bar; its clicks are on the bar's beats.
     const int lead = beatSamples / 2;
+    require(peakIn(preRecord, 0, lead - 64) < 1.0e-4f, "D99 nothing sounds before the first record count-in click");
     for (int beat = 0; beat < 4; ++beat)
     {
         require(peakIn(preRecord, lead + beat * beatSamples, beatSamples / 10) > 0.05f, "D99 each record count-in beat clicks");
@@ -212,8 +213,24 @@ static void checkCountInAudio(const juce::File& directory)
     require(peakIn(preRecord, lead + barSamples + beatSamples / 4, beatSamples / 5) > 0.05f, "D99 the take's material sounds from the start");
     session.stop();
     require(!session.isRecording(), "D99 the take stops");
+    // Loop Record with the playhead outside the loop: Tracktion pre-rolls into the loop start, and that bar is
+    // click only from its first sample (no blip of music before the first click), then the take's material plays.
+    require(session.setLocators(locator::Kind::loop, locator::Range { 8, 12 }).wasOk() && session.setLooping(true).wasOk(),
+            "D99 loop 8..12");
+    require(session.seek(0).wasOk() && session.record().wasOk() && session.isRecording(), "D99 loop record with a count-in");
+    auto looped = player->process(barSamples + beatSamples);
+    require(peakIn(looped, 0, lead - 64) < 1.0e-4f, "D99 nothing sounds before the first loop count-in click");
+    for (int beat = 0; beat < 4; ++beat)
+    {
+        require(peakIn(looped, lead + beat * beatSamples, beatSamples / 10) > 0.05f, "D99 each loop count-in beat clicks");
+        require(peakIn(looped, lead + beat * beatSamples + beatSamples / 2, beatSamples / 5) < 1.0e-4f,
+                "D99 between the loop count-in clicks it is silent");
+    }
+    require(peakIn(looped, lead + barSamples + beatSamples / 4, beatSamples / 5) > 0.05f, "D99 the loop's material sounds from its start");
+    session.stop();
+    require(session.setLooping(false).wasOk(), "D99 loop off");
     require(session.setCountIn(ProjectSession::CountIn::off).wasOk(), "D99 count-in off again");
-    std::cout << "D99 count-in render PASS (Play and Record); listening NOT VERIFIED\n";
+    std::cout << "D99 count-in render PASS (Play, Record, loop Record); listening NOT VERIFIED\n";
 }
 // UI08: a press on the piano-roll keybed sounds that pitch through the selected track's own
 // instrument, at the velocity of the press position. The engine graph is rendered here, so the note

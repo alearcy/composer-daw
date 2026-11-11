@@ -60,7 +60,9 @@ cut the latency-length start of every loop pass, and external MIDI lost controll
 fixed as described above. A second review of the fixes confirmed them and found the Record gate armed at the
 playhead instead of the loop start when looping (a pre-roll blip); it is now armed where Tracktion starts the take.
 Also: the gate fades in over 5 ms at the start, preview edits are never gated, and a low-latency buffer restart
-during a count-in keeps its clicks. The user listened in the app and heard the click alone before the start (2026-11-11).
+during a count-in keeps its clicks. A third review of the final code found no defects (loop range and punch
+cases checked against Tracktion's performRecord). The render test also covers loop Record with the playhead
+outside the loop; the hosted test player cannot reproduce the pre-roll race, so that fix rests on review. The user listened in the app and heard the click alone before the start (2026-11-11).
 
 ## Limits
 
