@@ -288,6 +288,31 @@ struct TrackHeaderRects
     HeaderDensity density = HeaderDensity::full;
 };
 TrackHeaderRects layoutTrackHeader(juce::Rectangle<int>, int folderDepth);
+
+// UI10.5: the arrangement header's controls on the name line, in fixed right-aligned columns shared
+// by the whole track list, so M, S, arm and the chips line up from the first track to the master.
+// Right to left: overflow, solo, mute, monitor, arm, automation mode, A n, T n, macros, inline notes.
+enum class HeaderSlot { overflow, solo, mute, monitor, arm, mode, automation, takes, macros, notes, count };
+enum class HeaderRowKind { track, routing, folder, master };
+// Which optional columns any visible row of the list uses; a column exists for every row once one
+// row needs it, so a row without that control keeps the column empty instead of shifting the rest.
+struct HeaderColumns { bool arm = false, mode = true, automation = true, takes = false, macros = false, notes = false; };
+struct HeaderControls
+{
+    std::array<juce::Rectangle<int>, static_cast<size_t>(HeaderSlot::count)> slots {}; // empty: not shown
+    juce::Rectangle<int> mono;   // the master's MONO, spanning the arm and monitor columns
+    juce::Rectangle<int> line;   // the name line the controls sit on
+    juce::Rectangle<int> routes; // large rows: the second line for the route slots, else empty
+    int nameRight = 0;           // the name ends here
+    HeaderDensity density = HeaderDensity::full;
+    juce::Rectangle<int> slot(HeaderSlot s) const { return slots[static_cast<size_t>(s)]; }
+};
+// `row` is the header area left of the meter, in the header's coordinates; `nameLeft` where the name
+// starts. Targets are 20 pixels on every D18 height. Columns leave whole, from the end of the order above, as the header narrows: the mode and
+// A n need 300 pixels, T n 360, macros 400, notes 440, and the name keeps at least 72.
+// `listWidth` is the list's full header width (a nested row is narrower by its indent): the columns
+// a list keeps are decided once, for every row; -1 uses the row's own width.
+HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, HeaderRowKind, const HeaderColumns&, int listWidth = -1);
 // Real JUCE buttons are placed using the returned rectangles; painting creates no hit targets.
 void paintTrackHeader(juce::Graphics&, juce::Rectangle<int>, const juce::String& name,
                       juce::Colour trackColour, int depth, bool selected);

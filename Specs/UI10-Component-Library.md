@@ -1,6 +1,6 @@
 # UI10 — Component library, kit consolidation and layout fixes
 
-Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.4 done 2026-11-11; next: UI10.5 track header.
+Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.5 done 2026-11-11; next: UI10.6 Sections menu.
 
 ## Goal
 
@@ -234,4 +234,17 @@ plugin editor UIs.
   (`UI/Library/snapshots/channel-strip.png`, `mixer.png`) compared with board "Fix 1": order, the
   Track block, the full-width automation chip and M/S under the fader match. Not verified: the
   running app and gestures.
+- **UI10.5 done (2026-11-11).** Kit `layoutHeaderControls` (with `HeaderColumns`, `HeaderSlot`,
+  `HeaderRowKind`) owns the header layout; `Arrangement.cpp` places every control from it and the
+  hand-written coordinates and the three `nameWidthFor` copies are gone. Columns are list-wide and
+  decided from the list's header width, so nested rows keep them. User decision: the default header
+  column is 320 pixels (at 260 the mode chip and A n would not fit beside a 72-pixel name). Changes
+  from the board, by evidence: targets stay 20 pixels on compact rows (the accessibility checks
+  require 20-pixel hit targets on every D18 height), so compact rows differ by the smaller name only;
+  route slots appear only on large rows' second line (the old inline slots on wide compact rows are
+  gone, as the board shows). Tests updated to the approved behaviour: the D66 T 2 check widens the
+  header to 380 (T n from 360), the D19 route check uses large rows. Proof: kit tests 1/1 (column
+  alignment at every height, kinds, narrow/wide drops, MONO span, nested rows), app ctest 9/9, real
+  render `UI/Library/snapshots/track-header.png` (columns aligned from Piano to the master). Not
+  verified: the running app and gestures.
 

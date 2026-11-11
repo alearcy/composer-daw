@@ -992,6 +992,76 @@ TrackHeaderRects layoutTrackHeader(juce::Rectangle<int> b, int depth)
     const auto inset = juce::jlimit(0, maxDepth, depth) * metrics::nesting;
     r.name = b.withTrimmedLeft(84 + inset).withTrimmedRight(6); return r;
 }
+HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, HeaderRowKind kind, const HeaderColumns& columns, int listWidth)
+{
+    HeaderControls r;
+    if (row.isEmpty()) return r;
+    r.density = row.getHeight() < 30 ? HeaderDensity::compact : HeaderDensity::full;
+    const bool large = row.getHeight() >= 70;
+    r.line = row.withHeight(large ? 22 : row.getHeight());
+    if (large) r.routes = row.withTrimmedTop(26).withHeight(20);
+    constexpr int gap = 2, pitch = 22;
+    struct Column { HeaderSlot slot; int width; bool present; int needs; };
+    const std::array<Column, 10> order {{
+        { HeaderSlot::overflow, pitch, true, 0 }, { HeaderSlot::solo, pitch, true, 0 }, { HeaderSlot::mute, pitch, true, 0 },
+        { HeaderSlot::monitor, pitch, columns.arm, 0 }, { HeaderSlot::arm, pitch, columns.arm, 0 },
+        { HeaderSlot::mode, 58, columns.mode, 300 }, { HeaderSlot::automation, 32, columns.automation, 300 },
+        { HeaderSlot::takes, 30, columns.takes, 360 }, { HeaderSlot::macros, 30, columns.macros, 400 },
+        { HeaderSlot::notes, pitch, columns.notes && columns.arm, 440 } }};
+    // Which columns the list keeps at this width: whole columns, from the end, until the name fits.
+    std::array<int, 10> x {};
+    int kept = 0;
+    {
+        const int decide = listWidth > 0 ? listWidth : row.getWidth();
+        int left = row.getRight(), budget = decide; // the name's room in the list's widest row
+        for (size_t i = 0; i < order.size(); ++i)
+        {
+            const auto& c = order[i];
+            if (!c.present) { x[i] = -1; continue; }
+            if (c.needs > 0 && decide < c.needs) break;
+            if (budget - c.width - gap - nameLeft < 72 && c.needs > 0) break;
+            left -= c.width + (i > 0 ? gap : 0);
+            budget -= c.width + (i > 0 ? gap : 0);
+            x[i] = left;
+            kept = static_cast<int>(i) + 1;
+        }
+        for (size_t i = static_cast<size_t>(kept); i < order.size(); ++i) x[i] = -1;
+        r.nameRight = juce::jmax(nameLeft, left - 4);
+    }
+    // Targets stay 20 pixels (the accessible minimum) on every D18 height; only a row shorter than
+    // 22 pixels shrinks them. Compact rows differ by their smaller name, not by smaller controls.
+    const int targetHeight = juce::jmin(20, juce::jmax(0, row.getHeight() - 2));
+    const int y = r.line.getCentreY() - targetHeight / 2;
+    // What each row kind shows inside the shared columns; the others stay empty.
+    const auto shows = [kind](HeaderSlot s)
+    {
+        switch (kind)
+        {
+            case HeaderRowKind::track:   return true;
+            case HeaderRowKind::routing: return s != HeaderSlot::arm && s != HeaderSlot::monitor && s != HeaderSlot::notes && s != HeaderSlot::takes;
+            case HeaderRowKind::folder:  return s == HeaderSlot::overflow || s == HeaderSlot::mute || s == HeaderSlot::solo || s == HeaderSlot::automation;
+            case HeaderRowKind::master:  return s == HeaderSlot::overflow || s == HeaderSlot::mute || s == HeaderSlot::mode || s == HeaderSlot::automation;
+        }
+        return false;
+    };
+    for (size_t i = 0; i < order.size(); ++i)
+    {
+        if (x[i] < 0 || !shows(order[i].slot)) continue;
+        const int w = order[i].width;
+        r.slots[i] = juce::Rectangle<int>(x[i] + (order[i].width - w) / 2, y, w, targetHeight).getIntersection(row);
+    }
+    if (kind == HeaderRowKind::master)
+    {
+        // MONO spans the arm and monitor columns (or sits beside M when the list has no arm column).
+        const auto mute = r.slot(HeaderSlot::mute);
+        const int right = (columns.arm && x[3] >= 0) ? x[3] + pitch : mute.getX() - gap;
+        const int left = (columns.arm && x[4] >= 0) ? x[4] : right - 44;
+        r.mono = juce::Rectangle<int>(left, y, right - left, targetHeight).getIntersection(row);
+        r.nameRight = juce::jmin(r.nameRight, r.mono.getX() - 4);
+    }
+    return r;
+}
+
 // Selected track/channel: a 1.5 px accent edge drawn inside the bounds, so touching strips keep two distinct edges.
 static void paintSelectionEdge(juce::Graphics& g, juce::Rectangle<int> b)
 { g.setColour(colours::accent.withAlpha(0.8f)); g.drawRect(b.toFloat(), 1.5f); }

@@ -257,28 +257,6 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         {
             if (timeline.owner.onTrackCommand) timeline.owner.onTrackCommand(id, target);
         }
-        // FX returns and buses hide the record/monitor columns, so their names can use
-        // the space those columns would reserve on a hybrid track.
-        static int nameWidth(int width, int height, bool hybrid = true)
-        {
-            // D55: every width also leaves the header meter's column free.
-            if (height >= 70) return width - 12 - HeaderMeter::width - 3;
-            return width >= 400 ? 80 : width - (hybrid ? 94 : 62);
-        }
-        // The master row carries mute, MONO and the overflow menu, so its name reserves the
-        // same room a hybrid row keeps for its record/monitor pair.
-        // D59.2: a compact header with pinned macros gives the macro-lane chip room left of M/S.
-        static constexpr int macrosChipWidth = 30, automationChipWidth = 32, takesChipWidth = 30, modeChipWidth = AutomationModeChip::width + 2;
-        static int nameWidthFor(int width, int height, ProjectSession::TrackRole role, bool pinnedMacros = false, bool takes = false)
-        {
-            // D62: the mode chip takes its column only from a 240 px column (the board's), as the A chip
-            // does where there is room; the commands and the strip's chip reach the mode otherwise.
-            const int mode = width >= 240 ? modeChipWidth : 0;
-            const int reserve = height < 70 && width < 400
-                ? automationChipWidth + mode + (pinnedMacros ? macrosChipWidth : 0) + (takes ? takesChipWidth : 0) : 0;
-            if (role == ProjectSession::TrackRole::master) return nameWidth(width, height, true) - reserve;
-            return nameWidth(width, height, trackRole::acceptsClips(role)) - reserve;
-        }
         bool folderHeader = false;
         void setFolderHeader(bool value)
         {
@@ -288,85 +266,50 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         void resized() override
         {
-            const bool large = getHeight() >= 70, wide = getWidth() >= 400;
             // The meter always owns a full-height column at the right edge; the controls sit left of it.
             meter.setBounds(getWidth() - HeaderMeter::width - 2, 2, HeaderMeter::width, std::max(4, getHeight() - 4));
-            const int right = getWidth() - HeaderMeter::width - 3;
-            const int y = large ? 23 : (getHeight() - 20) / 2;
-            const int x = large ? 6 : 88;
-            const bool hybridTrack = hybrid();
+            // UI10.5: every control on the name line, in the list's shared columns (kit layout).
             const bool masterRow = isMaster();
-            // A folder header also carries the disclosure triangle, so mute/solo move into
-            // the overflow menu while the column is narrow.
-            const bool compactHeader = folderHeader && !large && getWidth() < 260;
-            mute.setVisible(!compactHeader);
-            solo.setVisible(!compactHeader && !masterRow);
-            mono.setVisible(masterRow);
-            // D59.2: the macro-lane chip sits left of the M/S block (and of MONO on the master).
-            const int macroWidth = timeline.owner.session.hasPinnedMacros(target) ? macrosChipWidth : 0;
-            // D61: the A chip takes its column only where the header has room; the track menu and the
-            // commands reach the lanes otherwise.
-            const int baseBlock = (masterRow ? 100 : 74) + macroWidth;
-            const int automationWidth = right - baseBlock - automationChipWidth >= 2 ? automationChipWidth : 0;
-            const int modeWidth = automationWidth > 0 && getWidth() >= 240 ? modeChipWidth : 0;
-            // D66: the T chip beside A n wherever the A chip has its column (a compact header's name gives it room,
-            // see nameWidthFor); the overflow and the track menu reach the lanes otherwise.
-            const int takesWidth = hybridTrack && automationWidth > 0 && timeline.owner.session.trackTakeCount(target) >= 2
-                && right - baseBlock - automationWidth - modeWidth - takesChipWidth >= ((large || wide) ? x + 45 : 2) ? takesChipWidth : 0;
-            const int chipWidth = macroWidth + automationWidth + takesWidth + modeWidth;
-            const int block = baseBlock + automationWidth + takesWidth + modeWidth;
-            macrosToggle.setVisible(macroWidth > 0);
-            macrosToggle.setBounds(right - block, y, macroWidth - 2, 20);
-            automationToggle.setVisible(automationWidth > 0);
-            automationToggle.setBounds(right - block + macroWidth, y, std::max(0, automationWidth - 2), 20);
-            takesToggle.setVisible(takesWidth > 0);
-            takesToggle.setBounds(right - block + macroWidth + automationWidth, y, std::max(0, takesWidth - 2), 20);
-            modeChip.setVisible(modeWidth > 0);
-            modeChip.setBounds(right - block + macroWidth + automationWidth + takesWidth, y, std::max(0, modeWidth - 2), 20);
-            // Record/monitor need room left of mute; without it they stay in the overflow menu.
-            const bool recordFits = x + 45 <= right - block;
-            arm.setVisible(hybridTrack && (large || wide) && recordFits); monitor.setVisible(arm.isVisible());
-            arm.setBounds(x, y, 22, 20);
-            monitor.setBounds(x + 23, y, 22, 20);
-            notes.setBounds(x + 46, y, 22, 20);
-            // Stable M/S columns across variable row heights; compact headers
-            // keep record/monitor available through overflow instead of crowding names.
+            const auto kind = Timeline::headerKind(role(), folderHeader);
+            const auto layout = timeline.headerLayout(getWidth(), getHeight(), kind);
+            const auto& s = timeline.owner.session;
+            const auto place = [&](juce::Component& c, style::HeaderSlot slot, bool wanted = true)
+            {
+                const auto r = layout.slot(slot);
+                c.setVisible(wanted && !r.isEmpty());
+                // A hidden control keeps an intact 22 × 20 target, reached again by keyboard and overflow.
+                c.setBounds(r.isEmpty() ? juce::Rectangle<int>(0, 0, 22, 20) : r);
+            };
+            place(more, style::HeaderSlot::overflow);
+            place(mute, style::HeaderSlot::mute);
+            place(solo, style::HeaderSlot::solo, !masterRow);
+            mono.setVisible(masterRow && !layout.mono.isEmpty());
+            mono.setBounds(layout.mono);
+            place(arm, style::HeaderSlot::arm, hybrid());
+            place(monitor, style::HeaderSlot::monitor, hybrid());
+            place(notes, style::HeaderSlot::notes, hybrid());
+            place(modeChip, style::HeaderSlot::mode, !folderHeader);
+            place(automationToggle, style::HeaderSlot::automation);
+            place(takesToggle, style::HeaderSlot::takes, hybrid() && s.trackTakeCount(target) >= 2);
+            place(macrosToggle, style::HeaderSlot::macros, s.hasPinnedMacros(target));
+            // Large rows: the route slots on the second line, from the name to the meter.
+            const auto routes = layout.routes.withTrimmedLeft(6).withTrimmedRight(2);
+            const bool showRoutes = !routes.isEmpty() && !folderHeader;
+            const int count = masterRow ? 2 : 3;
+            const int width = std::max(8, routes.getWidth() / count);
+            input.setVisible(showRoutes && !masterRow);
+            output.setVisible(showRoutes);
+            fx.setVisible(showRoutes);
             if (masterRow)
             {
-                mute.setBounds(right - 100, y, 22, 20);
-                mono.setBounds(right - 75, y, 44, 20);
+                output.setBounds(routes.getX(), routes.getY(), width - 2, 20);
+                fx.setBounds(routes.getX() + width, routes.getY(), width - 2, 20);
             }
             else
             {
-                mute.setBounds(right - 74, y, 22, 20);
-                solo.setBounds(right - 51, y, 22, 20);
-            }
-            more.setBounds(right - 28, y, 24, 20);
-            // D49: a narrow column keeps inline editing in the overflow and context menus only.
-            notes.setVisible(arm.isVisible() && notes.getRight() < (macroWidth > 0 ? macrosToggle.getX()
-                : automationWidth > 0 ? automationToggle.getX() : modeWidth > 0 ? modeChip.getX() : (masterRow ? mono : mute).getX()));
-            // The master has no sends column and no room for solo: inserts and hardware output
-            // take the two route slots and stop before the mute/MONO/overflow block.
-            const bool slots = wide || (large && getWidth() >= 220);
-            const bool masterRoutes = wide || (large && getWidth() >= 260);
-            input.setVisible(!masterRow && (large || wide));
-            output.setVisible(masterRow ? masterRoutes : (large || wide));
-            fx.setVisible(masterRow ? masterRoutes : slots);
-            const int routeX = wide ? 161 : 6;
-            const int routeY = wide ? y : 47;
-            const int count = masterRow ? 2 : (slots ? 3 : 2);
-            const int routeRight = masterRow ? 106 + (wide ? chipWidth : 0) : (wide ? 78 + chipWidth : 8);
-            const int width = std::max(8, (right - routeX - routeRight) / count);
-            if (masterRow)
-            {
-                output.setBounds(routeX, routeY, width - 2, 20);
-                fx.setBounds(routeX + width, routeY, width - 2, 20);
-            }
-            else
-            {
-                input.setBounds(routeX, routeY, width - 2, 20);
-                output.setBounds(routeX + width, routeY, width - 2, 20);
-                fx.setBounds(routeX + width * 2, routeY, width - 2, 20);
+                input.setBounds(routes.getX(), routes.getY(), width - 2, 20);
+                output.setBounds(routes.getX() + width, routes.getY(), width - 2, 20);
+                fx.setBounds(routes.getX() + width * 2, routes.getY(), width - 2, 20);
             }
         }
         ProjectSession::TrackRole role() const { return timeline.owner.session.role(target); }
@@ -578,8 +521,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto role = renameTarget.isValid() ? owner.session.role(renameTarget) : ProjectSession::TrackRole::hybrid;
         const int indent = rows[static_cast<size_t>(row)].depth * indentStep;
         nameEditor.setBounds(owner.viewport.getViewPositionX() + 4 + indent, top(row) + 1,
-            Controls::nameWidthFor(labelWidth - indent, height(row), role, renameTarget.isValid() && owner.session.hasPinnedMacros(renameTarget),
-                                   renameTarget.isValid() && owner.session.trackTakeCount(renameTarget) >= 2),
+            headerNameWidth(labelWidth - indent, height(row), role, rows[static_cast<size_t>(row)].isFolder),
             std::min(22, height(row) - 2));
         nameEditor.toFront(false);
     }
@@ -825,8 +767,40 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         updateAutomationValues();
         repaintWritingLanes();
     }
+    // UI10.5: the optional header columns any track of the list uses; every row keeps them, so the
+    // controls line up from the first track to the master.
+    style::HeaderColumns listColumns;
+    void updateHeaderColumns()
+    {
+        auto& s = owner.session;
+        style::HeaderColumns columns;
+        for (int i = 0; i < s.trackNames().size(); ++i)
+        {
+            const auto identity = s.trackIdentity(i);
+            if (trackRole::acceptsClips(s.role(identity))) columns.arm = columns.notes = true;
+            if (s.trackTakeCount(identity) >= 2) columns.takes = true;
+            if (s.hasPinnedMacros(identity)) columns.macros = true;
+        }
+        listColumns = columns;
+    }
+    static style::HeaderRowKind headerKind(ProjectSession::TrackRole role, bool folder)
+    {
+        return folder ? style::HeaderRowKind::folder : role == ProjectSession::TrackRole::master ? style::HeaderRowKind::master
+             : trackRole::acceptsClips(role) ? style::HeaderRowKind::track : style::HeaderRowKind::routing;
+    }
+    // The header's controls for a row of `width` (the controls' own width, meter included).
+    style::HeaderControls headerLayout(int width, int height, style::HeaderRowKind kind) const
+    {
+        return style::layoutHeaderControls({ 0, 0, std::max(0, width - Controls::HeaderMeter::width - 3), height }, 6, kind, listColumns,
+                                           std::max(0, labelWidth - Controls::HeaderMeter::width - 3));
+    }
+    int headerNameWidth(int width, int height, ProjectSession::TrackRole role, bool folder = false) const
+    {
+        return std::max(20, headerLayout(width, height, headerKind(role, folder)).nameRight - 6);
+    }
     void updateControls()
     {
+        updateHeaderColumns();
         const int count = owner.session.trackNames().size();
         bool changed = static_cast<int>(controls.size()) != count;
         for (int i = 0; !changed && i < count; ++i) changed = controls[i]->target != owner.session.trackIdentity(i);
@@ -993,7 +967,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // D90: the timeline rows, then the locator band at the ruler's bottom.
     int rowsHeight() const { return timecode::rulerHeight(owner.session.rulerRows(), rulerBase); }
     int rulerHeight() const { return rowsHeight() + locator::bandHeight; }
-    int labelWidth = 260;
+    int labelWidth = 320; // UI10.5: the board's 320 px case, so the mode chip and A n keep their columns
     TempoLane lane; // built from the constructor argument: `owner` is declared later
     MarkerLanes markers;
     ArrangementLane blocks;
@@ -2481,8 +2455,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
             int nameX = x0 + 6;
             const auto role = owner.session.role(identity);
-            auto nameWidth = Controls::nameWidthFor(width0, rowHeight, role, owner.session.hasPinnedMacros(identity),
-                                                    owner.session.trackTakeCount(identity) >= 2) - keybedWidthFor(row.track);
+            auto nameWidth = headerNameWidth(width0 - keybedWidthFor(row.track), rowHeight, role, row.isFolder);
             if (const auto badge = trackRole::label(role); badge.isNotEmpty())
             {
                 // The master badge carries a longer word, so its chip grows instead of clipping.
@@ -2702,11 +2675,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto* rowData = rowIndex >= 0 ? &rows[static_cast<size_t>(rowIndex)] : nullptr;
         if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && rowData != nullptr && rowData->laneOf < 0
             && e.position.x >= left + 4
-            && e.position.x < left + 4 + Controls::nameWidthFor(labelWidth, height(rowIndex),
+            && e.position.x < left + 4 + headerNameWidth(labelWidth - rowData->depth * indentStep, height(rowIndex),
                    rowData->track >= 0 ? owner.session.role(owner.session.trackIdentity(rowData->track))
-                                       : ProjectSession::TrackRole::hybrid,
-                   rowData->track >= 0 && owner.session.hasPinnedMacros(owner.session.trackIdentity(rowData->track)),
-                   rowData->track >= 0 && owner.session.trackTakeCount(owner.session.trackIdentity(rowData->track)) >= 2)
+                                       : ProjectSession::TrackRole::hybrid, rowData->isFolder)
             && e.position.y < top(rowIndex) + (height(rowIndex) >= 70 ? 22 : height(rowIndex)))
         {
             if (rowData->isFolder) owner.renameFolder(rowData->folderID);

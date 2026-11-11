@@ -169,12 +169,14 @@ struct CommandChecks
         require(main.session.selectedPart() == partBeforeResize && main.session.parts().front().start == positionBeforeResize,
             "View resize never changes musical selection or part positions");
         main.arrangement.setTrackColumnWidth(500);
+        // UI10.5: route slots live on a large row's second line, never inline on a compact row.
+        for (int i = 0; i < 2; ++i) require(main.session.setTrackHeight(main.session.trackIdentity(i), 76).wasOk(), "Large rows for the routes");
         main.refresh();
         std::vector<juce::Button*> wideButtons;
         collect(collect, timeline, wideButtons);
         int visibleSlots = 0;
         for (auto* b : wideButtons) if (b->isVisible() && b->getTitle().contains("FX slot 1")) ++visibleSlots;
-        require(visibleSlots == 2, "Widening reveals independent VI slots even in compact rows");
+        require(visibleSlots == 2, "Large rows show independent VI slots on their second line");
         for (auto* child : main.getChildren())
         {
             require(dynamic_cast<juce::ComboBox*>(child) == nullptr || child == &main.snapBox || child == &main.feelBox || child == &main.lengthBox,

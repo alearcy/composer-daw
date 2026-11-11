@@ -283,6 +283,7 @@ struct TakesChecks
         require(s.setTrackHeight(track.state, 76).wasOk() && s.setTrackRecordMode(track.state, takes::Mode::newTake).wasOk(), "D66 UI setup");
         Arrangement arrangement(s);
         arrangement.setSize(1000, 600);
+        arrangement.setTrackColumnWidth(380); // UI10.5: T n has its column from 360 px
         arrangement.onChanged = [&] { arrangement.refresh(); };
         arrangement.refresh();
         auto& timeline = arrangement.timelineView();

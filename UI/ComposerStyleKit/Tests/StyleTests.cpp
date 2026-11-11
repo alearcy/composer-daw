@@ -48,6 +48,43 @@ int main(int argc, char** argv)
     check(root.mute == child.mute && root.solo == nested.solo && root.record == nested.record, "Nesting must not move control columns");
     check(child.name.getX() - root.name.getX() == 16 && nested.name.getX() - child.name.getX() == 16, "Folder indentation must be exactly 16 logical pixels");
     check(layoutTrackHeader(row, -9).name == root.name, "Negative depth clamps to root");
+    {
+        // UI10.5: one baseline, fixed columns shared by the list, at every height and kind.
+        HeaderColumns list; list.arm = true; list.takes = true; list.macros = true; list.notes = true;
+        const auto at = [&](int w, int h, HeaderRowKind k) { return layoutHeaderControls({ 0, 0, w, h }, 6, k, list); };
+        const auto micro = at(320, 24, HeaderRowKind::track), normal = at(320, 48, HeaderRowKind::track),
+                   large = at(320, 80, HeaderRowKind::track), folder = at(320, 32, HeaderRowKind::folder),
+                   master = at(320, 48, HeaderRowKind::master), bus = at(320, 48, HeaderRowKind::routing);
+        for (const auto s : { HeaderSlot::overflow, HeaderSlot::solo, HeaderSlot::mute, HeaderSlot::arm, HeaderSlot::monitor })
+            check(micro.slot(s).getCentreX() == normal.slot(s).getCentreX() && normal.slot(s).getCentreX() == large.slot(s).getCentreX(),
+                  "Header columns keep their centres at every row height");
+        check(folder.slot(HeaderSlot::mute) == normal.slot(HeaderSlot::mute).withY(folder.slot(HeaderSlot::mute).getY())
+              && folder.slot(HeaderSlot::arm).isEmpty() && bus.slot(HeaderSlot::arm).isEmpty()
+              && bus.slot(HeaderSlot::mute).getX() == normal.slot(HeaderSlot::mute).getX(),
+              "Folders and routing rows keep the mute column and leave arm empty");
+        check(micro.density == HeaderDensity::compact && micro.slot(HeaderSlot::mute).getHeight() == 20
+              && micro.slot(HeaderSlot::mute).getCentreY() == 12 && normal.slot(HeaderSlot::mute).getHeight() == 20,
+              "Compact rows keep centred 20-pixel targets");
+        check(large.slot(HeaderSlot::mute).getBottom() <= 22 && large.routes.getY() >= 26 && normal.routes.isEmpty(),
+              "Large rows keep the controls on the name line and add the routes below");
+        check(!normal.slot(HeaderSlot::mode).isEmpty() && !normal.slot(HeaderSlot::automation).isEmpty()
+              && normal.slot(HeaderSlot::takes).isEmpty() && normal.nameRight - 6 >= 72,
+              "At 320 pixels the mode and A n stay, T n leaves, and the name keeps 72 pixels");
+        const auto narrow = at(220, 48, HeaderRowKind::track);
+        check(narrow.slot(HeaderSlot::mode).isEmpty() && narrow.slot(HeaderSlot::automation).isEmpty()
+              && narrow.slot(HeaderSlot::mute).getX() == normal.slot(HeaderSlot::mute).getX() - 100,
+              "A narrow header drops whole columns and keeps M/S/arm right-aligned");
+        const auto nested = layoutHeaderControls({ 0, 0, 296, 48 }, 6, HeaderRowKind::track, list, 320);
+        check(!nested.slot(HeaderSlot::mode).isEmpty() && nested.slot(HeaderSlot::mute).getRight() == 296 - (320 - normal.slot(HeaderSlot::mute).getRight()),
+              "A nested row keeps the list's columns although its indent makes it narrower");
+        const auto wide = at(480, 48, HeaderRowKind::track);
+        check(!wide.slot(HeaderSlot::takes).isEmpty() && !wide.slot(HeaderSlot::macros).isEmpty() && !wide.slot(HeaderSlot::notes).isEmpty(),
+              "A wide header shows every column");
+        check(!master.mono.isEmpty() && master.mono.getX() == normal.slot(HeaderSlot::arm).getX()
+              && master.mono.getRight() == normal.slot(HeaderSlot::monitor).getRight() && master.slot(HeaderSlot::solo).isEmpty()
+              && master.slot(HeaderSlot::mute) == normal.slot(HeaderSlot::mute),
+              "The master's MONO spans the arm and monitor columns and M still lines up");
+    }
     check(row.contains(layoutTrackHeader(row, std::numeric_limits<int>::max()).name), "Extreme nesting stays in the header");
     for (int width : { 1, 20, 90, 159, 160, 600 })
     {

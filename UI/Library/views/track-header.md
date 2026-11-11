@@ -1,11 +1,11 @@
 ---
 name: Track header
 kind: view
-kit: composer::style::layoutTrackHeader, paintTrackHeader, paintFolderHeader, paintGroupRail, HeaderDensity
+kit: composer::style::layoutHeaderControls, HeaderColumns, HeaderSlot, HeaderRowKind, paintGroupRail
 status: mixed
 source: [Source/Arrangement.cpp (Controls::resized, ~line 289)]
 components: [mute-solo, track-state-button, chip, automation-mode-chip, slot-button, level-meter, hierarchy-rail, text-field, selection-edge]
-snapshot: pending (reference Specs/Assets/D66/arrangement-compact-header.png)
+snapshot: snapshots/track-header.png
 ---
 
 # Track header
@@ -37,17 +37,17 @@ is only the floor).
 - Controls that do not fit leave for the overflow and the track menu, which offer the same commands.
 - Every channel header carries the meter; controls always sit left of it.
 
-## Current state and UI10.5
-Today `Arrangement.cpp` places controls with hand-written coordinates (large rows from 70 px, wide
-from 400 px, chips added if room remains), and the kit's `layoutTrackHeader` is unused. Result: the
-columns shift between row heights and widths. UI10.5 moves the layout into the kit as fixed
-right-aligned columns on one baseline with a priority order per row kind; the approved board defines
-the order and priorities.
-
-Approved (2026-11-11): controls on the first line, right to left before the meter: … (22), S, M
-(22 each; MONO on master spans the arm and monitor columns), monitor, arm (22 each, tracks that take
-input), automation mode (58), A n (32), T n (30), ◆N (30), inline notes (22). A column exists for the
-whole list when any visible row uses it. As the header narrows, columns leave for the overflow from
-the end of that order: mode and A n need 300 px, T n 360, ◆N 400, notes 440; the name never falls
-under 72 px. Compact rows (< 30) keep the same column centres with 16-pixel targets; large rows
-(≥ 70) add the route slots on a second line. Folders show M, S and A n only.
+## Layout (UI10.5)
+`layoutHeaderControls` places every control on the name line in fixed right-aligned columns, right
+to left before the meter: … (22), S, M (22 each), monitor, arm (22 each), automation mode (58), A n
+(32), T n (30), ◆N (30), inline notes (22), 2 pixels apart. The arrangement computes the list's
+`HeaderColumns` once (arm and notes if any track takes input, T n if any has two takes, ◆N if any pins
+macros) and every row keeps those columns, so a row without a control leaves its column empty.
+Columns leave whole from the end of the order as the list's header narrows (mode and A n from 300,
+T n 360, ◆N 400, notes 440) while the name keeps 72 pixels; nested rows use the list's width, so the
+indent never removes a column. Targets are 20 pixels on every D18 height, centred on the name line
+(the name line is 22 pixels on rows of 70 and taller, the whole row otherwise). Large rows add the
+route slots (In, Out, FX) on a second line. Folders show M, S and A n; routing rows no arm, monitor,
+notes or T n; the master shows MONO across the arm and monitor columns, M, the mode and A n. The
+default header column is 320 pixels (user decision, 2026-11-11). Hidden controls stay in the
+overflow and the track menu as the same commands.
