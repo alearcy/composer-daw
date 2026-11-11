@@ -288,7 +288,8 @@ static void runArpeggiator(const juce::File& directory)
 }
 
 // A render: In → Articulation Split, Legato (250 ms early) → a synth → Out; Staccato unconnected.
-static juce::AudioBuffer<float> renderArticulations(const juce::File& directory, const juce::String& name, bool keyswitchToStaccato, int& rate)
+static juce::AudioBuffer<float> renderArticulations(const juce::File& directory, const juce::String& name, bool keyswitchToStaccato, int& rate,
+                                                    bool repeatedPitch = false)
 {
     ProjectSession session(directory.getChildFile(name));
     auto& edit = M::liveEdit();
@@ -315,6 +316,10 @@ static juce::AudioBuffer<float> renderArticulations(const juce::File& directory,
     clip->getSequence().addNote(64, te::BeatPosition::fromBeats(1.5 * beats), te::BeatDuration::fromBeats(0.3 * beats), 100, 0, nullptr);
     if (keyswitchToStaccato)
         clip->getSequence().addNote(25, te::BeatPosition::fromBeats(1.0 * beats), te::BeatDuration::fromBeats(0.1 * beats), 100, 0, nullptr);
+    // The same pitch again, read ahead before the first one's note-off plays and ending well after it.
+    if (repeatedPitch)
+        for (const auto [start, length] : { std::pair { 2.0, 0.4 }, std::pair { 2.6, 0.9 } })
+            clip->getSequence().addNote(67, te::BeatPosition::fromBeats(start * beats), te::BeatDuration::fromBeats(length * beats), 100, 0, nullptr);
     const auto file = directory.getChildFile(name + ".wav");
     file.deleteFile();
     require(te::Renderer::renderToFile(edit, file, false), "D59.3b render: render the edit");
@@ -337,6 +342,9 @@ static void runRender(const juce::File& directory)
     require(buffer.getNumSamples() >= 2 * rate, "D59.3b render: long enough");
     require(level(buffer, 0.0, 0.05) > 0.01f, "D59.3b render: a note due before its advance plays at once from the start");
     require(level(buffer, 0.9, 1.22) < 1e-4f && level(buffer, 1.27, 1.45) > 0.01f, "D59.3b render: the Legato note plays 250 ms early");
+    buffer = renderArticulations(directory, "ArticulationRepeat", false, rate, true);
+    require(buffer.getNumSamples() >= static_cast<int>(3.95 * rate) && level(buffer, 2.5, 3.1) > 0.01f && level(buffer, 3.7, 3.95) < 1e-4f,
+            "D59.3b render: a repeated pitch ends at its own note-off, not held by the earlier note's");
     buffer = renderArticulations(directory, "ArticulationSwitch", true, rate);
     require(level(buffer, 1.2, 1.9) < 1e-4f, "D59.3b render: a clip keyswitch moves the next note to the unconnected Staccato");
 }

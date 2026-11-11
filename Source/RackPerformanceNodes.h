@@ -620,7 +620,9 @@ private:
                 else
                 {
                     auto& route = clipRoutes[(size_t) slot(p.message)];
-                    if (route.on && route.row == p.row) route = {};
+                    // Only its own note: the same pitch read ahead since then keeps its route for its note-off.
+                    if (route.on && route.row == p.row && route.context.part == p.context.part
+                        && route.context.sourceTime == p.context.sourceTime) route = {};
                 }
             }
             tracktion::MidiMessageWithSource message(juce::MidiMessage(p.message), source);
