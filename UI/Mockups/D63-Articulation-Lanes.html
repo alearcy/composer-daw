@@ -1,0 +1,151 @@
+<div id="d63-mockup" aria-label="Composer Dark piano roll articulation lane proposal">
+  <style>
+    #d63-mockup { --bg:#101A1C; --panel:#172326; --canvas:#111C1F; --field:#1C2B2E; --text:#E3E8E5; --secondary:#A4B5AE; --disabled:#61716A; --accent:#78B5AA; --selection:#882820; --danger:#C7847C; --grid:#243236; --bar:#3A4D50; --track:#2E7D6E; --cap:#EDF1EF; --label:220px; color:var(--text); font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); width:100%; }
+    #d63-mockup * { box-sizing:border-box; }
+    #d63-mockup button { font:inherit; color:inherit; border:0; background:none; padding:0; border-radius:2px; }
+    #d63-mockup button:focus-visible { outline:1.5px solid var(--accent); outline-offset:-1.5px; }
+    #d63-mockup .tabbar { height:28px; display:flex; align-items:center; gap:24px; padding:0 12px; background:var(--panel); }
+    #d63-mockup .tabbar .active { color:var(--accent); }
+    #d63-mockup .part { margin-left:auto; color:var(--secondary); font-size:11px; }
+    #d63-mockup .toolbar { display:flex; align-items:center; gap:8px; height:40px; padding:0 12px; }
+    #d63-mockup .tools { display:flex; gap:0; padding-right:12px; }
+    #d63-mockup .tool { display:grid; place-items:center; width:28px; height:28px; color:var(--secondary); }
+    #d63-mockup .tool[aria-pressed="true"] { color:var(--accent); }
+    #d63-mockup .tool svg { width:16px; height:16px; }
+    #d63-mockup .readout { height:24px; padding:4px 8px; background:var(--field); border-radius:2px; font-size:11px; }
+    #d63-mockup .art-toggle { margin-left:auto; height:24px; padding:0 8px; color:var(--accent); }
+    #d63-mockup .row { display:grid; grid-template-columns:var(--label) minmax(0,1fr); }
+    #d63-mockup .caption { display:flex; align-items:center; justify-content:flex-end; padding:0 8px; color:var(--secondary); overflow:hidden; white-space:nowrap; }
+    #d63-mockup .ruler { height:24px; background:var(--panel); font-size:11px; }
+    #d63-mockup .timeline { position:relative; background:var(--canvas); min-width:0; }
+    #d63-mockup .beats { display:grid; grid-template-columns:repeat(4,1fr); height:24px; }
+    #d63-mockup .beats span { border-left:1px solid var(--bar); padding:4px 6px; color:var(--secondary); }
+    #d63-mockup .locator { height:10px; font-size:9px; line-height:10px; }
+    #d63-mockup .locator .timeline { background:var(--canvas); }
+    #d63-mockup .locator .range { position:absolute; top:1px; bottom:1px; border-left:2px solid var(--accent); border-right:2px solid var(--accent); background:color-mix(in srgb,var(--accent) 25%,transparent); }
+    #d63-mockup .locator.punch .range { background:color-mix(in srgb,var(--danger) 25%,transparent); border-color:var(--danger); }
+    #d63-mockup .locator.project .range { background:color-mix(in srgb,var(--secondary) 10%,transparent); border-color:var(--secondary); }
+    #d63-mockup .band { max-height:160px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--disabled) var(--bg); }
+    #d63-mockup .group-head { width:100%; height:24px; display:flex; align-items:center; padding:0 8px; background:var(--panel); text-align:left; gap:6px; }
+    #d63-mockup .group-head .node { font-size:11px; font-weight:500; }
+    #d63-mockup .group-head .playing { margin-left:auto; color:var(--secondary); font-size:11px; }
+    #d63-mockup .group-head .chevron { width:12px; color:var(--secondary); }
+    #d63-mockup .mini { height:10px; font-size:9px; line-height:10px; }
+    #d63-mockup .mini:nth-child(even) .timeline { background:var(--field); }
+    #d63-mockup .mini .caption { background:var(--panel); }
+    #d63-mockup .mini.focused .caption { color:var(--text); }
+    #d63-mockup .span { position:absolute; top:1px; bottom:1px; background:var(--track); border-radius:0; }
+    #d63-mockup .span.default { opacity:.3; }
+    #d63-mockup .span.explicit { border-left:2px solid var(--text); }
+    #d63-mockup .span.selected { background:var(--selection); outline:1px solid var(--accent); outline-offset:-1px; }
+    #d63-mockup .span:hover { filter:brightness(1.15); }
+    #d63-mockup .timeline::after { content:""; position:absolute; left:56.25%; top:0; bottom:0; width:1px; background:var(--accent); pointer-events:none; }
+    #d63-mockup .grid-row { height:288px; }
+    #d63-mockup .key-area { position:relative; background:var(--panel); }
+    #d63-mockup .keybed { width:56px; height:288px; display:block; }
+    #d63-mockup .pitch-grid { width:100%; height:288px; display:block; }
+    #d63-mockup .velocity { height:72px; margin-top:4px; }
+    #d63-mockup .velocity .caption { position:relative; align-items:flex-start; padding-top:5px; font-size:11px; background:var(--panel); }
+    #d63-mockup .velocity .limits { position:absolute; right:8px; top:22px; bottom:4px; display:flex; flex-direction:column; justify-content:space-between; font-size:9px; }
+    #d63-mockup .velocity svg { width:100%; height:72px; display:block; }
+    #d63-mockup .status { min-height:24px; padding:5px 12px; color:var(--secondary); font-size:11px; background:var(--panel); }
+    #d63-mockup [hidden] { display:none!important; }
+    @media(max-width:700px) { #d63-mockup { --label:164px; } #d63-mockup .part { display:none; } #d63-mockup .group-head .playing { display:none; } #d63-mockup .readout.optional { display:none; } }
+    @media(max-width:420px) { #d63-mockup { --label:144px; } #d63-mockup .toolbar { gap:2px; padding:0 4px; } #d63-mockup .tools { padding-right:0; } #d63-mockup .art-toggle { padding:0 4px; font-size:11px; } #d63-mockup .readout { padding:4px; } }
+  </style>
+  <div class="tabbar"><span class="active">Editor</span><span>Mixer</span><span>FX Racks</span><span class="part">Strings Hi · Phrase A</span></div>
+  <div class="toolbar">
+    <div class="tools" aria-label="Piano roll tools">
+      <button class="tool cursor-interaction" type="button" aria-label="Select" aria-pressed="true" data-tool="Select"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 1 15 11 9 11 12 18 9 19 6 12 3 16Z" fill="currentColor"/></svg></button>
+      <button class="tool cursor-interaction" type="button" aria-label="Draw" aria-pressed="false" data-tool="Draw"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 5 11 14 2 18 6 9 15Z M12 4 16 8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+      <button class="tool cursor-interaction" type="button" aria-label="Paint" aria-pressed="false" data-tool="Paint"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 12 15 2Q20-1 17 5L11 14Z M8 12C2 11 7 17 2 19C10 20 13 16 8 12" fill="currentColor"/></svg></button>
+      <button class="tool cursor-interaction" type="button" aria-label="Erase" aria-pressed="false" data-tool="Erase"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 12 11 2 19 9 11 18 8 18Z M6 8 14 15" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+    </div>
+    <span class="readout">Grid: 1/16 ▾</span><span class="readout optional">Length: 1/4 ▾</span>
+    <button type="button" class="art-toggle cursor-interaction" aria-expanded="true" aria-controls="d63-groups">Articulations ▾</button>
+  </div>
+  <div class="row ruler"><span class="caption">Bars</span><div class="beats timeline"><span>17</span><span>18</span><span>19</span><span>20</span></div></div>
+  <div class="row locator"><span class="caption">Loop</span><div class="timeline"><span class="range" style="left:0;right:0"></span></div></div>
+  <div class="row locator punch"><span class="caption">Punch</span><div class="timeline"><span class="range" style="left:25%;right:25%"></span></div></div>
+  <div class="row locator project"><span class="caption">Project</span><div class="timeline"><span class="range" style="left:0;right:0"></span></div></div>
+  <div class="band" id="d63-groups" aria-label="Track articulation lanes"></div>
+  <div class="row grid-row"><div class="key-area"><svg class="keybed" viewBox="0 0 56 288" role="img" aria-label="Piano keyboard, C4 to B5"></svg></div><div class="timeline"><svg class="pitch-grid" viewBox="0 0 800 288" preserveAspectRatio="none" role="img" aria-label="Orchestral phrase. G4 begins Legato before a Staccato direction and remains held past the playhead."></svg></div></div>
+  <div class="row velocity"><div class="caption">Velocity<span class="limits"><span>127</span><span>0</span></span></div><div class="timeline"><svg viewBox="0 0 800 72" preserveAspectRatio="none" role="img" aria-label="Note velocities"></svg></div></div>
+  <div class="status" aria-live="polite">G4 · Legato at attack 17.1 · held through the Staccato change at 19.1</div>
+  <script>
+    (() => {
+      const root = document.getElementById('d63-mockup');
+      const ns = 'http://www.w3.org/2000/svg';
+      const make = (tag, attrs, parent, text) => { const e=document.createElementNS(ns,tag); for(const [k,v] of Object.entries(attrs)) e.setAttribute(k,v); if(text!==undefined)e.textContent=text; parent.appendChild(e); return e; };
+      const groups = [
+        {name:'Strings Hi · Articulation Split', rows:['Legato','Sustain','Staccato','Pizzicato'], initial:0, changes:[{at:4,row:0},{at:8,row:2},{at:12,row:3}]}
+      ];
+      let selected='0-1', tool='Select';
+      const status = root.querySelector('.status');
+      const saved=window.openai?.widgetState?.privateContent;
+      const folded=new Set(Array.isArray(saved?.folded)?saved.folded:[]);
+      const save=()=>window.openai?.setWidgetState?.({privateContent:{folded:[...folded]},modelContent:{mockup:'D63 grouped mini lanes'}})?.catch(()=>{});
+      function renderGroups(){
+        const band=root.querySelector('.band'); band.replaceChildren();
+        groups.forEach((g,gi)=>{
+          const section=document.createElement('section');
+          const head=document.createElement('button'); head.type='button'; head.className='group-head cursor-interaction'; head.setAttribute('aria-expanded',String(!folded.has(gi))); head.setAttribute('aria-controls',`d63-rows-${gi}`);
+          const chevron=document.createElement('span'); chevron.className='chevron'; chevron.textContent=folded.has(gi)?'▸':'▾'; head.appendChild(chevron);
+          const name=document.createElement('span'); name.className='node'; name.textContent=g.name; head.appendChild(name);
+          const playing=document.createElement('span'); playing.className='playing'; playing.textContent=gi===0?'Staccato':'Tremolo'; head.appendChild(playing);
+          head.onclick=()=>{folded.has(gi)?folded.delete(gi):folded.add(gi);renderGroups();root.querySelectorAll('.group-head')[gi].focus();save();};
+          section.appendChild(head);
+          const rows=document.createElement('div'); rows.id=`d63-rows-${gi}`; rows.hidden=folded.has(gi);
+          const spans=[{at:0,row:g.initial,implicit:true},...g.changes];
+          g.rows.forEach((name,ri)=>{
+            const row=document.createElement('div'); row.className='row mini';
+            const label=document.createElement('span'); label.className='caption'; label.textContent=name; row.appendChild(label);
+            const timeline=document.createElement('div'); timeline.className='timeline';
+            spans.forEach((s,i)=>{
+              if(s.row!==ri)return;
+              const end=spans[i+1]?.at??16;
+              const span=document.createElement(s.implicit?'span':'button');
+              span.className=`span ${s.implicit?'default':'explicit cursor-interaction'} ${selected===`${gi}-${i-1}`?'selected':''}`;
+              span.style.left=`${s.at/16*100}%`; span.style.width=`${(end-s.at)/16*100}%`;
+              if(!s.implicit){span.type='button';span.setAttribute('aria-label',`${g.name}: ${name}, bar ${17+Math.floor(s.at/4)}, beat ${s.at%4+1}`);span.onclick=()=>{selected=`${gi}-${i-1}`;status.textContent=`${name} · ${17+Math.floor(s.at/4)}.${s.at%4+1} · ${g.name}`;renderGroups();root.querySelector('.selected')?.focus();};}
+              timeline.appendChild(span);
+            });
+            row.appendChild(timeline);rows.appendChild(row);
+          });
+          section.appendChild(rows);band.appendChild(section);
+        });
+      }
+      renderGroups();
+      root.querySelector('.art-toggle').onclick=e=>{const band=root.querySelector('.band');band.hidden=!band.hidden;e.currentTarget.setAttribute('aria-expanded',String(!band.hidden));e.currentTarget.textContent=`Articulations ${band.hidden?'▸':'▾'}`;};
+      root.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{tool=b.dataset.tool;root.querySelectorAll('[data-tool]').forEach(t=>t.setAttribute('aria-pressed',String(t===b)));status.textContent=`${tool} · articulation mockup preview`;});
+      const grid=root.querySelector('.pitch-grid'), keys=root.querySelector('.keybed');
+      const black=p=>[1,3,6,8,10].includes(p%12);
+      for(let p=72;p<=95;p++){
+        const y=(95-p)*12;
+        make('rect',{x:0,y,width:800,height:12,fill:black(p)?'var(--canvas)':'var(--field)'},grid);
+        if(p%12===4||p%12===11)make('line',{x1:0,y1:y,x2:800,y2:y,stroke:p%12===11?'var(--bg)':'var(--grid)'},grid);
+      }
+      for(let i=0;i<=64;i++){const x=i*12.5;make('line',{x1:x,y1:0,x2:x,y2:288,stroke:i%16===0?'var(--bar)':'var(--grid)','stroke-width':i%16===0?1.2:.6},grid);}
+      make('rect',{x:0,y:0,width:56,height:288,fill:'var(--cap)'},keys);
+      for(let p=72;p<=95;p++)if(!black(p)){
+        const white=[0,2,4,5,7,9,11].indexOf(p%12);
+        const bottom=(95-(p-p%12)+1)*12;
+        const y=bottom-Math.round((white+1)*144/7);
+        const h=bottom-Math.round(white*144/7)-y;
+        make('rect',{x:0,y,width:56,height:h,fill:'var(--cap)',stroke:'var(--disabled)','stroke-width':.4},keys);
+        if(p%12===0)make('text',{x:52,y:y+h-3,'font-size':9,'text-anchor':'end',fill:'var(--canvas)'},keys,`C${Math.floor(p/12)-2}`);
+      }
+      for(let p=72;p<=95;p++)if(black(p))make('rect',{x:0,y:(95-p)*12-1.5,width:32,height:15,fill:'var(--canvas)'},keys);
+      const notes=[{at:0,len:10,p:67,v:88},{at:1,len:2.8,p:71,v:78},{at:4,len:3.6,p:74,v:94},{at:8,len:.65,p:77,v:84},{at:9,len:.65,p:74,v:80},{at:10,len:.65,p:72,v:87},{at:11,len:.65,p:71,v:82},{at:12,len:.5,p:67,v:92},{at:13,len:.5,p:71,v:80},{at:14,len:.5,p:74,v:95},{at:15,len:.5,p:77,v:88}];
+      const names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+      notes.forEach(n=>{
+        const pitch=n.p+12;
+        const x=n.at*50,y=(95-pitch)*12+1,w=n.len*50-1;
+        make('rect',{x,y,width:w,height:10,rx:2,fill:'var(--track)'},grid);
+        if(w>24)make('text',{x:x+4,y:y+8,'font-size':9,fill:'var(--text)'},grid,`${names[pitch%12]}${Math.floor(pitch/12)-2}`);
+      });
+      const velocity=root.querySelector('.velocity svg');
+      notes.forEach(n=>make('rect',{x:n.at*50,y:72-n.v/127*66,width:3,height:n.v/127*66,fill:'var(--track)'},velocity));
+    })();
+  </script>
+</div>

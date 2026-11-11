@@ -1,0 +1,786 @@
+#include "../Examples/StyleGallery.h"
+#include <cmath>
+#include <iostream>
+#include <limits>
+
+using namespace composer::style;
+static int failures = 0;
+static void check(bool ok, const char* message)
+{
+    if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+}
+static double luminance(juce::Colour c)
+{
+    const auto linear = [](double s) { return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4); };
+    return 0.2126 * linear(c.getFloatRed()) + 0.7152 * linear(c.getFloatGreen()) + 0.0722 * linear(c.getFloatBlue());
+}
+static double contrast(juce::Colour a, juce::Colour b)
+{
+    const auto x = luminance(a), y = luminance(b);
+    return (juce::jmax(x, y) + 0.05) / (juce::jmin(x, y) + 0.05);
+}
+static std::array<double, 3> labOf(juce::Colour c)
+{
+    const auto lin = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    const auto r = lin(c.getFloatRed()), g = lin(c.getFloatGreen()), b = lin(c.getFloatBlue());
+    const auto x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+    const auto y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const auto z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+    const auto f = [](double t) { return t > 0.008856 ? std::cbrt(t) : 7.787 * t + 16.0 / 116.0; };
+    const auto fx = f(x), fy = f(y), fz = f(z);
+    return { 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz) };
+}
+// juce::Image compares object identity, not pixels; the checks need real pixel equality.
+static bool samePixels(const juce::Image& a, const juce::Image& b)
+{
+    if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight()) return false;
+    for (int y = 0; y < a.getHeight(); ++y)
+        for (int x = 0; x < a.getWidth(); ++x)
+            if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return false;
+    return true;
+}
+int main(int argc, char** argv)
+{
+    if (argc != 3) return 2;
+    juce::ScopedJuceInitialiser_GUI gui;
+    const juce::Rectangle<int> row { 12, 20, 240, 32 };
+    const auto root = layoutTrackHeader(row, 0), child = layoutTrackHeader(row, 1), nested = layoutTrackHeader(row, 2);
+    check(root.mute == child.mute && root.solo == nested.solo && root.record == nested.record, "Nesting must not move control columns");
+    check(child.name.getX() - root.name.getX() == 16 && nested.name.getX() - child.name.getX() == 16, "Folder indentation must be exactly 16 logical pixels");
+    check(layoutTrackHeader(row, -9).name == root.name, "Negative depth clamps to root");
+    check(row.contains(layoutTrackHeader(row, std::numeric_limits<int>::max()).name), "Extreme nesting stays in the header");
+    for (int width : { 1, 20, 90, 159, 160, 600 })
+    {
+        const juce::Rectangle<int> b { 0, 0, width, 24 };
+        const auto r = layoutTrackHeader(b, 100000);
+        check(r.compact == (width < metrics::minimumHeaderWidth), "Narrow headers expose overflow instead of overlapping controls");
+        for (const auto area : { r.mute, r.solo, r.record, r.name, r.overflow })
+            check(area.isEmpty() || b.contains(area), "Header geometry must stay within bounds");
+    }
+    const juce::Rectangle<float> overview { 50, 30, 320, 20 };
+    auto part = FolderPart { 2, 4, 1, colours::peacock };
+    auto bounds = folderPartBounds(overview, part, 0, 8, 2);
+    check(bounds && std::abs(bounds->getX() - 130) < 0.01f && std::abs(bounds->getWidth() - 160) < 0.01f,
+          "Folder preview must match the part start and length");
+    part.startBeat = -2;
+    bounds = folderPartBounds(overview, part, 0, 8, 2);
+    check(bounds && bounds->getX() == 50 && bounds->getWidth() == 80, "Part crossing the viewport left edge is clipped correctly");
+    part.startBeat = 7; part.lengthBeats = 4;
+    bounds = folderPartBounds(overview, part, 0, 8, 2);
+    check(bounds && bounds->getRight() == overview.getRight(), "Part crossing the right edge is clipped correctly");
+    part.startBeat = 9;
+    check(!folderPartBounds(overview, part, 0, 8, 2), "Offscreen parts are not painted");
+    part.startBeat = std::numeric_limits<double>::quiet_NaN();
+    check(!folderPartBounds(overview, part, 0, 8, 2), "Nonfinite part data is rejected");
+    check(!folderPartBounds(overview, FolderPart{}, 0, 0, 0), "Empty/invalid views are safe");
+    check(contrast(colours::text, colours::panel) >= 4.5 && contrast(colours::secondary, colours::background) >= 4.5,
+          "Primary and secondary labels meet 4.5:1 contrast");
+    check(contrast(colours::accent, colours::panel) >= 3, "Active glyphs have sufficient contrast");
+    for (const auto c : colours::tracks)
+        check(contrast(foregroundFor(c), c) >= 4.5, "Every track colour gets a readable note label");
+
+    ToolButton tool(Icon::select, "Select"); tool.setSize(28, 28);
+    tool.setToggleState(true, juce::dontSendNotification);
+    juce::Image iconImage(juce::Image::ARGB, 28, 28, true);
+    { juce::Graphics g(iconImage); g.fillAll(colours::background); tool.paintEntireComponent(g, true); }
+    bool hasAccent = false;
+    for (int y = 0; y < 28; ++y) for (int x = 0; x < 28; ++x)
+    {
+        const auto pixel = iconImage.getPixelAt(x, y);
+        hasAccent = hasAccent || pixel == colours::accent;
+        if (y >= 25 || x == 0 || x == 27 || y == 0)
+            check(pixel == colours::background, "Tool state must not paint a border or underline");
+    }
+    check(hasAccent, "Active tool state is conveyed by glyph colour");
+    // Transport lamps: a supplied lamp colour replaces the accent, and a lit lamp survives being
+    // disabled, because play and record are disabled exactly while their state is the message.
+    ToolButton lamp(Icon::record, "Record"); lamp.setSize(28, 28);
+    lamp.setActiveColour(colours::danger);
+    lamp.setToggleState(true, juce::dontSendNotification);
+    lamp.setEnabled(false);
+    juce::Image lampImage(juce::Image::ARGB, 28, 28, true);
+    { juce::Graphics g(lampImage); g.fillAll(colours::background); lamp.paintEntireComponent(g, true); }
+    bool hasLamp = false, hasDisabledGrey = false;
+    for (int y = 0; y < 28; ++y) for (int x = 0; x < 28; ++x)
+    {
+        const auto pixel = lampImage.getPixelAt(x, y);
+        hasLamp = hasLamp || pixel == colours::danger;
+        hasDisabledGrey = hasDisabledGrey || pixel == colours::disabled;
+    }
+    check(lamp.getActiveColour() == colours::danger && hasLamp && !hasDisabledGrey,
+          "A lit transport lamp paints its own colour and is not dimmed while disabled");
+    ToolButton unlit(Icon::record, "Record"); unlit.setSize(28, 28); unlit.setEnabled(false);
+    juce::Image unlitImage(juce::Image::ARGB, 28, 28, true);
+    { juce::Graphics g(unlitImage); g.fillAll(colours::background); unlit.paintEntireComponent(g, true); }
+    bool hasUnlitGrey = false;
+    for (int y = 0; y < 28; ++y) for (int x = 0; x < 28; ++x)
+        hasUnlitGrey = hasUnlitGrey || unlitImage.getPixelAt(x, y) == colours::disabled;
+    check(unlit.getActiveColour() == colours::accent && hasUnlitGrey,
+          "An unlit disabled transport glyph stays grey");
+    check(tool.getTitle() == "Select" && !tool.getTooltip().isEmpty(), "Icon-only tool retains accessible name and tooltip");
+    // Chrome glyphs: each icon paints inside its target and leaves the border untouched, so no
+    // transport or settings control becomes a tile.
+    for (const auto icon : { Icon::rewind, Icon::loop, Icon::metronome, Icon::punch, Icon::minus, Icon::fitWidth, Icon::fitHeight, Icon::settings, Icon::play, Icon::stop, Icon::record, Icon::marker, Icon::arrangement, Icon::chain, Icon::chainBroken, Icon::sendPre, Icon::sendPost, Icon::shape, Icon::capture })
+    {
+        juce::Image glyphImage(juce::Image::ARGB, metrics::toolTarget, metrics::toolTarget, true);
+        {
+            juce::Graphics g(glyphImage);
+            g.fillAll(colours::background);
+            drawIcon(g, icon, glyphImage.getBounds().toFloat().withSizeKeepingCentre(16, 16), colours::text);
+        }
+        int painted = 0;
+        bool cornerClear = true;
+        for (int y = 0; y < glyphImage.getHeight(); ++y) for (int x = 0; x < glyphImage.getWidth(); ++x)
+        {
+            const auto pixel = glyphImage.getPixelAt(x, y);
+            if (pixel != colours::background) ++painted;
+            if ((x == 0 && y == 0) || (x == glyphImage.getWidth() - 1 && y == glyphImage.getHeight() - 1))
+                cornerClear = cornerClear && pixel == colours::background;
+        }
+        check(painted > 12 && cornerClear, "Chrome glyph paints inside its 16-pixel box without a tile");
+    }
+    {
+        juce::Image bar(juce::Image::ARGB, 200, metrics::transportHeight, true);
+        {
+            juce::Graphics g(bar);
+            g.fillAll(colours::canvas);
+            paintTransportBar(g, { 0, 0, 200, metrics::transportHeight });
+        }
+        check(bar.getPixelAt(100, metrics::transportHeight / 2) == colours::panel
+              && bar.getPixelAt(100, 1) != bar.getPixelAt(100, metrics::transportHeight / 2),
+              "Drawn transport bar is a flat panel with one recessed edge, not a gradient");
+        juce::Image none(juce::Image::ARGB, 8, 8, true);
+        juce::Graphics emptyGraphics(none);
+        paintTransportBar(emptyGraphics, {});
+        check(none.getPixelAt(4, 4) != colours::panel, "An empty transport rectangle paints nothing");
+    }
+    {
+        // Flat in-window menu bar: no V4 gradient, and the open item is an accent tile.
+        LookAndFeel kitStyle;
+        struct EmptyMenuModel final : juce::MenuBarModel
+        {
+            juce::StringArray getMenuBarNames() override { return {}; }
+            juce::PopupMenu getMenuForIndex(int, const juce::String&) override { return {}; }
+            void menuItemSelected(int, int) override {}
+        } emptyModel;
+        juce::MenuBarComponent menuBarComponent(&emptyModel);
+        menuBarComponent.setLookAndFeel(&kitStyle);
+        menuBarComponent.setSize(200, metrics::menuBarHeight);
+        juce::Image menuImage(juce::Image::ARGB, 200, metrics::menuBarHeight, true);
+        {
+            juce::Graphics g(menuImage);
+            g.fillAll(colours::canvas);
+            kitStyle.drawMenuBarBackground(g, 200, metrics::menuBarHeight, false, menuBarComponent);
+            kitStyle.drawMenuBarItem(g, 60, metrics::menuBarHeight, 0, "File", false, true, true, menuBarComponent);
+        }
+        check(menuImage.getPixelAt(150, 4) == colours::background && menuImage.getPixelAt(150, metrics::menuBarHeight - 4) == colours::background,
+              "In-window menu bar is one flat band, not a gradient");
+        check(menuImage.getPixelAt(8, metrics::menuBarHeight / 2) == colours::peacock,
+              "An open menu item is an accent tile");
+        check(kitStyle.getMenuBarFont(menuBarComponent, 0, "File").getHeight() == (float) metrics::body,
+              "Menu bar text uses the kit body size");
+        menuBarComponent.setLookAndFeel(nullptr);
+    }
+
+    // Piano roll -------------------------------------------------------------
+    check(isBlackKey(61) && isBlackKey(63) && isBlackKey(66) && isBlackKey(68) && isBlackKey(70)
+          && !isBlackKey(60) && !isBlackKey(62) && !isBlackKey(64) && !isBlackKey(65) && !isBlackKey(67)
+          && !isBlackKey(69) && !isBlackKey(71), "Black-key pitch classes are exact");
+    check(pitchName(60) == "C4" && pitchName(61) == "C#4" && pitchName(0) == "C-1" && pitchName(127) == "G9",
+          "Pitch names use MIDI octave numbering");
+    const juce::Rectangle<int> keybed { 0, 0, 56, 24 };
+    const auto topRow = pitchRowBounds(keybed, 61, 60, 61, 12), bottomRow = pitchRowBounds(keybed, 60, 60, 61, 12);
+    check(topRow && bottomRow && topRow->getY() == 0 && bottomRow->getY() == 12 && bottomRow->getHeight() == 12,
+          "Higher pitches are painted above lower pitches");
+    check(!pitchRowBounds(keybed, 59, 60, 61, 12) && !pitchRowBounds(keybed, 62, 60, 61, 12),
+          "Pitches outside the visible range have no row");
+    check(!pitchRowBounds(keybed, 60, 60, 61, 0) && !pitchRowBounds({}, 60, 60, 61, 12),
+          "Degenerate keybed geometry is rejected");
+
+    const auto wide = rollGridLevels(40.0, 4.0, 0.25);
+    check(wide.bars && wide.beats && wide.subdivision && std::abs(wide.subdivisionBeats - 0.25) < 1e-9,
+          "A comfortable zoom shows bars, beats and the requested subdivision");
+    const auto medium = rollGridLevels(8.0, 4.0, 0.25);
+    check(medium.bars && medium.beats && !medium.subdivision && medium.subdivisionBeats == 0,
+          "A dense subdivision is suppressed before it aliases");
+    const auto far = rollGridLevels(2.0, 4.0, 0.25);
+    check(far.bars && !far.beats && !far.subdivision, "Bar lines survive extreme zoom-out; beats do not");
+    const auto broken = rollGridLevels(std::numeric_limits<double>::quiet_NaN(), 4.0, 0.25);
+    check(broken.bars && !broken.beats && !broken.subdivision, "Invalid zoom renders bar lines only");
+
+    const auto stacked = layoutLaneStack({ 0, 0, 200, 300 }, std::array<int, 2> { 64, 64 }, 72);
+    check(stacked.controllers.size() == 2 && stacked.velocity.getHeight() == 72
+          && stacked.velocity.getY() == 0, "Velocity opens the lane stack");
+    check(!stacked.overflow && !stacked.controllers[0].intersects(stacked.controllers[1])
+          && stacked.controllers[0].getY() >= stacked.velocity.getBottom()
+          && stacked.controllers[1].getY() >= stacked.controllers[0].getBottom(),
+          "Controller lanes follow velocity downwards in add order without overlapping");
+    check(stacked.gutters.size() == 2 && stacked.gutters[0].getY() + stacked.gutters[0].getHeight()
+          == stacked.controllers[0].getY() && stacked.velocityGutter.getY() == stacked.velocity.getBottom(),
+          "Each lane exposes a resize gutter above it, and velocity exposes the first gutter");
+    const auto clamped = layoutLaneStack({ 0, 0, 200, 400 }, std::array<int, 2> { 5, 9999 }, 40);
+    check(clamped.controllers[0].getHeight() == roll::laneMinimumHeight
+          && clamped.controllers[1].getHeight() == roll::laneMaximumHeight, "Lane heights stay inside their range");
+    const auto crushed = layoutLaneStack({ 0, 0, 200, 120 }, std::array<int, 3> { 64, 64, 64 }, 72);
+    check(crushed.overflow && crushed.controllers.size() == 3, "An overfull lane stack reports overflow for the host to scroll");
+    const auto emptyStack = layoutLaneStack({ 0, 0, 200, 200 }, std::span<const int> {}, 72);
+    check(emptyStack.controllers.empty() && emptyStack.velocity.getHeight() == 72, "A roll without controller lanes still has velocity");
+    check(layoutLaneStack({}, std::array<int, 1> { 64 }, 72).controllers.empty(), "Empty lane areas are safe");
+
+    const auto removeHeader = layoutLaneHeader({ 0, 0, 120, 64 }, true);
+    const auto plainHeader = layoutLaneHeader({ 0, 0, 56, 64 }, false);
+    check(!removeHeader.remove.isEmpty() && !removeHeader.compact && plainHeader.remove.isEmpty()
+          && plainHeader.compact, "Lane headers expose remove only when removable and compact when narrow");
+    for (const auto& r : { removeHeader.collapse, removeHeader.name, removeHeader.remove, plainHeader.collapse, plainHeader.name })
+        check(juce::Rectangle<int>(0, 0, 120, 64).contains(r), "Lane header geometry stays inside its bounds");
+
+    {
+        // The close target the host hit-tests is the one the contract paints: a removable lane shows
+        // it in its header, a view-only lane does not.
+        const juce::Rectangle<int> area { 0, 0, 120, 64 };
+        const auto renderHeader = [area](bool removable)
+        {
+            juce::Image image(juce::Image::ARGB, area.getWidth(), area.getHeight(), true);
+            juce::Graphics g(image);
+            g.fillAll(colours::canvas);
+            paintLaneHeader(g, area, "Modulation CC1", "127", "0", false, true, removable, colours::tracks[0]);
+            return image;
+        };
+        const auto withRemove = renderHeader(true), viewOnly = renderHeader(false);
+        int changed = 0;
+        for (int y = removeHeader.remove.getY(); y < removeHeader.remove.getBottom(); ++y)
+            for (int x = removeHeader.remove.getX(); x < removeHeader.remove.getRight(); ++x)
+                if (withRemove.getPixelAt(x, y) != viewOnly.getPixelAt(x, y)) ++changed;
+        check(changed > 20, "A removable lane paints its close target in the header");
+    }
+
+    check(controllerName(1) == "Modulation" && controllerName(11) == "Expression"
+          && controllerName(64) == "Sustain" && controllerName(74) == "Brightness"
+          && controllerName(102) == "CC 102" && controllerName(-1) == "CC ?",
+          "Controller catalogue names known and unknown controllers");
+    check(isSwitchController(64) && isSwitchController(69) && !isSwitchController(63)
+          && !isSwitchController(70), "Switch controllers are the pedal range");
+
+    const auto renderNote = [](NoteState state)
+    {
+        juce::Image image(juce::Image::ARGB, 64, 16, true);
+        juce::Graphics g(image);
+        g.fillAll(colours::canvas);
+        paintNote(g, { 1, 1, 60, 14 }, colours::tracks[0], state);
+        return image;
+    };
+    const auto noteStatesDiffer = [&renderNote](NoteState state, NoteState other)
+    { return !samePixels(renderNote(state), renderNote(other)); };
+    check(noteStatesDiffer(NoteState::hovered, NoteState::normal)
+          && noteStatesDiffer(NoteState::selected, NoteState::normal)
+          && noteStatesDiffer(NoteState::primary, NoteState::selected)
+          && noteStatesDiffer(NoteState::muted, NoteState::normal)
+          && noteStatesDiffer(NoteState::recordingPreview, NoteState::normal)
+          && noteStatesDiffer(NoteState::ghost, NoteState::normal)
+          && noteStatesDiffer(NoteState::ghost, NoteState::muted),
+          "Every note state is visually distinct, including primary versus multi-selection and the insertion ghost");
+    check(renderNote(NoteState::selected).getPixelAt(32, 8) == colours::oxblood,
+          "A selected note takes the selection fill, not its track colour");
+
+    // The keybed is a piano keyboard drawn over the semitone rows: seven equal white keys per octave,
+    // narrower black keys laid over them, and the deck anchored on the C row.
+    const juce::Rectangle<int> octaveArea { 0, 0, 56, 144 };
+    const auto keyOf = [&octaveArea](int pitch) { return keybedKeyBounds(octaveArea, pitch, 60, 71, 12); };
+    const std::array<int, 7> whites { 60, 62, 64, 65, 67, 69, 71 };
+    bool whiteUniform = true, deckContinuous = true;
+    for (size_t i = 0; i < whites.size(); ++i)
+    {
+        const auto r = keyOf(whites[i]);
+        whiteUniform = whiteUniform && r && std::abs(r->getHeight() - 144.0f / 7.0f) <= 1.0f
+            && std::abs(r->getWidth() - 56.0f) < 0.01f;
+        if (i > 0)
+            deckContinuous = deckContinuous && r && keyOf(whites[i - 1])
+                && std::abs(r->getBottom() - keyOf(whites[i - 1])->getY()) < 0.01f;
+    }
+    check(whiteUniform, "White keys are seven equal keys per octave, each the full keybed width");
+    check(deckContinuous, "The white-key deck is continuous: neighbours share an edge");
+    const auto cKey = keyOf(60);
+    const auto cRow = pitchRowBounds(octaveArea, 60, 60, 71, 12);
+    check(cKey && cRow && std::abs(cKey->getBottom() - (float) cRow->getBottom()) < 0.01f
+          && std::abs(keyOf(71)->getY() - (cKey->getBottom() - 144.0f)) < 0.01f,
+          "The deck is anchored on the C row and covers one whole octave");
+    bool blackOk = true;
+    for (const auto pitch : { 61, 63, 66, 68, 70 })
+    {
+        const auto r = keyOf(pitch);
+        const auto row = pitchRowBounds(octaveArea, pitch, 60, 71, 12);
+        blackOk = blackOk && r && row && std::abs(r->getHeight() - 15.0f) < 0.01f
+            && std::abs(r->getWidth() - 56.0f * 0.57f) < 0.01f
+            && std::abs(r->getCentreY() - (float) row->getCentreY()) < 0.6f;
+    }
+    check(blackOk, "Black keys are narrower, 1.25 rows tall and centred on their own semitone row");
+
+    juce::Image octaveImage(juce::Image::ARGB, 56, 144, true);
+    { juce::Graphics g(octaveImage); paintKeybed(g, octaveArea, 60, 71, 12); }
+    // Right of the black keys the deck is exposed for the whole octave, one line per white key edge;
+    // that pair of facts is what makes the white keys equal and the black keys recessed.
+    bool deckPixels = true, keyLines = true;
+    for (const auto y : { 10, 30, 51, 71, 92, 112, 133 }) deckPixels = deckPixels && octaveImage.getPixelAt(53, y) == colours::capLight;
+    for (const auto y : { 20, 40, 61, 81, 102, 122, 143 }) keyLines = keyLines && octaveImage.getPixelAt(53, y) != colours::capLight;
+    bool blackPixels = true;
+    for (const auto pitch : { 61, 63, 66, 68, 70 })
+        blackPixels = blackPixels && octaveImage.getPixelAt(2, juce::roundToInt(keyOf(pitch)->getCentreY())) == colours::background;
+    check(deckPixels && keyLines, "The white-key deck is light across the keybed with one line per key edge");
+    check(blackPixels, "Black keys paint dark and stay narrower than the deck");
+    // Only the C key carries a name; the sample stays right of the black keys, which overlap a white
+    // key's top and bottom few pixels.
+    const auto labelInk = [&octaveImage](int pitch)
+    {
+        const auto r = keybedKeyBounds({ 0, 0, 56, 144 }, pitch, 60, 71, 12);
+        int ink = 0;
+        for (int y = juce::roundToInt(r->getY()) + 1; y < juce::roundToInt(r->getBottom()) - 1; ++y)
+            for (int x = 34; x < 51; ++x)
+                // Text ink only: the black keys' faint UI09 shadow also tints the white deck.
+                ink += octaveImage.getPixelAt(x, y).getPerceivedBrightness() < 0.5f ? 1 : 0;
+        return ink;
+    };
+    bool onlyCLabelled = true;
+    for (const auto pitch : { 62, 64, 65, 67, 69, 71 }) onlyCLabelled = onlyCLabelled && labelInk(pitch) == 0;
+    check(labelInk(60) > 0 && onlyCLabelled, "Only C keys carry a note name");
+
+    // Sounding keys take the supplied colour and keep their key geometry and width. The samples sit in
+    // the band of a white key that no black key overlaps.
+    std::array<bool, 128> sounding {};
+    sounding[60] = true; sounding[61] = true;
+    juce::Image soundingImage(juce::Image::ARGB, 56, 144, true);
+    { juce::Graphics g(soundingImage); paintKeybed(g, octaveArea, 60, 71, 12, sounding, colours::tracks[0]); }
+    check(soundingImage.getPixelAt(2, 140) == colours::tracks[0]
+          && soundingImage.getPixelAt(2, juce::roundToInt(keyOf(61)->getCentreY())) == colours::tracks[0]
+          && soundingImage.getPixelAt(2, 114) == colours::capLight
+          && soundingImage.getPixelAt(2, juce::roundToInt(keyOf(63)->getCentreY())) == colours::background
+          && soundingImage.getPixelAt(53, 121) == colours::capLight
+          && soundingImage.getPixelAt(53, 143) != colours::tracks[0],
+          "Sounding black and white keys take the sounding colour without losing key geometry");
+    // An offset area must place every key from its own left edge, not from the graphics origin.
+    juce::Image offsetImage(juce::Image::ARGB, 80, 144, true);
+    { juce::Graphics g(offsetImage); g.fillAll(colours::canvas); paintKeybed(g, { 12, 0, 56, 144 }, 60, 71, 12); }
+    const auto offsetKey = keybedKeyBounds({ 12, 0, 56, 144 }, 68, 60, 71, 12);
+    const auto offsetCentre = juce::roundToInt(offsetKey->getCentreY());
+    check(offsetImage.getPixelAt(2, 30) == colours::canvas && offsetImage.getPixelAt(11, 30) == colours::canvas
+          && offsetImage.getPixelAt(14, offsetCentre) == colours::background
+          && offsetImage.getPixelAt(55, offsetCentre) == colours::capLight
+          && offsetImage.getPixelAt(66, offsetCentre) == colours::capLight,
+          "Keybed honours an offset area");
+    // The pitch under the pointer gets its own weaker cue: it is neither the plain deck nor the
+    // sounding fill, so a pointer read can never be mistaken for a sounding key.
+    std::array<bool, 128> hoverSounding {};
+    hoverSounding[60] = true;
+    juce::Image hoverBlackImage(juce::Image::ARGB, 56, 144, true);
+    { juce::Graphics g(hoverBlackImage); paintKeybed(g, octaveArea, 60, 71, 12, {}, colours::tracks[0], 61); }
+    juce::Image hoverWhiteImage(juce::Image::ARGB, 56, 144, true);
+    { juce::Graphics g(hoverWhiteImage); paintKeybed(g, octaveArea, 60, 71, 12, {}, colours::tracks[0], 69); }
+    juce::Image hoverSoundingImage(juce::Image::ARGB, 56, 144, true);
+    { juce::Graphics g(hoverSoundingImage); paintKeybed(g, octaveArea, 60, 71, 12, hoverSounding, colours::tracks[0], 60); }
+    // The samples stay on the band a black key cannot reach, except the black key's own centre.
+    const juce::Point<int> blackPixel(2, juce::roundToInt(keyOf(61)->getCentreY()));
+    const juce::Point<int> whitePixel(53, juce::roundToInt(keyOf(69)->getCentreY()));
+    check(hoverBlackImage.getPixelAt(blackPixel.x, blackPixel.y) != colours::background
+          && hoverBlackImage.getPixelAt(whitePixel.x, whitePixel.y) == colours::capLight
+          && hoverWhiteImage.getPixelAt(whitePixel.x, whitePixel.y) != colours::capLight
+          && hoverWhiteImage.getPixelAt(2, 140) == colours::capLight
+          && hoverSoundingImage.getPixelAt(53, 140) != colours::tracks[0]
+          && hoverSoundingImage.getPixelAt(53, 140) != colours::capLight,
+          "The hovered pitch takes an accent cue over the deck and over a sounding fill");
+    // The cue is the key body itself: no outline ring, so the edge and the interior read the same.
+    const auto hoveredKey = keyOf(69);
+    const auto hoverRow = juce::roundToInt(hoveredKey->getCentreY());
+    check(hoverWhiteImage.getPixelAt(1, hoverRow) == hoverWhiteImage.getPixelAt(30, hoverRow),
+          "The hover cue is a solid fill without a border");
+
+    // Rows carry the pitch class, because the keys cannot follow the semitones: a white key's row is
+    // the lighter surface and a black key's row stays on the canvas.
+    const juce::Rectangle<int> rowsArea { 0, 0, 40, 156 };
+    juce::Image rowsImage(juce::Image::ARGB, 40, 156, true);
+    { juce::Graphics g(rowsImage); paintPitchRows(g, rowsArea, 59, 71, 12); }
+    const auto rowOf = [&rowsArea](int pitch) { return pitchRowBounds(rowsArea, pitch, 59, 71, 12); };
+    const auto rowPixel = [&rowsImage, &rowOf](int pitch)
+    { return rowsImage.getPixelAt(20, rowOf(pitch)->getCentreY()); };
+    const auto rowTopPixel = [&rowsImage, &rowOf](int pitch) { return rowsImage.getPixelAt(20, rowOf(pitch)->getY()); };
+    const auto whiteRow = colours::canvas.overlaidWith(colours::field.withAlpha(0.6f));
+    const auto near = [](juce::Colour a, juce::Colour b)
+    {
+        const auto d = [](juce::uint8 x, juce::uint8 y) { return std::abs(int(x) - int(y)); };
+        return d(a.getRed(), b.getRed()) <= 2 && d(a.getGreen(), b.getGreen()) <= 2 && d(a.getBlue(), b.getBlue()) <= 2;
+    };
+    check(near(rowPixel(62), whiteRow) && rowPixel(62) == rowPixel(64) && rowPixel(61) == colours::canvas
+          && rowPixel(63) == colours::canvas && luminance(whiteRow) > luminance(colours::canvas),
+          "White-key rows are the lighter surface and black-key rows stay on the canvas");
+    // F-E and C-B are the two places where white rows meet, so each carries a seal on the START of the
+    // row below (E row for F-E, B row for C-B); C-B is the octave edge and takes the darker one.
+    const auto octaveSeal = rowTopPixel(59), eSeal = rowTopPixel(64);
+    check(octaveSeal == colours::background.darker(0.6f) && eSeal == colours::canvas
+          && octaveSeal != rowPixel(59) && eSeal != rowPixel(64)
+          && luminance(octaveSeal) < luminance(eSeal) && luminance(eSeal) < luminance(rowPixel(64)),
+          "Both adjacent white pairs are sealed, the octave line at C-B darker than the one at F-E");
+    check(rowTopPixel(60) == rowPixel(60) && rowTopPixel(61) == rowPixel(61),
+          "The seal never lands on the C#-C edge: only F-E and C-B are sealed");
+
+    juce::Image gridImage(juce::Image::ARGB, 400, 40, true);
+    { juce::Graphics g(gridImage); g.fillAll(colours::canvas); paintRollGrid(g, { 0, 0, 400, 40 }, 0, 50, 4, 0.25); }
+    check(gridImage.getPixelAt(0, 20) == colours::barLine && gridImage.getPixelAt(2, 20) == colours::canvas,
+          "Grid painting drops aliasing subdivisions and keeps bar lines");
+
+    const auto renderController = [](std::span<const ControllerPoint> data, ControllerShape shape)
+    {
+        juce::Image image(juce::Image::ARGB, 240, 64, true);
+        juce::Graphics g(image);
+        g.fillAll(colours::canvas);
+        ControllerLaneStyle style; style.shape = shape;
+        paintControllerLane(g, { 0, 0, 240, 64 }, data, style, 0, 8);
+        return image;
+    };
+    const auto emptyLane = renderController({}, ControllerShape::continuous);
+    const std::array<ControllerPoint, 3> points {{ { 0, 0.0f, false }, { 2, 0.5f, true }, { 6, 1.0f, false } }};
+    const auto curveLane = renderController(points, ControllerShape::continuous);
+    const auto stepsLane = renderController(points, ControllerShape::steps);
+    bool emptyStateTextPainted = false;
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 90; ++x)
+            emptyStateTextPainted = emptyStateTextPainted || emptyLane.getPixelAt(x, y) != curveLane.getPixelAt(x, y);
+    check(emptyStateTextPainted, "A controller lane without data renders an explicit empty state");
+    check(!samePixels(curveLane, emptyLane) && !samePixels(stepsLane, curveLane),
+          "Continuous and switch controller lanes render differently from empty and from each other");
+    // D28 follow-up: a bent segment paints its quadratic, a handle paints a ring, and a segment whose two
+    // points both lie outside the view still crosses it.
+    std::array<ControllerPoint, 2> straight {{ { 1, 0.0f, false }, { 7, 1.0f, false } }};
+    auto bentPoints = straight;
+    bentPoints[0].controlBeat = 7; bentPoints[0].controlValue = 0.0f;
+    const auto straightLane = renderController(straight, ControllerShape::continuous);
+    check(!samePixels(renderController(bentPoints, ControllerShape::continuous), straightLane),
+          "A bent controller segment paints its curve, not the straight join");
+    {
+        juce::Image withHandle(juce::Image::ARGB, 240, 64, true);
+        juce::Graphics g(withHandle);
+        g.fillAll(colours::canvas);
+        ControllerLaneStyle style;
+        const std::array<ControllerBendHandle, 1> handle {{ { 4, 0.5f, false } }};
+        paintControllerLane(g, { 0, 0, 240, 64 }, straight, style, 0, 8, handle);
+        const auto centre = controllerLanePosition({ 0, 0, 240, 64 }, 4, 0.5f, 0, 8);
+        check(!samePixels(withHandle, straightLane) && withHandle.getPixelAt(juce::roundToInt(centre.x), juce::roundToInt(centre.y)) == colours::canvas,
+              "A bend handle paints a hollow ring at the position hosts hit-test");
+    }
+    const std::array<ControllerPoint, 2> crossing {{ { -4, 0.0f, false }, { 12, 1.0f, false } }};
+    check(!samePixels(renderController(crossing, ControllerShape::continuous), emptyLane),
+          "A segment crossing the view with both points outside it is painted");
+    const std::array<ControllerPoint, 1> badPoint {{ std::numeric_limits<double>::quiet_NaN(), 4.0f, false }};
+    check(samePixels(renderController(badPoint, ControllerShape::continuous), emptyLane),
+          "A non-finite controller point is rejected and leaves the empty state");
+    const auto renderVelocity = [](std::span<const VelocityBar> bars)
+    {
+        juce::Image image(juce::Image::ARGB, 240, 72, true);
+        juce::Graphics g(image);
+        g.fillAll(colours::canvas);
+        paintVelocityLane(g, { 0, 0, 240, 72 }, bars, colours::tracks[0], 0, 8);
+        return image;
+    };
+    const std::array<VelocityBar, 1> validBar {{ { 1, 0.5f, false } }};
+    const std::array<VelocityBar, 2> mixedBars {{ { 1, 0.5f, false },
+                                                  { std::numeric_limits<double>::quiet_NaN(), 0.8f, false } }};
+    const auto validOnly = renderVelocity(validBar);
+    check(!samePixels(validOnly, renderVelocity({})), "Velocity bars paint at the note position");
+    check(samePixels(renderVelocity(mixedBars), validOnly),
+          "A non-finite velocity is skipped instead of painting a stray bar");
+
+    // Workspace, density and palette separation ---------------------------------
+    for (const auto height : { 24, 30, 38, 76, 152 })
+    {
+        const juce::Rectangle<int> header { 0, 0, 240, height };
+        const auto r = layoutTrackHeader(header, 1);
+        const auto controls = juce::Rectangle<int>::leftTopRightBottom(
+            juce::jmin(r.mute.getX(), r.solo.getX(), r.record.getX()), header.getY(),
+            juce::jmax(r.mute.getRight(), r.solo.getRight(), r.record.getRight()), header.getBottom());
+        check(header.contains(controls) && !controls.intersects(r.name)
+              && r.mute.getHeight() <= height - 2,
+              "Header controls stay inside every track-height preset and never overlap the name");
+        check(r.density == (height < 30 ? HeaderDensity::compact : HeaderDensity::full),
+              "Header density follows the row height");
+    }
+    for (const auto bounds : { juce::Rectangle<int>(0, 0, 1024, 640), juce::Rectangle<int>(0, 0, 1440, 900),
+                               juce::Rectangle<int>(0, 0, 900, 600), juce::Rectangle<int>(0, 0, 300, 200),
+                               juce::Rectangle<int>() })
+        for (const bool open : { false, true })
+        {
+            const auto w = layoutWorkspace(bounds, open);
+            for (const auto& r : { w.transport, w.toolbar, w.inspector, w.arrangement, w.divider, w.editor, w.status })
+                check(r.isEmpty() || bounds.contains(r), "Workspace rectangles stay inside the window");
+            check(w.editorOpen == open && w.inspectorVisible == (bounds.getWidth() >= metrics::minimumWindowWidth),
+                  "Workspace reports its inspector and editor state");
+            if (!w.editor.isEmpty() && !w.divider.isEmpty())
+                check(w.divider.getBottom() == w.editor.getY() && w.editor.getBottom() <= w.status.getY(),
+                      "The editor sits under its divider and above the status line");
+            if (!w.inspector.isEmpty())
+                check(w.inspector.getRight() <= w.arrangement.getX(), "The inspector stays left of the arrangement");
+        }
+
+    double closestTrackPair = 1.0e9;
+    for (size_t i = 0; i < colours::tracks.size(); ++i)
+        for (size_t j = i + 1; j < colours::tracks.size(); ++j)
+        {
+            const auto a = labOf(colours::tracks[i]), b = labOf(colours::tracks[j]);
+            closestTrackPair = juce::jmin(closestTrackPair, std::sqrt((a[0] - b[0]) * (a[0] - b[0])
+                + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])));
+        }
+    check(closestTrackPair >= 18.0, "Adjacent track colours stay measurably apart (CIELAB >= 18)");
+    for (const auto c : colours::tracks)
+        check(contrast(c, colours::canvas) >= 2.6, "Every track colour stays visible against the timeline canvas");
+
+    juce::Image meterImage(juce::Image::ARGB, 8, 100, true);
+    {
+        juce::Graphics g(meterImage);
+        LevelMeterState state; state.peak = 0.5f; state.hold = 0.75f; state.clipped = true;
+        paintLevelMeter(g, { 0, 0, 8, 100 }, state);
+    }
+    check(meterImage.getPixelAt(4, 1) == colours::danger, "A clipped meter shows its clip segment");
+    bool holdPainted = false;
+    for (int y = 0; y < 100; ++y) holdPainted = holdPainted || meterImage.getPixelAt(4, y) == colours::text;
+    check(holdPainted, "A meter paints its hold tick");
+    juce::Image railImage(juce::Image::ARGB, 60, 40, true);
+    { juce::Graphics g(railImage); g.fillAll(colours::canvas); paintGroupRail(g, { 0, 0, 60, 40 }, colours::tracks[2]); }
+    check(railImage.getPixelAt(0, 20) != colours::canvas && railImage.getPixelAt(6, 20) == colours::canvas,
+          "A group rail is a narrow left rule, not a fill");
+    juce::Image overlayImage(juce::Image::ARGB, 40, 20, true);
+    { juce::Graphics g(overlayImage); g.fillAll(colours::canvas); paintRangeOverlay(g, { 4.0f, 2.0f, 30.0f, 16.0f }, true); }
+    check(overlayImage.getPixelAt(20, 10) != colours::canvas && overlayImage.getPixelAt(1, 10) == colours::canvas,
+          "A range overlay tints only its own rectangle");
+    const auto darker = [](juce::Colour a, juce::Colour b) { return a.getPerceivedBrightness() < b.getPerceivedBrightness(); };
+    juce::Image liftImage(juce::Image::ARGB, 60, 40, true);
+    {
+        juce::Graphics g(liftImage); g.fillAll(colours::panel);
+        juce::Path lifted; lifted.addRoundedRectangle(15.0f, 10.0f, 30.0f, 12.0f, 2.0f);
+        paintLiftShadow(g, lifted);
+    }
+    check(darker(liftImage.getPixelAt(30, 25), colours::panel) && liftImage.getPixelAt(2, 2) == colours::panel,
+          "A lift shadow darkens just below the shape and fades out");
+    const auto renderWidth = [](float width)
+    {
+        juce::Image image(juce::Image::ARGB, 44, 44, true);
+        juce::Graphics g(image); g.fillAll(colours::panel);
+        paintWidthKnob(g, { 0.0f, 0.0f, 44.0f, 44.0f }, width, true, false, false);
+        return image;
+    };
+    const auto monoKnob = renderWidth(0.0f), wideKnob = renderWidth(1.0f);
+    // A point up and to the right of the centre is inside the open fan and outside the mono ray.
+    check(monoKnob.getPixelAt(26, 13) != wideKnob.getPixelAt(26, 13) && !samePixels(monoKnob, renderWidth(0.5f)),
+          "The width fan opens with the stereo width");
+    check(darker(wideKnob.getPixelAt(20, 39), colours::panel) && wideKnob.getPixelAt(20, 43) == colours::panel,
+          "The knob shadow fades out inside the knob's own bounds");
+    juce::Image regionImage(juce::Image::ARGB, 60, 60, true);
+    { juce::Graphics g(regionImage); g.fillAll(colours::panel); paintRegionShadow(g, { 0, 0, 60, 20 }, { 0, 1 }); }
+    check(darker(regionImage.getPixelAt(30, 22), colours::panel) && regionImage.getPixelAt(30, 10) == colours::panel
+              && regionImage.getPixelAt(30, 50) == colours::panel,
+          "A region shadow falls only on its direction side, as a short falloff");
+
+    const std::array<FolderPart, 6> manyParts {{ { 0, 1, 0, colours::peacock }, { 2, 1, 1, colours::tracks[1] },
+        { 4, 1, 2, colours::tracks[2] }, { 6, 1, 3, colours::tracks[3] }, { 1, 1, 4, colours::tracks[4] },
+        { 3, 1, 5, colours::tracks[8] } }};
+    const auto renderFolder = [&](int maxRows)
+    {
+        juce::Image image(juce::Image::ARGB, 240, 48, true);
+        juce::Graphics g(image); g.fillAll(colours::field);
+        paintFolderPreview(g, { 0, 0, 240, 48 }, manyParts, 0, 8, 6, maxRows);
+        return image;
+    };
+    int paintedBands = 0;
+    {
+        const auto steady = renderFolder(6);
+        for (int row = 0; row < 6; ++row)
+            if (steady.getPixelAt(200, row * 8 + 3) != colours::field) ++paintedBands;
+    }
+    check(paintedBands <= 6 && !samePixels(renderFolder(3), renderFolder(6)),
+          "A tall folder merges child rows into bands instead of drawing unreadable slivers");
+
+    const auto file = juce::File(juce::String::fromUTF8(argv[1])).getChildFile("tokens.json");
+    juce::var tokens;
+    check(juce::JSON::parse(file.loadFileAsString(), tokens).wasOk(), "Portable tokens parse");
+    const std::array<std::pair<const char*, juce::Colour>, 25> palette {{
+        { "background", colours::background }, { "panel", colours::panel }, { "canvas", colours::canvas },
+        { "field", colours::field }, { "text", colours::text }, { "secondary", colours::secondary },
+        { "disabled", colours::disabled }, { "accent", colours::accent }, { "peacock", colours::peacock },
+        { "oxblood", colours::oxblood }, { "danger", colours::danger }, { "solo", colours::solo },
+        { "divider", colours::divider },
+        { "grid", colours::grid }, { "barLine", colours::barLine }, { "cap", colours::cap },
+        { "capLight", colours::capLight }, { "capDark", colours::capDark },
+        { "globalHeader", colours::globalHeader }, { "globalLane", colours::globalLane }, { "automationHeader", colours::automationHeader }, { "automationLane", colours::automationLane }, { "automationOutside", colours::automationOutside },
+        { "sidechain", colours::sidechain }, { "midi", colours::midi }
+    }};
+    for (const auto& [name, c] : palette)
+        check(juce::Colour::fromString("ff" + tokens["colours"][name].toString().substring(1)) == c, "Portable palette matches compiled JUCE tokens");
+    for (const auto& [name, number] : std::array<std::pair<const char*, int>, 20> {{
+        { "body", metrics::body }, { "small", metrics::small }, { "heading", metrics::heading },
+        { "toolTarget", metrics::toolTarget }, { "controlHeight", metrics::controlHeight },
+        { "nesting", metrics::nesting }, { "stripe", metrics::stripe }, { "channelWidth", metrics::channelWidth },
+        { "channelGap", metrics::channelGap }, { "minimumHeaderWidth", metrics::minimumHeaderWidth },
+        { "folderHeight", metrics::folderHeight }, { "transportHeight", metrics::transportHeight },
+        { "menuBarHeight", metrics::menuBarHeight },
+        { "inspectorWidth", metrics::inspectorWidth }, { "statusHeight", metrics::statusHeight },
+        { "tabHeight", metrics::tabHeight }, { "workspacePadding", metrics::workspacePadding },
+        { "minimumWindowWidth", metrics::minimumWindowWidth }, { "minimumWindowHeight", metrics::minimumWindowHeight },
+        { "railWidth", metrics::railWidth }
+    }})
+        check((int) tokens["metrics"][name] == number, "Portable metrics match C++");
+    for (const auto& [name, number] : std::array<std::pair<const char*, int>, 16> {{
+        { "keybedWidth", roll::keybedWidth }, { "rulerHeight", roll::rulerHeight },
+        { "pitchRowDefault", roll::pitchRowDefault }, { "pitchRowMinimum", roll::pitchRowMinimum },
+        { "pitchRowMaximum", roll::pitchRowMaximum }, { "noteRadius", roll::noteRadius },
+        { "handleWidth", roll::handleWidth }, { "playheadWidth", roll::playheadWidth },
+        { "velocityLaneHeight", roll::velocityLaneHeight }, { "controllerLaneHeight", roll::controllerLaneHeight },
+        { "laneMinimumHeight", roll::laneMinimumHeight }, { "laneMaximumHeight", roll::laneMaximumHeight },
+        { "laneGutterHeight", roll::laneGutterHeight }, { "laneHeaderButton", roll::laneHeaderButton },
+        { "velocityBarWidth", roll::velocityBarWidth }, { "minimumGridPixels", roll::minimumGridPixels }
+    }})
+        check((int) tokens["metrics"][name] == number, "Portable roll metrics match C++");
+    const auto* tracks = tokens["tracks"].getArray();
+    check(tracks != nullptr && tracks->size() == (int) colours::tracks.size(), "Portable track palette has nine colours");
+    if (tracks && tracks->size() == (int) colours::tracks.size())
+        for (size_t i = 0; i < colours::tracks.size(); ++i)
+            check(juce::Colour::fromString("ff" + (*tracks)[(int) i]["colour"].toString().substring(1)) == colours::tracks[i], "Track palette matches C++");
+
+    const auto uiDirectory = file.getParentDirectory().getParentDirectory();
+    const auto design = uiDirectory.getChildFile("DESIGN.md").loadFileAsString();
+    check(design.startsWith("---\n") && design.contains("nesting: \"16px\"") && design.contains("keybedWidth: \"56px\"")
+          && design.contains("minimumGridPixels: \"7px\""), "Design contract is token-bearing, including the roll");
+    for (const auto& [name, c] : palette)
+        check(design.containsIgnoreCase("#" + c.toDisplayString(false)), "Design palette matches C++");
+
+    // A linear slider's travel is a control edge, and it must read on both chrome surfaces: on the
+    // window background and inside a panel. A single fill alone disappears on one of the two.
+    LookAndFeel look;
+    const auto travelImage = [&look](juce::Slider::SliderStyle style, juce::Colour surface, int w, int h)
+    {
+        juce::Slider slider(style, juce::Slider::NoTextBox);
+        slider.setRange(-14.0, 0.0, 0.5);
+        slider.setValue(-6.0, juce::dontSendNotification);
+        slider.setSize(w, h);
+        slider.setLookAndFeel(&look);
+        juce::Image image(juce::Image::ARGB, w, h, true);
+        {
+            juce::Graphics g(image);
+            g.fillAll(surface);
+            slider.paintEntireComponent(g, false);
+        }
+        slider.setLookAndFeel(nullptr);
+        return image;
+    };
+    const auto travelReads = [](const juce::Image& image)
+    {
+        int groove = 0, rim = 0;
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 0; x < image.getWidth(); ++x)
+            {
+                const auto pixel = image.getPixelAt(x, y);
+                if (pixel == colours::field) ++groove;
+                if (pixel == colours::divider) ++rim;
+            }
+        return groove > 100 && rim > 100;
+    };
+    const auto horizontalOnBackground = travelImage(juce::Slider::LinearHorizontal, colours::background, 240, 26);
+    const auto horizontalOnPanel = travelImage(juce::Slider::LinearHorizontal, colours::panel, 240, 26);
+    const auto verticalOnPanel = travelImage(juce::Slider::LinearVertical, colours::panel, 26, 180);
+    check(travelReads(horizontalOnBackground) && travelReads(horizontalOnPanel) && travelReads(verticalOnPanel),
+          "Slider travel paints a field groove with a divider rim on every surface");
+    example::Gallery gallery;
+    const auto image = gallery.createComponentSnapshot(gallery.getLocalBounds(), true, 1.0f);
+    const auto output = juce::File(juce::String::fromUTF8(argv[2])).getChildFile("ComposerStylePreview.png");
+    auto stream = output.createOutputStream();
+    check(stream != nullptr, "Preview output opens");
+    if (stream)
+    {
+        stream->setPosition(0); stream->truncate();
+        check(juce::PNGImageFormat().writeImageToStream(image, *stream), "Native JUCE gallery renders to PNG");
+    }
+    const auto travelFile = juce::File(juce::String::fromUTF8(argv[2])).getChildFile("slider-travel.png");
+    {
+        juce::Image sheet(juce::Image::ARGB, 620, 420, true);
+        {
+            juce::Graphics g(sheet);
+            g.fillAll(colours::background);
+            g.drawImage(horizontalOnBackground, juce::Rectangle<float>(20, 20, 480, 52));
+            g.setColour(colours::panel);
+            g.fillRect(0, 90, 620, 330);
+            g.drawImage(horizontalOnPanel, juce::Rectangle<float>(20, 110, 480, 52));
+            g.drawImage(verticalOnPanel, juce::Rectangle<float>(540, 180, 52, 220));
+        }
+        juce::MemoryOutputStream travelStream;
+        check(juce::PNGImageFormat().writeImageToStream(sheet, travelStream)
+              && travelFile.replaceWithData(travelStream.getData(), travelStream.getDataSize()),
+              "Render the slider travel on both surfaces");
+    }
+    {
+        LookAndFeel look;
+        const auto regular = look.getTypefaceForFont(font(13.0f)), bold = look.getTypefaceForFont(font(13.0f).boldened());
+        std::cout << "Kit typeface: " << regular->getName() << " " << regular->getStyle() << " / " << bold->getName() << " " << bold->getStyle() << "\n";
+        check(regular != nullptr && regular->getName() != "Lucida Grande" && regular->getName() == juce::Typeface::findSystemTypeface()->getName(),
+              "The kit's sans is the system UI typeface");
+        // Ink, not advance: the synthetic bold keeps the advances and thickens the strokes.
+        juce::LookAndFeel::setDefaultLookAndFeel(&look);
+        const auto ink = [](juce::Font f)
+        {
+            juce::Image image(juce::Image::ARGB, 120, 24, true);
+            { juce::Graphics g(image); g.setColour(juce::Colours::white); g.setFont(f); g.drawText("Legato pass", 0, 0, 120, 24, juce::Justification::centredLeft); }
+            double sum = 0;
+            for (int y = 0; y < 24; ++y) for (int x = 0; x < 120; ++x) sum += image.getPixelAt(x, y).getFloatAlpha();
+            return sum;
+        };
+        const auto plain = ink(font(13.0f)), heavy = ink(font(13.0f).boldened());
+        juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+        check(bold != nullptr && bold->getName() == regular->getName() && heavy > plain * 1.1, "Bold text is the system typeface, emboldened");
+    }
+    check(isDestructiveMenuLabel("Delete take") && isDestructiveMenuLabel("Remove insert") && isDestructiveMenuLabel("Clear MIDI (CC 64)")
+              && isDestructiveMenuLabel("Delete") && isDestructiveMenuLabel(juce::String::fromUTF8("Delete…")),
+          "Delete, Remove and Clear entries are destructive");
+    check(!isDestructiveMenuLabel("Deleted notes") && !isDestructiveMenuLabel("Reset Track Colour") && !isDestructiveMenuLabel("Use whole take")
+              && !isDestructiveMenuLabel("Removal"),
+          "Other entries are not destructive");
+    {
+        // The part menu of the D66 board, painted by the kit's menu functions as PopupMenu lays it out.
+        LookAndFeel look;
+        struct Row { juce::String text, key; bool separator = false, sub = false, tick = false, hot = false, enabled = true; };
+        const std::vector<Row> rows { { juce::String::fromUTF8("Rename…"), juce::String::fromUTF8("⌘R") }, { juce::String::fromUTF8("Colour…") }, { "Split at playhead", "S" }, { "Duplicate", juce::String::fromUTF8("⌘D") },
+            { {}, {}, true }, { "Takes", {}, false, true, false, true }, { {}, {}, true }, { "Show take lanes", {}, false, false, true },
+            { "Flatten comp", {}, false, false, false, false, false }, { {}, {}, true }, { "Delete", juce::String::fromUTF8("⌫") } };
+        const int border = look.getPopupMenuBorderSize();
+        int width = 0, height = 0;
+        for (const auto& row : rows)
+        {
+            int w = 0, h = 0;
+            look.getIdealPopupMenuItemSize(row.key.isEmpty() ? row.text : row.text + "   " + row.key, row.separator, 0, w, h);
+            width = std::max(width, w);
+            height += h;
+        }
+        check(width > 0 && height == 8 * 22 + 3 * 9, "Menu rows are 22 pixels, separators 9");
+        juce::Image sheet(juce::Image::ARGB, width + 2 * border + 40, height + 2 * border + 40, true);
+        {
+            juce::Graphics g(sheet);
+            g.fillAll(colours::background);
+            g.setOrigin(20, 20);
+            look.drawPopupMenuBackground(g, width + 2 * border, height + 2 * border);
+            int y = border;
+            for (const auto& row : rows)
+            {
+                int w = 0, h = 0;
+                look.getIdealPopupMenuItemSize(row.text, row.separator, 0, w, h);
+                look.drawPopupMenuItem(g, { border, y, width, h }, row.separator, row.enabled, row.hot, row.tick, row.sub,
+                                       row.text, row.key, nullptr, nullptr);
+                y += h;
+            }
+        }
+        // The Delete row's label is danger; the highlighted Takes row is peacock.
+        const auto deleteY = 20 + border + 8 * 22 + 3 * 9 - 11;
+        bool danger = false;
+        for (int x = 20 + border + 22; x < 20 + border + 60; ++x)
+            danger |= sheet.getPixelAt(x, deleteY).getRed() > 150 && sheet.getPixelAt(x, deleteY).getGreen() < 150;
+        check(danger, "A destructive entry paints its label in danger");
+        check(sheet.getPixelAt(20 + border + width / 2, 20 + border + 4 * 22 + 9 + 11) == colours::peacock, "The highlighted row is peacock");
+        juce::MemoryOutputStream menuStream;
+        const auto menuFile = juce::File(juce::String::fromUTF8(argv[2])).getChildFile("context-menu.png");
+        check(juce::PNGImageFormat().writeImageToStream(sheet, menuStream) && menuFile.replaceWithData(menuStream.getData(), menuStream.getDataSize()),
+              "Render the context menu");
+    }
+    std::cout << (failures == 0 ? "PASS" : "FAIL") << ": geometry, preview mapping, contrast, tool state, token parity and native render\n";
+    return failures == 0 ? 0 : 1;
+}

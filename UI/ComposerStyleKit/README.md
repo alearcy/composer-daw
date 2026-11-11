@@ -1,0 +1,62 @@
+# Composer Style Kit
+
+Importable C++/JUCE rendering kit for the Composer DAW dark direction developed on 2026-10-26. Version 1.4.0 (portable tokens 1.5.0). Tracktion Engine remains the musical model; there is no separate Tracktion theme file to import. Link this kit to the JUCE components that display that model. The Composer DAW app imports it as the single rendering authority; its own sources only name palette roles.
+
+## Contents
+
+- `Source/ComposerStyle.h/.cpp`: semantic colours, muted track palette, exact layout metrics, vector icons (tools, transport and settings), tool-glyph mouse cursors, borderless glyph buttons (Select/Draw/Paint/Erase and back-to-start/play/stop/record/loop), a drawn transport bar, a flat in-window menu bar in the custom LookAndFeel, tactile faders and pan knobs, track/folder/note/channel/meter painters.
+- Piano-roll pack in the same files: semitone keybed, tiered grid and ruler, playhead, six note states, velocity lane, user-addable MIDI controller lanes with continuous/switch shapes, lane headers and lane-stack geometry.
+- `tokens.json`: portable palette and metrics, checked against compiled C++.
+- The design contract lives one level up, in `../DESIGN.md`; the kit is not a second copy of it.
+- `INTEGRATION.md`: project-specific JUCE/Tracktion/command integration.
+- `Examples/Preview.cpp`: isolated native component gallery; no audio engine.
+- `Tests/StyleTests.cpp`: layout, roll geometry and grid tiering, lane stacking, note-state and lane rendering, preview mapping, colour contrast, token parity, chrome glyph/transport-bar/menu-bar rendering and native PNG render checks.
+- `References/`: the latest illustrative DAW mockups. These are references, not UI assets.
+
+## Import with CMake
+
+Extract the `ComposerStyleKit` folder into your project's `UI/` directory, then add it after your existing JUCE setup. Tracktion and the app must use the same JUCE checkout.
+
+```cmake
+if(APPLE)
+    enable_language(OBJCXX) # In the parent directory; required by JUCE on macOS.
+endif()
+add_subdirectory(UI/ComposerStyleKit)
+target_link_libraries(ComposerDAWApp PRIVATE Composer::Style)
+```
+
+The preview/tests default to off when imported as a subdirectory. The kit downloads nothing and does not modify JUCE or Tracktion. For Projucer/manual projects add `Source/ComposerStyle.cpp`, its header include path, and the standard `juce_gui_basics` module. C++20 is required.
+
+```cpp
+#include <ComposerStyle.h>
+
+class Editor final : public juce::Component
+{
+    composer::style::LookAndFeel look; // Outlives styled child controls.
+    composer::style::ToolButton select { composer::style::Icon::select, "Select" };
+public:
+    Editor() { setLookAndFeel(&look); addAndMakeVisible(select); }
+    ~Editor() override { setLookAndFeel(nullptr); }
+    void resized() override { select.setBounds(8, 8, 28, 28); }
+};
+```
+
+Use an existing `ApplicationCommandManager` with `select.setCommandToTrigger(&manager, commandID, true)`, or the app's existing `Commands` adapter. The registry must own enablement, selected state, execution, user-assignable shortcuts and live tooltip text. See `INTEGRATION.md`; tool painting alone does not implement Select/Draw/Erase/Paint.
+
+## Build and verify the kit in this repository
+
+All commands use the project's required `rtk` prefix. From the DAW root:
+
+```sh
+rtk cmake -S UI/ComposerStyleKit -B build-style-kit \
+  -DCOMPOSER_STYLE_JUCE_DIR="$PWD/.dependencies/tracktion_engine/modules/juce" \
+  -DCMAKE_BUILD_TYPE=Debug
+rtk cmake --build build-style-kit --parallel 4
+rtk ctest --test-dir build-style-kit --output-on-failure
+```
+
+The test writes `build-style-kit/ComposerStylePreview.png` using actual JUCE painting. On macOS the optional gallery app is under `build-style-kit/ComposerStylePreview_artefacts/Debug/Composer Style Preview.app`. Sample controls/values in the gallery are isolated from the DAW.
+
+## Scope
+
+This is a tested rendering foundation and handoff, not an automatic redesign of the running DAW. A LookAndFeel does not recolour existing custom `Graphics` calls. Apply the painters/tokens to those canvases in a separate selected task. Folder membership, FX/bus routing, automation, plugin hosting, performance measurements and real-time meter acquisition remain owned by the existing engine/application. Full DAW layout, new editing tools, a light theme, meters' ballistics and hardware validation are not implemented here. Native file dialogs, platform window chrome and third-party plugin editors remain platform/plugin-owned.

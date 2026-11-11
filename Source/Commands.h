@@ -1,0 +1,197 @@
+#pragma once
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <functional>
+#include <vector>
+
+namespace composer
+{
+namespace command
+{
+// Stable IDs: stored in the user's keybindings.xml, never renumber existing entries.
+enum ID
+{
+    palette = 0x2000, keybindings, newDocument, openDocument, save, saveAs, undo, redo,
+    playStop, stop, start, record, monitor, audioSettings, instruments, discoverPlugins,
+    instrumentEditor, removeInstrument, importMidi, exportMidi, addTrack, renameTrack,
+    addPart, movePart, // Retired: reserve its persisted ID; never register or reuse it.
+    copy, openPart, duplicate, deleteSelection, paste, selectAll,
+    toggleEditor, closeEditor, arrangementSelect, arrangementDraw, noteSelect, noteDraw,
+    zoomIn, zoomOut, focusInspector, addNote,
+    trackMicro, trackMini, trackNormal, trackBig, trackJumbo, trackHeightIncrease, trackHeightDecrease,
+    trackArm, trackInput, trackOutput,
+    trackColumnWider, trackColumnNarrower, trackColumnReset,
+    trackMidiOutput, // Retired: reserve its persisted ID; never register or reuse it.
+    trackMute, trackSolo, chooseTrackColour, resetTrackColour,
+    renamePart,
+    trackAudioInput, trackAudioMonitor, audioInputGroups,
+    selectAllAudioInputs, selectAllAudioOutputs,
+    addFxTrack, addBusTrack, trackBusOutput, trackSends, trackEffect,
+    newFolder, moveFolderMembership, toggleFolder, folderToBus, folderToVisual, unfoldFolder, deleteFolder,
+    trackInspector,
+    // Appended, never renumbered: these IDs are stored in the user's keybindings.xml.
+    arrangementPaint, arrangementErase, notePaint, noteErase, loopTransport, masterMono,
+    metronome,
+    chaseMidiState,
+    addControllerLane, removeControllerLane, collapseControllerLane, simplifyControllerLane,
+    renameControllerLane,
+    playModeResume, playModePrevious,
+    insertTimeSignature,
+    lowLatencyToggle, lowLatencyManual, lowLatencyAutomatic, lowLatencyBuffer, trackTimeOffset,
+    gridAuto, gridFiner, gridCoarser, gridTriplet, gridDotted, gridFree,
+    tapTempo, tapTempoLearn, tapTempoClear,
+    conductor,
+    insertTempoPoint, editTempoPoint, tempoPointRamp, collapseTempoTrack,
+    toggleRulerBars, toggleRulerTimecode, toggleRulerTime, toggleRulerSamples, timecodeSettings,
+    addMarkerAtPlayhead, previousMarker, nextMarker, goToMarker,
+    goToMarker1, goToMarker2, goToMarker3, goToMarker4, goToMarker5, goToMarker6, goToMarker7, goToMarker8, goToMarker9,
+    addMarkerTrack, showMarkerList, renameMarker, toggleMarkerLock, setLoopToMarkerRange,
+    chooseMarkerTrackColour, resetMarkerTrackColour, chooseMarkerColour, resetMarkerColour,
+    moveMarkerTrackUp, moveMarkerTrackDown,
+    setLoopFromSelection, setLoopStartAtPlayhead, setLoopEndAtPlayhead, clearLoop,
+    togglePunch, setPunchFromSelection, setPunchInAtPlayhead, setPunchOutAtPlayhead, clearPunch,
+    setProjectStartAtPlayhead, setProjectEndAtPlayhead, projectEndFollowsContent,
+    selectAllPartsOfTrack, nextActivePart, previousActivePart, cyclePartVisibility, showAllParts, showOnlyActivePart,
+    togglePartColumn,
+    legato,
+    arrangementZoomIn, arrangementZoomOut, fitArrangementWidth, fitArrangementHeight, fitRollWidth, fitRollHeight,
+    arrangementZoomInVertically, arrangementZoomOutVertically, rollZoomInVertically, rollZoomOutVertically,
+    inlineEditing, inlineVelocityLane, editVelocity,
+    pinToTop,
+    hideSelectedTracks, showAllTracks, trackVisibility, saveViewPreset,
+    recallViewPreset1, recallViewPreset2, recallViewPreset3, recallViewPreset4, recallViewPreset5,
+    recallViewPreset6, recallViewPreset7, recallViewPreset8, recallViewPreset9, recallViewPreset10,
+    showArrangementTrack, addArrangementBlock, toggleArrangementWeld, renameArrangementBlock, duplicateArrangementBlock,
+    deleteArrangementBlock, insertArrangementBlock, appendBlockToPlaylist, clearPlaylist, togglePlaylistPlayback, flattenPlaylist,
+    togglePlaylistPanel,
+    showPianoRoll, showMixer,
+    mixerSectionInput, mixerSectionTrim, mixerSectionInserts, mixerSectionSends,
+    // Pan and width sections were retired (always shown); their IDs stay so later IDs keep their numbers.
+    mixerSectionRecord, mixerSectionPanRetired, mixerSectionWidthRetired, mixerSectionOutput,
+    pluginSidechainSources, pluginSidechainToggle,
+    toggleMonitorFxPanel, bypassMonitorFx,
+    arrangementCut, noteCut, splitAtPlayhead,
+    minimiseWindow, zoomWindow,
+    addMultipleTracks, routeSelectionToNewBus, sendSelectionToNewFx,
+    showFxRacks, newRack, rackBypassSelection, rackAddNode,
+    rackMacroMap, rackMacroLearn, rackMacroPin, rackMacroEdit, rackMacroRename, rackMacroReset,
+    showPinnedMacros, toggleMacroColumn,
+    newInstrumentRack, wrapInstrumentRack,
+    rackStoreSnapshotA, rackStoreSnapshotB, rackMorphToA, rackMorphToB,
+    rackFoldNodes, rackFoldAll, rackUnfoldAll, rackFoldRack, rackFocusNext, rackFocusPrevious,
+    rackShowBrowser, rackSavePreset, rackReplaceMissing,
+    rackDelete,
+    showBrowser, browserTracks, browserRacks, browserPlugins, saveTrackPreset,
+    // D61 automation lanes.
+    automationAddParameter, automationAddLastTouched, automationShowLanes, automationShowAutomated,
+    automationHideLane, automationDelete, automationLaneRead, automationRead, automationResetLane,
+    automationLaneColour, automationResetLaneColour,
+    // D61.2 Region automation.
+    automationLaneRegion, automationAddRegionLane,
+    automationSimplify,
+    // D61.3 Shape tool and clipboard.
+    cutSelection, arrangementShape, noteShape, shapeLine, shapeRamp, shapeSine, shapeTriangle, shapeSquare, shapeSaw,
+    // D61.3 review: the Shape period (the grid, or a value of its own).
+    shapePeriodGrid, shapePeriodBar, shapePeriodHalf, shapePeriodQuarter, shapePeriodEighth, shapePeriodSixteenth, shapePeriodTriplet,
+    // D62 automation record modes.
+    automationModeRead, automationModeTouch, automationModeLatch, automationModeWrite, automationModeCycle, automationModeAllRead,
+    automationSettings,
+    articulationShow, articulationFold, articulationFocus, articulationInsert,
+    articulationNextRow, articulationPreviousRow, articulationNext, articulationPrevious,
+    articulationMoveLeft, articulationMoveRight, articulationMoveUp, articulationMoveDown,
+    articulationSkipFirst1, articulationSkipFirst16 = articulationSkipFirst1 + 15,
+    articulationColour1, articulationColour16 = articulationColour1 + 15,
+    articulationResetColour1, articulationResetColour16 = articulationResetColour1 + 15,
+    // D28 follow-up: controller segment curvature.
+    editControllerCurvature, resetControllerCurvature,
+    // D65 retrospective record.
+    captureMidi,
+    // D66 MIDI takes: the global and the track record modes, the take lanes and the take actions.
+    recordModeMerge, recordModeReplace, recordModeNewTake,
+    trackRecordModeGlobal, trackRecordModeMerge, trackRecordModeReplace, trackRecordModeNewTake,
+    takeLanes, takeUseWhole, takeDelete, takeFlatten, takeToNewTrack,
+    // D66 addition: rename the take lane pressed last; show its take in the MIDI editor.
+    takeRename, takeEdit,
+    // Random colours for the selected tracks, their automation lanes and an Articulation Split's rows.
+    randomTrackColours, automationRandomLaneColours, articulationRandomColours,
+    // D96: the one Settings window.
+    settings,
+    // D98: the startup chooser and File › Open Recent.
+    openRecentSession, removeRecentSession, clearRecentSessions
+};
+}
+
+class Commands final : public juce::ApplicationCommandTarget, private juce::ChangeListener
+{
+public:
+    struct Entry
+    {
+        int id;
+        juce::String name, category, description;
+        juce::Array<juce::KeyPress> defaults;
+        std::function<void()> run;
+        std::function<bool()> enabled;
+    };
+    explicit Commands(juce::File settingsFile);
+    ~Commands() override;
+    void initialise(std::vector<Entry>);
+    bool invoke(int id);
+    bool dispatch(const juce::KeyPress&);
+    bool enabled(int id) const;
+    juce::String shortcut(int id) const;
+    std::vector<int> search(const juce::String&) const;
+    const Entry* find(int id) const;
+    juce::Result saveMappings();
+    juce::ApplicationCommandManager manager;
+    std::function<void()> onMappingsChanged;
+    std::function<void(juce::String)> onError;
+
+private:
+    juce::ApplicationCommandTarget* getNextCommandTarget() override { return nullptr; }
+    void getAllCommands(juce::Array<juce::CommandID>&) override;
+    void getCommandInfo(juce::CommandID, juce::ApplicationCommandInfo&) override;
+    bool perform(const InvocationInfo&) override;
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    juce::File file;
+    std::vector<Entry> entries;
+    juce::String savedMappings;
+};
+
+// Spotlight-style, app-local search. The owner restores the originating focus/context before invoking.
+class CommandPalette final : public juce::Component, private juce::ListBoxModel, private juce::KeyListener
+{
+public:
+    explicit CommandPalette(Commands&);
+    ~CommandPalette() override;
+    void begin(juce::String context = {});
+    void resized() override;
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    std::function<void(int)> onChoose;
+    std::function<void()> onDismiss;
+    // D61.3: results a command offers for the query (Automation: add parameter… lists the selected channel's
+    // parameters). They follow the command matches and run through onChooseOffer.
+    struct Offer { juce::String name; int command = 0; std::function<void()> run; };
+    std::function<std::vector<Offer>(const juce::String& query)> offers;
+    std::function<void(std::function<void()>)> onChooseOffer;
+    const std::vector<Offer>& offerMatches() const { return offered; }
+    juce::TextEditor searchField;
+    juce::ListBox results;
+    const std::vector<int>& matches() const { return filtered; }
+    void chooseSelected();
+
+private:
+    friend struct CommandChecks;
+    bool keyPressed(const juce::KeyPress&, juce::Component*) override;
+    int getNumRows() override { return static_cast<int>(filtered.size() + offered.size()); }
+    void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
+    void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override { chooseSelected(); }
+    void returnKeyPressed(int) override { chooseSelected(); }
+    void updateSearch();
+    Commands& commands;
+    juce::Rectangle<int> panel;
+    juce::Label hint;
+    juce::String contextName;
+    std::vector<int> filtered;
+    std::vector<Offer> offered;
+};
+}

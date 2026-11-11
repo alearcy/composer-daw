@@ -1,0 +1,329 @@
+#pragma once
+#include <limits>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace composer::style
+{
+// Native logical pixels; these constants and tokens.json are checked together.
+namespace colours
+{
+inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canvas { 0xff111c1f },
+    field { 0xff1c2b2e }, text { 0xffe3e8e5 }, secondary { 0xffa4b5ae }, disabled { 0xff61716a },
+    accent { 0xff78b5aa }, peacock { 0xff39736e }, oxblood { 0xff882820 }, danger { 0xffc7847c },
+    // Solo is the one warm lamp in the palette: yellow reads as "solo" without competing with the
+    // accent (active) or the oxblood used for mute and the recording counterpoint.
+    solo { 0xffd8b23c },
+    divider { 0xff2b3b3d }, grid { 0xff243236 }, barLine { 0xff3a4d50 },
+    cap { 0xffccd3d1 }, capLight { 0xffedf1ef }, capDark { 0xff8c9994 },
+    // The global band (tempo, markers, arrangement): a recessed header and a faintly tinted lane,
+    // so document-wide lanes never read as tracks.
+    globalHeader { 0xff131e21 }, globalLane { 0xff14221f },
+    // D61: automation lanes sit recessed under their track, one step darker than a track row.
+    automationHeader { 0xff070d0f }, automationLane { 0xff0c1416 },
+    // D61.2: a Region lane outside every part, where no Region point can live.
+    automationOutside { 0xff070d0f },
+    // D58: the outline of an insert whose plugin hears a sidechain; no role or lamp uses lavender.
+    sidechain { 0xffa98bd0 },
+    // D59: MIDI pins and cables in a rack graph; audio stays accent, so the two never mix.
+    midi { 0xffc08a4e };
+// Nine muted hues. Minimum pairwise CIELAB distance is 19.4 so adjacent tracks never merge;
+// every colour keeps a >= 4.9:1 label and stays visible against the canvas.
+inline const std::array<juce::Colour, 9> tracks {{
+    juce::Colour(0xff2e7d6e), juce::Colour(0xffa8703a), juce::Colour(0xff4a6ba8),
+    juce::Colour(0xff8b6fa8), juce::Colour(0xff5e8f62), juce::Colour(0xffa83c2c),
+    juce::Colour(0xff6e9ab8), juce::Colour(0xff8f8a34), juce::Colour(0xffb06a7c)
+}};
+}
+namespace metrics
+{
+inline constexpr int body = 13, small = 11, heading = 16, toolTarget = 28,
+    controlHeight = 24, nesting = 16, stripe = 3, channelWidth = 92,
+    channelGap = 1, minimumHeaderWidth = 160, folderHeight = 24,
+    transportHeight = 40, menuBarHeight = 28, inspectorWidth = 208, statusHeight = 24, tabHeight = 28,
+    workspacePadding = 12, minimumWindowWidth = 1024, minimumWindowHeight = 640, railWidth = 2;
+}
+
+// Piano-roll layout. The host owns zoom, scroll and the chosen grid value.
+namespace roll
+{
+inline constexpr int keybedWidth = 56, rulerHeight = 24,
+    pitchRowDefault = 12, pitchRowMinimum = 6, pitchRowMaximum = 24,
+    noteRadius = 2, handleWidth = 3, playheadWidth = 1,
+    velocityLaneHeight = 72, controllerLaneHeight = 64,
+    laneMinimumHeight = 40, laneMaximumHeight = 240, laneGutterHeight = 4,
+    laneHeaderButton = 14, velocityBarWidth = 3, minimumGridPixels = 7;
+}
+
+juce::Font font(float height = metrics::body);
+juce::Colour foregroundFor(juce::Colour opaqueBackground);
+
+enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
+    rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
+    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture };
+void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
+// D58: a slot button outlined in `colours::sidechain` while its plugin hears a sidechain.
+void setSidechainOutline(juce::Button&, bool);
+// A global-band lane header: recessed surface, the lane's glyph and an uppercase caption starting
+// at `textX`. The host paints its own controls (chevron, values) over it.
+void paintGlobalHeader(juce::Graphics&, juce::Rectangle<int>, Icon, const juce::String& caption);
+inline constexpr int globalSeam = 2;
+// Recessed transport surface: one drawn bar for the global transport and its readouts.
+void paintTransportBar(juce::Graphics&, juce::Rectangle<int>);
+// D57: a seven-segment position counter. Bits 0-6 are segments a-g (top, upper right, lower right,
+// bottom, lower left, upper left, middle); 0x80 marks a narrow separator (`.`, `:`, `;`), 0 a gap.
+std::uint8_t segmentsFor(char);
+// A dark recessed well with right-aligned digits in `colour` over faint unlit "8" ghosts.
+void paintSegmentDisplay(juce::Graphics&, juce::Rectangle<int>, const juce::String&, juce::Colour);
+// The pointer carries the armed tool's own glyph (draw, paint, erase), so the mouse never hides
+// which tool is active; Select returns the platform arrow. Cursors are cached, so a host can
+// compare the cursor it set with the one it asks for and the platform handle is built once.
+juce::MouseCursor toolCursor(Icon);
+// The same cursor artwork (26 pixels, dark halo, no background), exposed so a host can render or
+// document its pointer without creating a platform cursor.
+juce::Image toolCursorImage(Icon);
+
+// The host's command registry owns state and invocation; no new action registry.
+class ToolButton final : public juce::Button
+{
+public:
+    ToolButton(Icon, const juce::String& accessibleName);
+    // The active (toggled) glyph is the accent unless a lamp colour is supplied, so a transport
+    // lamp (play green, record red) keeps its meaning without a second button class. A lit lamp
+    // stays lit while its control is disabled, because the state, not the affordance, is the message.
+    void setActiveColour(juce::Colour);
+    juce::Colour getActiveColour() const { return activeColour; }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    Icon icon;
+    juce::Colour activeColour { colours::accent };
+};
+
+class LookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    LookAndFeel();
+    // The system UI typeface (SF Pro on macOS) for every default sans font, regular and bold, as UI/DESIGN.md's system
+    // sans asks; JUCE's own default would be Lucida Grande.
+    juce::Typeface::Ptr getTypefaceForFont(const juce::Font&) override;
+    juce::Font getTextButtonFont(juce::TextButton&, int) override;
+    juce::Font getComboBoxFont(juce::ComboBox&) override;
+    int getSliderThumbRadius(juce::Slider& s) override { return s.getSliderStyle() == juce::Slider::LinearVertical ? 21 : 14; }
+    void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
+    void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool, bool) override;
+    void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+    void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
+                          juce::Slider::SliderStyle, juce::Slider&) override;
+    void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
+    void drawScrollbar(juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
+    void drawTabButton(juce::TabBarButton&, juce::Graphics&, bool, bool) override;
+    // Flat in-window menu bar; the window chrome stays native, the menu surface does not.
+    juce::Font getMenuBarFont(juce::MenuBarComponent&, int itemIndex, const juce::String& itemText) override;
+    void drawMenuBarBackground(juce::Graphics&, int width, int height, bool isMouseOverBar,
+                               juce::MenuBarComponent&) override;
+    void drawMenuBarItem(juce::Graphics&, int width, int height, int itemIndex, const juce::String& itemText,
+                         bool isMouseOverItem, bool isMenuOpen, bool isMouseOverBar,
+                         juce::MenuBarComponent&) override;
+    // Context and pop-up menus: a field surface with a divider edge, 22-pixel rows, a tick column, 1-pixel
+    // divider separators, a small ▸ for submenus and destructive entries in danger.
+    void drawPopupMenuBackground(juce::Graphics&, int width, int height) override;
+    void drawPopupMenuItem(juce::Graphics&, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
+                           bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
+                           const juce::String& shortcutKeyText, const juce::Drawable* icon,
+                           const juce::Colour* textColour) override;
+    void drawPopupMenuSectionHeader(juce::Graphics&, const juce::Rectangle<int>& area, const juce::String& name) override;
+    void getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator, int standardMenuItemHeight,
+                                   int& idealWidth, int& idealHeight) override;
+    juce::Font getPopupMenuFont() override;
+    int getPopupMenuBorderSize() override;
+};
+// A menu entry that deletes, removes or clears something (its label starts with Delete, Remove or Clear):
+// the menu paints it in `danger` unless the entry sets a colour of its own.
+bool isDestructiveMenuLabel(const juce::String& text);
+
+enum class HeaderDensity { full, compact };
+struct TrackHeaderRects
+{
+    juce::Rectangle<int> stripe, mute, solo, record, name, overflow;
+    bool compact = false;
+    HeaderDensity density = HeaderDensity::full;
+};
+TrackHeaderRects layoutTrackHeader(juce::Rectangle<int>, int folderDepth);
+// Real JUCE buttons are placed using the returned rectangles; painting creates no hit targets.
+void paintTrackHeader(juce::Graphics&, juce::Rectangle<int>, const juce::String& name,
+                      juce::Colour trackColour, int depth, bool selected);
+void paintFolderHeader(juce::Graphics&, juce::Rectangle<int>, const juce::String&, bool collapsed);
+
+struct FolderPart
+{
+    double startBeat = 0, lengthBeats = 0;
+    int childRow = 0;
+    juce::Colour colour = colours::peacock;
+};
+std::optional<juce::Rectangle<float>> folderPartBounds(juce::Rectangle<float>, const FolderPart&,
+    double viewStartBeat, double viewLengthBeats, int childCount);
+void paintFolderPreview(juce::Graphics&, juce::Rectangle<float>, std::span<const FolderPart>,
+    double viewStartBeat, double viewLengthBeats, int childCount);
+// Above maxRows, child rows merge into bands so a tall folder still fits its stripe.
+void paintFolderPreview(juce::Graphics&, juce::Rectangle<float>, std::span<const FolderPart>,
+    double viewStartBeat, double viewLengthBeats, int childCount, int maxRows);
+
+// Workspace ------------------------------------------------------------------
+struct WorkspaceRects
+{
+    juce::Rectangle<int> transport, toolbar, inspector, arrangement, divider, editor, status;
+    bool editorOpen = false, inspectorVisible = false;
+};
+// Grid for the whole window; every rectangle stays inside the supplied bounds.
+WorkspaceRects layoutWorkspace(juce::Rectangle<int> bounds, bool editorOpen);
+
+void paintGroupRail(juce::Graphics&, juce::Rectangle<int>, juce::Colour);
+void paintRangeOverlay(juce::Graphics&, juce::Rectangle<float>, bool focused);
+// UI09: the shadow under notes or parts the composer is dragging; paint it, then the lifted shapes.
+void paintLiftShadow(juce::Graphics&, const juce::Path& lifted);
+// UI09: the short shadow a chrome region casts into the margin on its `direction` side only.
+void paintRegionShadow(juce::Graphics&, juce::Rectangle<int> casting, juce::Point<int> direction);
+// D62 automation mode chip: field fill, the mode's word and ▾ (Read secondary, Touch and Latch accent,
+// Write danger), a 6 px danger dot first while the channel writes; dimmed to disabled when global read
+// is off. Text colour only: mute and solo stay the only lamps.
+enum class AutomationModeLook { read, touch, latch, write };
+void paintAutomationModeChip(juce::Graphics&, juce::Rectangle<int>, AutomationModeLook, bool writing, bool enabled, bool over, bool focused);
+// Stereo width knob: a fan from the centre, one upright ray at 0 (mono) and fully open at 1.
+void paintWidthKnob(juce::Graphics&, juce::Rectangle<float> area, float width, bool enabled, bool hot, bool focused);
+
+// Piano roll -----------------------------------------------------------------
+enum class NoteState { normal, hovered, selected, primary, recordingPreview, muted, ghost };
+void paintNote(juce::Graphics&, juce::Rectangle<float>, juce::Colour, NoteState,
+               const juce::String& label = {});
+void paintNote(juce::Graphics&, juce::Rectangle<float>, juce::Colour, bool selected,
+               const juce::String& label = {});
+
+bool isBlackKey(int pitch);
+juce::String pitchName(int pitch);
+std::optional<juce::Rectangle<int>> pitchRowBounds(juce::Rectangle<int> area, int pitch,
+    int lowestPitch, int highestPitch, int rowHeight);
+// Piano-key geometry over those rows: seven equal white keys per octave (each 12/7 rows tall, the
+// deck anchored on the C row), and black keys 1.25 rows tall and 57% of the column wide, sitting on
+// their own semitone row. The keys are a real keyboard and do not follow the rows one by one: the
+// editor grid paints the pitch class on the rows instead.
+std::optional<juce::Rectangle<float>> keybedKeyBounds(juce::Rectangle<int> area, int pitch,
+    int lowestPitch, int highestPitch, int rowHeight);
+// Piano-key keybed: white keys form the light deck, black keys are recessed over it, and only C rows
+// carry a note name. `sounding` marks the pitches that currently sound (live input, playback or a
+// pressed key): those keys keep their key geometry and take `soundingColour`. `hoverPitch` is the
+// pitch under the pointer, shown as a lighter accent cue on top of the key so a pointer read never
+// looks like a sounding key.
+void paintKeybed(juce::Graphics&, juce::Rectangle<int> area, int lowestPitch, int highestPitch,
+                 int rowHeight);
+void paintKeybed(juce::Graphics&, juce::Rectangle<int> area, int lowestPitch, int highestPitch,
+                 int rowHeight, const std::array<bool, 128>& sounding, juce::Colour soundingColour,
+                 int hoverPitch = -1, bool compactLabels = false);
+// compactLabels: a narrow keybed (the arrangement's inline header keybed) sets the C name at the
+// bottom of the key across its full width, below the black key that would cover a centred name.
+void paintPitchRows(juce::Graphics&, juce::Rectangle<int> area, int lowestPitch, int highestPitch,
+                    int rowHeight);
+
+struct GridLevels
+{
+    bool bars = true, beats = false, subdivision = false;
+    double subdivisionBeats = 0;
+};
+// The host passes its quantization; levels that would alias below minimumGridPixels are dropped.
+GridLevels rollGridLevels(double pixelsPerBeat, double beatsPerBar, double requestedSubdivisionBeats);
+void paintRollGrid(juce::Graphics&, juce::Rectangle<int> area, double viewStartBeat,
+                   double viewLengthBeats, double beatsPerBar, double requestedSubdivisionBeats);
+void paintRollRuler(juce::Graphics&, juce::Rectangle<int> area, double viewStartBeat,
+                    double viewLengthBeats, double beatsPerBar);
+void paintPlayhead(juce::Graphics&, juce::Rectangle<int> area, double beat, double viewStartBeat,
+                   double viewLengthBeats);
+
+struct VelocityBar
+{
+    double beat = 0;
+    float velocity = 0; // normalised 0-1; the host converts MIDI 0-127.
+    bool selected = false;
+};
+void paintVelocityLane(juce::Graphics&, juce::Rectangle<int> area, std::span<const VelocityBar>,
+                       juce::Colour trackColour, double viewStartBeat, double viewLengthBeats);
+
+enum class ControllerShape { continuous, steps };
+struct ControllerPoint
+{
+    double beat = 0;
+    float value = 0; // normalised 0-1; the host converts the controller range.
+    bool selected = false;
+    // A bent segment to the next point: its quadratic control point in (beat, normalised value),
+    // computed by the host from the same curve it plays. NaN keeps the segment straight.
+    double controlBeat = std::numeric_limits<double>::quiet_NaN();
+    float controlValue = std::numeric_limits<float>::quiet_NaN();
+};
+// The hollow bend handle at a bendable segment's middle, as automation lanes draw it.
+struct ControllerBendHandle
+{
+    double beat = 0;
+    float value = 0;
+    bool selected = false;
+};
+struct ControllerLaneStyle
+{
+    juce::String name;
+    juce::Colour colour = colours::accent;
+    int ccNumber = 1;
+    ControllerShape shape = ControllerShape::continuous;
+};
+// Catalogue for lane naming; unknown numbers render as "CC n".
+juce::String controllerName(int ccNumber);
+bool isSwitchController(int ccNumber);
+void paintControllerLane(juce::Graphics&, juce::Rectangle<int> area, std::span<const ControllerPoint>,
+                         const ControllerLaneStyle&, double viewStartBeat, double viewLengthBeats,
+                         std::span<const ControllerBendHandle> handles = {});
+// Where the lane paints a (beat, normalised value): hosts hit-test bend handles with it.
+juce::Point<float> controllerLanePosition(juce::Rectangle<int> area, double beat, float value,
+                                          double viewStartBeat, double viewLengthBeats);
+
+struct LaneHeaderRects
+{
+    juce::Rectangle<int> collapse, name, remove;
+    bool compact = false;
+};
+LaneHeaderRects layoutLaneHeader(juce::Rectangle<int> area, bool removable);
+// A removable lane paints its own close target on the `remove` rect, so the affordance the host
+// hit-tests is always the affordance the composer sees; without it the lane is view-only.
+void paintLaneHeader(juce::Graphics&, juce::Rectangle<int> area, const juce::String& name,
+                     const juce::String& topValue, const juce::String& bottomValue,
+                     bool collapsed, bool focused, bool removable, juce::Colour laneColour);
+
+struct LaneStackLayout
+{
+    std::vector<juce::Rectangle<int>> controllers, gutters;
+    juce::Rectangle<int> velocity, velocityGutter;
+    bool overflow = false;
+};
+// Velocity opens the stack and controller lanes follow it downwards with resizable gutters above
+// each lane; index 0 is the lane nearest velocity and heights are clamped to the roll lane range.
+LaneStackLayout layoutLaneStack(juce::Rectangle<int> area, std::span<const int> controllerHeights,
+                                int velocityHeight);
+
+enum class ChannelRole { track, fxReturn, bus, master };
+// A track colour's wash over a header or strip: strong enough for controls to read on it. Role
+// accents (FX, bus, master) stay at the quieter 10%.
+inline constexpr float trackWashAlpha = 0.24f;
+void paintChannelBackground(juce::Graphics&, juce::Rectangle<int>, ChannelRole,
+                            juce::Colour trackColour, bool selected);
+struct LevelMeterState
+{
+    float peak = 0, hold = 0;
+    bool clipped = false;
+};
+void paintLevelMeter(juce::Graphics&, juce::Rectangle<float>, float normalisedPeak);
+// Host keeps the ballistics; the kit paints peak, hold tick and a clipped flag.
+void paintLevelMeter(juce::Graphics&, juce::Rectangle<float>, LevelMeterState);
+// Fractions are supplied by the host on the message thread; missing data renders as a dash.
+void paintPerformance(juce::Graphics&, juce::Rectangle<int>, std::optional<float> cpu,
+                      std::optional<float> disk);
+}

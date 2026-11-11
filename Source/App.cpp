@@ -1,0 +1,71 @@
+#include "MainComponent.h"
+#include <algorithm>
+
+namespace composer
+{
+namespace
+{
+// F03: the display that holds the pointer is the one the composer is looking at; a missing
+// pointer match falls back to the primary display. userBounds keeps the menu bar and the Dock.
+juce::Rectangle<int> launchArea()
+{
+    auto& displays = juce::Desktop::getInstance().getDisplays();
+    auto* display = displays.getDisplayForPoint(juce::Desktop::getInstance().getMousePosition().toFloat());
+    if (display == nullptr) display = displays.getPrimaryDisplay();
+    return display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int>(0, 0, 1240, 864);
+}
+}
+class ComposerApplication : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override { return "Composer DAW"; }
+    const juce::String getApplicationVersion() override { return "0.1.0"; }
+    bool moreThanOneInstanceAllowed() override { return getCommandLineParameters().startsWith("--PluginScan:"); }
+    void initialise(const juce::String& commandLine) override
+    {
+        if (tracktion::PluginManager::startChildProcessPluginScan(commandLine)) return;
+        try { window = std::make_unique<Window>(); }
+        catch (const std::exception& error)
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Avvio non riuscito",
+                error.what(), "Chiudi", nullptr, juce::ModalCallbackFunction::create([](int) { juce::JUCEApplication::quit(); }));
+        }
+    }
+    void shutdown() override { window.reset(); }
+    void systemRequestedQuit() override { if (window) window->requestClose(); else quit(); }
+    void anotherInstanceStarted(const juce::String&) override { if (window) window->toFront(true); }
+
+private:
+    struct Window : juce::DocumentWindow
+    {
+        Window() : DocumentWindow("Composer DAW", palette::background, allButtons)
+        {
+            setUsingNativeTitleBar(true);
+            juce::PropertiesFile::Options options;
+            options.applicationName = "ComposerDAW";
+            options.filenameSuffix = "settings";
+            options.folderName = "ComposerDAW";
+            options.osxLibrarySubFolder = "Application Support";
+            auto* content = new MainComponent(options.getDefaultFile().getParentDirectory());
+            editor = content;
+            setContentOwned(content, true);
+            content->onTitleChanged = [this](const auto& title) { setName(title); };
+            setResizable(true, true);
+            // The project opens at the usable size of the screen without entering a fullscreen
+            // space: the native title bar stays and the composer can resize freely afterwards.
+            const auto area = launchArea();
+            setResizeLimits(1040, 740, std::max(4096, area.getWidth()), std::max(2160, area.getHeight()));
+            setBounds(area);
+            setVisible(true);
+            content->refresh();
+            content->focusEditor();
+            content->startup(); // D97
+        }
+        void closeButtonPressed() override { requestClose(); }
+        void requestClose() { editor->requestClose([] { juce::JUCEApplication::quit(); }); }
+        MainComponent* editor = nullptr;
+    };
+    std::unique_ptr<Window> window;
+};
+}
+START_JUCE_APPLICATION(composer::ComposerApplication)

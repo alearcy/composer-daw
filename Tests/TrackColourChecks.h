@@ -1,0 +1,217 @@
+#pragma once
+
+// D22: track colours inherited by parts. Model state, one-step history, persistence,
+// command-side targeting and rendered propagation to headers and parts.
+
+static bool colourCloseTo(juce::Colour a, juce::Colour b)
+{
+    const auto diff = [](int x, int y) { return x > y ? x - y : y - x; };
+    return diff(a.getRed(), b.getRed()) <= 8
+        && diff(a.getGreen(), b.getGreen()) <= 8
+        && diff(a.getBlue(), b.getBlue()) <= 8;
+}
+
+// Random automation lane colours: each open lane its own colour, one undo step.
+static void checkRandomLaneColours(const juce::File& directory)
+{
+    ProjectSession session(directory.getChildFile("RandomLaneColours"));
+    const auto first = session.trackIdentity(0);
+    require(session.addAutomationLane(first, "channel/volume").wasOk() && session.addAutomationLane(first, "channel/pan").wasOk()
+        && session.randomiseAutomationLaneColours({ first }).wasOk()
+        && !session.automationLaneColour(first, "channel/volume").isTransparent()
+        && session.automationLaneColour(first, "channel/volume") != session.automationLaneColour(first, "channel/pan"),
+        "Random lane colours give each open lane a distinct colour");
+    require(session.undo() && session.automationLaneColour(first, "channel/volume").isTransparent()
+        && session.automationLaneColour(first, "channel/pan").isTransparent(), "Random lane colours are one undo step");
+}
+
+static void checkTrackColours(const juce::File& directory)
+{
+    ProjectSession session(directory.getChildFile("TrackColours"));
+    const auto first = session.trackIdentity(0);
+    require(session.addTrack().wasOk(), "Second colour target");
+    const auto second = session.trackIdentity(1);
+    require(defaultTrackColour == composer::style::colours::tracks[0],
+        "The default track colour mirrors the first kit palette colour");
+    require(!session.trackHasCustomColour(first) && session.trackColour(first) == defaultTrackColour
+        && !session.trackHasCustomColour(second), "Missing colour uses the established default");
+    const juce::Colour blue(0xff3a6ea5), pale(0xffe2d3a6);
+    require(session.setTrackColour(first, blue).wasOk() && session.trackHasCustomColour(first)
+        && session.trackColour(first) == blue && !session.trackHasCustomColour(second)
+        && session.trackColour(second) == defaultTrackColour, "One track keeps its colour independently");
+    require(session.setTrackColour(second, pale).wasOk() && session.trackColour(second) == pale
+        && session.trackColour(first) == blue, "Light colour applies independently");
+    require(session.setTrackColour(first, juce::Colour(0x80ff0000)).failed()
+        && session.trackColour(first) == blue && session.trackHasCustomColour(first),
+        "Transparent picker values are rejected before mutating");
+    // An accepted value, a repeated identical value and a second accepted value are exactly
+    // two undo steps; the identical repeat never writes another transaction.
+    require(session.setTrackColour(first, blue).wasOk(), "Repeat of the current colour is accepted without writing");
+    require(session.undo() && session.trackColour(second) == defaultTrackColour
+        && session.trackColour(first) == blue, "One step unwinds the second colour");
+    require(session.undo() && session.trackColour(first) == defaultTrackColour
+        && session.trackColour(second) == defaultTrackColour, "Second step unwinds the first colour; the repeat added none");
+    require(session.redo() && session.trackColour(first) == blue, "Redo restores the first colour");
+    require(session.redo() && session.trackColour(second) == pale, "Redo restores the second colour");
+    require(!session.canRedo(), "Two accepted changes are exactly the two redo steps");
+    require(session.resetTrackColour(first).wasOk() && !session.trackHasCustomColour(first)
+        && session.trackColour(first) == defaultTrackColour, "Reset returns to the established default");
+    require(session.undo() && session.trackColour(first) == blue && session.trackColour(second) == pale,
+        "Reset is one undoable transaction");
+    require(session.setTrackColour({}, blue).failed() && session.setTrackColour({}, juce::Colour(0xff000000)).failed(),
+        "Invalids/stale identities never redirect");
+    // Random colours: every target gets its own opaque colour, all in one undo step.
+    require(session.randomiseTrackColours({ first, second }).wasOk() && session.trackHasCustomColour(first)
+        && session.trackHasCustomColour(second) && session.trackColour(first) != session.trackColour(second)
+        && session.trackColour(first).isOpaque(), "Random colours give each selected track a distinct colour");
+    require(session.undo() && session.trackColour(first) == blue && session.trackColour(second) == pale,
+        "Random track colours are one undo step");
+    require(session.randomiseTrackColours({}).failed(), "Random colours need a track");
+
+    // Rendered propagation: headers and parts draw their track colour.
+    require(session.setTrackHeight(first, 76).wasOk() && session.setTrackHeight(second, 76).wasOk(), "Colour sample heights");
+    require(session.addPart(0, 0).wasOk(), "Part on coloured first track");
+    const auto part1 = session.selectedPart();
+    require(session.addPart(1, 30).wasOk(), "Part on coloured second track");
+    const auto part2 = session.selectedPart();
+    require(part1.isValid() && part2.isValid() && part1 != part2, "Parts exist on each coloured track");
+
+    Arrangement arrangement(session);
+    arrangement.setSize(1600, 420);
+    arrangement.refresh();
+    juce::Viewport* viewport = nullptr;
+    for (auto* child : arrangement.getChildren()) if (auto* v = dynamic_cast<juce::Viewport*>(child)) viewport = v;
+    require(viewport != nullptr, "Colour render viewport");
+    auto* timeline = viewport->getViewedComponent();
+    const auto sample = [&](const juce::Rectangle<int>& timelineRect) -> juce::Colour
+    {
+        const auto area = arrangement.getLocalArea(timeline, timelineRect);
+        const auto image = arrangement.createComponentSnapshot(area);
+        return image.getPixelAt(area.getWidth() / 2, area.getHeight() / 2);
+    };
+    // Timeline geometry comes from the live column width: 24px ruler, 18px/beat, +4 part inset.
+    const int column = arrangement.trackColumnWidth();
+    const auto partX = [column](double beat) { return column + juce::roundToInt(beat * 18) + 4; };
+    const int tempoRow = session.tempoTrackHeight() + style::globalSeam; // D42: the tempo row sits under the ruler, then the band seam
+    const auto headerStrip = [&](int row) { return sample(juce::Rectangle<int>(2, 24 + locator::bandHeight + tempoRow + row * 76 + 30, 2, 2)); };
+    const auto row0 = juce::Rectangle<int>(partX(0), 29 + tempoRow, 30, 60), row1 = juce::Rectangle<int>(partX(30), 105 + tempoRow, 30, 60);
+    require(colourCloseTo(headerStrip(0), blue) && colourCloseTo(headerStrip(1), pale),
+        "Header strips show each track's colour");
+    require(colourCloseTo(sample(row0), blue), "Part fill uses its track colour");
+    // part2 was created last and is selected: the fill keeps the track colour, the cue is the
+    // outline drawn by the arrangement, never a foreign or darkened selection fill.
+    require(colourCloseTo(sample(row1), pale), "Selected part keeps its track colour; the cue is an outline");
+    require(session.movePart(part2, 0, 30).wasOk(), "Move part to coloured destination");
+    arrangement.refresh();
+    require(colourCloseTo(sample(juce::Rectangle<int>(partX(30), 29 + tempoRow, 30, 60)), blue),
+        "A moved part adopts the destination track's colour and keeps its selection cue");
+    require(session.undo(), "Undo part move");
+    arrangement.refresh();
+    require(colourCloseTo(sample(row1), pale), "Undo re-adopts the original colour");
+    require(colourCloseTo(sample(row0), blue), "Unselected part stays plain after the move round trip");
+    require(session.resetTrackColour(first).wasOk(), "Reset first header for default look");
+    require(session.selectTrack(1), "Leave the reset row unselected for the default pan");
+    arrangement.refresh();
+    const auto resetHeader = headerStrip(0), resetPart = sample(row0);
+    require(colourCloseTo(resetHeader, palette::surface), "Reset header keeps the neutral panel surface");
+    require(colourCloseTo(resetPart, defaultTrackColour), "Reset part uses default");
+    require(session.undo() && session.trackColour(first) == blue, "Rendered reset undoes");
+    const auto image = arrangement.createComponentSnapshot(arrangement.getLocalBounds());
+    juce::MemoryOutputStream output;
+    require(juce::PNGImageFormat().writeImageToStream(image, output)
+        && juce::File("/tmp/d22-colours.png").replaceWithData(output.getData(), output.getDataSize()),
+        "Render track colours");
+
+    // Persistence and legacy fallback.
+    const auto file = directory.getChildFile("TrackColours.composer");
+    require(session.save(file).wasOk() && session.open(file).wasOk(), "Colour save/reopen");
+    require(session.trackColour(session.trackIdentity(0)) == blue
+        && session.trackColour(session.trackIdentity(1)) == pale
+        && session.trackHasCustomColour(session.trackIdentity(0)), "Per-track colours persist");
+    const auto stale = first;
+    require(session.setTrackColour(stale, blue).failed(), "Stale identity never redirects after reopen");
+    require(session.resetTrackColour(session.trackIdentity(1)).wasOk(), "Reset second before legacy save");
+    require(session.save(file).wasOk() && session.open(file).wasOk(), "Explicit reset round trip");
+    require(session.trackColour(session.trackIdentity(0)) == blue
+        && !session.trackHasCustomColour(session.trackIdentity(1))
+        && session.trackColour(session.trackIdentity(1)) == defaultTrackColour,
+        "Missing/invalid stored colours reopen with the established default");
+
+    // The track context menu offers both actions for one track and disables them for a group.
+    session.selectTrack(0);
+    arrangement.refresh();
+    const auto single = ArrangementChecks::trackMenu(arrangement, session.trackIdentity(0));
+    int colourID = 0, resetID = 0;
+    bool colourEnabled = false, resetEnabled = false, renameEnabled = false;
+    juce::String colourText, resetText;
+    for (juce::PopupMenu::MenuItemIterator it(single); it.next();)
+    {
+        const auto& item = it.getItem();
+        if (item.itemID == command::chooseTrackColour)
+        { colourID = item.itemID; colourEnabled = item.isEnabled; colourText = item.text; }
+        else if (item.itemID == command::resetTrackColour)
+        { resetID = item.itemID; resetEnabled = item.isEnabled; resetText = item.text; }
+        else if (item.itemID == 1) renameEnabled = item.isEnabled;
+    }
+    require(colourID == command::chooseTrackColour && resetID == command::resetTrackColour
+        && colourText.contains("Colour") && resetText.contains("Colour")
+        && colourEnabled && resetEnabled && renameEnabled, "Track menu offers colour actions for one track");
+    require(session.selectTrack(1, true), "Extend selection to a group");
+    arrangement.refresh();
+    const auto grouped = ArrangementChecks::trackMenu(arrangement, session.trackIdentity(0));
+    for (juce::PopupMenu::MenuItemIterator it(grouped); it.next();)
+    {
+        const auto& item = it.getItem();
+        if (item.itemID == command::chooseTrackColour || item.itemID == command::resetTrackColour)
+            require(!item.isEnabled, "Colour actions are disabled for a group selection");
+    }
+
+    // D22 follow-up: piano-roll notes and velocity inherit the selected part's track colour.
+    {
+        ProjectSession rollSession(directory.getChildFile("TrackColourRoll"));
+        require(rollSession.addPart(0, 0).wasOk(), "Part for editor colouring");
+        std::vector<juce::ValueTree> added;
+        require(rollSession.addNotes({{1.0, 1.0, 60, 100}}, added).wasOk() && added.size() == 1, "Editor colour note");
+        PianoRoll roll(rollSession);
+        roll.setSize(900, 520);
+        roll.refresh();
+        juce::Viewport* rollViewport = nullptr;
+        for (auto* child : roll.getChildren()) if (auto* v = dynamic_cast<juce::Viewport*>(child)) rollViewport = v;
+        require(rollViewport != nullptr, "Piano roll viewport");
+        auto* canvas = rollViewport->getViewedComponent();
+        const auto sampleCanvas = [&](int canvasX, int canvasY) -> juce::Colour
+        {
+            const auto area = roll.getLocalArea(canvas, juce::Rectangle<int>(canvasX, canvasY, 2, 2));
+            const auto image = roll.createComponentSnapshot(area);
+            return image.getPixelAt(1, 1);
+        };
+        // The lane column is wide enough for its headers; canvas-relative coordinates are unchanged.
+        // Sample the note body above both resize handles and outside the pitch label: the left
+        // handle starts at y+3, the text sits on the vertical middle. D32 made both edges resizable.
+        const int noteX = 90, noteY = (127 - 60) * 18 + 2;
+        require(colourCloseTo(sampleCanvas(noteX, noteY), defaultTrackColour),
+            "Editor note uses the established green for a default-colour track");
+        require(rollSession.setTrackColour(rollSession.trackIdentity(0), blue).wasOk(), "Colour the editor track");
+        roll.refresh();
+        require(colourCloseTo(sampleCanvas(noteX, noteY), blue), "Editor note fill follows its track colour");
+        const auto centre = juce::Point<float>(88.0f, static_cast<float>((127 - 60) * 18));
+        const auto click = juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), centre,
+            juce::ModifierKeys(), 1.0f, 0, 0, 0, 0, canvas, canvas, juce::Time::getCurrentTime(),
+            centre, juce::Time::getCurrentTime(), 1, false);
+        static_cast<juce::Component*>(canvas)->mouseDown(click);
+        require(colourCloseTo(sampleCanvas(noteX, noteY), composer::style::colours::oxblood),
+            "Selected editor notes take the selection fill; the primary keeps its outline and handles");
+        // Velocity opens the lane stack; bars draw at note.start*88 - viewX inside that lane.
+        const auto velocityBounds = roll.velocityLaneBounds();
+        const int velocityX = velocityBounds.getX() + 88 - rollViewport->getViewPositionX();
+        const auto velocityArea = juce::Rectangle<int>(velocityX, velocityBounds.getY() + velocityBounds.getHeight() - 8, 2, 2);
+        const auto velocityImage = roll.createComponentSnapshot(velocityArea);
+        require(colourCloseTo(velocityImage.getPixelAt(1, 1), blue),
+            "Velocity keeps the track colour; selection is shown on its handle");
+        const auto rollImage = roll.createComponentSnapshot(roll.getLocalBounds());
+        juce::MemoryOutputStream rollOutput;
+        require(juce::PNGImageFormat().writeImageToStream(rollImage, rollOutput)
+            && juce::File("/tmp/d22-roll-colours.png").replaceWithData(rollOutput.getData(), rollOutput.getDataSize()),
+            "Render piano-roll track colours");
+    }
+}

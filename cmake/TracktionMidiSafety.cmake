@@ -1,0 +1,320 @@
+# D21: generated Tracktion TUs, never modify dependency source checkouts.
+set(_te_module "${TRACKTION_ENGINE_SOURCE_DIR}/modules/tracktion_engine")
+set(_te_generated "${CMAKE_BINARY_DIR}/ComposerTracktion")
+file(MAKE_DIRECTORY "${_te_generated}")
+function(composer_replace_unique variable before after)
+    string(FIND "${${variable}}" "${before}" index)
+    if(index EQUAL -1)
+        message(FATAL_ERROR "D21 Tracktion safety anchor missing: ${before}")
+    endif()
+    string(LENGTH "${before}" length)
+    math(EXPR next "${index} + ${length}")
+    string(SUBSTRING "${${variable}}" ${next} -1 suffix)
+    string(FIND "${suffix}" "${before}" duplicate)
+    if(NOT duplicate EQUAL -1)
+        message(FATAL_ERROR "D21 Tracktion safety anchor ambiguous: ${before}")
+    endif()
+    string(REPLACE "${before}" "${after}" content "${${variable}}")
+    set(${variable} "${content}" PARENT_SCOPE)
+endfunction()
+function(composer_write_if_changed path content)
+    if(EXISTS "${path}")
+        file(READ "${path}" previous)
+        if(previous STREQUAL content)
+            return()
+        endif()
+    endif()
+    file(WRITE "${path}" "${content}")
+endfunction()
+# D63: graph and engine include the MIDI payload directly as well as through their umbrellas.
+# Mirror both umbrellas and every module TU so every consumer uses the same payload layout.
+set(_composer_modules "${_te_generated}/modules")
+set(_tg_module "${TRACKTION_ENGINE_SOURCE_DIR}/modules/tracktion_graph")
+file(MAKE_DIRECTORY "${_composer_modules}/tracktion_graph" "${_composer_modules}/tracktion_engine")
+# Core is visited before engine/graph by consumers and exports the original shared module root.
+target_include_directories(tracktion_core BEFORE INTERFACE "${_composer_modules}")
+file(READ "${_tg_module}/utilities/tracktion_MidiMessageWithSource.h" composerMidi)
+composer_replace_unique(composerMidi "#pragma once"
+    "#pragma once\n#include \"${CMAKE_SOURCE_DIR}/Source/RackMidiContext.h\"")
+composer_replace_unique(composerMidi "    MPESourceID mpeSourceID = {};"
+    "    MPESourceID mpeSourceID = {};\n    composer::midi::AttackContext composerAttack;")
+composer_replace_unique(composerMidi "juce::MidiMessage (m), mpeSourceID (source) {}"
+    "juce::MidiMessage (m), mpeSourceID (source) { composerAttack.sourceTime = getTimeStamp(); }")
+composer_replace_unique(composerMidi "juce::MidiMessage (std::move (m)), mpeSourceID (source) {}"
+    "juce::MidiMessage (std::move (m)), mpeSourceID (source) { composerAttack.sourceTime = getTimeStamp(); }")
+composer_write_if_changed("${_composer_modules}/ComposerMidiMessageWithSource.h" "${composerMidi}")
+file(READ "${_tg_module}/utilities/tracktion_MidiMessageArray.h" composerMidiArray)
+composer_replace_unique(composerMidiArray "    void addMidiMessage (const juce::MidiMessage& m, MPESourceID mpeSourceID)"
+    "    void addMidiMessage (const MidiMessageWithSource& m, MPESourceID source) { auto copy = m; copy.mpeSourceID = source; add (std::move (copy)); }\n    void addMidiMessage (const MidiMessageWithSource& m, double time, MPESourceID source) { auto copy = m; copy.mpeSourceID = source; add (std::move (copy), time); }\n\n    void addMidiMessage (const juce::MidiMessage& m, MPESourceID mpeSourceID)")
+composer_write_if_changed("${_composer_modules}/ComposerMidiMessageArray.h" "${composerMidiArray}")
+file(READ "${_tg_module}/tracktion_graph/tracktion_Node.h" composerGraphNode)
+composer_replace_unique(composerGraphNode "    virtual ~Node() = default;"
+    "    virtual ~Node() = default;\n    void reserveMidiMessages (int count) { midiBuffer.reserve (count); }")
+composer_write_if_changed("${_composer_modules}/ComposerNode.h" "${composerGraphNode}")
+
+function(composer_absolute_includes variable directory)
+    set(absolute "${${variable}}")
+    string(REGEX MATCHALL "#include \"[^\"]+\"" includes "${absolute}")
+    foreach(include IN LISTS includes)
+        string(REGEX REPLACE "#include \"([^\"]+)\"" "\\1" path "${include}")
+        if(path MATCHES "(^|/)tracktion_graph\\.h$")
+            string(REPLACE "${include}" "#include <tracktion_graph/tracktion_graph.h>" absolute "${absolute}")
+        elseif(NOT IS_ABSOLUTE "${path}" AND NOT path MATCHES "^[A-Za-z]:[/\\\\]")
+            if(EXISTS "${directory}/${path}")
+                string(REPLACE "${include}" "#include \"${directory}/${path}\"" absolute "${absolute}")
+            elseif(EXISTS "${TRACKTION_ENGINE_SOURCE_DIR}/modules/${path}")
+                string(REPLACE "${include}" "#include \"${TRACKTION_ENGINE_SOURCE_DIR}/modules/${path}\"" absolute "${absolute}")
+            endif()
+        endif()
+    endforeach()
+    set(${variable} "${absolute}" PARENT_SCOPE)
+endfunction()
+foreach(module tracktion_graph tracktion_engine)
+    set(moduleDir "${TRACKTION_ENGINE_SOURCE_DIR}/modules/${module}")
+    file(READ "${moduleDir}/${module}.h" umbrella)
+    if(module STREQUAL "tracktion_graph")
+        composer_replace_unique(umbrella "#include \"utilities/tracktion_MidiMessageWithSource.h\""
+            "#include <ComposerMidiMessageWithSource.h>")
+        composer_replace_unique(umbrella "#include \"utilities/tracktion_MidiMessageArray.h\"" "#include <ComposerMidiMessageArray.h>")
+        composer_replace_unique(umbrella "#include \"tracktion_graph/tracktion_Node.h\"" "#include <ComposerNode.h>")
+    else()
+        composer_replace_unique(umbrella "#include \"../tracktion_graph/utilities/tracktion_MidiMessageWithSource.h\""
+            "#include <ComposerMidiMessageWithSource.h>")
+        composer_replace_unique(umbrella "#include \"../tracktion_graph/utilities/tracktion_MidiMessageArray.h\"" "#include <ComposerMidiMessageArray.h>")
+    endif()
+    composer_absolute_includes(umbrella "${moduleDir}")
+    composer_write_if_changed("${_composer_modules}/${module}/${module}.h" "${umbrella}")
+    target_include_directories(${module} BEFORE INTERFACE "${_composer_modules}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${moduleDir}/${module}.h")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${_tg_module}/utilities/tracktion_MidiMessageWithSource.h"
+    "${_tg_module}/utilities/tracktion_MidiMessageArray.h" "${_tg_module}/tracktion_graph/tracktion_Node.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${_te_module}/tracktion_engine_playback.cpp" "${_te_module}/tracktion_engine_plugins.cpp"
+    "${_te_module}/playback/graph/tracktion_EditNodeBuilder.cpp"
+    "${_te_module}/playback/graph/tracktion_PluginNode.cpp"
+    "${_te_module}/plugins/external/tracktion_ExternalPlugin.cpp")
+file(READ "${_te_module}/playback/graph/tracktion_EditNodeBuilder.cpp" builder)
+set(before "    node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);")
+composer_replace_unique(builder "${before}"
+    "    const auto* composerMuteState = trackMuteState.get();\n    // D31: the chased MIDI state of this track, upstream of the plugin chain and of the mute gate.\n    node = makeNode<ComposerMidiStateChaseNode> (at, std::move (node), params.processState,\n                                                composer::chase::Registry::instance().slotFor (at.itemID.getRawID()));\n    node = makeNode<ComposerTrackMidiGate> (at, *composerMuteState, std::move (node), false);\n    node = makeNode<ComposerTrackLatencyNode> (at, std::move (node), params.sampleRate);\n${before}")
+set(after "    if (isSidechainSource (at))\n        node = makeNode<SendNode> (std::move (node), getSidechainBusID (at.itemID));\n\n    node = makeNode<TrackMutingNode> (std::move (trackMuteState), std::move (node), false);")
+composer_replace_unique(builder "${after}"
+    "${after}\n    node = makeNode<ComposerTrackMidiGate> (at, *composerMuteState, std::move (node), true);")
+composer_replace_unique(builder "                if ((in->isLivePlayEnabled (track) || in->getInputDevice().isTrackDevice()) && in->getTargets().contains (track.itemID))"
+    "                if (composer::audioInputMatches (*in, track) && (in->isLivePlayEnabled (track) || in->getInputDevice().isTrackDevice()) && in->getTargets().contains (track.itemID))")
+# D59.3b: the clip feed of an Articulation Split reads the track's clips early (Source/ClipAdvanceNode.h).
+composer_replace_unique(builder "    std::unique_ptr<Node> node = createClipsNode (at, *clipsMuteState, params);"
+    "    const auto* composerClipsMute = clipsMuteState.get();\n    std::unique_ptr<Node> node = createClipsNode (at, *clipsMuteState, params);")
+composer_replace_unique(builder "        node = createTrackCompNode (at, std::move (node), params);"
+    "        node = createTrackCompNode (at, std::move (node), params);\n        node = composerAdvanceClips (at, std::move (node), params, *composerClipsMute);")
+# D59.4: a rack's sidechain bus (its instance's sidechain source) reaches rack inputs 3 and 4, when the rack has them.
+composer_replace_unique(builder "    // Send — use numInputChannels"
+    "    if (rackInstance.getSidechainSourceID().isValid() && rackInstance.type != nullptr\n        && rackInstance.type->getInputNames().size() >= 5 && node->getNodeProperties().numberOfChannels > 0)\n    {\n        ChannelMap composerSidechainMap;\n        composerSidechainMap.entries.emplace_back (0, 2);\n        composerSidechainMap.entries.emplace_back (1, 3);\n        auto composerSidechain = makeNode<ReturnNode> (getSidechainBusID (rackInstance.getSidechainSourceID()),\n                                                       std::make_optional (static_cast<size_t> (rackInstance.itemID.getRawID())));\n        composerSidechain = makeNode<ChannelRemappingNode> (std::move (composerSidechain), std::move (composerSidechainMap));\n        node = makeSummingNode ({ node.release(), composerSidechain.release() });\n    }\n\n    // Send — use numInputChannels")
+composer_replace_unique(builder "    node = makeNode<RackInstanceNode> (rackInstance, std::move (node), std::move (sendChannelMap), processState, sampleRateAndBlockSize);"
+    "    if (rackInstance.getSidechainSourceID().isValid() && rackInstance.type != nullptr && rackInstance.type->getInputNames().size() >= 5)\n        for (int i = 0; i < 2; ++i)\n            sendChannelMap.push_back ({ i + 2, i + 2, rackInstance.getInputGainParam (i) });\n\n    node = makeNode<RackInstanceNode> (rackInstance, std::move (node), std::move (sendChannelMap), processState, sampleRateAndBlockSize);")
+file(WRITE "${_te_generated}/ComposerEditNodeBuilder.cpp" "${builder}")
+file(READ "${_te_module}/playback/graph/tracktion_PluginNode.cpp" pluginNode)
+composer_replace_unique(pluginNode "            // Process the plugin"
+    "            if (plugin->isEnabled() && dynamic_cast<ExternalPlugin*> (plugin.get()) != nullptr)\n                midiMessageArray.removeIf ([] (const auto& m)\n                {\n                    if (! m.composerAttack.isDirected() || m.composerAttack.routedTarget == m.composerAttack.target) return false;\n                    ::composer::midi::opaqueMidiEncountered = true;\n                    return true;\n                });\n\n            // Process the plugin")
+composer_replace_unique(pluginNode "    isPrepared = true;"
+    "    if (plugin->getPluginType().startsWith (\"composerRack\") && plugin->takesMidiInput() && ! plugin->takesAudioInput())\n    {\n        reserveMidiMessages (4096);\n        midiMessageArray.reserve (4096);\n    }\n    isPrepared = true;")
+# The pre-plugin gate already emits scoped cleanup. A redundant global panic
+# would reset MPE remapping before those original-source releases are remapped.
+composer_replace_unique(pluginNode "            isAllNotesOff = isAllNotesOff || trackMuteState->wasJustMuted();"
+    "            // Composer: explicit scoped mute cleanup arrives from the pre-plugin MIDI gate.")
+composer_replace_unique(pluginNode "        outputBuffers.midi.isAllNotesOff = isAllNotesOff;"
+    "        outputBuffers.midi.isAllNotesOff = isAllNotesOff;\n        if (auto* native = dynamic_cast<::composer::rackNode::MidiNode*> (plugin.get()))\n        {\n            midiMessageArray.swapWith (outputBuffers.midi);\n            auto audio = toAudioBuffer (outputAudioView);\n            auto context = getPluginRenderContext (getEditTimeRange(), audio);\n            native->applyBypassedToBuffer (context);\n            midiMessageArray.swapWith (outputBuffers.midi);\n        }")
+file(WRITE "${_te_generated}/ComposerPluginNode.cpp" "${pluginNode}")
+file(READ "${_te_module}/playback/graph/tracktion_RackNode.cpp" rackNode)
+# D59.4: a Composer modulator that feeds nothing keeps processing, through a silent sink.
+composer_replace_unique(rackNode "        if (finalOutput->getDirectInputNodes().size() > 0)"
+    "        for (auto plugin : rack.getPlugins())\n            if (dynamic_cast<::composer::modulation::Output*> (plugin) != nullptr && getConnectionsFrom (rack, plugin->itemID).empty())\n                if (auto composerNode = itemNodes[plugin->itemID])\n                    finalOutput->addInput (makeNode<ComposerModulatorSinkNode> (composerNode, (size_t) plugin->itemID.getRawID()));\n\n        if (finalOutput->getDirectInputNodes().size() > 0)")
+file(WRITE "${_te_generated}/ComposerRackNode.cpp" "${rackNode}")
+file(READ "${_te_module}/playback/tracktion_MPEStartTrimmer.h" mpeTrimmer)
+composer_replace_unique(mpeTrimmer
+    "mpeMessagesToAddAtStart.add (juce::MidiMessage::noteOn (channel, noteOn.getNoteNumber(), noteOn.getVelocity()));"
+    "mpeMessagesToAddAtStart.add (juce::MidiMessage::noteOn (channel, noteOn.getNoteNumber(), noteOn.getVelocity()));\n        mpeMessagesToAddAtStart.getReference (mpeMessagesToAddAtStart.size() - 1).setTimeStamp (noteOn.getTimeStamp());")
+composer_replace_unique(mpeTrimmer
+    "mpeMessagesToAddAtStart.add (juce::MidiMessage::noteOn (channel1to16, noteOn.getNoteNumber(), noteOn.getVelocity()));"
+    "mpeMessagesToAddAtStart.add (juce::MidiMessage::noteOn (channel1to16, noteOn.getNoteNumber(), noteOn.getVelocity()));\n        mpeMessagesToAddAtStart.getReference (mpeMessagesToAddAtStart.size() - 1).setTimeStamp (data.events[(size_t) lastNoteOnIndex].timeStamp);")
+composer_write_if_changed("${_te_generated}/ComposerMPEStartTrimmer.h" "${mpeTrimmer}")
+file(READ "${_te_module}/playback/graph/tracktion_MidiNode.cpp" midiNode)
+composer_replace_unique(midiNode
+    "}\n\nvoid MidiNode::processSection"
+    "    for (auto& message : pc.buffers.midi)\n    {\n        message.composerAttack.part = editItemID.getRawID();\n        message.composerAttack.sourceTime += editRange.getStart();\n        message.composerAttack.position = timeBase == MidiList::TimeBase::beats ? composer::midi::AttackContext::Position::editBeats : composer::midi::AttackContext::Position::editSeconds;\n    }\n}\n\nvoid MidiNode::processSection")
+composer_absolute_includes(midiNode "${_te_module}/playback/graph")
+composer_write_if_changed("${_te_generated}/ComposerMidiNode.cpp" "${midiNode}")
+file(READ "${_te_module}/playback/graph/tracktion_LoopingMidiNode.cpp" loopingMidi)
+composer_replace_unique(loopingMidi "        generator.createMessagesForTime (destBuffer,"
+    "        const auto composerFirst = destBuffer.size();\n        generator.createMessagesForTime (destBuffer,")
+composer_replace_unique(loopingMidi
+    "                                         controllerMessagesScratchBuffer);\n    }\n\n    ActiveNoteList getNotesOnAtTime (EditBeatPosition time"
+    "                                         controllerMessagesScratchBuffer);\n        for (int i = composerFirst; i < destBuffer.size(); ++i) destBuffer[i].composerAttack.sourceTime -= cachedSequenceOffset;\n    }\n\n    ActiveNoteList getNotesOnAtTime (EditBeatPosition time")
+composer_replace_unique(loopingMidi
+    "        // Ensure the correct sequence is cached\n        setTime (editBeatPosition);"
+    "        // Ensure the correct sequence is cached\n        setTime (editBeatPosition);\n        const auto composerFirst = destBuffer.size();")
+composer_replace_unique(loopingMidi
+    "                                          editBeatPositionToSequenceBeatPosition (editBeatPosition),\n                                          noteList,\n                                          channelNumbers,\n                                          clipLevel,\n                                          useMPEChannelMode, midiSourceID,\n                                          controllerMessagesScratchBuffer);"
+    "                                          editBeatPositionToSequenceBeatPosition (editBeatPosition),\n                                          noteList,\n                                          channelNumbers,\n                                          clipLevel,\n                                          useMPEChannelMode, midiSourceID,\n                                          controllerMessagesScratchBuffer);\n        for (int i = composerFirst; i < destBuffer.size(); ++i) destBuffer[i].composerAttack.sourceTime += clipRange.getStart() - loopTimes.getStart() + loopIndex * loopTimes.getLength();")
+composer_replace_unique(loopingMidi
+    "        generator->createMessagesForTime (destBuffer,\n                                          editBeatPosition + getOffset(),"
+    "        const auto composerFirst = destBuffer.size();\n        generator->createMessagesForTime (destBuffer,\n                                          editBeatPosition + getOffset(),")
+composer_replace_unique(loopingMidi
+    "                                          editBeatPosition + getOffset(),\n                                          noteList,\n                                          channelNumbers,\n                                          clipLevel,\n                                          useMPEChannelMode, midiSourceID,\n                                          controllerMessagesScratchBuffer);"
+    "                                          editBeatPosition + getOffset(),\n                                          noteList,\n                                          channelNumbers,\n                                          clipLevel,\n                                          useMPEChannelMode, midiSourceID,\n                                          controllerMessagesScratchBuffer);\n        for (int i = composerFirst; i < destBuffer.size(); ++i) destBuffer[i].composerAttack.sourceTime -= getOffset();")
+composer_replace_unique(loopingMidi
+    "                                          getPlayHeadState().isLastBlockOfLoop());\n}"
+    "                                          getPlayHeadState().isLastBlockOfLoop());\n    for (auto& message : pc.buffers.midi)\n    {\n        message.composerAttack.part = editItemID.getRawID();\n        message.composerAttack.position = composer::midi::AttackContext::Position::editBeats;\n    }\n}")
+composer_absolute_includes(loopingMidi "${_te_module}/playback/graph")
+composer_write_if_changed("${_te_generated}/ComposerLoopingMidiNode.cpp" "${loopingMidi}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${_te_module}/playback/tracktion_MPEStartTrimmer.h"
+    "${_te_module}/playback/graph/tracktion_MidiNode.cpp"
+    "${_te_module}/playback/graph/tracktion_LoopingMidiNode.cpp")
+file(READ "${_te_module}/tracktion_engine_playback.cpp" playback)
+composer_replace_unique(playback "#include \"playback/tracktion_MPEStartTrimmer.h\""
+    "#include \"${_te_generated}/ComposerMPEStartTrimmer.h\"")
+composer_replace_unique(playback "#include \"playback/graph/tracktion_MidiNode.cpp\""
+    "#include \"${_te_generated}/ComposerMidiNode.cpp\"")
+composer_replace_unique(playback "#include \"playback/graph/tracktion_LoopingMidiNode.cpp\""
+    "#include \"${_te_generated}/ComposerLoopingMidiNode.cpp\"")
+composer_replace_unique(playback "#include \"playback/graph/tracktion_EditNodeBuilder.cpp\""
+    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
+composer_replace_unique(playback "#include \"playback/graph/tracktion_PluginNode.cpp\""
+    "#include \"${CMAKE_SOURCE_DIR}/Source/RackPerformanceNodes.h\"\n#include \"${_te_generated}/ComposerPluginNode.cpp\"")
+composer_replace_unique(playback "#include \"playback/graph/tracktion_RackNode.cpp\""
+    "#include \"${CMAKE_SOURCE_DIR}/Source/ModulatorSinkNode.h\"\n#include \"${_te_generated}/ComposerRackNode.cpp\"")
+# D65: read access to the retrospective MIDI buffer, whose type is private to this TU.
+composer_replace_unique(playback "#include \"playback/devices/tracktion_MidiInputDevice.cpp\""
+    "#include \"playback/devices/tracktion_MidiInputDevice.cpp\"\n#include \"${CMAKE_SOURCE_DIR}/Source/RetrospectiveCapture.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/RetrospectiveBufferAccess.inl\"")
+file(WRITE "${_te_generated}/ComposerTracktionPlayback.cpp" "${playback}")
+file(READ "${_te_module}/plugins/external/tracktion_ExternalPlugin.cpp" external)
+composer_replace_unique(external "    static constexpr int lowChannel = 2, highChannel = 16;"
+    "    static constexpr int lowChannel = 2, highChannel = 16;\n    ComposerMpeOwnership composerOwnership;")
+composer_replace_unique(external "        for (auto& s : sourceAndChannel)\n            s = {};"
+    "        for (auto& s : sourceAndChannel)\n            s = {};\n        composerOwnership.reset();")
+composer_replace_unique(external "        sourceAndChannel[channel] = {};"
+    "        sourceAndChannel[channel] = {};\n        composerOwnership.clear (channel);")
+composer_replace_unique(external "                sourceAndChannel[channel] = sourceAndChannelID;\n                return;"
+    "                sourceAndChannel[channel] = sourceAndChannelID;\n                composerOwnership.clear (channel);\n                composerOwnership.observe (channel, m);\n                return;")
+composer_replace_unique(external "            sourceAndChannel[chan] = sourceAndChannelID;\n            lastUsed[chan] = counter;"
+    "            sourceAndChannel[chan] = sourceAndChannelID;\n            composerOwnership.clear (chan);\n            composerOwnership.observe (chan, m);\n            lastUsed[chan] = counter;")
+composer_replace_unique(external "            if (m.isNoteOff() || m.isAllNotesOff() || m.isResetAllControllers())"
+    "            composerOwnership.observe (channel, m);\n            if (composerOwnership.mayRelease (channel, m))")
+file(WRITE "${_te_generated}/ComposerExternalPlugin.cpp" "${external}")
+file(READ "${_te_module}/tracktion_engine_plugins.cpp" plugins)
+composer_replace_unique(plugins "#include \"plugins/external/tracktion_ExternalPlugin.cpp\""
+    "#include \"${CMAKE_SOURCE_DIR}/Source/TracktionMpeOwnership.h\"\n#include \"${_te_generated}/ComposerExternalPlugin.cpp\"")
+file(WRITE "${_te_generated}/ComposerTracktionPlugins.cpp" "${plugins}")
+file(READ "${_te_module}/model/automation/tracktion_AutomatableParameter.cpp" parameter)
+# D59.4: COMPOSERMOD assignments (Source/Modulation.h) are modifier sources like Tracktion's own.
+composer_replace_unique(parameter "|| v.hasType (IDs::MIDITRACKER) || v.hasType (IDs::AUTOMATIONCURVE);"
+    "|| v.hasType (IDs::MIDITRACKER) || v.hasType (IDs::AUTOMATIONCURVE)\n            || v.hasType (::composer::modulation::assignmentType);")
+composer_replace_unique(parameter "struct AutomatableParameter::AutomationSourceList  : private"
+    "#include \"${CMAKE_SOURCE_DIR}/Source/ModulationSource.inl\"\n\nstruct AutomatableParameter::AutomationSourceList  : private")
+composer_replace_unique(parameter "        if (auto mod = findModifierForID (parameter.getEdit(), EditItemID::fromProperty (v, IDs::source)))\n        {\n            if (v.isAChildOf (mod->state))"
+    "        if (v.hasType (::composer::modulation::assignmentType))\n        {\n            as = new ComposerModulationSource (parameter, v);\n        }\n        else if (auto mod = findModifierForID (parameter.getEdit(), EditItemID::fromProperty (v, IDs::source)))\n        {\n            if (v.isAChildOf (mod->state))")
+# D59.4: an attached value stores the parameter's base, not its modulated value, so a modulated or
+# macro-mapped control saves (and reopens at) the value the user set, not a snapshot of the swing.
+composer_replace_unique(parameter "    void handleAsyncUpdate() override               { value.setValue (parameter.currentValue, nullptr); }"
+    "    void handleAsyncUpdate() override               { value.setValue (parameter.currentBaseValue, nullptr); }")
+composer_replace_unique(parameter "    void handleAsyncUpdate() override               { value.setValue (juce::roundToInt (parameter.getCurrentValue()), nullptr); }"
+    "    void handleAsyncUpdate() override               { value.setValue (juce::roundToInt (parameter.getCurrentBaseValue()), nullptr); }")
+composer_replace_unique(parameter "    void handleAsyncUpdate() override                     { value.setValue (parameter.currentValue != 0.0f, nullptr); }"
+    "    void handleAsyncUpdate() override                     { value.setValue (parameter.currentBaseValue != 0.0f, nullptr); }")
+# D61.2: global read gates Region (clip) curves as it gates track curves, and a stopped transport
+# follows a bypassed Region curve no more than a playing one.
+composer_replace_unique(parameter "        if (! enabledAtCurrentStreamTime.load (std::memory_order_acquire))"
+    "        if (! curveModifier.edit.getAutomationRecordManager().isReadingAutomation()\n            || ! enabledAtCurrentStreamTime.load (std::memory_order_acquire))")
+composer_replace_unique(parameter "        auto curveClipRange = toTime (curveModifier.getPosition().clipRange, ts);"
+    "        if (! curveModifier.edit.getAutomationRecordManager().isReadingAutomation()\n            || std::all_of (curves.begin(), curves.end(), [] (auto& c) { return c.curveInfo.curve.bypass.get(); }))\n            return false;\n\n        auto curveClipRange = toTime (curveModifier.getPosition().clipRange, ts);")
+file(WRITE "${_te_generated}/ComposerAutomatableParameter.cpp" "${parameter}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_te_module}/tracktion_engine_model_1.cpp"
+    "${_te_module}/model/automation/tracktion_AutomatableParameter.cpp" "${_te_module}/playback/graph/tracktion_RackNode.cpp")
+file(READ "${_te_module}/model/tracks/tracktion_AudioTrack.cpp" articulationAudioTrack)
+composer_replace_unique(articulationAudioTrack
+    "        tracktion::mergeInMidiSequence (*mc, std::move (ms), toDuration (startTime), automationType);"
+    "        if (! composer::directions::canMergeRecording (*mc, ms, startTime)) return false;\n        tracktion::mergeInMidiSequence (*mc, std::move (ms), toDuration (startTime), automationType);")
+composer_absolute_includes(articulationAudioTrack "${_te_module}/model/tracks")
+composer_write_if_changed("${_te_generated}/ComposerArticulationAudioTrack.cpp" "${articulationAudioTrack}")
+file(READ "${_te_module}/model/clips/tracktion_MidiClip.cpp" articulationMidiClip)
+composer_replace_unique(articulationMidiClip
+    "void MidiClip::valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree& c)\n{"
+    "void MidiClip::valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree& c)\n{\n    if ((p == state && c.hasType (composer::directions::listType))\n        || (p.hasType (composer::directions::listType) && c.hasType (composer::directions::itemType)))\n    { clearCachedLoopSequence(); edit.restartPlayback(); }")
+composer_replace_unique(articulationMidiClip
+    "void MidiClip::valueTreeChildRemoved (juce::ValueTree& p, juce::ValueTree& c, int)\n{"
+    "void MidiClip::valueTreeChildRemoved (juce::ValueTree& p, juce::ValueTree& c, int)\n{\n    if ((p == state && c.hasType (composer::directions::listType))\n        || (p.hasType (composer::directions::listType) && c.hasType (composer::directions::itemType)))\n    { clearCachedLoopSequence(); edit.restartPlayback(); }")
+composer_replace_unique(articulationMidiClip
+    "void MidiClip::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& id)\n{"
+    "void MidiClip::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& id)\n{\n    if (tree.hasType (composer::directions::itemType)) { clearCachedLoopSequence(); edit.restartPlayback(); return; }")
+composer_replace_unique(articulationMidiClip
+    "void MidiClip::rescale (TimePosition pivotTimeInEdit, double factor)\n{\n    getSequence().rescale"
+    "void MidiClip::rescale (TimePosition pivotTimeInEdit, double factor)\n{\n    std::optional<composer::directions::Part> composerScaled;\n    if (state.getChildWithName (composer::directions::listType).getNumChildren() > 0)\n    {\n        if (factor == 1.0) return;\n        composerScaled = composer::directions::rescaled (*this, pivotTimeInEdit, factor);\n        if (! composerScaled || composer::directions::preflight (edit, { *composerScaled }).failed()) return;\n    }\n    getSequence().rescale")
+composer_replace_unique(articulationMidiClip
+    "    Clip::rescale (pivotTimeInEdit, factor);"
+    "    Clip::rescale (pivotTimeInEdit, factor);\n    if (composerScaled) composer::directions::write (state, composerScaled->changes, getUndoManager());")
+composer_replace_unique(articulationMidiClip
+    "    if (pos.getStart() > start)\n        mc.extendStart (std::max (0_tp, start - 0.1s));"
+    "    if (pos.getStart() > start)\n    {\n        const auto directionsBefore = composer::directions::describe (mc);\n        mc.extendStart (std::max (0_tp, start - 0.1s));\n        if (! directionsBefore.changes.empty())\n            composer::directions::write (mc.state, composer::directions::shifted (directionsBefore.changes, directionsBefore.start - mc.getStartBeat().inBeats(), false, 0.0, 0.0), mc.getUndoManager());\n    }")
+composer_absolute_includes(articulationMidiClip "${_te_module}/model/clips")
+composer_write_if_changed("${_te_generated}/ComposerArticulationMidiClip.cpp" "${articulationMidiClip}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${_te_module}/model/tracks/tracktion_AudioTrack.cpp" "${_te_module}/model/clips/tracktion_MidiClip.cpp")
+file(READ "${_te_module}/tracktion_engine_model_1.cpp" model1)
+composer_replace_unique(model1 "#include \"model/clips/tracktion_MidiClip.cpp\""
+    "#include \"${CMAKE_SOURCE_DIR}/Source/ArticulationDirections.h\"\n#include \"${_te_generated}/ComposerArticulationMidiClip.cpp\"")
+composer_replace_unique(model1 "#include \"model/automation/tracktion_AutomatableParameter.cpp\""
+    "#include \"${CMAKE_SOURCE_DIR}/Source/Modulation.h\"\n#include \"${_te_generated}/ComposerAutomatableParameter.cpp\"")
+file(WRITE "${_te_generated}/ComposerTracktionModel1.cpp" "${model1}")
+get_target_property(sources tracktion_engine INTERFACE_SOURCES)
+set(replacements)
+set(replacedPlayback FALSE)
+set(replacedPlugins FALSE)
+set(replacedModel FALSE)
+foreach(source IN LISTS sources)
+    if(source MATCHES "tracktion_engine_playback\\.cpp")
+        composer_replace_unique(source "${_te_module}/tracktion_engine_playback.cpp" "${_te_generated}/ComposerTracktionPlayback.cpp")
+        set(replacedPlayback TRUE)
+    elseif(source MATCHES "tracktion_engine_model_1\\.cpp")
+        composer_replace_unique(source "${_te_module}/tracktion_engine_model_1.cpp" "${_te_generated}/ComposerTracktionModel1.cpp")
+        set(replacedModel TRUE)
+    elseif(source MATCHES "tracktion_engine_plugins\\.cpp")
+        composer_replace_unique(source "${_te_module}/tracktion_engine_plugins.cpp" "${_te_generated}/ComposerTracktionPlugins.cpp")
+        set(replacedPlugins TRUE)
+    endif()
+    list(APPEND replacements "${source}")
+endforeach()
+if(NOT replacedPlayback OR NOT replacedPlugins OR NOT replacedModel)
+    message(FATAL_ERROR "D21 cannot locate Tracktion module sources")
+endif()
+set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES "${replacements}")
+target_include_directories(tracktion_engine INTERFACE "${_te_module}")
+
+foreach(module tracktion_graph tracktion_engine)
+    get_target_property(moduleSources ${module} INTERFACE_SOURCES)
+    set(mirroredSources)
+    foreach(source IN LISTS moduleSources)
+        if(source MATCHES "\\.cpp$")
+            get_filename_component(sourceDir "${source}" DIRECTORY)
+            get_filename_component(sourceName "${source}" NAME)
+            file(READ "${source}" tu)
+            if(module STREQUAL "tracktion_engine" AND sourceName STREQUAL "tracktion_engine_model_2.cpp")
+                composer_replace_unique(tu "#include \"model/tracks/tracktion_AudioTrack.cpp\""
+                    "#include \"${CMAKE_SOURCE_DIR}/Source/ArticulationDirections.h\"\n#include \"${_te_generated}/ComposerArticulationAudioTrack.cpp\"")
+            endif()
+            composer_replace_unique(tu "#include \"${module}.h\"" "#include <${module}/${module}.h>")
+            composer_absolute_includes(tu "${TRACKTION_ENGINE_SOURCE_DIR}/modules/${module}")
+            set(mirror "${_te_generated}/D63-${sourceName}")
+            composer_write_if_changed("${mirror}" "${tu}")
+            list(APPEND mirroredSources "${mirror}")
+            if(NOT sourceDir STREQUAL _te_generated)
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+            endif()
+        else()
+            list(APPEND mirroredSources "${source}")
+        endif()
+    endforeach()
+    set_property(TARGET ${module} PROPERTY INTERFACE_SOURCES "${mirroredSources}")
+endforeach()

@@ -1,0 +1,27 @@
+# Composer DAW
+
+Build a macOS DAW for film, neo-classical and orchestral composers using JUCE + Tracktion Engine. Prioritize MIDI, arrangement, chords and a convenient piano roll, then audio. No built-in plugins for now; this is not a trap, hip-hop, DJ or bedroom/lo-fi DAW.
+
+## Working rules
+
+- Respond and interview in Italian; write documents and code in plain English.
+- Work directly in the main agent. Do not delegate unless the user explicitly requests it. Prefer the smallest correct change, respect existing architecture and preserve user edits; inspect the working tree before writing.
+- Prefix shell commands with `rtk`; use `rtk proxy <command>` when needed. Follow `/Users/arcy/.codex/RTK.md` when available.
+- Use Graphify first for code reconnaissance: refresh with `rtk proxy graphify update .` from the repository root, never a subfolder. Preserve user-owned graph changes. If unavailable, report it before choosing a fallback. Graph evidence does not replace builds, tests or app runs.
+- Use the Tracktion model and history. Never modify `/Users/arcy/dev/JUCE`; use the verified pairing in `.dependencies/tracktion_engine` and its JUCE submodule.
+
+## Tasks and specifications
+
+- `TASKS.md` is the only project plan and entry point; TODO is ordered, one line per task. Honor the requested task and its dependencies. Read its spec in `Specs/`, plus referenced contracts only as needed. Do not create another backlog, roadmap or planning document.
+- Work on one task. Finish implementation, verification and tracking, then stop. Remove its TODO line only when acceptance is met; keep the spec. Leave incomplete acceptance open.
+- Before a new feature, interview the user about goals, workflow, edge cases and acceptance. Then write `Specs/Dxx-<Name>.md` and obtain approval before implementation. Reuse matching prior approvals. Localized fixes to existing behavior need no new feature interview or spec.
+
+## Product and safety
+
+- Every new user action uses the shared command registry, appears in Actions/keyboard shortcuts and Commands search, and supports a user-assignable keystroke. Menus/tooltips reflect live bindings; preserve context-aware availability and native text editing.
+- Audio callbacks must avoid blocking I/O, allocations, potentially blocking locks, GUI work and network access. Preserve sample accuracy, channel mapping, deterministic transitions and project compatibility. Validate thread ownership and lifetimes, especially recording/device changes. Separate capture from disk writing and report overflow instead of silently losing data. Real-time, persistence, synchronization and concurrency changes require high-reasoning review.
+- `UI/DESIGN.md` is the sole design contract; `UI/ComposerStyleKit` implements it. `PRODUCT.md` defines product scope only. Do not create a root `DESIGN.md` or competing design document. Use `composer-daw-ui` for UI design/review; never use Impeccable, its hooks/detector or `.impeccable/`. Before UI implementation, use Claude Design to prepare mockups when working with Claude, or have Codex propose the UI when working with Codex. Obtain user approval of the mockup or proposal before implementation; reuse matching prior approvals. Link the approved design in the task spec, follow it, resolve differences explicitly and compare a real-component snapshot before claiming visual acceptance.
+
+## Verification
+
+- Discover and run the actual build/test commands appropriate to the change. Never invent results. Keep automated checks, GUI launch/gestures, listening and physical hardware evidence separate. Report commands, status, modified paths and material remaining risks concisely; never claim completion with required acceptance or critical checks unverified.

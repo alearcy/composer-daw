@@ -1,0 +1,331 @@
+#pragma once
+#include "ComposerTheme.h"
+#include "NoteGestures.h"
+#include "ZoomScrollBars.h"
+#include "AutomationLane.h"
+#include <juce_gui_extra/juce_gui_extra.h>
+
+namespace composer
+{
+
+class PianoRoll : public juce::Component
+{
+public:
+    bool articulationsShown() const;
+    bool articulationsFolded() const;
+    bool articulationFocus() const;
+    bool canEditArticulations() const;
+    bool hasArticulationSelection() const;
+    bool canPasteArticulations() const;
+    juce::Component* articulationLane() const;
+    void articulationCommand(int);
+    std::function<void(int)> onArticulationCommand;
+    std::function<juce::String(int)> articulationCommandHint;
+    // D28 controller lanes: the commands act on the focused lane, or the first one.
+    int controllerLaneType() const;
+    void focusControllerLane(int index);
+    // Adding a lane that already exists focuses it instead of creating a second one.
+    void focusControllerLaneType(int type);
+    // Inline rename of the focused lane, from the command registry or the lane context menu.
+    void renameControllerLane();
+    // D28 layout facts: the checks and the host use these instead of reaching into the lane components.
+    // D28 point selection: the shared copy, paste, duplicate and delete commands act on it.
+    bool hasControllerSelection() const;
+    bool canPasteControllerPoints() const;
+    void selectAllControllerPoints();
+    void deleteControllerSelection();
+    void copyControllerSelection();
+    void pasteControllerPoints();
+    void duplicateControllerSelection();
+    // D28 follow-up: the curvature of the selected segments of the focused lane, else of its focused
+    // segment (the one whose bend handle was pressed). Percent: 0 is straight, positive bows upward.
+    bool hasControllerCurveTarget() const;
+    double controllerCurvature() const;
+    juce::Result setControllerCurvature(double percent);
+    juce::Rectangle<int> velocityLaneBounds() const;
+    juce::Rectangle<int> keybedBounds() const;
+    juce::Rectangle<int> controllerLaneBounds(int index) const;
+    int noteAreaHeight() const;
+    std::function<void()> onAddControllerLane;
+    std::function<void(int)> onControllerLaneMenu;
+    // D61.2: the shown part's track's Region lanes stack under the controller lanes. Their menu and the
+    // point fields are the arrangement's, so the lane commands act on the same lane.
+    std::function<void(const juce::ValueTree& track, const juce::String& key, juce::Point<int> screen)> onRegionLaneMenu;
+    std::function<void(const juce::ValueTree& track, const juce::String& key, size_t index, juce::Point<int> screen,
+                       const juce::ValueTree& part)> onRegionPointEdit;
+    bool hasAutomationSelection() const;
+    void deleteAutomationSelection();
+    // D61.3: the shared automation clipboard on the focused Region lane (Cut, Copy, Paste at the playhead, Duplicate).
+    bool canPasteAutomation() const;
+    void automationClipboard(int command);
+    juce::Rectangle<int> regionLaneBounds(int index) const;
+    // D61.2 check hooks: a Region lane's component and its curve frame, read only.
+    juce::Component* regionLane(int index) const;
+    automationLane::Frame regionLaneFrame(int index) const;
+    explicit PianoRoll(ProjectSession&);
+    ~PianoRoll() override;
+    void paint(juce::Graphics&) override;
+    void paintOverChildren(juce::Graphics&) override;
+    void setPlayhead(double projectBeat);
+    void resized() override;
+    void refresh();
+    // The four editing tools, independent from the arrangement's own tool state.
+    // D61.3: Shape edits automation lanes only; elsewhere it acts as Select.
+    enum class Tool { select, draw, paint, erase, cut, shape };
+    // D92: cut the selected notes (all notes crossing it when none) at the playhead.
+    void splitAtPlayhead();
+    void setTool(Tool);
+    Tool currentTool() const { return tool; }
+    // The pointer shows the armed tool's own glyph; Select keeps the platform arrow.
+    style::Icon currentToolIcon() const;
+    void applyToolCursor();
+    // D39: the project grid. A Fixed value seeds the proposed length as well; Free and Auto leave
+    // the proposal untouched, so zooming in Auto never changes Draw or Paint lengths.
+    void setGrid(grid::Setting);
+    // The grid value in force at this zoom (Auto resolved), and its step at the part start; 0 = Free.
+    int gridValue() const;
+    double gridStep() const;
+    // Fired when the grid setting or, in Auto, the zoom changes the value in force.
+    std::function<void()> onGridChanged;
+    // Explicit Durata: re-seeds the proposal the next inserted note will use.
+    void setNoteLength(double beats);
+    // Draw keeps its own last length; Paint always uses the explicit Durata seed. Snap/Durata
+    // changes reset the Draw memory, while a Paint stroke never touches it.
+    double proposedNoteLength() const { return noteLengthFor(tool == Tool::paint); }
+    // D49: the arrangement's inline Draw and Paint use the same two lengths.
+    double noteLengthFor(bool paint) const { return paint ? noteLength : drawLastLength.value_or(noteLength); }
+    // Only a committed Draw insertion (here or inline, D49) becomes the next Draw proposal; Paint never does.
+    void rememberDrawLength(double beats);
+    // D34: the part's end in part-local beats, including the live resize preview when dragging.
+    double partEndInBeats() const;
+    bool isPartResizing() const { return partResizePreview.has_value(); }
+    // New/open document: forget the insertion override and return to the Durata seed.
+    void resetProposedNoteLength();
+    // Display-only hover preview for Draw and Paint, or empty when no insertion is proposed.
+    std::optional<NoteValue> ghostNote() const { return ghost; }
+    // Fired when Snap, Durata or a committed insertion changes the proposed length.
+    std::function<void(double)> onProposedLengthChanged;
+    // D91: the anchor is a viewport x that keeps its beat; default the left edge.
+    void zoom(double factor, std::optional<int> anchorX = {});
+    // D91: one row-height step, keeping the pitch at the centre or at the anchor y.
+    void zoomRows(bool in, std::optional<int> anchorY = {});
+    // D91: lit while pressing the fit again would return to the previous view.
+    bool fitActive(bool width) const;
+    // Fired after any zoom or scroll, so the host can light its fit buttons.
+    std::function<void()> onViewChanged;
+    // D48: the edited part fills the width; the selected (else visible) notes' pitch range fills the
+    // height. Invoking a fit again with nothing changed in between returns to the view before it.
+    void fitWidth();
+    void fitHeight();
+    // Velocity of a keybed press at a pointer x across the keybed column: the column reads as a
+    // velocity ramp, loudest on its left edge and softest on its right.
+    static int keybedVelocity(float x, int width);
+    void selectAll();
+    void deleteSelection();
+    void duplicateSelection();
+    // D47: legato on the selected notes, part by part, in one undo step.
+    void legato(int overlapTicks);
+    void addNote();
+    std::vector<NoteEdit> selectedNotes() const;
+    // D49: the note selection is shared with the arrangement's inline parts; it fires onSelectionChanged.
+    void setSelectedNotes(std::vector<juce::ValueTree>);
+    // D49: numeric velocity entry on the primary (else first) selected note's dot.
+    void editVelocity();
+    void focusEditor();
+    void setKeyboardHelp(const juce::String&);
+    void cancelGesture();
+    std::function<void()> onSelectionChanged, onEdited, onFocusInspector, onSeek, onLocatorsChanged;
+    std::function<void(juce::String)> onStatus;
+    // D49: neutral readouts (the velocity under the pointer or being dragged) for the status bar.
+    std::function<void(juce::String)> onReadout;
+    // D44: right-click on the ruler; the host shows the registry's timeline-row menu there.
+    std::function<void(juce::Point<int>)> onRulerMenu;
+    std::function<bool(const juce::KeyPress&)> onCommandKey;
+    // D46: the open-part column and the part commands. The column shows while more than one part
+    // is open, unless the composer hid it.
+    bool isPartColumnShown() const;
+    bool isPartColumnHidden() const { return partColumnHidden; }
+    void togglePartColumn();
+    void activatePart(const juce::ValueTree&);
+    // +1/-1: the next or previous shown part becomes active.
+    void stepActivePart(int direction);
+    // Cycles shown, ghost, hidden on the last part touched in the column, else the active part.
+    void cyclePartVisibility();
+    void showParts(bool onlyActive);
+    // Fired after the active part or a visibility changed; the host refreshes the whole window.
+    std::function<void()> onPartsChanged;
+
+private:
+    friend struct CommandChecks;
+    friend struct TimecodeChecks;
+    friend struct MarkerChecks;
+    friend struct MultiPartChecks;
+    friend struct InlineEditingChecks;
+    friend struct FitViewChecks;
+    friend struct LocatorChecks;
+    friend struct ArticulationLaneChecks;
+    struct Canvas;
+    struct ScrollingViewport;
+    struct Keyboard;
+    struct Ruler;
+    struct Velocity;
+    // D28: one component per visible controller lane, plus the header column in the keybed.
+    struct Controller;
+    struct LaneHeaders;
+    struct PartColumn;
+    struct Articulations;
+    std::unique_ptr<Articulations> articulations;
+    int articulationHeight() const;
+    int noteTop() const;
+    void leaveArticulations();
+    std::unique_ptr<PartColumn> partColumn;
+    juce::ValueTree partColumnTarget;
+    int partColumnPreferred = 160;
+    bool partColumnHidden = false;
+    int partColumnWidth() const;
+    void partsChanged();
+    // The column plus the keybed: where the note grid starts.
+    int leftWidth() const;
+    enum class Gesture { none, move, resize, resizeStart, draw, paint, erase, cut, marquee, velocity };
+    std::vector<NoteEdit> visibleNotes() const;
+    double displayLengthInBeats() const;
+    // D37: while a preview moves notes left of the part, display them after the new boundary.
+    double displayShiftInBeats() const;
+    bool isSelected(const juce::ValueTree&) const;
+    bool isEraseTarget(const juce::ValueTree&) const;
+    // Paint and Erase act on a whole stroke: one transaction when the pointer is released.
+    void beginPaint(const juce::MouseEvent&);
+    void extendPaint(const juce::MouseEvent&);
+    void collectErase(const juce::MouseEvent&, bool begin);
+    // D92 scissors: targets are fixed at the press; the stroke collects editor-frame cut beats.
+    std::vector<juce::ValueTree> cutTargetsAt(juce::Point<float>) const;
+    double cutBeatAt(float x, bool alt) const;
+    void beginCut(const juce::MouseEvent&);
+    void extendCut(const juce::MouseEvent&);
+    void paintCuts(juce::Graphics&, const std::vector<juce::ValueTree>& targets, const std::vector<double>& beats) const;
+    void selectionChanged();
+    void repaintAll();
+    bool handleKey(const juce::KeyPress&);
+    // Keybed audition (UI08): a press sounds the key under the pointer through the selected track's
+    // instrument, at a velocity that falls from left to right across the keybed column. Display state
+    // only: the session injects the live note and nothing enters the model or the history.
+    void auditionKeyAt(juce::Point<float> keybedPoint);
+    void endAudition();
+    // Pitch under a keybed point: black keys win over the white deck they lie on.
+    int keybedPitchAt(juce::Point<float>) const;
+    // Hover cue: the pitch row under the pointer in the note area, -1 outside it.
+    void setHoverPitch(int pitch);
+    int pitchAtRow(float canvasY) const;
+    void commitGesture();
+    void report(const juce::Result&);
+    // Hover ghost: only Draw/Paint outside a gesture and over empty grid; never mutates the model.
+    void updateGhost(juce::Point<float> canvasPoint);
+    void clearGhost();
+    juce::Rectangle<float> noteBounds(const NoteValue&) const;
+    // Colour of the selected part's track; notes and velocity inherit it.
+    juce::Colour partTrackColour() const;
+    // D46: the editor shows every shown part of the selection in one frame (ProjectSession's editor
+    // frame); the active part sits this many beats after its origin.
+    double activeOffsetInBeats() const;
+    juce::Colour noteColour(const juce::ValueTree& note) const;
+    // Velocity and controller lanes edit the active part only; transient notes belong to it.
+    bool isActivePartNote(const juce::ValueTree& note) const;
+    // Part-local beats snapped to the bar-anchored project grid; Alt (bypass) and Free leave them as is.
+    double quantise(double beats, bool bypass = false, grid::Rounding = grid::Rounding::nearest) const;
+    // Draw, Paint and the ghost start in the grid cell under the pointer; Free and Alt use 1/960 cells.
+    double cellStart(double beats, bool bypass) const;
+    void beginDraw(const juce::MouseEvent&);
+    // Part-end resize lives in the ruler handle; the model changes only on release.
+    void beginPartResize(float rulerX);
+    void updatePartResize(float rulerX, bool alt);
+    void commitPartResize();
+    void cancelPartResize();
+
+    // D28 controller lanes: cached view state, content components and the resize/header overlay.
+    int laneStackHeight() const;
+    int velocityLaneHeight = 104;
+    void rebuildLanes();
+    Controller* focusedController() const;
+    std::vector<ProjectSession::ControllerLaneView> lanes;
+    std::vector<std::unique_ptr<Controller>> laneContent;
+    std::vector<juce::Rectangle<int>> laneRects;
+    std::unique_ptr<LaneHeaders> laneHeaders;
+    int focusedLane = -1;
+    struct RegionLane;
+    juce::ValueTree regionTrack;
+    std::vector<ProjectSession::AutomationLane> regionLanes;
+    std::vector<std::unique_ptr<RegionLane>> regionContent;
+    std::vector<juce::Rectangle<int>> regionRects;
+    int focusedRegion = -1;
+    void focusRegionLane(int index);
+    static int regionHeight(const ProjectSession::AutomationLane&);
+    // Controller points travel like notes do, relative to their first point.
+    struct ControllerClip { int type = 1; std::vector<controller::Point> points; };
+    std::optional<ControllerClip> controllerClip;
+
+    ProjectSession& session;
+    std::unique_ptr<Canvas> canvas;
+    std::unique_ptr<ScrollingViewport> viewport;
+    std::unique_ptr<ZoomScrollBars> scrollBars;
+    std::unique_ptr<Keyboard> keyboard;
+    std::unique_ptr<Ruler> ruler;
+    std::unique_ptr<Velocity> velocity;
+    std::vector<juce::ValueTree> selection, marqueeBase, eraseTargets, cutTargets;
+    std::vector<double> cutBeats;
+    // The note whose outline and two resize handles are shown, independent from multi-selection.
+    juce::ValueTree primaryNote;
+    std::optional<NoteValue> ghost;
+    std::vector<NoteEdit> starting, preview;
+    juce::Point<float> down;
+    juce::Rectangle<float> marquee;
+    NoteValue anchor;
+    Gesture gesture = Gesture::none;
+    Tool tool = Tool::draw;
+    double playheadBeat = 0;
+    // Pitches whose key is lit: live input held plus committed notes under a running playhead.
+    std::array<bool, 128> sounding {};
+    // The key a pointer press is currently holding down, and the pitch row under the pointer.
+    int auditionPitch = -1, hoverPitch = -1;
+    // Last painted grid cell, so a paint stroke adds one note per cell crossed.
+    double paintCell = -1;
+    int paintPitch = -1;
+    // Pointer state for the ghost: where it is, whether it is inside, and whether Alt bypasses snap.
+    juce::Point<float> pointerInCanvas;
+    bool pointerInside = false, pointerAlt = false;
+    // noteLength is the visible Durata seed; drawLastLength is Draw's session-local memory.
+    double pixelsPerQuarter = 88, noteLength = 1;
+    int rowHeight = 18;
+    struct Fit
+    {
+        double quarter = 0;
+        int row = 0;
+        juce::Point<int> view;
+        int visibleWidth = 0, visibleHeight = 0;
+        bool operator==(const Fit&) const = default;
+    };
+    Fit fitState() const;
+    bool restoreFit(bool width);
+    void setZoom(double pixelsPerQuarter, int rowHeight, juce::Point<int> view);
+    int fitCommand = 0; // 1 width, 2 height
+    Fit beforeFit, afterFit;
+    std::optional<double> drawLastLength;
+    std::optional<double> partResizePreview;
+    juce::ValueTree partResizeTarget;
+    double partResizeDownX = 0, partResizeOriginalLength = 0, partResizeStartInBeats = 0;
+    // The left column holds the keybed and the lane headers. It is wide enough for the longest
+    // controller name; the keybed keeps its own geometry, right-aligned against the grid.
+    int keyWidth = 120;
+    static constexpr int keybedWidth = 64, rulerBase = 30, velocityHeight = 104;
+    // D44: the ruler grows by one row per timeline row that is on.
+    int rulerHeight() const;
+    // D45: the marker row under the timeline rows, present while the project has markers.
+    static constexpr int markerRowHeight = 16;
+    int markerRowTop() const;
+    // D90: the locator band (Loop, Punch, Project) closes the ruler.
+    int locatorTop() const;
+    static constexpr int collapsedLaneHeight = 22;
+    // The add affordance is the last strip of the lane stack, below the last lane.
+    static constexpr int addLaneRowHeight = 20;
+    bool initialScroll = true;
+};
+}

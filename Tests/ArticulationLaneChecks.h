@@ -1,0 +1,215 @@
+#pragma once
+#include "LocatorChecks.h"
+
+namespace composer
+{
+struct ArticulationLaneChecks
+{
+    // 2026-11-10 crash on quit: tearing the window down moved keyboard focus to the articulation band, whose
+    // focus callback updated the inspector after its fields were gone.
+    static void checkTeardownWithFocus(const juce::File& directory)
+    {
+        auto main = std::make_unique<MainComponent>(directory.getChildFile("D63Teardown"));
+        main->setSize(1024, 640);
+        auto& s = main->session;
+        const auto track = s.selectedPart().getParent();
+        require(s.addInstrumentRack(track).wasOk(), "Teardown: rack");
+        require(s.addRackNode(s.instrumentRack(track), rackNode::articulationType, {}).wasOk(), "Teardown: Split");
+        main->showLowerTab(MainComponent::LowerTab::roll);
+        main->roll.refresh();
+        main->addToDesktop(0);
+        main->setVisible(true);
+        main->roll.focusEditor();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        require(main->roll.articulationLane() != nullptr && main->roll.articulationLane()->isShowing()
+                    && main->hasKeyboardFocus(true), "Teardown: the editor has focus with the articulation band shown");
+        main.reset(); // must not reach the inspector while the window is being destroyed
+    }
+    static void run(const juce::File& directory, const juce::File& images)
+    {
+        checkTeardownWithFocus(directory);
+        MainComponent main(directory.getChildFile("D63Lane"));
+        main.setSize(1024, 640);
+        auto& s = main.session;
+        auto& roll = main.roll;
+        const auto part = s.selectedPart(), track = part.getParent();
+        require(s.addInstrumentRack(track).wasOk(), "D63 lane: rack");
+        const auto rack = s.instrumentRack(track);
+        require(s.addRackNode(rack, rackNode::articulationType, {}).wasOk(), "D63 lane: Split");
+        auto node = *RackMidiChecks::node(*s.rack(rack), rackNode::articulationType);
+        require(s.setRackNodeText(rack, node.id, "name1", "Legato").wasOk()
+            && s.setRackNodeText(rack, node.id, "name2", "Staccato").wasOk(), "D63 lane: row names");
+        main.showLowerTab(MainComponent::LowerTab::roll);
+        roll.setSize(1024, 430);
+        roll.refresh();
+        const juce::ScopedValueSetter<std::optional<MainComponent::CommandContext>> context(main.commandContextOverride, MainComponent::CommandContext::notes);
+        auto* band = roll.articulationLane();
+        require(band && band->getY() == roll.rulerHeight() && band->getBottom() == roll.noteTop()
+            && roll.noteAreaHeight() >= 80, "D63 lane: band below locators, usable note space at minimum size");
+        const auto point = [&](double beat, int row) { return juce::Point<float>((float) (roll.keyWidth + beat * roll.pixelsPerQuarter), (float) (28 + row * 20 + 10)); };
+        const auto click = [&](double beat, int row) { band->mouseDown(LocatorChecks::event(*band, point(beat, row))); band->mouseUp(LocatorChecks::event(*band, point(beat, row))); };
+        roll.setTool(PianoRoll::Tool::draw);
+        band->mouseDown(LocatorChecks::event(*band, point(2.137, 0), juce::ModifierKeys::altModifier));
+        band->mouseUp(LocatorChecks::event(*band, point(2.137, 0), juce::ModifierKeys::altModifier));
+        require(std::abs(s.articulationDirections(part).front().beat - 2.137) < 1.0e-4 && s.undo(), "D63 lane: Alt bypasses snap in one undo step");
+        roll.refresh();
+        click(2.137, 0);
+        require(std::abs(s.articulationDirections(part).front().beat - 2.137) < 1.0e-4 && s.undo(),
+            "D63 lane: empty part draws freely instead of snapping to grid");
+        roll.refresh();
+        {
+            std::vector<juce::ValueTree> humanNotes;
+            require(s.addNotes({ { 2.137, 5, 67, 90 }, { 6.183, 0.7, 71, 80 }, { 6.183, 0.7, 74, 95 } }, humanNotes).wasOk(),
+                "D63 lane: unquantised held note and chord");
+            roll.refresh();
+            const auto beforePadding = part.createCopy();
+            for (float y : { 25.0f, (float) band->getHeight() - 4 })
+            {
+                auto at = point(2, 0); at.y = y;
+                band->mouseDown(LocatorChecks::event(*band, at)); band->mouseUp(LocatorChecks::event(*band, at));
+            }
+            require(part.isEquivalentTo(beforePadding), "D63 lane: upper and lower breathing space has no edit targets");
+            click(2, 0); click(6, 1);
+            auto directions = s.articulationDirections(part);
+            require(directions.size() == 2 && std::abs(directions[0].beat - 2.137) < 1.0e-9
+                && std::abs(directions[1].beat - 6.183) < 1.0e-9,
+                "D63 lane: draw follows exact attacks, not grid or held-note ends");
+            LocatorChecks::drag(*band, point(3.8, 0), point(5.5, 0));
+            require(s.articulationDirections(part).size() == 2 && s.articulationDirections(part)[1].row == directions[0].row
+                && std::abs(s.articulationDirections(part)[1].beat - 6.183) < 1.0e-9 && s.undo(),
+                "D63 lane: draw drag follows cursor attacks without carrying initial snap displacement");
+            roll.refresh();
+            roll.setTool(PianoRoll::Tool::select);
+            LocatorChecks::drag(*band, point(6.183, 1), point(2.1, 0));
+            require(s.articulationDirections(part).size() == 1 && std::abs(s.articulationDirections(part)[0].beat - 2.137) < 1.0e-9
+                && s.undo() && s.articulationDirections(part).size() == 2,
+                "D63 lane: snapped drag replaces destination in one undo step");
+            roll.refresh();
+            LocatorChecks::drag(*band, point(6.183, 1), point(5.413, 1), juce::ModifierKeys::altModifier);
+            require(std::abs(s.articulationDirections(part)[1].beat - 5.413) < 1.0e-4 && s.undo(), "D63 lane: Alt drag bypasses note snap");
+            roll.refresh();
+            require(s.deleteArticulationDirections(part, { directions[0].id, directions[1].id }).wasOk(), "D63 lane: clear snap fixture directions");
+            require(s.movePart(part, 0, 4).wasOk(), "D63 lane: moved part snap fixture");
+            roll.refresh(); roll.setTool(PianoRoll::Tool::draw); click(2, 0);
+            require(std::abs(s.articulationDirections(part)[0].beat - 2.137) < 1.0e-9 && s.undo(),
+                "D63 lane: snap maps project attacks back into moved part source");
+            require(s.movePart(part, 0, 0).wasOk(), "D63 lane: restore part position");
+            auto loopPart = part;
+            loopPart.setProperty(te::IDs::loopStartBeats, 2.0, nullptr);
+            loopPart.setProperty(te::IDs::loopLengthBeats, 4.0, nullptr);
+            roll.refresh(); click(4, 0);
+            require(std::abs(s.articulationDirections(part)[0].beat - 2.137) < 1.0e-9 && s.undo(),
+                "D63 lane: repeated attacks snap to the loop source window");
+            loopPart.removeProperty(te::IDs::loopStartBeats, nullptr);
+            loopPart.removeProperty(te::IDs::loopLengthBeats, nullptr);
+            require(s.deleteNotes(humanNotes).wasOk(), "D63 lane: clear snap fixture notes");
+            roll.refresh();
+        }
+        click(2, 0); click(6, 1);
+        require(s.articulationDirections(part).size() == 2 && roll.hasArticulationSelection(), "D63 lane: draw inserts and selects explicit starts");
+        const auto original = s.articulationDirections(part);
+        roll.setTool(PianoRoll::Tool::select);
+        band->mouseDown(LocatorChecks::event(*band, point(6, 1)));
+        band->mouseDrag(LocatorChecks::event(*band, point(7, 0)));
+        require(s.articulationDirections(part)[1].beat == 6, "D63 lane: move preview never mutates state");
+        band->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        band->mouseUp(LocatorChecks::event(*band, point(7, 0)));
+        require(s.articulationDirections(part)[1].beat == 6 && s.articulationDirections(part)[1].row == original[1].row, "D63 lane: Escape cancels without committing");
+        require(s.undo() && s.articulationDirections(part).size() == 1 && s.redo(), "D63 lane: cancel did not create an undo step");
+        roll.refresh();
+        LocatorChecks::drag(*band, point(6, 1), point(7, 0));
+        require(s.articulationDirections(part)[1].beat == 7 && s.articulationDirections(part)[1].row == original[0].row
+            && s.undo() && s.articulationDirections(part)[1].beat == 6, "D63 lane: drag changes start and row in one undo step");
+        roll.refresh();
+        click(6, 1);
+        require(main.commands.invoke(command::copy) && s.seek(10).wasOk() && main.commands.enabled(command::paste)
+            && main.commands.invoke(command::paste) && s.articulationDirections(part).size() == 3,
+            "D63 lane: shared copy/paste uses articulation focus");
+        require(main.commands.invoke(command::deleteSelection) && s.articulationDirections(part).size() == 2
+            && s.undo() && s.articulationDirections(part).size() == 3, "D63 lane: shared delete is one undo step");
+        roll.refresh();
+        require(main.commands.invoke(command::articulationNextRow) && main.commands.invoke(command::articulationPreviousRow)
+            && main.commands.invoke(command::articulationNext) && main.commands.invoke(command::articulationMoveRight),
+            "D63 lane: row navigation, selection and movement run through registry");
+        const auto beforeView = RackMidiChecks::liveEdit().getUndoManager().getUndoDescription();
+        const auto noteHeight = roll.noteAreaHeight();
+        require(main.commands.invoke(command::articulationFold) && roll.articulationsFolded() && roll.noteAreaHeight() > noteHeight
+            && RackMidiChecks::liveEdit().getUndoManager().getUndoDescription() == beforeView,
+            "D63 lane: folding preserves history and returns note space");
+        require(main.commands.invoke(command::articulationFocus) && !roll.articulationsFolded(), "D63 lane: focus reveals rows");
+        for (int id = command::articulationShow; id <= command::articulationMoveDown; ++id)
+            require(main.commands.find(id) != nullptr, "D63 lane: every new action is registered");
+        // Two directions move together even when one lands on the other's previous beat.
+        auto batch = s.articulationDirections(part); batch.resize(2);
+        for (auto& d : batch) d.beat += 4;
+        require(s.editArticulationDirections(part, batch).wasOk(), "D63 lane: atomic multi-direction move");
+        const auto state = part.createCopy();
+        batch[0].beat = 12; batch[1].beat = 20;
+        require(s.editArticulationDirections(part, batch).failed() && part.isEquivalentTo(state), "D63 lane: invalid clipboard batch changes nothing");
+        const auto sourceCount = s.articulationDirections(part).size();
+        require(s.addPart(0, 20, 8).wasOk(), "D63 lane: second active part");
+        const auto other = s.selectedPart();
+        roll.refresh(); roll.setTool(PianoRoll::Tool::draw); click(2, 1);
+        require(s.articulationDirections(other).size() == 1 && s.articulationDirections(part).size() == sourceCount,
+            "D63 lane: editing follows the active part only");
+        require(s.selectPart(part), "D63 lane: return to source part");
+        roll.refresh();
+        const auto render = [&](const char* name, bool whole = false)
+        {
+            if (images == juce::File()) return;
+            images.createDirectory();
+            juce::FileOutputStream stream(images.getChildFile(name));
+            stream.setPosition(0); stream.truncate();
+            const auto image = whole ? main.createComponentSnapshot(main.getLocalBounds()) : roll.createComponentSnapshot(roll.getLocalBounds());
+            require(juce::PNGImageFormat().writeImageToStream(image, stream), "D63 lane: real JUCE snapshot");
+        };
+        std::vector<juce::ValueTree> notes;
+        require(s.addNotes({ { 0, 9, 67, 90 }, { 1, 2.8, 71, 80 }, { 4, 3.5, 74, 95 }, { 8, 0.7, 77, 96 }, { 9, 0.7, 74, 83 } }, notes).wasOk(), "D63 lane: musical snapshot fixture");
+        require(s.setArticulationColour(rack, node.id, node.outputs[0].via, style::colours::tracks[2]).wasOk()
+            && s.setArticulationColour(rack, node.id, node.outputs[1].via, style::colours::tracks[1]).wasOk(), "D63 colour: two lane colours");
+        roll.refresh(); roll.fitWidth(); roll.fitHeight();
+        const auto bandImage = band->createComponentSnapshot(band->getLocalBounds());
+        int warm = 0, cool = 0;
+        for (int x = roll.keyWidth + 4; x < bandImage.getWidth() - 8; ++x)
+        {
+            const auto a = bandImage.getPixelAt(x, 38), b = bandImage.getPixelAt(x, 58);
+            if (a.getBlue() > a.getRed() + 20) ++cool;
+            if (b.getRed() > b.getBlue() + 20) ++warm;
+        }
+        require(warm > 10 && cool > 10, "D63 colour: existing piano-roll bars render each articulation's colour");
+        render("D63-minimum-window.png", true);
+        roll.setSize(1024, 500); roll.fitWidth(); roll.fitHeight();
+        render("D63-expanded.png");
+        roll.setSize(520, 314);
+        require(s.setRackNodeValue(rack, node.id, "rows", 16).wasOk(), "D63 lane: dense rows");
+        require(s.setRackNodeText(rack, node.id, "name1", "Very long orchestral articulation name").wasOk(), "D63 lane: long caption");
+        roll.refresh();
+        require(band->getHeight() <= 116 && roll.noteAreaHeight() >= 80 && roll.keyWidth > 120, "D63 lane: bounded dense rows and full caption column");
+        require(main.commands.invoke(command::articulationFocus), "D63 lane: keyboard focus");
+        for (int n = 0; n < 15; ++n) main.commands.invoke(command::articulationNextRow);
+        require((int) part["composerArticulationsScroll"] > 0, "D63 lane: keyboard reveals rows beyond scroll boundary");
+        const auto file = directory.getChildFile("Lane.composer");
+        require(s.save(file).wasOk() && s.open(file).wasOk(), "D63 lane: view state saves and reopens");
+        roll.refresh();
+        require((int) s.selectedPart()["composerArticulationsScroll"] > 0, "D63 lane: scroll survives reopen");
+        require(s.removeArticulationRow(rack, node.id, 1).wasOk(), "D63 lane: remove referenced row");
+        roll.refresh();
+        const auto retained = s.articulationDirections(s.selectedPart());
+        require(!retained.empty() && std::any_of(retained.begin(), retained.end(), [](const auto& d) { return !d.available; }), "D63 lane: unavailable directions retained");
+        if (images != juce::File())
+        {
+            images.createDirectory();
+            const auto save = [&](const char* name)
+            { juce::FileOutputStream stream(images.getChildFile(name)); stream.setPosition(0); stream.truncate(); require(juce::PNGImageFormat().writeImageToStream(roll.createComponentSnapshot(roll.getLocalBounds()), stream), "D63 lane: real JUCE snapshot"); };
+            save("D63-dense.png");
+            roll.articulationCommand(command::articulationFold); save("D63-folded.png");
+            roll.articulationCommand(command::articulationFold);
+            require(s.removeRackNodes(rack, { node.id }).wasOk(), "D63 lane: unavailable node fixture");
+            roll.refresh(); save("D63-unavailable.png");
+        }
+        require(s.newComposition().wasOk(), "D63 lane: empty fixture");
+        roll.refresh();
+        require(!roll.canEditArticulations() && !main.commands.enabled(command::articulationInsert), "D63 lane: empty state disables editing");
+    }
+};
+}

@@ -1,0 +1,241 @@
+#pragma once
+#include "PianoRoll.h"
+#include "Commands.h"
+#include "ZoomScrollBars.h"
+#include "AutomationLane.h"
+#include "AutomationControls.h"
+
+namespace composer
+{
+class Arrangement : public juce::Component
+{
+public:
+    explicit Arrangement(ProjectSession&);
+    ~Arrangement() override;
+    void resized() override;
+    void paint(juce::Graphics&) override;
+    void refresh();
+    void setPlayhead(double projectBeat);
+    std::function<void()> onChanged, onSeek, onOpenEditor;
+    std::function<void(juce::String)> onError;
+    std::function<bool(const juce::KeyPress&, bool partTarget)> onCommandKey;
+    std::function<juce::String(int)> commandShortcut;
+    std::function<void(int, const juce::ValueTree&)> onTrackCommand;
+    // D59.2: a pinned macro moved in a header.
+    std::function<void()> onMacrosChanged;
+    // D61: the parameter picker for a channel, anchored to a component (its A chip when null); the chosen
+    // parameter's lane opens. The lane last pressed is the target of the lane commands.
+    // D61.2: `region` opens (or switches) the chosen lane as a Region lane, as the roll's "+ Add lane" does.
+    void showAutomationPicker(const juce::ValueTree& track, juce::Component* anchor = nullptr, bool region = false);
+    // D62: a header's mode chip was pressed; the owner shows the mode menu there.
+    std::function<void(const juce::ValueTree& track, juce::Component& chip)> onAutomationModeMenu;
+    // For checks and the owner: the mode chip in a track's header (null when hidden).
+    juce::Button* automationModeChip(const juce::ValueTree& track) const;
+    std::optional<std::pair<juce::ValueTree, juce::String>> focusedAutomationLane() const;
+    // D66: the take lane pressed last (track, take index), the target of the take commands, and its menu.
+    std::optional<std::pair<juce::ValueTree, int>> focusedTakeLane() const;
+    void showTakeLaneMenu(juce::Point<int> screen);
+    // The picker's choice: opens (or shows) the lane, as a Region lane with region, and focuses it.
+    void openAutomationLane(const juce::ValueTree& track, const juce::String& key, bool region = false);
+    // D61.3: the last press landed on a lane; the lanes' point selection and clipboard (Cut, Copy, Paste at the
+    // playhead into the focused lane, Duplicate). The Shape menu button follows the current shape.
+    bool automationKeysTarget() const;
+    bool hasAutomationSelection() const;
+    bool canPasteAutomation() const;
+    void automationClipboard(int command);
+    void updateShape();
+    // D61.3 review: the project grid in the tool row (MainComponent wires both boxes, as for the editor's).
+    juce::ComboBox gridBox, gridFeelBox;
+    void syncGrid();
+    int gridValue() const;
+    void editAutomationPoint(const juce::ValueTree& track, const juce::String& key, size_t index, juce::Point<int> screen,
+                             const juce::ValueTree& part = {});
+    // The lane's context menu (band or header): reset, delete, read, hide, all registry commands.
+    void showAutomationLaneMenu(const juce::ValueTree& track, const juce::String& key, juce::Point<int> screen);
+    // The shared colour picker for a lane's curve (lines and points).
+    void chooseAutomationLaneColour(const juce::ValueTree& track, const juce::String& key);
+    void updateTrackControls();
+    // D11 track menu; the D56 mixer opens the same one from a strip's name.
+    void showTrackMenu(const juce::ValueTree&, juce::Point<int>);
+    // The four editing tools; the same set and order as the piano roll, with independent state.
+    // D61.3: Shape edits automation lanes only; elsewhere it acts as Select.
+    enum class Tool { select, draw, paint, erase, cut, shape };
+    // D92: cut the selected parts (the selected track's parts when none) at the playhead.
+    void splitAtPlayhead();
+    void setTool(Tool);
+    Tool currentTool() const { return tool; }
+    // The pointer shows the armed tool's own glyph; Select keeps the platform arrow.
+    style::Icon currentToolIcon() const;
+    int trackColumnWidth() const;
+    void setTrackColumnWidth(int);
+    bool partKeysTarget() const;
+    // D49: inline note editing. The MIDI editor owns the note selection; the inline parts read and
+    // replace it through these. noteLength gives the Draw (false) or Paint (true) length.
+    std::function<std::vector<juce::ValueTree>()> selectedNotes;
+    std::function<void(std::vector<juce::ValueTree>)> onSelectNotes;
+    std::function<double(bool paint)> noteLength;
+    // A committed inline Draw note: its length becomes the next Draw proposal.
+    std::function<void(double)> onDrawLength;
+    // The Durata seed (shared with the editor), shown in the tool row while a track edits inline.
+    std::function<void(double)> onNoteLength;
+    void showNoteLength(double beats);
+    // D49: neutral readouts for the status bar, and numeric velocity entry on the inline selection.
+    std::function<void(juce::String)> onReadout;
+    bool editVelocity();
+    // The last press landed in an inline part's note area: note commands act on the shared selection.
+    bool noteKeysTarget() const;
+    void toggleInlineEditing(bool velocityLane);
+    void focusTimeline();
+    void performCommand(int);
+    void updateCommandHints();
+    // D43: the meter menu, on the bar under the pointer or on the bar the playhead is in.
+    void showMeterMenu(double beat, juce::Point<int> screenPosition, bool withMeter = true);
+    // D44: the registry's timeline-row entries, appended to every ruler menu; chosen IDs go to onCommand.
+    std::function<juce::PopupMenu()> rulerRowsMenu;
+    std::function<void(int)> onCommand;
+    void showMeterMenuAtPlayhead();
+    juce::PopupMenu meterMenu(double beat) const;
+    // D42: the tempo row's keyboard target and selection, for command context and availability.
+    bool tempoKeysTarget() const;
+    bool tempoHasSelection() const;
+    void focusTempo();
+    // D45: the marker lanes' keyboard target and selection; the list window shares the selection.
+    bool markerKeysTarget() const;
+    bool markerHasSelection() const;
+    std::vector<int> selectedMarkers() const;
+    void selectMarkers(std::vector<int>);
+    // The shared colour picker (tracks, marker tracks, markers): OK applies once, Cancel discards.
+    void chooseColour(const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply);
+    // Read-only row model for accessibility and regression checks: channels and folder
+    // headers in presentation order, including hidden rows omitted by folder collapse.
+    struct RowInfo { bool isFolder = false; juce::String folder; int track = -1, depth = 0; };
+    std::vector<RowInfo> rowInfo() const;
+    int rowOfTrackIndex(int track) const;
+    int rowTop(int row) const;
+    int rowHeight(int row) const;
+    int rowAt(int y) const;
+    // D53: the arrangement track's selected block (0 when none).
+    int selectedArrangementBlock() const;
+    // Lights the arrangement lane's LIST chip while the playlist panel is open.
+    void setPlaylistShown(bool);
+    // D94: a track preset dropped between rows (at that index, in that folder) and an instrument dropped on a channel's header.
+    std::function<void(const juce::ValueTree& preset, int beforeTrackIndex, const juce::String& folder)> onTrackPresetDropped;
+    std::function<void(const juce::ValueTree& track, const juce::PluginDescription&)> onInstrumentDropped;
+    // A rack template or preset: dropped on a channel (valid track) it joins its chain, else it makes a track
+    // at that index and folder.
+    std::function<void(const juce::ValueTree& preset, const juce::String& name, const juce::ValueTree& track, int beforeTrackIndex, const juce::String& folder)> onRackPresetDropped;
+    // D48: horizontal zoom keeping the left edge, and the fits. Invoking a fit again with nothing
+    // changed in between returns to the view (and track heights) from before it.
+    // D91: the anchor is a viewport x (or y) that keeps its beat (or row); default the left edge.
+    void zoom(double factor, std::optional<int> anchorX = {});
+    // D91: every track height grows or shrinks by one step, proportions kept, one undo step.
+    void zoomTracks(bool in, std::optional<int> anchorY = {});
+    void fitWidth();
+    void fitHeight();
+    bool canFitHeight() const { return !fitHeightRows().empty(); }
+    // D91: lit while pressing the fit again would return to the previous view.
+    bool fitActive(int command) const;
+    // A fit that has ended is no longer kept (call before saving); after opening, the scroll of
+    // the kept fits returns so they are lit and toggle back.
+    void forgetEndedFits();
+    void restoreFitView();
+private:
+    friend struct ArrangementChecks;
+    friend struct BrowserChecks;
+    friend struct FitViewChecks;
+    friend struct ArrangementStateChecks;
+    friend struct InlineEditingChecks;
+    friend struct AutomationLaneChecks;
+    friend struct TakesChecks;
+    // D61 check hooks: the timeline component and its automation geometry, read only.
+    juce::Component& timelineView() const;
+    int automationRow(const juce::ValueTree& track, const juce::String& key) const;
+    bool addLaneRow(int row) const;
+    automationLane::Frame automationFrame(int row) const;
+    int automationEdgeAt(juce::Point<float>) const;
+    AutomationLaneHeader* automationHeader(const juce::ValueTree& track, const juce::String& key) const;
+    juce::Button* automationChip(const juce::ValueTree& track) const;
+    std::set<size_t> automationSelection(const juce::ValueTree& track, const juce::String& key) const;
+    // D66 check hooks: the take lane rows, the T chip, a lane header and a point on a lane, read only.
+    std::vector<int> takeLaneRows() const;
+    juce::Button* takesChip(const juce::ValueTree& track) const;
+    juce::Button* takeLaneHeader(const juce::ValueTree& track, int take) const;
+    juce::Point<float> takeLanePoint(int row, double beat) const;
+    // D66 addition: a lane's bottom seam, a lane header's click (or double-click on its name) and the name field.
+    juce::Point<float> takeLaneSeam(int row, double beat) const;
+    void takeLaneHeaderAction(const juce::ValueTree& track, int take, bool rename) const;
+    juce::TextEditor* nameField() const;
+    struct Timeline;
+    struct ColourChooser;
+    struct ColourDialogWindow;
+    // D66: part-menu actions of the Takes submenu (the take index is added to the per-take ones).
+    static constexpr int takeActionLanes = 1000, takeActionFlatten = 1001, takeActionWhole = 1100,
+                         takeActionCopy = 1200, takeActionDelete = 1300, takeActionEdit = 1400;
+    // D66 addition: shows the part's take in the MIDI editor (the comp is unchanged).
+    void editTake(const juce::ValueTree& part, int take);
+    juce::PopupMenu partMenu(const juce::ValueTree&) const;
+    void showPartMenu(const juce::ValueTree&, const juce::ValueTree& track, double start, juce::Point<int>);
+    void performPartAction(int action, const juce::ValueTree&, const juce::ValueTree& track, double start);
+    void apply(const juce::Result&);
+    // Asks Split / Keep whole when notes cross a cut, then cuts in one transaction.
+    void cutParts(std::vector<juce::ValueTree> parts, std::vector<double> beats);
+    using Fit = ProjectSession::ArrangementFit;
+    Fit fitState(bool width, const std::vector<juce::String>& tracks = {}) const;
+    juce::ValueTree trackWithId(const juce::String&) const;
+    std::vector<int> fitHeightRows() const;
+    void setScale(double pixelsPerBeat, int viewX);
+    bool restoreFit(int command);
+    void addTrackNow();
+    void addPartNow();
+    juce::PopupMenu heightMenu(const juce::ValueTree&) const;
+    void applyHeightCommand(int, const juce::ValueTree&);
+    juce::PopupMenu trackMenu(const juce::ValueTree&) const;
+    juce::PopupMenu folderMenu(const juce::String&) const;
+    void showFolderMenu(const juce::String&, juce::Point<int>);
+    void renameFolder(const juce::String&);
+    void performFolderCommand(int);
+    void togglePinTop();
+    void showVisibilityMenu();
+    void showSavePresetMenu();
+    void renameTrack(const juce::ValueTree&);
+    void renamePart(const juce::ValueTree&);
+    void chooseTrackColour(const juce::ValueTree&);
+    void confirmColour(const juce::Colour&);
+    void cancelColour();
+    void confirmDeleteTracks(const std::vector<juce::ValueTree>&);
+    void confirmDisconnectAndDelete(const std::vector<juce::ValueTree>&, juce::String);
+    ProjectSession& session;
+    std::unique_ptr<juce::DialogWindow> colourDialog;
+    std::function<void(juce::Colour)> colourApply;
+    Tool tool = Tool::select;
+    style::ToolButton selectButton { style::Icon::select, "Select tool" },
+        drawButton { style::Icon::draw, "Draw tool" },
+        paintButton { style::Icon::paint, "Paint tool" },
+        eraseButton { style::Icon::erase, "Erase tool" },
+        cutButton { style::Icon::scissors, "Scissors tool" },
+        shapeButton { style::Icon::shape, "Shape tool" },
+        fitWidthButton { style::Icon::fitWidth, "Fit arrangement width" },
+        fitHeightButton { style::Icon::fitHeight, "Fit arrangement height" };
+    juce::ComboBox noteLengthBox;
+    ShapeMenuButton shapeMenu;
+    juce::Label snapLabel { {}, "Snap" };
+    void updateFitButtons();
+    struct ScrollingViewport : juce::Viewport
+    {
+        std::function<void()> onScroll;
+        std::function<bool(const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
+        void visibleAreaChanged(const juce::Rectangle<int>&) override { if (onScroll) onScroll(); }
+        void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+        { if (!onWheel || !onWheel(e, wheel)) juce::Viewport::mouseWheelMove(e, wheel); }
+    };
+    ScrollingViewport viewport;
+    std::unique_ptr<Timeline> timeline;
+    // Declared after the timeline: it listens to it, so it goes first.
+    ZoomScrollBars scrollBars { *this, viewport, "arrangement" };
+    std::vector<PartInfo> displayed;
+    juce::ScopedMessageBox deleteConfirmation, folderConfirmation, cutConfirmation;
+    bool awaitingTrackDeletion = false, awaitingFolderDecision = false;
+    void confirmFolderDecision(const juce::String&, const juce::String& title, const juce::String& message,
+                               const juce::String& action, std::function<void(const juce::String&)> apply);
+};
+}

@@ -1,0 +1,330 @@
+#pragma once
+#include "Arrangement.h"
+#include "ChannelStrip.h"
+#include "Mixer.h"
+#include "RackEditor.h"
+#include "PlaylistPanel.h"
+#include "MonitorFxPanel.h"
+#include "Browser.h"
+#include "StartupChooser.h"
+
+namespace composer
+{
+class AudioSettingsPanel;
+class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::KeyListener, private juce::Timer
+{
+public:
+    explicit MainComponent(const juce::File& settingsDirectory);
+    ~MainComponent() override;
+    void paint(juce::Graphics&) override;
+    void paintOverChildren(juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed(const juce::KeyPress&) override;
+    void requestClose(std::function<void()>);
+    // D97/D98: the launch session: the chooser over an empty session, the last document, or an empty one.
+    void startup();
+    std::function<void(juce::String)> onTitleChanged;
+    void refresh();
+    void focusEditor() { roll.focusEditor(); }
+
+private:
+    friend struct CommandChecks;
+    friend struct AutomationLaneChecks;
+    friend struct RackEditorChecks;
+    friend struct RackPresetChecks;
+    friend struct BrowserChecks;
+    friend struct ArrangementStateChecks;
+    friend struct ChromeChecks;
+    friend struct DocumentViewChecks;
+    friend struct ChannelStripChecks;
+    friend struct MasterChecks;
+    friend struct PartRenameChecks;
+    friend struct TimecodeChecks;
+    friend struct MarkerChecks;
+    friend struct MultiPartChecks;
+    friend struct InlineEditingChecks;
+    friend struct LocatorChecks;
+    friend struct ArticulationLaneChecks;
+    friend struct MixerChecks;
+    friend struct SidechainChecks;
+    // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
+    enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, text, racks };
+    CommandContext commandContext() const;
+    bool dispatchCommandKey(const juce::KeyPress&, CommandContext);
+    void initialiseCommands();
+    void showCommandPalette();
+    void dismissCommandPalette();
+    void showKeybindings();
+    void updateCommandHints();
+    // D39: the snap and feel menus follow the project grid, with the live Auto value.
+    void syncGridControls();
+    void changeGrid(const std::function<void(grid::Setting&)>&);
+    bool keyPressed(const juce::KeyPress&, juce::Component*) override;
+    void timerCallback() override;
+    void setEditorOpen(bool);
+    // D56: the lower panel's Piano Roll / Mixer tab; opening the mixer needs no selected part.
+    enum class LowerTab { roll, mixer, racks };
+    void showLowerTab(LowerTab);
+    int editorMinimum() const;
+    juce::PopupMenu mixerSectionsMenu() const;
+    void updateTransport();
+    // F03: keys a focused plugin window leaves unhandled reach the same command registry.
+    bool handlePluginKey(const juce::KeyPress&);
+    // The play-start modes as a registry projection; the caret is their only surface.
+    juce::PopupMenu playModeMenu() const;
+    void showPlayModeMenu();
+    // D44: timeline rows and timecode, projected from the registry.
+    juce::PopupMenu rulerRowsMenu() const;
+    // D90: the selected notes (in the editor) or the selected part, in project beats.
+    std::optional<locator::Range> selectionRange() const;
+    juce::PopupMenu locatorMenu() const;
+    void showRulerRowsMenu(juce::Point<int> screen);
+    void showTransportFormatMenu(int field);
+    void showTimecodeSettings();
+    // D62: the mode menu at a chip, and the glide setting.
+    void showAutomationModeMenu(const juce::ValueTree& track, juce::Component& chip);
+    // D66: the global record mode menu on the transport chip, and a track's own on any anchor.
+    void showRecordModeMenu();
+    void showTrackRecordModeMenu(const juce::ValueTree& track, juce::Component& anchor);
+    void showAutomationSettings();
+    // D45: marker navigation and the marker list window.
+    void locateMarker(std::optional<marker::Marker>, const juce::String& missing);
+    void showGoToMarker();
+    void showMarkerList();
+    void updateInspector();
+    void applyField(size_t);
+    void showStatus(juce::String, bool error = false);
+    bool showResult(const juce::Result&);
+    void confirmDiscard(std::function<void()>);
+    void saveDocument(bool saveAs, std::function<void(bool)> completion = {});
+    void openDocument();
+    void documentOpened();
+    void newDocument();
+    // D98: the chooser, opening a document through the D97 loading screen, and the recent list's menu.
+    void showStartupChooser(const juce::File& crashed);
+    void openWithLoadingScreen(const juce::File&, bool fromChooser);
+    void openRecent(const juce::File&);
+    void removeRecent(const juce::File&);
+    void clearRecentSessions();
+    juce::PopupMenu recentMenu();
+    void midiDocument(bool exporting);
+    void showAudioSettings();
+    // D96: the one Settings window, on a category; the legacy settings commands open their page.
+    enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup };
+    void showSettings(int category = -1);
+    std::unique_ptr<AudioSettingsPanel> makeAudioSettingsPanel();
+    AudioSettingsPanel* audioSettingsPanel() const;
+    // Settings glyph menu: one place for system-level surfaces, one owner for their commands.
+    juce::PopupMenu settingsMenu(bool header = true) const;
+    // D93: the Add Multiple Tracks dialog.
+    void showAddTracksDialog();
+    void updateToolStates();
+    void selectAllAudioChannels(bool inputs);
+    void refreshAudioSettingsHints();
+    // F04: a menu opens under the clicked control; from a shortcut, under the selected track's own
+    // control of that kind when it is on screen, otherwise at the pointer.
+    juce::PopupMenu::Options menuOptions(juce::Component* clicked, std::initializer_list<juce::String> kinds);
+    void showInstrumentMenu(juce::Component* clicked = nullptr);
+    // D59.3a: a new instrument rack in the Plugin slot, or the slot's instrument wrapped in one.
+    void putInstrumentRack(bool wrap);
+    // D94: the Browser in the right dock (exclusive with the Playlist and Monitor FX), shown on a segment;
+    // shown already on that segment, it closes.
+    void showBrowser(Browser::Segment);
+    // D94: inserting from the Browser. A track preset or instrument goes below the selected track (in its
+    // folder), an effect into a new rack on it; an instrument dropped on a track asks before replacing.
+    juce::ValueTree insertTrackPreset(const juce::ValueTree& preset, int beforeTrackIndex, const juce::String& folder);
+    void insertPlugin(const juce::PluginDescription&);
+    void dropInstrument(const juce::ValueTree& track, const juce::PluginDescription&);
+    // D94: a rack template or preset dropped on a channel (its chain) or on empty space (a new track with it).
+    void dropRackPreset(const juce::ValueTree& preset, const juce::String& name, const juce::ValueTree& track, int beforeTrackIndex, const juce::String& folder);
+    void saveTrackPreset();
+    bool canSaveTrackPreset() const;
+    std::pair<int, juce::String> belowSelection() const;
+    void showTrackRouting(bool input, juce::Component* clicked = nullptr);
+    void showBusOutputMenu(juce::Component* clicked = nullptr);
+    // D28: controller lanes of the selected part.
+    void showControllerLaneMenu();
+    void showControllerLaneContextMenu();
+    void toggleControllerLaneCollapsed();
+    void editControllerCurvature();
+    void showSendsMenu(juce::Component* clicked = nullptr);
+    // One action: create an FX return, load the chosen effect on it and send into it.
+    void showNewFxSendMenu(juce::Component* clicked = nullptr);
+    bool createSendWithEffect(const juce::PluginDescription&);
+    void showAudioInputMenu(bool groups = false, juce::Component* clicked = nullptr);
+    void toggleAudioMonitoring();
+    void showPluginSettings();
+    // slot < 0 opens the insert menu for the whole chain; otherwise that slot's own actions.
+    void showEffectMenu(int slot = -1, juce::Component* clicked = nullptr);
+    void toggleEffectBypass(int slot);
+    // Left click on an insert slot: slot >= 0 opens that effect, -1 the instrument.
+    void openEffectEditor(int slot);
+    void toggleInstrumentBypass();
+    void moveEffect(int slot, int delta);
+    void setInspectorVisible(bool);
+    void undo();
+    void redo();
+
+    // Menu bar (F05: the macOS system bar, the drawn bar elsewhere): a short projection of the
+    // shared command registry, so every entry, its enablement and its shortcut come from it alone.
+    struct AppMenuModel final : juce::MenuBarModel
+    {
+        explicit AppMenuModel(MainComponent& o) : owner(o) {}
+        juce::StringArray getMenuBarNames() override { return { "File", "Edit", "Tracks", "View", "Window" }; }
+        juce::PopupMenu getMenuForIndex(int, const juce::String&) override;
+        // Items carry the command manager, which invokes them; running here too would run twice.
+        void menuItemSelected(int, int) override {}
+        MainComponent& owner;
+    };
+    // Lets the command manager invoke every registry item and the macOS bar show its live key.
+    void bindToRegistry(juce::PopupMenu&);
+    void installMacMenu();
+    void zoomWindow();
+    juce::Rectangle<int> unzoomedBounds;
+
+    struct EditorDivider : juce::Component
+    {
+        std::function<void(int)> onDrag;
+        void mouseDown(const juce::MouseEvent& e) override { startY = e.getScreenY(); if (onDrag) onDrag(0); }
+        void mouseDrag(const juce::MouseEvent& e) override { if (onDrag) onDrag(e.getScreenY() - startY); }
+        void paint(juce::Graphics& g) override
+        {
+            g.setColour(palette::accent);
+            g.fillRoundedRectangle(getWidth() * 0.5f - 24, 4, 48, 3, 1.5f);
+        }
+        int startY = 0;
+    };
+    EditorDivider editorDivider;
+    juce::TextButton editorButton { "Editor" };
+    style::ToolButton closeEditorButton { style::Icon::close, "Close MIDI editor" };
+    // D91: the editor's fits, lit while pressing again would return to the previous view.
+    style::ToolButton rollFitWidthButton { style::Icon::fitWidth, "Fit piano roll width" },
+        rollFitHeightButton { style::Icon::fitHeight, "Fit piano roll height" };
+    bool editorOpen = false;
+    int editorHeight = 480, dragStartHeight = 480;
+    // D59.4 review 3: the FX Racks tab's own height; 0 is the tallest the window allows.
+    int racksHeight = 0;
+    int lowerPanelHeight() const;
+    composer::style::LookAndFeel look;
+    juce::TooltipWindow tooltips { this, 650 };
+    Commands commands;
+    std::unique_ptr<CommandPalette> commandPalette;
+    std::optional<CommandContext> commandContextOverride;
+    CommandContext paletteContext = CommandContext::parts;
+    juce::Component::SafePointer<juce::Component> palettePreviousFocus;
+    juce::TextButton commandsButton { "Commands..." };
+    juce::MenuBarComponent menuBar;
+    std::unique_ptr<AppMenuModel> menuModel;
+    juce::Rectangle<int> transportBounds;
+    // Editing band between the chrome and the lower panel; keeps dividers off the roll.
+    int contentTop = 0, panelTop = 0;
+    ProjectSession session;
+    PianoRoll roll;
+    Arrangement arrangement;
+    // D25: the selected channel's strip lives left of the sequencer in its own scrolling column.
+    juce::Viewport inspectorViewport;
+    ChannelStrip strip;
+    Mixer mixer { session };
+    juce::TextButton mixerButton { "Mixer" }, mixerSectionsButton { "Sections" };
+    RackEditor rackEditor { session };
+    juce::TextButton racksButton { "FX Racks" };
+    // D53: the playlist docked right of the arrangement; view state, not saved.
+    PlaylistPanel playlistPanel { session };
+    bool playlistVisible = false;
+    // D60: Monitor FX in the same right dock; view state, not saved.
+    MonitorFxPanel monitorFxPanel { session };
+    bool monitorFxVisible = false;
+    // D94: the Browser, the dock's third occupant; view state, not saved (its width and segment are per user).
+    Browser browser { session };
+    bool browserVisible = false;
+    // The status row's right end. Like the channel strip toggle it changes the caption's colour only:
+    // text at rest, accent while the Browser shows (the kit's text buttons ignore their "on" text colour).
+    struct BrowserToggle final : juce::Button
+    {
+        BrowserToggle() : juce::Button("BROWSER") {}
+        void paintButton(juce::Graphics& g, bool over, bool down) override
+        {
+            auto c = getToggleState() ? palette::accent : palette::text;
+            if (over || down) c = c.brighter(0.12f);
+            g.setFont(style::font(style::metrics::body));
+            g.setColour(c);
+            g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+            if (hasKeyboardFocus(false)) { g.setColour(palette::text); g.drawRect(getLocalBounds(), 1); }
+        }
+    } browserButton;
+    PresetSaver trackSaver;
+    juce::ScopedMessageBox instrumentQuestion;
+    void updateMonitorFx();
+    bool inspectorVisible = true;
+    juce::Label subtitle, selectedCount, inspectorTitle, status, help, snapLabel, lengthLabel, legatoLabel;
+    juce::TextButton duplicateButton { "Duplica" }, deleteButton { "Elimina" },
+        legatoButton { "Legato" };
+    // D47: the legato overlap in ticks, an application setting.
+    juce::TextEditor legatoField;
+    // Transport and tool glyphs come from the kit; no text labels and no toolbar tiles.
+    style::ToolButton rewindButton { style::Icon::rewind, "Back to start" },
+        playButton { style::Icon::play, "Play" },
+        // F03: the caret beside Play opens the play-start modes; it is a registry projection.
+        playModeButton { style::Icon::chevronDown, "Play start mode" },
+        stopButton { style::Icon::stop, "Stop" },
+        recordButton { style::Icon::record, "Record MIDI" },
+        // D65: lit (accent) while a phrase played without Record can be captured.
+        captureButton { style::Icon::capture, "Capture MIDI" }, punchButton { style::Icon::punch, "Punch" },
+        loopButton { style::Icon::loop, "Loop" },
+        metronomeButton { style::Icon::metronome, "Metronome" },
+        rollSelectButton { style::Icon::select, "Select tool" }, rollDrawButton { style::Icon::draw, "Draw tool" },
+        inspectorButton { style::Icon::panelLeft, "Channel strip" },
+        rollPaintButton { style::Icon::paint, "Paint tool" }, rollEraseButton { style::Icon::erase, "Erase tool" },
+        rollCutButton { style::Icon::scissors, "Scissors tool" }, rollShapeButton { style::Icon::shape, "Shape tool" };
+    ShapeMenuButton rollShapeMenu;
+    // D66: the global record mode, "REC Merge ▾", after Capture MIDI. The word takes the D62 chip colours
+    // (Merge secondary, New take accent, Replace danger); no fill of its own, no lamp.
+    struct RecordModeChip final : juce::Button
+    {
+        RecordModeChip() : juce::Button("Record mode") {}
+        void paintButton(juce::Graphics&, bool over, bool down) override;
+        takes::Mode mode = takes::Mode::merge;
+    } recordModeButton;
+    static constexpr int recordModeWidth = 84;
+    juce::Label tempoLabel;
+    // D44: the primary readout's format chip, and the secondary readout; each click opens its format menu.
+    juce::TextButton positionFormatButton, secondaryPosition;
+    // D40: flashes with the accent on every tap from any source; right-click holds the MIDI trigger.
+    struct TapButton : juce::TextButton
+    {
+        using juce::TextButton::TextButton;
+        std::function<void()> onMenu;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu()) { if (onMenu) onMenu(); return; }
+            juce::TextButton::mouseDown(e);
+        }
+    } tapButton { "TAP" };
+    // D61: global automation read, a text button with TAP's proportions; peacock while on.
+    juce::TextButton automationReadButton { "READ" };
+    // D41: the Conductor glyph, lit in the accent while taps follow the tempo during playback.
+    style::ToolButton conductorButton { style::Icon::conductor, "Conductor" };
+    // D60: opens the Monitor FX panel; lit while Monitor is on.
+    juce::TextButton monitorFxButton { "MONITOR FX" };
+    // D60: Monitor on/off beside MONITOR, the track inserts' power glyph (lit = on).
+    ChannelStrip::PowerButton monitorBypassButton { "Monitor on/off" };
+    int tapFlashTicks = 0;
+    int captureTicks = 0;
+    void updateCaptureButton();
+    void showTapMenu();
+    juce::TextEditor positionField, tempoField;
+    bool wasRecording = false;
+    juce::ComboBox snapBox, feelBox, lengthBox;
+    std::array<juce::Label, 4> fieldLabels;
+    std::array<juce::TextEditor, 4> fields;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::ScopedMessageBox messageBox;
+    std::unique_ptr<juce::DialogWindow> settingsWindow, markerListWindow, addTracksWindow;
+    int lastSettingsCategory = settingsAudio;
+    std::unique_ptr<juce::Component> loadingView; // D97
+    std::unique_ptr<StartupChooser> chooserView; // D98
+    juce::String lastLoadStatus;
+    int statusTicks = 0;
+    bool awaitingDecision = false;
+};
+}

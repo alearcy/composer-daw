@@ -1,0 +1,5963 @@
+#include "Arrangement.h"
+#include "GridControls.h"
+#include "MenuAnchor.h"
+#include "Playhead.h"
+#include "TrackStateButton.h"
+#include "NotePreview.h"
+#include "InlineNotes.h"
+#include "VelocityEntry.h"
+#include "TempoLane.h"
+#include "MarkerLanes.h"
+#include "ArrangementLane.h"
+#include "TimelineRows.h"
+#include "LocatorBand.h"
+#include "PinnedMacros.h"
+#include "AutomationLane.h"
+#include "AutomationControls.h"
+#include "PresetList.h"
+#include "PluginList.h"
+#include <charconv>
+#include <iterator>
+#include <optional>
+
+namespace composer
+{
+namespace
+{
+juce::KeyPress partShortcut(int action)
+{
+    switch (action)
+    {
+        case 1: return juce::KeyPress('C', juce::ModifierKeys::commandModifier, 0);
+        case 2: return juce::KeyPress(juce::KeyPress::returnKey);
+        case 3: return juce::KeyPress('D', juce::ModifierKeys::commandModifier, 0);
+        case 4: return juce::KeyPress(juce::KeyPress::backspaceKey);
+        case 5: return juce::KeyPress('V', juce::ModifierKeys::commandModifier, 0);
+        case 6: return juce::KeyPress(juce::KeyPress::F2Key, juce::ModifierKeys::shiftModifier, 0);
+        default: return {};
+    }
+}
+}
+struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTarget
+{
+    explicit Timeline(Arrangement& a)
+        : lane(a.session, a.session.viewZoom().arrangementPixelsPerBeat, rulerBase),
+          markers(a.session, a.session.viewZoom().arrangementPixelsPerBeat),
+          blocks(a.session, a.session.viewZoom().arrangementPixelsPerBeat), scale(a.session.viewZoom().arrangementPixelsPerBeat), owner(a)
+    {
+        setTitle("Arrangiamento MIDI");
+        setWantsKeyboardFocus(true);
+        startTimerHz(25);
+        setDescription("Select, Draw, Paint and Erase tools. Draw creates one part per click; Paint continues the run of parts while dragging; Erase removes every part the pointer crosses in one undoable step. Drag a track lower edge to resize; Escape cancels. Track Height presets and Increase/Decrease Track Height commands are keyboard-accessible via Commands and Keyboard. Click or drag the ruler to move the playhead. Playback stops before seeking. Double-click a track name to edit inline; Enter commits, Escape cancels, Tab/Shift-Tab edits the next/previous track. Double-click empty track-column space to add a track. Shift-click headers to select a range; Delete removes selected tracks. Click a part for Copy, Rename Part, Open in Piano Roll, Duplicate and Delete shortcuts shown in its context menu. Rename Part edits the part name over its label; Enter commits, Escape cancels. Paste inserts on the selected track at the playhead.");
+        addAndMakeVisible(divider);
+        addAndMakeVisible(lane);
+        lane.paintRuler = [this](juce::Graphics& g) { paintRuler(g); };
+        lane.onLayout = [this] { updateHeight(); };
+        lane.onChanged = [this] { if (owner.onChanged) owner.onChanged(); };
+        lane.onError = [this](juce::String text) { if (owner.onError) owner.onError(text); };
+        lane.onCommandKey = [this](const juce::KeyPress& key) { return owner.onCommandKey && owner.onCommandKey(key, false); };
+        lane.commandShortcut = [this](int id) { return owner.commandShortcut ? owner.commandShortcut(id) : juce::String(); };
+        addAndMakeVisible(markers);
+        addChildComponent(blocks);
+        blocks.onChanged = [this] { if (owner.onChanged) owner.onChanged(); };
+        blocks.onError = [this](juce::String text) { if (owner.onError) owner.onError(text); };
+        blocks.onCommand = [this](int id) { if (owner.onCommand) owner.onCommand(id); };
+        blocks.onCommandKey = [this](const juce::KeyPress& key) { return owner.onCommandKey && owner.onCommandKey(key, false); };
+        blocks.commandShortcut = [this](int id) { return owner.commandShortcut ? owner.commandShortcut(id) : juce::String(); };
+        blocks.onReveal = [this](double start, double)
+        {
+            const int x = juce::roundToInt(labelWidth + start * scale);
+            const int viewX = owner.viewport.getViewPositionX();
+            if (x < viewX + labelWidth || x + 80 > viewX + owner.viewport.getMaximumVisibleWidth())
+                owner.viewport.setViewPosition(std::max(0, x - labelWidth - 24), owner.viewport.getViewPositionY());
+        };
+        blocks.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
+        { owner.chooseColour(what, initial, std::move(apply)); };
+        markers.onLayout = [this] { updateHeight(); };
+        markers.onChanged = [this] { if (owner.onChanged) owner.onChanged(); };
+        markers.onError = [this](juce::String text) { if (owner.onError) owner.onError(text); };
+        markers.onCommandKey = [this](const juce::KeyPress& key) { return owner.onCommandKey && owner.onCommandKey(key, false); };
+        markers.commandShortcut = [this](int id) { return owner.commandShortcut ? owner.commandShortcut(id) : juce::String(); };
+        markers.onCommand = [this](int id) { if (owner.onCommand) owner.onCommand(id); };
+        markers.onPreview = [this] { repaint(); };
+        markers.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
+        { owner.chooseColour(what, initial, std::move(apply)); };
+        addChildComponent(nameEditor);
+        addChildComponent(partNameEditor);
+        addChildComponent(velocityField);
+        velocityField.onCommit = [this](int value) { applyVelocityEntry(value); };
+        velocityField.onClose = [this] { if (isShowing()) grabKeyboardFocus(); };
+    }
+    ~Timeline() override { abortStatePaint(); }
+    struct RouteButton : juce::TextButton
+    {
+        explicit RouteButton(const juce::String& text) : juce::TextButton(text) {}
+        void paintButton(juce::Graphics& g, bool over, bool down) override
+        {
+            getLookAndFeel().drawButtonBackground(g, *this, palette::field, over, down);
+            g.setColour(palette::text.withAlpha(isEnabled() ? 1.0f : 0.4f));
+            g.setFont(11.0f);
+            g.drawText(getButtonText(), getLocalBounds().reduced(4, 0), juce::Justification::centredLeft, true);
+        }
+    };
+    struct Controls : juce::Component
+    {
+        struct StateButton : MuteSoloButton
+        {
+            StateButton(Controls& c, bool s) : MuteSoloButton(s), controls(c), solo(s)
+            {
+                onClick = [this] { controls.timeline.toggleState(controls.target, solo); };
+            }
+            void mouseDown(const juce::MouseEvent& e) override
+            {
+                if (!e.mods.isLeftButtonDown() || e.mods.isPopupMenu()) return;
+                if (isShowing()) grabKeyboardFocus();
+                controls.timeline.beginStatePaint(controls.target, solo, e.getEventRelativeTo(&controls.timeline).position);
+                beginDragAutoRepeat(50);
+            }
+            void mouseDrag(const juce::MouseEvent& e) override
+            { controls.timeline.dragStatePaint(e.getEventRelativeTo(&controls.timeline)); }
+            void mouseUp(const juce::MouseEvent&) override { controls.timeline.endStatePaint(); }
+            bool keyPressed(const juce::KeyPress& key) override
+            {
+                if (controls.timeline.paintingState)
+                { controls.timeline.endStatePaint(); return true; }
+                return juce::TextButton::keyPressed(key);
+            }
+            Controls& controls;
+            bool solo;
+        };
+
+        // D55: post-fader stereo meter at the header's right edge; a clip latches until clicked.
+        struct HeaderMeter : juce::Component, juce::SettableTooltipClient
+        {
+            static constexpr int width = 9;
+            ProjectSession::MeterBallistics ballistics;
+            bool clipped = false;
+            void update(const ProjectSession::MeterReading& reading)
+            {
+                const auto before = std::tuple(ballistics.peakL, ballistics.peakR, ballistics.holdL, ballistics.holdR, clipped);
+                ballistics.update(reading);
+                clipped = clipped || reading.clipped;
+                if (before != std::tuple(ballistics.peakL, ballistics.peakR, ballistics.holdL, ballistics.holdR, clipped)) repaint();
+            }
+            void paint(juce::Graphics& g) override
+            {
+                g.setColour(palette::divider);
+                g.drawRect(getLocalBounds(), 1);
+                const auto bar = getLocalBounds().toFloat().reduced(1.0f).withWidth(3.0f);
+                style::paintLevelMeter(g, bar, style::LevelMeterState { ballistics.peakL, ballistics.holdL, clipped });
+                style::paintLevelMeter(g, bar.withX(5.0f), style::LevelMeterState { ballistics.peakR, ballistics.holdR, clipped });
+            }
+            void mouseDown(const juce::MouseEvent&) override { clipped = false; repaint(); }
+        };
+        HeaderMeter meter;
+        Controls(Timeline& t, juce::ValueTree identity) : timeline(t), target(identity)
+        {
+            setInterceptsMouseClicks(false, true);
+            addAndMakeVisible(meter);
+            // D59.2: the macro-lane chip, left of the M/S block on tracks with pinned macros.
+            addChildComponent(macrosToggle);
+            macrosToggle.setClickingTogglesState(false);
+            macrosToggle.onClick = [this] { run(command::showPinnedMacros); };
+            // D61: the automation chip shows or hides the lanes; without lanes it opens the picker.
+            addAndMakeVisible(automationToggle);
+            automationToggle.setClickingTogglesState(false);
+            automationToggle.onClick = [this]
+            {
+                auto& session = timeline.owner.session;
+                if (session.automationLanes(target).empty()) timeline.owner.showAutomationPicker(target, &automationToggle);
+                else run(command::automationShowLanes);
+            };
+            // D66: "T n" after A n shows or hides the take lanes; absent below two takes.
+            addChildComponent(takesToggle);
+            takesToggle.setClickingTogglesState(false);
+            takesToggle.onClick = [this] { run(command::takeLanes); };
+            // D62: the mode chip after A n; it opens the mode menu.
+            addChildComponent(modeChip);
+            modeChip.onClick = [this] { if (timeline.owner.onAutomationModeMenu) timeline.owner.onAutomationModeMenu(target, modeChip); };
+            meter.setTitle("Track level");
+            meter.setTooltip("Post-fader level. Click to clear the clip indicator.");
+            for (auto* button : std::initializer_list<juce::Button*> {&mute, &solo, &arm, &monitor, &notes, &more, &input, &output, &fx, &mono})
+            {
+                addAndMakeVisible(button);
+                button->setWantsKeyboardFocus(true);
+                button->setMouseClickGrabsKeyboardFocus(true);
+            }
+            // Hybrid tracks keep input/output/instrument slots. FX returns and buses
+            // expose their sends, audio-effect inserts and bus destination instead.
+            arm.onClick = [this] { run(command::trackArm); };
+            monitor.onClick = [this] { run(command::monitor); };
+            notes.onClick = [this] { run(command::inlineEditing); };
+            input.onClick = [this] { run(hybrid() ? command::trackInput : command::trackSends); };
+            output.onClick = [this] { run(hybrid() || isMaster() ? command::trackOutput : command::trackBusOutput); };
+            fx.onClick = [this] { run(hybrid() ? command::instruments : command::trackEffect); };
+            // The master listens in mono from its own header row, exactly like mute sits there.
+            mono.onClick = [this] { run(command::masterMono); };
+            more.onClick = [this]
+            {
+                juce::PopupMenu menu;
+                const auto add = [&](int id, juce::String name, bool enabled, bool ticked = false)
+                {
+                    juce::PopupMenu::Item item(name);
+                    item.itemID = id; item.isEnabled = enabled; item.isTicked = ticked;
+                    if (timeline.owner.commandShortcut) item.shortcutKeyDescription = timeline.owner.commandShortcut(id);
+                    menu.addItem(std::move(item));
+                };
+                auto& session = timeline.owner.session;
+                menu.addSectionHeader(session.trackName(target));
+                add(command::trackMute, "Toggle Track Mute", true, session.trackMuted(target));
+                // The master is the end of the mix: no solo, no sends, no instrument, no record.
+                if (isMaster())
+                {
+                    add(command::masterMono, session.masterMono() ? "MONO listening: On" : "MONO listening: Off",
+                        true, session.masterMono());
+                    add(command::trackEffect, "Audio effects...", true);
+                    add(command::trackOutput, "Audio Output: " + session.audioOutputName(target) + "...", true);
+                }
+                else
+                {
+                    add(command::trackSolo, "Toggle Track Solo", true, session.trackSoloed(target));
+                }
+                if (hybrid())
+                {
+                    add(command::trackArm, "Record enable", !session.isRecording(), session.armedTrackIdentity() == target);
+                    add(command::monitor, "MIDI monitoring", !session.isRecording(), session.monitoring(target));
+                    add(command::inlineEditing, "Inline note editing", true, session.inlineEditing(target));
+                    if (const int takes = session.trackTakeCount(target); takes >= 2)
+                        add(command::takeLanes, "Show take lanes (" + juce::String(takes) + ")", true, session.takeLanesShown(target));
+                    add(command::inlineVelocityLane, "Inline velocity lane", session.inlineEditing(target), session.inlineVelocityLane(target));
+                    add(command::trackInput, "Choose MIDI Input...", !session.isRecording());
+                    add(command::trackAudioInput, "Audio Input: " + session.audioInputName(target) + "...", !session.isRecording());
+                    add(command::trackAudioMonitor, session.audioMonitoring(target) ? "Audio Input Monitoring: On" : "Audio Input Monitoring: Off", !session.isRecording(), session.audioMonitoring(target));
+                    add(command::audioInputGroups, "Configure Audio Input Groups...", !session.isRecording());
+                    add(command::trackOutput, "Choose Track Audio Output...", true);
+                    add(command::trackSends, "Sends...", !session.isRecording());
+                    add(command::trackEffect, "Audio effects...", true);
+                    add(command::instruments, "FX 1 (VI)...", true);
+                }
+                else if (!isMaster())
+                {
+                    add(command::trackSends, "Sends...", !session.isRecording() && trackRole::acceptsSends(session.role(target)));
+                    add(command::trackEffect, "Audio effects...", true);
+                    add(command::trackBusOutput, "Output: " + session.audioOutputName(target) + "...", true);
+                }
+                juce::Component::SafePointer<Controls> safe(this);
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(more),
+                    [safe](int id) { if (safe && id) safe->run(id); });
+            };
+        }
+        void focusOfChildComponentChanged(juce::Component::FocusChangeType) override
+        {
+            if (hasKeyboardFocus(true)) timeline.partKeyboardTarget = false;
+        }
+        void run(int id)
+        {
+            if (timeline.owner.onTrackCommand) timeline.owner.onTrackCommand(id, target);
+        }
+        // FX returns and buses hide the record/monitor columns, so their names can use
+        // the space those columns would reserve on a hybrid track.
+        static int nameWidth(int width, int height, bool hybrid = true)
+        {
+            // D55: every width also leaves the header meter's column free.
+            if (height >= 70) return width - 12 - HeaderMeter::width - 3;
+            return width >= 400 ? 80 : width - (hybrid ? 94 : 62);
+        }
+        // The master row carries mute, MONO and the overflow menu, so its name reserves the
+        // same room a hybrid row keeps for its record/monitor pair.
+        // D59.2: a compact header with pinned macros gives the macro-lane chip room left of M/S.
+        static constexpr int macrosChipWidth = 30, automationChipWidth = 32, takesChipWidth = 30, modeChipWidth = AutomationModeChip::width + 2;
+        static int nameWidthFor(int width, int height, ProjectSession::TrackRole role, bool pinnedMacros = false, bool takes = false)
+        {
+            // D62: the mode chip takes its column only from a 240 px column (the board's), as the A chip
+            // does where there is room; the commands and the strip's chip reach the mode otherwise.
+            const int mode = width >= 240 ? modeChipWidth : 0;
+            const int reserve = height < 70 && width < 400
+                ? automationChipWidth + mode + (pinnedMacros ? macrosChipWidth : 0) + (takes ? takesChipWidth : 0) : 0;
+            if (role == ProjectSession::TrackRole::master) return nameWidth(width, height, true) - reserve;
+            return nameWidth(width, height, trackRole::acceptsClips(role)) - reserve;
+        }
+        bool folderHeader = false;
+        void setFolderHeader(bool value)
+        {
+            if (folderHeader == value) return;
+            folderHeader = value;
+            resized();
+        }
+        void resized() override
+        {
+            const bool large = getHeight() >= 70, wide = getWidth() >= 400;
+            // The meter always owns a full-height column at the right edge; the controls sit left of it.
+            meter.setBounds(getWidth() - HeaderMeter::width - 2, 2, HeaderMeter::width, std::max(4, getHeight() - 4));
+            const int right = getWidth() - HeaderMeter::width - 3;
+            const int y = large ? 23 : (getHeight() - 20) / 2;
+            const int x = large ? 6 : 88;
+            const bool hybridTrack = hybrid();
+            const bool masterRow = isMaster();
+            // A folder header also carries the disclosure triangle, so mute/solo move into
+            // the overflow menu while the column is narrow.
+            const bool compactHeader = folderHeader && !large && getWidth() < 260;
+            mute.setVisible(!compactHeader);
+            solo.setVisible(!compactHeader && !masterRow);
+            mono.setVisible(masterRow);
+            // D59.2: the macro-lane chip sits left of the M/S block (and of MONO on the master).
+            const int macroWidth = timeline.owner.session.hasPinnedMacros(target) ? macrosChipWidth : 0;
+            // D61: the A chip takes its column only where the header has room; the track menu and the
+            // commands reach the lanes otherwise.
+            const int baseBlock = (masterRow ? 100 : 74) + macroWidth;
+            const int automationWidth = right - baseBlock - automationChipWidth >= 2 ? automationChipWidth : 0;
+            const int modeWidth = automationWidth > 0 && getWidth() >= 240 ? modeChipWidth : 0;
+            // D66: the T chip beside A n wherever the A chip has its column (a compact header's name gives it room,
+            // see nameWidthFor); the overflow and the track menu reach the lanes otherwise.
+            const int takesWidth = hybridTrack && automationWidth > 0 && timeline.owner.session.trackTakeCount(target) >= 2
+                && right - baseBlock - automationWidth - modeWidth - takesChipWidth >= ((large || wide) ? x + 45 : 2) ? takesChipWidth : 0;
+            const int chipWidth = macroWidth + automationWidth + takesWidth + modeWidth;
+            const int block = baseBlock + automationWidth + takesWidth + modeWidth;
+            macrosToggle.setVisible(macroWidth > 0);
+            macrosToggle.setBounds(right - block, y, macroWidth - 2, 20);
+            automationToggle.setVisible(automationWidth > 0);
+            automationToggle.setBounds(right - block + macroWidth, y, std::max(0, automationWidth - 2), 20);
+            takesToggle.setVisible(takesWidth > 0);
+            takesToggle.setBounds(right - block + macroWidth + automationWidth, y, std::max(0, takesWidth - 2), 20);
+            modeChip.setVisible(modeWidth > 0);
+            modeChip.setBounds(right - block + macroWidth + automationWidth + takesWidth, y, std::max(0, modeWidth - 2), 20);
+            // Record/monitor need room left of mute; without it they stay in the overflow menu.
+            const bool recordFits = x + 45 <= right - block;
+            arm.setVisible(hybridTrack && (large || wide) && recordFits); monitor.setVisible(arm.isVisible());
+            arm.setBounds(x, y, 22, 20);
+            monitor.setBounds(x + 23, y, 22, 20);
+            notes.setBounds(x + 46, y, 22, 20);
+            // Stable M/S columns across variable row heights; compact headers
+            // keep record/monitor available through overflow instead of crowding names.
+            if (masterRow)
+            {
+                mute.setBounds(right - 100, y, 22, 20);
+                mono.setBounds(right - 75, y, 44, 20);
+            }
+            else
+            {
+                mute.setBounds(right - 74, y, 22, 20);
+                solo.setBounds(right - 51, y, 22, 20);
+            }
+            more.setBounds(right - 28, y, 24, 20);
+            // D49: a narrow column keeps inline editing in the overflow and context menus only.
+            notes.setVisible(arm.isVisible() && notes.getRight() < (macroWidth > 0 ? macrosToggle.getX()
+                : automationWidth > 0 ? automationToggle.getX() : modeWidth > 0 ? modeChip.getX() : (masterRow ? mono : mute).getX()));
+            // The master has no sends column and no room for solo: inserts and hardware output
+            // take the two route slots and stop before the mute/MONO/overflow block.
+            const bool slots = wide || (large && getWidth() >= 220);
+            const bool masterRoutes = wide || (large && getWidth() >= 260);
+            input.setVisible(!masterRow && (large || wide));
+            output.setVisible(masterRow ? masterRoutes : (large || wide));
+            fx.setVisible(masterRow ? masterRoutes : slots);
+            const int routeX = wide ? 161 : 6;
+            const int routeY = wide ? y : 47;
+            const int count = masterRow ? 2 : (slots ? 3 : 2);
+            const int routeRight = masterRow ? 106 + (wide ? chipWidth : 0) : (wide ? 78 + chipWidth : 8);
+            const int width = std::max(8, (right - routeX - routeRight) / count);
+            if (masterRow)
+            {
+                output.setBounds(routeX, routeY, width - 2, 20);
+                fx.setBounds(routeX + width, routeY, width - 2, 20);
+            }
+            else
+            {
+                input.setBounds(routeX, routeY, width - 2, 20);
+                output.setBounds(routeX + width, routeY, width - 2, 20);
+                fx.setBounds(routeX + width * 2, routeY, width - 2, 20);
+            }
+        }
+        ProjectSession::TrackRole role() const { return timeline.owner.session.role(target); }
+        bool hybrid() const { return trackRole::acceptsClips(role()); }
+        bool isMaster() const { return role() == ProjectSession::TrackRole::master; }
+        void refresh()
+        {
+            auto& s = timeline.owner.session;
+            const bool masterRow = isMaster();
+            resized();
+            const auto name = s.trackName(target);
+            const bool recording = s.recordingOn(target), armed = s.armedTrackIdentity() == target;
+            arm.setCapturing(recording);
+            arm.setToggleState(armed || recording, juce::dontSendNotification);
+            arm.repaint();
+            monitor.setToggleState(s.monitoring(target) || recording, juce::dontSendNotification);
+            arm.setEnabled(!s.isRecording()); monitor.setEnabled(!s.isRecording()); input.setEnabled(!s.isRecording());
+            const auto hint = [&](juce::Button& b, int id, juce::String text)
+            {
+                b.setTitle(name + ": " + text);
+                b.setTooltip(b.getTitle() + (timeline.owner.commandShortcut ? " (" + timeline.owner.commandShortcut(id) + ")" : ""));
+            };
+            if (s.hasPinnedMacros(target))
+            {
+                // Lit while the lane is open; the count is the number of pinned macros.
+                const auto count = static_cast<int>(s.pinnedMacros(target).size());
+                const bool shown = s.pinnedMacrosShown(target);
+                macrosToggle.setButtonText(juce::String::fromUTF8("◆") + juce::String(count));
+                macrosToggle.setToggleState(shown, juce::dontSendNotification);
+                hint(macrosToggle, command::showPinnedMacros, juce::String(shown ? "Hide" : "Show") + " the macro lane ("
+                     + juce::String(count) + (count == 1 ? " pinned macro)" : " pinned macros)"));
+            }
+            {
+                // D61: "A n", n = parameters with a curve; lit while the lanes are open.
+                const int automated = s.automatedParameterCount(target);
+                const bool open = s.automationLanesShown(target) && !s.automationLanes(target).empty();
+                automationToggle.setButtonText(automated > 0 ? "A " + juce::String(automated) : juce::String("A"));
+                automationToggle.setToggleState(open, juce::dontSendNotification);
+                hint(automationToggle, s.automationLanes(target).empty() ? command::automationAddParameter : command::automationShowLanes,
+                     s.automationLanes(target).empty() ? juce::String("Add an automation lane")
+                        : juce::String(open ? "Hide" : "Show") + " the automation lanes (" + juce::String(automated)
+                          + (automated == 1 ? " parameter with a curve)" : " parameters with a curve)"));
+            }
+            if (const int takes = s.trackTakeCount(target); takes >= 2)
+            {
+                const bool open = s.takeLanesShown(target);
+                takesToggle.setButtonText("T " + juce::String(takes));
+                takesToggle.setToggleState(open, juce::dontSendNotification);
+                hint(takesToggle, command::takeLanes, juce::String(open ? "Hide" : "Show") + " the take lanes (" + juce::String(takes) + " takes)");
+            }
+            modeChip.show(s.automationMode(target), s.automationWriting(target), s.automationRead(),
+                          timeline.owner.commandShortcut ? timeline.owner.commandShortcut(command::automationModeCycle) : juce::String());
+            modeChip.setTitle(name + ": " + modeChip.getTitle());
+            mute.setToggleState(s.trackMuted(target), juce::dontSendNotification);
+            solo.setToggleState(s.trackSoloed(target), juce::dontSendNotification);
+            hint(mute, command::trackMute, s.trackMuted(target) ? "Mute on" : "Mute off");
+            hint(solo, command::trackSolo, s.trackSoloed(target) ? "Solo on" : "Solo off");
+            mute.setDescription("Toggle Track Mute. Hold and sweep the M column to apply the same state.");
+            solo.setDescription("Toggle Track Solo. Solo is additive. Hold and sweep the S column to apply the same state.");
+            hint(arm, command::trackArm, recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
+            hint(monitor, command::monitor, recording ? "Monitoring (recording override)" : s.monitoring(target) ? "Monitoring on" : "Monitoring off");
+            notes.setToggleState(s.inlineEditing(target), juce::dontSendNotification);
+            hint(notes, command::inlineEditing, s.inlineEditing(target) ? "Inline note editing on" : "Inline note editing off");
+            auto inputName = juce::String("None");
+            const auto inputID = s.midiInputID(target);
+            if (inputID.isNotEmpty())
+            {
+                inputName = "Unavailable input";
+                for (const auto& d : s.midiInputs()) if (d.identifier == inputID) inputName = d.name;
+            }
+            const auto outputName = s.audioOutputName(target);
+            const auto audioInputName = s.audioInputName(target);
+            input.setButtonText("In: " + (s.audioInputID(target).isNotEmpty() ? audioInputName : "MIDI " + inputName));
+            output.setButtonText("Out: " + outputName);
+            hint(input, command::trackInput, "Choose Track Inputs | MIDI: " + inputName + " | Audio: " + audioInputName);
+            hint(output, command::trackOutput, "Choose Track Output: " + outputName);
+            if (masterRow)
+            {
+                // The master ends the path: inserts before its fader, hardware output after it.
+                const auto effects = s.effectNames(target);
+                fx.setButtonText(effects.isEmpty() ? juce::String("FX: none") : "FX: " + effects.joinIntoString(", "));
+                hint(fx, command::trackEffect, "Master audio effects: "
+                    + (effects.isEmpty() ? juce::String("none") : effects.joinIntoString(", ")));
+                hint(output, command::trackOutput, "Master audio output: " + outputName);
+                mono.setToggleState(s.masterMono(), juce::dontSendNotification);
+                hint(mono, command::masterMono, s.masterMono() ? "Mono listening on" : "Mono listening off");
+                mono.setDescription("Listen to the master in mono. The fold is applied after the fader and shown by the master meter.");
+                more.setButtonText("...");
+                more.setToggleState(false, juce::dontSendNotification);
+                more.setTitle(name + ": master controls");
+                more.setTooltip(name + " | Audio output: " + outputName + " | Mono listening: "
+                    + (s.masterMono() ? "On" : "Off") + " | Master controls");
+                return;
+            }
+            if (hybrid())
+            {
+                fx.setButtonText("FX 1: " + s.instrumentName(target));
+                hint(fx, command::instruments, "FX slot 1 (VI): " + s.instrumentName(target)
+                    + (s.midiOutputID(target).isNotEmpty() ? " | Legacy MIDI retained — choose VirtualExternal to migrate" : " | For hardware, choose VirtualExternal"));
+            }
+            else
+            {
+                const auto channels = static_cast<int>(s.sends(target).size());
+                const auto sends = juce::String("Sends: ") + (channels > 0 ? juce::String(channels) : "none");
+                input.setButtonText(sends);
+                hint(input, command::trackSends, sends + " into FX returns");
+                const auto effects = s.effectNames(target);
+                fx.setButtonText(effects.isEmpty() ? juce::String("FX: none") : "FX: " + effects.joinIntoString(", "));
+                hint(fx, command::trackEffect, "Audio effects: " + (effects.isEmpty() ? juce::String("none") : effects.joinIntoString(", ")));
+                hint(output, command::trackBusOutput, "Output: " + outputName);
+                arm.setEnabled(false); monitor.setEnabled(false);
+            }
+            more.setButtonText(s.audioMonitoring(target) ? (s.audioInputName(target).startsWith("Unavailable:") ? "A!" : "A") : "...");
+            more.setToggleState(s.audioMonitoring(target), juce::dontSendNotification);
+            more.setTitle(name + ": track controls");
+            more.setTooltip(name + " | MIDI Input: " + inputName + " | Audio Input: " + s.audioInputName(target)
+                + " | Audio monitoring: " + (s.audioMonitoring(target) ? "On" : "Off")
+                + " | Output: " + outputName + " | More track controls");
+            more.setTitle(name + ": track controls; audio input " + s.audioInputName(target)
+                + "; audio monitoring " + (s.audioMonitoring(target) ? "on" : "off"));
+        }
+        Timeline& timeline;
+        juce::ValueTree target;
+        juce::TextButton macrosToggle, automationToggle, takesToggle;
+        AutomationModeChip modeChip;
+        StateButton mute {*this, false}, solo {*this, true};
+        TrackStateButton arm { TrackStateButton::Kind::record }, monitor { TrackStateButton::Kind::monitor },
+            notes { TrackStateButton::Kind::notes };
+        juce::TextButton more {"..."};
+        RouteButton input {"In"}, output {"Out"}, fx {"FX 1"};
+        juce::TextButton mono {"MONO"};
+    };
+    struct NameEditor : juce::TextEditor
+    {
+        explicit NameEditor(Timeline& t) : timeline(t)
+        {
+            setTitle("Track name");
+            setFont(juce::Font(juce::FontOptions(13.0f)));
+            setMultiLine(false);
+            setSelectAllWhenFocused(true);
+            setIndents(3, 1);
+            setBorder(juce::BorderSize<int>(1));
+            setColour(backgroundColourId, palette::field);
+            setColour(textColourId, palette::text);
+            setColour(focusedOutlineColourId, palette::accent);
+            setColour(highlightColourId, palette::content);
+            setColour(highlightedTextColourId, juce::Colours::white);
+            onTextChange = [this] { setDescription("Enter commits; Escape cancels; Tab edits next track; Shift-Tab edits previous track."); };
+        }
+        void focusLost(juce::Component::FocusChangeType cause) override
+        {
+            juce::TextEditor::focusLost(cause);
+            // Commit synchronously: JUCE's deferred onFocusLost may arrive after Tab has opened the next row.
+            if (isVisible()) timeline.finishRename();
+        }
+        bool keyPressed(const juce::KeyPress& key) override
+        {
+            if (key.getKeyCode() == juce::KeyPress::escapeKey) { timeline.closeRename(); return true; }
+            if (key.getKeyCode() == juce::KeyPress::returnKey) { timeline.finishRename(); return true; }
+            if (key.getKeyCode() == juce::KeyPress::tabKey)
+            { timeline.finishRename(key.getModifiers().isShiftDown() ? -1 : 1); return true; }
+            return juce::TextEditor::keyPressed(key);
+        }
+        Timeline& timeline;
+    };
+    NameEditor nameEditor {*this};
+    juce::ValueTree renameTarget;
+    juce::String folderRenameTarget;
+    int renameTake = -1; // D66 addition: with renameTarget, the take lane being renamed
+    int renameRow() const
+    {
+        if (folderRenameTarget.isNotEmpty()) return rowOfFolder(folderRenameTarget);
+        if (renameTake >= 0)
+        {
+            for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+                if (const auto& row = rows[static_cast<size_t>(r)]; row.takeLane() && row.take == renameTake
+                    && owner.session.trackIdentity(row.laneOf) == renameTarget)
+                    return r;
+            return -1;
+        }
+        for (int i = 0; i < owner.session.trackNames().size(); ++i)
+            if (owner.session.trackIdentity(i) == renameTarget) return rowOfTrack(i);
+        return -1;
+    }
+    void closeRename()
+    {
+        renameTarget = {};
+        folderRenameTarget = {};
+        renameTake = -1;
+        const bool focused = nameEditor.hasKeyboardFocus(true);
+        nameEditor.setVisible(false);
+        if (focused && isShowing()) grabKeyboardFocus();
+    }
+    void positionNameEditor()
+    {
+        if (!renameTarget.isValid() && folderRenameTarget.isEmpty()) return;
+        const int row = renameRow();
+        if (row < 0) { closeRename(); return; }
+        if (renameTake >= 0)
+        {
+            // Over the lane header's name, clear of its ▾.
+            const int indent = (rows[static_cast<size_t>(row)].depth + 1) * indentStep;
+            const int laneTop = top(row) + automationLane::gutter, laneHeight = height(row) - automationLane::gutter;
+            nameEditor.setBounds(owner.viewport.getViewPositionX() + indent + 6,
+                                 laneHeight >= 34 ? laneTop + 3 : laneTop + (laneHeight - 18) / 2, labelWidth - indent - 40, 18);
+            nameEditor.toFront(false);
+            return;
+        }
+        const auto role = renameTarget.isValid() ? owner.session.role(renameTarget) : ProjectSession::TrackRole::hybrid;
+        const int indent = rows[static_cast<size_t>(row)].depth * indentStep;
+        nameEditor.setBounds(owner.viewport.getViewPositionX() + 4 + indent, top(row) + 1,
+            Controls::nameWidthFor(labelWidth - indent, height(row), role, renameTarget.isValid() && owner.session.hasPinnedMacros(renameTarget),
+                                   renameTarget.isValid() && owner.session.trackTakeCount(renameTarget) >= 2),
+            std::min(22, height(row) - 2));
+        nameEditor.toFront(false);
+    }
+    void beginRename(const juce::ValueTree& target)
+    {
+        if (owner.session.role(target) == ProjectSession::TrackRole::master) return;
+        if (renameTarget == target && renameTake < 0 && nameEditor.isVisible()) return;
+        if (renameTarget.isValid() && !finishRename()) return;
+        folderRenameTarget.clear();
+        renameTarget = target;
+        renameTake = -1;
+        const int row = renameRow();
+        if (row < 0) { closeRename(); return; }
+        cancel();
+        partKeyboardTarget = false;
+        const int viewY = owner.viewport.getViewPositionY();
+        const int visibleHeight = owner.viewport.getMaximumVisibleHeight();
+        if (top(row) < viewY + headerHeight()) owner.viewport.setViewPosition(owner.viewport.getViewPositionX(), top(row) - headerHeight());
+        else if (top(row + 1) > viewY + visibleHeight)
+            owner.viewport.setViewPosition(owner.viewport.getViewPositionX(), top(row + 1) - visibleHeight);
+        nameEditor.setText(owner.session.trackName(target), false);
+        nameEditor.setDescription("Enter commits; Escape cancels; Tab edits next track; Shift-Tab edits previous track.");
+        nameEditor.setTooltip({});
+        nameEditor.setVisible(true);
+        positionNameEditor();
+        if (isShowing()) nameEditor.grabKeyboardFocus();
+        nameEditor.selectAll();
+    }
+    void beginTakeRename(const juce::ValueTree& track, int take)
+    {
+        if (renameTarget == track && renameTake == take && nameEditor.isVisible()) return;
+        if ((renameTarget.isValid() || folderRenameTarget.isNotEmpty()) && !finishRename()) return;
+        folderRenameTarget.clear();
+        renameTarget = track;
+        renameTake = take;
+        const int row = renameRow();
+        if (row < 0) { closeRename(); return; }
+        cancel();
+        partKeyboardTarget = false;
+        const int viewY = owner.viewport.getViewPositionY();
+        const int visibleHeight = owner.viewport.getMaximumVisibleHeight();
+        if (top(row) < viewY + headerHeight()) owner.viewport.setViewPosition(owner.viewport.getViewPositionX(), top(row) - headerHeight());
+        else if (top(row + 1) > viewY + visibleHeight)
+            owner.viewport.setViewPosition(owner.viewport.getViewPositionX(), top(row + 1) - visibleHeight);
+        nameEditor.setText(owner.session.takeLaneName(track, take), false);
+        nameEditor.setDescription("Enter commits; Escape cancels; a blank name restores the default; Tab edits the next name; Shift-Tab edits the previous name.");
+        nameEditor.setTooltip({});
+        nameEditor.setVisible(true);
+        positionNameEditor();
+        if (isShowing()) nameEditor.grabKeyboardFocus();
+        nameEditor.selectAll();
+    }
+    // Tab order through names: tracks and their open take lanes, in row order (folders and the master skipped).
+    void renameAlong(int fromRow, int direction)
+    {
+        for (int r = fromRow + direction; r >= 0 && r < static_cast<int>(rows.size()); r += direction)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (row.takeLane()) { beginTakeRename(owner.session.trackIdentity(row.laneOf), row.take); return; }
+            if (row.isFolder || row.track < 0 || row.laneOf >= 0) continue;
+            const auto identity = owner.session.trackIdentity(row.track);
+            if (owner.session.role(identity) == ProjectSession::TrackRole::master) continue;
+            beginRename(identity);
+            return;
+        }
+    }
+    void beginFolderRename(const juce::String& id)
+    {
+        if (folderRenameTarget == id && nameEditor.isVisible()) return;
+        if ((renameTarget.isValid() || folderRenameTarget.isNotEmpty()) && !finishRename()) return;
+        if (owner.session.folder(id).id.isEmpty()) return;
+        renameTarget = {};
+        folderRenameTarget = id;
+        const int row = renameRow();
+        if (row < 0) { closeRename(); return; }
+        cancel();
+        partKeyboardTarget = false;
+        nameEditor.setText(owner.session.folder(id).name, false);
+        nameEditor.setDescription("Enter commits; Escape cancels; Tab edits the next track.");
+        nameEditor.setTooltip({});
+        nameEditor.setVisible(true);
+        positionNameEditor();
+        if (isShowing()) nameEditor.grabKeyboardFocus();
+        nameEditor.selectAll();
+    }
+    bool finishRename(int direction = 0)
+    {
+        const int row = renameRow();
+        if (row < 0) { closeRename(); return true; }
+        if (folderRenameTarget.isNotEmpty())
+        {
+            const auto result = owner.session.renameFolder(folderRenameTarget, nameEditor.getText());
+            if (result.failed()) { if (owner.onError) owner.onError(result.getErrorMessage()); return false; }
+            closeRename();
+            if (owner.onChanged) owner.onChanged();
+            return true;
+        }
+        if (renameTake >= 0)
+        {
+            const auto result = owner.session.renameTakeLane(renameTarget, renameTake, nameEditor.getText());
+            closeRename();
+            owner.apply(result);
+            owner.refresh();
+            if (direction != 0) renameAlong(row, direction);
+            return true;
+        }
+        const auto result = owner.session.renameTrack(renameTarget, nameEditor.getText());
+        if (result.failed())
+        {
+            nameEditor.setDescription(result.getErrorMessage() + " Enter a non-blank track name.");
+            nameEditor.setTooltip(nameEditor.getDescription());
+            if (auto* handler = nameEditor.getAccessibilityHandler())
+                handler->notifyAccessibilityEvent(juce::AccessibilityEvent::titleChanged);
+            juce::Component::SafePointer<Timeline> safe(this);
+            juce::MessageManager::callAsync([safe] { if (safe && safe->nameEditor.isVisible() && safe->isShowing()) safe->nameEditor.grabKeyboardFocus(); });
+            if (owner.onError) owner.onError(nameEditor.getDescription());
+            return false;
+        }
+        closeRename();
+        owner.apply(result);
+        if (direction != 0) renameAlong(row, direction);
+        return true;
+    }
+    struct PartNameEditor : juce::TextEditor
+    {
+        explicit PartNameEditor(Timeline& t) : timeline(t)
+        {
+            setTitle("Part name");
+            setFont(juce::Font(juce::FontOptions(11.0f)));
+            setMultiLine(false);
+            setSelectAllWhenFocused(true);
+            setIndents(3, 0);
+            setBorder(juce::BorderSize<int>(1));
+            setColour(backgroundColourId, palette::field);
+            setColour(textColourId, palette::text);
+            setColour(focusedOutlineColourId, palette::accent);
+            setColour(highlightColourId, palette::content);
+            setColour(highlightedTextColourId, juce::Colours::white);
+        }
+        void focusLost(juce::Component::FocusChangeType cause) override
+        {
+            juce::TextEditor::focusLost(cause);
+            // Commit synchronously so a focus change cannot leave an uncommitted edit behind.
+            if (isVisible()) timeline.finishPartRename();
+        }
+        bool keyPressed(const juce::KeyPress& key) override
+        {
+            if (key.getKeyCode() == juce::KeyPress::escapeKey) { timeline.closePartRename(); return true; }
+            if (key.getKeyCode() == juce::KeyPress::returnKey) { timeline.finishPartRename(); return true; }
+            return juce::TextEditor::keyPressed(key);
+        }
+        Timeline& timeline;
+    };
+    PartNameEditor partNameEditor {*this};
+    juce::ValueTree partRenameTarget;
+    // By value: the session builds parts() on demand, so a pointer into it would dangle.
+    std::optional<PartInfo> findPartInfo(const juce::ValueTree& identity) const
+    {
+        if (!identity.isValid()) return {};
+        for (const auto& part : owner.session.parts())
+            if (part.identity == identity) return part;
+        return {};
+    }
+    void closePartRename()
+    {
+        partRenameTarget = {};
+        const bool focused = partNameEditor.hasKeyboardFocus(true);
+        partNameEditor.setVisible(false);
+        if (focused && isShowing()) grabKeyboardFocus();
+    }
+    // The editor follows its part through scrolling, column or height changes; a removed
+    // part closes it instead of retargeting the edit.
+    void positionPartNameEditor()
+    {
+        if (!partRenameTarget.isValid()) return;
+        const auto part = findPartInfo(partRenameTarget);
+        if (!part) { closePartRename(); return; }
+        const auto area = bounds(*part);
+        partNameEditor.setBounds(juce::roundToInt(area.getX()) + 2, top(part->track) + 1,
+            std::clamp(juce::roundToInt(area.getWidth()) - 4, 40, 220),
+            std::min(20, height(part->track) - 2));
+        partNameEditor.toFront(false);
+    }
+    void beginPartRename(const juce::ValueTree& target)
+    {
+        if (partRenameTarget == target && partNameEditor.isVisible()) return;
+        if (partNameEditor.isVisible() && !finishPartRename()) return;
+        if (nameEditor.isVisible() && !finishRename()) return;
+        const auto part = findPartInfo(target);
+        partRenameTarget = target;
+        if (!part) { closePartRename(); return; }
+        cancel();
+        partKeyboardTarget = true;
+        // Scroll the part label into view without moving the fixed track column.
+        const int viewX = owner.viewport.getViewPositionX();
+        const int startX = juce::roundToInt(bounds(*part).getX());
+        const int visibleWidth = owner.viewport.getMaximumVisibleWidth();
+        if (startX < viewX + labelWidth)
+            owner.viewport.setViewPosition(std::max(0, startX - labelWidth), owner.viewport.getViewPositionY());
+        else if (startX + 224 > viewX + visibleWidth)
+            owner.viewport.setViewPosition(std::max(0, startX + 224 - visibleWidth), owner.viewport.getViewPositionY());
+        partNameEditor.setText(owner.session.partName(target), false);
+        partNameEditor.setDescription("Enter commits; Escape cancels. The track and other parts keep their names.");
+        partNameEditor.setTooltip({});
+        partNameEditor.setVisible(true);
+        positionPartNameEditor();
+        if (isShowing()) partNameEditor.grabKeyboardFocus();
+        partNameEditor.selectAll();
+    }
+    bool finishPartRename()
+    {
+        if (!partRenameTarget.isValid()) { closePartRename(); return true; }
+        if (!findPartInfo(partRenameTarget).has_value()) { closePartRename(); return true; }
+        const auto result = owner.session.renamePart(partRenameTarget, partNameEditor.getText());
+        if (result.failed())
+        {
+            partNameEditor.setDescription(result.getErrorMessage() + " Enter a non-blank part name.");
+            partNameEditor.setTooltip(partNameEditor.getDescription());
+            if (auto* handler = partNameEditor.getAccessibilityHandler())
+                handler->notifyAccessibilityEvent(juce::AccessibilityEvent::titleChanged);
+            juce::Component::SafePointer<Timeline> safe(this);
+            juce::MessageManager::callAsync([safe]
+                { if (safe && safe->partNameEditor.isVisible() && safe->isShowing()) safe->partNameEditor.grabKeyboardFocus(); });
+            if (owner.onError) owner.onError(partNameEditor.getDescription());
+            return false;
+        }
+        closePartRename();
+        owner.apply(result);
+        return true;
+    }
+    std::vector<std::unique_ptr<Controls>> controls;
+    // D55: header meters read their own client per track; hidden rows do not poll.
+    void timerCallback() override
+    {
+        if (!isShowing()) return;
+        for (auto& c : controls)
+            if (c->isVisible())
+            {
+                c->meter.update(owner.session.trackMeter(c->target, 1));
+                // D62: the chip's writing dot follows the pass.
+                if (c->modeChip.isVisible() && c->modeChip.writing() != owner.session.automationWriting(c->target)) c->refresh();
+            }
+        updateAutomationValues();
+        repaintWritingLanes();
+    }
+    void updateControls()
+    {
+        const int count = owner.session.trackNames().size();
+        bool changed = static_cast<int>(controls.size()) != count;
+        for (int i = 0; !changed && i < count; ++i) changed = controls[i]->target != owner.session.trackIdentity(i);
+        if (changed)
+        {
+            abortStatePaint();
+            controls.clear();
+            for (int i = 0; i < count; ++i)
+            {
+                auto c = std::make_unique<Controls>(*this, owner.session.trackIdentity(i));
+                addAndMakeVisible(*c);
+                controls.push_back(std::move(c));
+            }
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            // A hidden (collapsed) channel keeps its state but shows no controls.
+            const int row = rowOfTrack(i);
+            controls[i]->setVisible(row >= 0 && !underTopBlock(row));
+            if (row >= 0)
+            {
+                controls[i]->setFolderHeader(rows[static_cast<size_t>(row)].isFolder);
+                const int indent = rows[static_cast<size_t>(row)].depth * indentStep;
+                controls[i]->setBounds(owner.viewport.getViewPositionX() + indent, top(row), labelWidth - keybedWidthFor(i) - indent, height(row));
+            }
+            controls[i]->refresh();
+        }
+        // D59.2: one grid of pinned macros in each open macro lane's header.
+        juce::StringArray lanesShown;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.macroLane()) continue;
+            const auto identity = owner.session.trackIdentity(row.laneOf);
+            const auto id = identity[tracktion::IDs::id].toString();
+            lanesShown.add(id);
+            auto& grid = laneGrids[id];
+            if (grid == nullptr)
+            {
+                grid = std::make_unique<PinnedMacroGrid>(owner.session);
+                grid->onChanged = [this] { if (owner.onMacrosChanged) owner.onMacrosChanged(); };
+                grid->onResult = [this](const juce::Result& result) { if (result.failed() && owner.onError) owner.onError(result.getErrorMessage()); };
+                grid->commandShortcut = [this](int id) { return owner.commandShortcut ? owner.commandShortcut(id) : juce::String(); };
+                addAndMakeVisible(*grid);
+            }
+            grid->show(identity);
+            const int indent = row.depth * indentStep;
+            grid->setBounds(owner.viewport.getViewPositionX() + indent + 6, top(r) + laneCaption, labelWidth - indent - 12, height(r) - laneCaption - 2);
+            grid->setVisible(!underTopBlock(r));
+        }
+        for (auto it = laneGrids.begin(); it != laneGrids.end();)
+            it = lanesShown.contains(it->first) ? std::next(it) : laneGrids.erase(it);
+        updateAutomationControls();
+        updateTakeControls();
+        // D42: ruler and tempo row stay at the top of the visible area, above scrolled row controls.
+        lane.setBounds(0, owner.viewport.getViewPositionY(), getWidth(), rulerHeight() + lane.laneHeight());
+        lane.setView(labelWidth, owner.viewport.getViewPositionX());
+        lane.toFront(false);
+        // D45: the marker lanes sit under the tempo row in the same sticky header.
+        markers.setBounds(0, lane.getBottom(), getWidth(), markers.totalHeight());
+        markers.setView(labelWidth, owner.viewport.getViewPositionX());
+        // D53: the arrangement track closes the sticky header.
+        blocks.setBounds(0, markers.getBottom(), getWidth(), blocks.totalHeight());
+        blocks.setVisible(blocks.totalHeight() > 0);
+        blocks.setView(labelWidth, owner.viewport.getViewPositionX());
+        blocks.toFront(false);
+        markers.toFront(false);
+        divider.setBounds(owner.viewport.getViewPositionX() + labelWidth - 4, 0, 8, getHeight());
+        divider.toFront(false);
+        positionNameEditor();
+        positionPartNameEditor();
+    }
+    bool paintingState = false, paintSolo = false, paintValue = false, paintDirty = false;
+    juce::Point<float> lastPaintPoint;
+    void toggleState(const juce::ValueTree& target, bool solo)
+    {
+        endStatePaint();
+        auto& s = owner.session;
+        owner.apply(s.setTrackState({target}, solo, !(solo ? s.trackSoloed(target) : s.trackMuted(target))));
+        updateControls();
+    }
+    // Painting applies to the model immediately but must not run the global
+    // refresh: that refresh (Arrangement::refresh) cancels gestures. The outside
+    // world is notified once, when the sweep ends.
+    void applyPaintState(const std::vector<juce::ValueTree>& targets)
+    {
+        if (targets.empty()) return;
+        const auto result = owner.session.setTrackState(targets, paintSolo, paintValue);
+        if (result.failed())
+        {
+            if (owner.onError) owner.onError(result.getErrorMessage());
+            return;
+        }
+        paintDirty = true;
+        updateControls();
+    }
+    void beginStatePaint(const juce::ValueTree& target, bool solo, juce::Point<float> point)
+    {
+        if (nameEditor.isVisible() && !finishRename()) return;
+        cancel();
+        partKeyboardTarget = false;
+        auto& s = owner.session;
+        paintSolo = solo;
+        paintValue = !(solo ? s.trackSoloed(target) : s.trackMuted(target));
+        paintingState = true;
+        paintDirty = false;
+        s.beginTrackStateGesture(solo);
+        lastPaintPoint = point;
+        applyPaintState({target});
+    }
+    void endStatePaint()
+    {
+        if (!paintingState) return;
+        paintingState = false;
+        owner.session.endTrackStateGesture();
+        if (!paintDirty) return;
+        paintDirty = false;
+        if (owner.onChanged) owner.onChanged();
+    }
+    // A structural or global refresh aborts the sweep without re-entering it.
+    void abortStatePaint()
+    {
+        if (!paintingState) return;
+        paintingState = false;
+        paintDirty = false;
+        owner.session.endTrackStateGesture();
+    }
+    static bool crosses(juce::Point<float> a, juce::Point<float> b, juce::Rectangle<float> r)
+    {
+        float lo = 0, hi = 1;
+        const auto axis = [&](float start, float delta, float min, float max)
+        {
+            if (std::abs(delta) < 0.001f) return start >= min && start <= max;
+            float x = (min - start) / delta, y = (max - start) / delta;
+            if (x > y) std::swap(x, y);
+            lo = std::max(lo, x); hi = std::min(hi, y);
+            return lo <= hi;
+        };
+        return axis(a.x, b.x - a.x, r.getX(), r.getRight())
+            && axis(a.y, b.y - a.y, r.getY(), r.getBottom());
+    }
+    void dragStatePaint(const juce::MouseEvent& e)
+    {
+        if (!paintingState) return;
+        if (!e.mods.isLeftButtonDown()) { endStatePaint(); return; }
+        const auto viewPoint = e.getEventRelativeTo(&owner.viewport).position;
+        // Never scroll horizontally when painting the fixed header.
+        if (viewPoint.x >= 0 && viewPoint.x < labelWidth)
+            owner.viewport.autoScroll(labelWidth / 2, juce::roundToInt(viewPoint.y), 16, 12);
+        const auto a = lastPaintPoint;
+        const auto b = getLocalPoint(&owner.viewport, viewPoint);
+        std::vector<juce::ValueTree> targets;
+        for (auto& c : controls)
+        {
+            auto& button = paintSolo ? c->solo : c->mute;
+            const auto rect = getLocalArea(&button, button.getLocalBounds()).toFloat();
+            if (crosses(a, b, rect)) targets.push_back(c->target);
+        }
+        lastPaintPoint = b;
+        if (!targets.empty()) applyPaintState(targets);
+        updateControls();
+    }
+    static constexpr int rulerBase = 24;
+    // D90: the timeline rows, then the locator band at the ruler's bottom.
+    int rowsHeight() const { return timecode::rulerHeight(owner.session.rulerRows(), rulerBase); }
+    int rulerHeight() const { return rowsHeight() + locator::bandHeight; }
+    int labelWidth = 260;
+    TempoLane lane; // built from the constructor argument: `owner` is declared later
+    MarkerLanes markers;
+    ArrangementLane blocks;
+    // D48: the horizontal zoom in pixels per beat; the session owns it as document view state.
+    double scale;
+    void setScale(double pixelsPerBeat)
+    {
+        scale = pixelsPerBeat;
+        lane.setScale(pixelsPerBeat);
+        markers.setScale(pixelsPerBeat);
+        blocks.setScale(pixelsPerBeat);
+    }
+    // The sticky header: the ruler band, the tempo row and the marker lanes. Rows start under it in
+    // content coordinates.
+    // The sticky header: ruler, the global band (tempo, markers, arrangement) and the seam closing it.
+    int headerHeight() const { return rulerHeight() + lane.laneHeight() + markers.totalHeight() + blocks.totalHeight() + style::globalSeam; }
+    int bodyTop() const { return owner.viewport.getViewPositionY() + headerHeight(); }
+    struct ColumnDivider : juce::Component
+    {
+        explicit ColumnDivider(Timeline& t) : timeline(t)
+        {
+            setTitle("Resize track column");
+            setDescription("Drag horizontally. Escape cancels. Widen/Narrow/Reset track column are available in Commands.");
+            setWantsKeyboardFocus(true);
+            setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        }
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            original = timeline.labelWidth; startX = e.getScreenX(); dragging = true;
+            if (isShowing()) grabKeyboardFocus();
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (dragging) timeline.owner.setTrackColumnWidth(original + e.getScreenX() - startX);
+        }
+        void mouseUp(const juce::MouseEvent&) override { dragging = false; }
+        bool keyPressed(const juce::KeyPress& key) override
+        {
+            if (dragging)
+            {
+                if (key.getKeyCode() == juce::KeyPress::escapeKey)
+                {
+                    dragging = false; timeline.owner.setTrackColumnWidth(original);
+                }
+                return true;
+            }
+            if (key.getKeyCode() == juce::KeyPress::leftKey) { timeline.owner.setTrackColumnWidth(timeline.labelWidth - 24); return true; }
+            if (key.getKeyCode() == juce::KeyPress::rightKey) { timeline.owner.setTrackColumnWidth(timeline.labelWidth + 24); return true; }
+            return false;
+        }
+        void paint(juce::Graphics& g) override
+        {
+            g.setColour(hasKeyboardFocus(true) ? palette::accent : palette::divider);
+            g.fillRect(getWidth() / 2, 0, 1, getHeight());
+        }
+        Timeline& timeline;
+        int original = 130, startX = 0;
+        bool dragging = false;
+    };
+    ColumnDivider divider {*this};
+    // Derived geometry only. Rows are channels and folder headers in presentation order;
+    // membership, nesting, routing and undo history stay in the session.
+    struct Row
+    {
+        bool isFolder = false;
+        juce::String folderID;
+        int track = -1;   // channel row, or the bus channel that stands for a bus folder
+        int depth = 0;    // indent level from folder nesting
+        bool pinned = false; // row belongs to the fixed bottom block (bus, FX, master)
+        // D59.2: a macro lane under channel laneOf (track stays -1, so no part, note or track
+        // gesture ever lands on it); its header holds that channel's pinned macros.
+        int laneOf = -1;
+        // D61: an automation lane (its parameter key and lane height) or the "+ Lane" gap under laneOf.
+        juce::String automation;
+        int automationHeight = 0;
+        bool addLane = false;
+        // D66: a take lane (its take index) under laneOf.
+        int take = -1;
+        bool takeLane() const { return take >= 0; }
+        bool macroLane() const { return laneOf >= 0 && automation.isEmpty() && !addLane && take < 0; }
+        bool automationLane() const { return laneOf >= 0 && automation.isNotEmpty(); }
+        int owner() const { return track >= 0 ? track : laneOf; }
+    };
+    // D59.2: the lane's header grid of pinned macros, one per channel with an open lane.
+    std::map<juce::String, std::unique_ptr<PinnedMacroGrid>> laneGrids;
+    // D61: automation lanes. One header per open lane, one "+ Lane" button per gap, keyed by
+    // channel ID (and parameter key); the editor holds the one gesture and the point selection.
+    std::map<juce::String, std::unique_ptr<AutomationLaneHeader>> automationHeaders;
+    // Review 2026-11-05: "+ Add lane" is flat secondary text, as in the piano roll's lane stack.
+    struct AddLaneButton final : juce::Button
+    {
+        AddLaneButton() : juce::Button("+ Add lane") {}
+        void paintButton(juce::Graphics& g, bool over, bool down) override
+        {
+            g.setColour(over || down ? palette::text : palette::secondary);
+            g.setFont(10.0f);
+            g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centredLeft, false);
+            if (hasKeyboardFocus(false)) { g.setColour(palette::accent); g.drawRect(getLocalBounds(), 1); }
+        }
+    };
+    std::map<juce::String, std::unique_ptr<AddLaneButton>> addLaneButtons;
+    // D66: a take lane's header (board "D66 · Takes"): recessed like an automation lane's, indented one step,
+    // with the track stripe, "Take n" and where the comp plays it. A click plays the whole take; ▾ opens the
+    // lane menu.
+    struct TakeLaneHeader final : juce::Button
+    {
+        struct MenuButton final : juce::Button
+        {
+            MenuButton() : juce::Button("Take lane menu") {}
+            void paintButton(juce::Graphics& g, bool over, bool down) override
+            {
+                g.setColour(over || down ? palette::text : palette::secondary);
+                g.setFont(10.0f);
+                g.drawText(juce::String::fromUTF8("\xe2\x96\xbe"), getLocalBounds(), juce::Justification::centred, false);
+                if (hasKeyboardFocus(false)) { g.setColour(palette::accent); g.drawRect(getLocalBounds(), 1); }
+            }
+        };
+        TakeLaneHeader() : juce::Button("Take") { addAndMakeVisible(menu); setWantsKeyboardFocus(true); }
+        void resized() override { menu.setBounds(getWidth() - 28, (getHeight() - 20) / 2, 20, 20); }
+        juce::Rectangle<int> nameArea() const
+        {
+            const bool twoLines = getHeight() >= 34;
+            return { 6, twoLines ? 3 : 0, getWidth() - 40, twoLines ? 18 : getHeight() };
+        }
+        // A click on the name waits out the double-click time, so a double-click renames without first
+        // playing the whole take; elsewhere (and from the keyboard) the click acts at once.
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            clicksOnName = nameArea().contains(e.getPosition()) ? e.getNumberOfClicks() : 0;
+            juce::Button::mouseUp(e);
+            clicksOnName = 0;
+        }
+        void mouseDoubleClick(const juce::MouseEvent& e) override
+        {
+            if (!nameArea().contains(e.getPosition())) return;
+            pendingUse.stopTimer();
+            if (onRename) onRename();
+        }
+        void clicked() override
+        {
+            if (clicksOnName == 1) pendingUse.startTimer(juce::MouseEvent::getDoubleClickTimeout());
+            else if (clicksOnName == 0 && onUse) onUse();
+        }
+        struct PendingUse final : juce::Timer
+        {
+            std::function<void()> fire;
+            void timerCallback() override { stopTimer(); if (fire) fire(); }
+        };
+        void paintButton(juce::Graphics& g, bool over, bool) override
+        {
+            g.setColour(over ? style::colours::automationHeader.brighter(0.15f) : style::colours::automationHeader);
+            g.fillRect(getLocalBounds());
+            g.setColour(colour);
+            g.fillRect(0, 0, 2, getHeight());
+            const bool twoLines = getHeight() >= 34;
+            g.setColour(palette::text);
+            g.setFont(style::font(11.0f).boldened());
+            g.drawText(name, 10, twoLines ? 4 : 0, getWidth() - 44, twoLines ? 16 : getHeight(), juce::Justification::centredLeft, true);
+            if (twoLines)
+            {
+                g.setColour(palette::secondary);
+                g.setFont(10.0f);
+                g.drawText(caption, 10, 20, getWidth() - 44, 14, juce::Justification::centredLeft, true);
+            }
+            if (hasKeyboardFocus(false) || focused)
+            {
+                g.setColour(palette::accent.withAlpha(0.8f));
+                g.drawRect(getLocalBounds().toFloat().reduced(0.75f), 1.5f);
+            }
+        }
+        MenuButton menu;
+        juce::Colour colour;
+        juce::String name, caption;
+        bool focused = false;
+        int clicksOnName = 0;
+        std::function<void()> onUse, onRename;
+        PendingUse pendingUse;
+    };
+    std::map<juce::String, std::unique_ptr<TakeLaneHeader>> takeHeaders;
+    // The take lane pressed last: the target of the take commands. A Select drag on a lane comps its range.
+    juce::ValueTree focusedTakeTrack, focusedTakePart;
+    int focusedTakeIndex = -1;
+    int compRow = -1;
+    double compAnchor = 0, compEnd = 0;
+    automationLane::Editor automationEditor;
+    juce::ValueTree resizingLaneTrack;
+    juce::String resizingLaneKey;
+    juce::ValueTree resizingTakeTrack;
+    int resizingTakeIndex = -1;
+    // The lane the composer last pressed: the target of the lane commands.
+    juce::ValueTree focusedLaneTrack;
+    juce::String focusedLaneKey;
+    // The last press landed on a lane: the track height commands resize that lane.
+    bool laneKeyboardTarget = false;
+    static juce::String laneID(const juce::ValueTree& track, const juce::String& key) { return track[tracktion::IDs::id].toString() + "|" + key; }
+    automationLane::Frame frameFor(int r) const
+    {
+        const float bandTop = static_cast<float>(top(r) + automationLane::gutter + automationLane::padding);
+        const float bandHeight = static_cast<float>(std::max(4, height(r) - automationLane::gutter - automationLane::padding * 2));
+        return { { static_cast<float>(labelWidth), bandTop, static_cast<float>(std::max(1, getWidth() - labelWidth)), bandHeight },
+                 static_cast<float>(labelWidth), scale };
+    }
+    bool laneSteps(const juce::ValueTree& track, const juce::String& key) const
+    {
+        const auto target = owner.session.automationTarget(track, key);
+        return target && target->discrete;
+    }
+    // D61.2: the parts on a lane's channel, and the one under an x.
+    std::vector<PartInfo> partsOn(int channel) const
+    {
+        std::vector<PartInfo> result;
+        for (const auto& part : owner.session.parts()) if (part.track == channel) result.push_back(part);
+        return result;
+    }
+    std::optional<PartInfo> partAt(int channel, float x) const
+    {
+        const auto beat = (x - static_cast<float>(labelWidth)) / scale;
+        for (const auto& part : partsOn(channel))
+            if (beat >= part.start - 1.0e-9 && beat <= part.start + part.length + 1.0e-9) return part;
+        return {};
+    }
+    // A Track lane edits the track's curve; a Region lane the points of the part under x, in its
+    // part-local beats. Nothing when a Region lane has no part there.
+    std::optional<automationLane::Editor::Context> laneContext(int r, float x) const
+    {
+        const auto& row = rows[static_cast<size_t>(r)];
+        const auto track = owner.session.trackIdentity(row.laneOf);
+        automationLane::Editor::Context context { track, row.automation, frameFor(r), laneSteps(track, row.automation),
+            [this](double beat) { return owner.session.snapToGrid(beat, scale); },
+            [this](double from, double to) { return owner.session.gridLines(from, to, scale); } };
+        const auto beat = std::max(0.0, static_cast<double>((x - static_cast<float>(labelWidth)) / scale));
+        std::tie(context.period, context.periodName) = automationLane::shapePeriod(owner.session, beat, scale);
+        context.lanesIn = [this](juce::Rectangle<float> area) { return lanesIn(area); };
+        if (!owner.session.automationLaneRegion(track, row.automation)) return context;
+        const auto part = partAt(row.laneOf, x);
+        if (!part) return std::nullopt;
+        regionFrame(context, *part);
+        return context;
+    }
+    // D61.3: a marquee covers the points of every lane row it crosses (each part of a Region lane).
+    std::vector<automationLane::Editor::Context> lanesIn(juce::Rectangle<float> area) const
+    {
+        std::vector<automationLane::Editor::Context> result;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.automationLane() || underTopBlock(r)) continue;
+            if (static_cast<float>(top(r) + height(r)) < area.getY() || static_cast<float>(top(r)) > area.getBottom()) continue;
+            const auto track = owner.session.trackIdentity(row.laneOf);
+            automationLane::Editor::Context context;
+            context.track = track;
+            context.key = row.automation;
+            context.frame = frameFor(r);
+            if (!owner.session.automationLaneRegion(track, row.automation)) { result.push_back(context); continue; }
+            for (const auto& part : partsOn(row.laneOf))
+            {
+                auto inPart = context;
+                regionFrame(inPart, part);
+                result.push_back(inPart);
+            }
+        }
+        return result;
+    }
+    void regionFrame(automationLane::Editor::Context& context, const PartInfo& part) const
+    {
+        const auto origin = part.start;
+        context.part = part.identity;
+        context.frame.originX = static_cast<float>(labelWidth + origin * scale);
+        context.lowest = 0.0;
+        context.highest = part.length;
+        // The grid is the project's: snap in arrangement beats, then back to the part's.
+        context.snap = [this, origin](double beat) { return owner.session.snapToGrid(beat + origin, scale) - origin; };
+        context.gridLines = [this, origin](double from, double to)
+        {
+            auto lines = owner.session.gridLines(from + origin, to + origin, scale);
+            for (auto& line : lines) line -= origin;
+            return lines;
+        };
+    }
+    juce::String noPartMessage(int r, float x) const
+    {
+        const auto beat = std::max(0.0, static_cast<double>((x - static_cast<float>(labelWidth)) / scale));
+        const auto bar = owner.session.formatPosition(timecode::Format::bars, beat).upToFirstOccurrenceOf(".", false, false);
+        return juce::String::fromUTF8("Region automation lives in a part \xe2\x80\x94 there is no part at bar ") + bar + " on "
+             + owner.session.trackName(owner.session.trackIdentity(rows[static_cast<size_t>(r)].laneOf)) + ".";
+    }
+    // The bottom seam of an automation lane resizes it (it is the next lane's gutter, or the gap).
+    // D66 addition: a take lane's own height, or the live preview while its seam is dragged.
+    int takeLaneHeightOf(const Row& row) const
+    {
+        const auto track = owner.session.trackIdentity(row.laneOf);
+        return track == resizingTakeTrack && row.take == resizingTakeIndex ? resizePreview : owner.session.takeLaneHeight(track, row.take);
+    }
+    int takeEdgeAt(juce::Point<float> point) const
+    {
+        if (point.y < bodyTop()) return -1;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            if (!rows[static_cast<size_t>(r)].takeLane() || underTopBlock(r)) continue;
+            if (std::abs(point.y - static_cast<float>(top(r) + height(r))) <= 3.0f) return r;
+        }
+        return -1;
+    }
+    // D66 addition: a comp cut on a take lane: a boundary of the part's comp where this lane's take starts or ends,
+    // within 4 pixels. With Select it is dragged between its neighbouring cuts.
+    struct CompCut { juce::ValueTree part, track; double beat = 0, low = 0, high = 0; int take = -1; };
+    std::optional<CompCut> compCutAt(juce::Point<float> point) const
+    {
+        if (owner.tool != Arrangement::Tool::select || point.x < owner.viewport.getViewPositionX() + labelWidth) return std::nullopt;
+        const int r = rowAt(point.y);
+        if (r < 0 || !rows[static_cast<size_t>(r)].takeLane() || point.y < top(r) + automationLane::gutter) return std::nullopt;
+        const auto& row = rows[static_cast<size_t>(r)];
+        for (const auto& part : partsOn(row.laneOf))
+        {
+            if (owner.session.partTakeCount(part.identity) <= row.take) continue;
+            const auto cuts = owner.session.compBoundaries(part.identity);
+            const auto ranges = owner.session.takeRanges(part.identity, row.take);
+            for (size_t i = 0; i < cuts.size(); ++i)
+            {
+                const double beat = cuts[i];
+                const bool edge = std::any_of(ranges.begin(), ranges.end(), [beat](const auto& range)
+                    { return std::abs(range.first - beat) < 1.0e-6 || std::abs(range.second - beat) < 1.0e-6; });
+                if (!edge || std::abs(point.x - xOfBeat(beat)) > 4.0f) continue;
+                return CompCut { part.identity, owner.session.trackIdentity(row.laneOf), beat,
+                                 i > 0 ? cuts[i - 1] : part.start, i + 1 < cuts.size() ? cuts[i + 1] : part.start + part.length, row.take };
+            }
+        }
+        return std::nullopt;
+    }
+    std::optional<CompCut> hoverCut, draggingCut;
+    double cutPreview = 0;
+    // A take's ranges as painted: while a cut is dragged, the edges at it follow the preview.
+    std::vector<std::pair<double, double>> shownTakeRanges(const juce::ValueTree& part, int take) const
+    {
+        auto ranges = owner.session.takeRanges(part, take);
+        if (draggingCut && draggingCut->part == part)
+            for (auto& [a, b] : ranges)
+            {
+                if (std::abs(a - draggingCut->beat) < 1.0e-6) a = cutPreview;
+                if (std::abs(b - draggingCut->beat) < 1.0e-6) b = cutPreview;
+            }
+        return ranges;
+    }
+    int laneEdgeAt(juce::Point<float> point) const
+    {
+        if (point.y < bodyTop()) return -1;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            if (!rows[static_cast<size_t>(r)].automationLane() || underTopBlock(r)) continue;
+            if (std::abs(point.y - static_cast<float>(top(r) + height(r))) <= 3.0f) return r;
+        }
+        return -1;
+    }
+    void paintAutomationLanes(juce::Graphics& g, juce::Rectangle<int> area)
+    {
+        for (int r = 0; r < (paintingTopBlock ? topEnd : static_cast<int>(rows.size())); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.automationLane()) continue;
+            const juce::Rectangle<int> laneArea(labelWidth, top(r) + automationLane::gutter, std::max(0, getWidth() - labelWidth),
+                                                std::max(0, height(r) - automationLane::gutter));
+            if (!laneArea.intersects(area)) continue;
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(laneArea);
+            const auto track = owner.session.trackIdentity(row.laneOf);
+            const auto frame = frameFor(r);
+            const auto runs = owner.session.automationWriteRuns(track, row.automation);
+            if (owner.session.automationLaneRegion(track, row.automation))
+            {
+                paintRegionLane(g, r, laneArea);
+                paintWriting(g, runs, frame);
+                continue;
+            }
+            const auto points = automationEditor.pointsFor(owner.session, track, row.automation);
+            if (points.empty() && automationEditor.shapeFor(track, row.automation)) continue;
+            if (points.empty())
+            {
+                if (runs.empty())
+                    automationLane::paintEmpty(g, frame.band.toNearestInt().getX() < area.getX()
+                        ? automationLane::Frame { frame.band.withX(static_cast<float>(area.getX())), frame.originX, frame.pixelsPerBeat } : frame,
+                        "No automation yet: draw with the Draw or Paint tool");
+                paintWriting(g, runs, frame);
+                continue;
+            }
+            automationLane::Look look;
+            const auto custom = owner.session.automationLaneColour(track, row.automation);
+            look.colour = custom.isTransparent() ? owner.session.trackColour(track) : custom;
+            look.steps = laneSteps(track, row.automation);
+            look.read = owner.session.automationLaneRead(track, row.automation) && owner.session.automationRead();
+            look.selected = automationEditor.selectionFor(track, row.automation);
+            look.doomed = automationEditor.doomedFor(track, row.automation);
+            if (owner.session.automationWriting(track, row.automation))
+            {
+                // D62, the board: while the lane writes, the old curve ahead of the playhead is a dashed guide.
+                const auto split = juce::roundToInt(frame.x(playheadBeat));
+                {
+                    const juce::Graphics::ScopedSaveState left(g);
+                    g.reduceClipRegion(laneArea.withRight(std::max(laneArea.getX(), split)));
+                    automationLane::paint(g, points, frame, look);
+                }
+                const juce::Graphics::ScopedSaveState right(g);
+                g.reduceClipRegion(laneArea.withLeft(std::min(laneArea.getRight(), split)));
+                automationLane::paintGuide(g, points, frame, look.steps);
+            }
+            else automationLane::paint(g, points, frame, look);
+            paintWriting(g, runs, frame);
+        }
+        paintShapePreview(g);
+    }
+    // D62: what the pass has written so far, a 2 px danger stroke (it lands on stop, thinned).
+    static void paintWriting(juce::Graphics& g, const std::vector<std::vector<ProjectSession::AutomationPoint>>& runs, const automationLane::Frame& frame)
+    {
+        g.setColour(palette::danger);
+        for (const auto& run : runs)
+        {
+            if (run.empty()) continue;
+            juce::Path stroke;
+            stroke.startNewSubPath(frame.x(run.front().beat), frame.y(run.front().value));
+            for (const auto& point : run) stroke.lineTo(frame.x(point.beat), frame.y(point.value));
+            g.strokePath(stroke, juce::PathStrokeType(2.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+        }
+    }
+    // The lanes a pass writes repaint while it runs, and once more when it lands.
+    void repaintWritingLanes()
+    {
+        std::set<int> now;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (row.automationLane() && !owner.session.automationWriteRuns(owner.session.trackIdentity(row.laneOf), row.automation).empty())
+                now.insert(r);
+        }
+        for (const auto r : now) repaint(0, top(r), getWidth(), height(r));
+        for (const auto r : writingRows)
+            if (now.count(r) == 0 && r < static_cast<int>(rows.size())) repaint(0, top(r), getWidth(), height(r));
+        writingRows = std::move(now);
+    }
+    std::set<int> writingRows;
+    // D61.3: the Shape preview over its lane, and the marquee across lanes.
+    void paintShapePreview(juce::Graphics& g)
+    {
+        if (const auto area = automationEditor.marquee()) style::paintRangeOverlay(g, *area, true);
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.automationLane()) continue;
+            const auto track = owner.session.trackIdentity(row.laneOf);
+            const auto steps = laneSteps(track, row.automation);
+            if (const auto preview = automationEditor.shapeFor(track, row.automation))
+                automationLane::paintShape(g, preview->points, frameFor(r), steps, preview->readout);
+            for (const auto& part : partsOn(row.laneOf))
+                if (const auto preview = automationEditor.shapeFor(track, row.automation, part.identity))
+                {
+                    automationLane::Editor::Context context;
+                    context.frame = frameFor(r);
+                    regionFrame(context, part);
+                    automationLane::paintShape(g, preview->points, context.frame, steps, preview->readout);
+                }
+        }
+    }
+    automationLane::Look laneLook(const juce::ValueTree& track, const juce::String& key) const
+    {
+        automationLane::Look look;
+        const auto custom = owner.session.automationLaneColour(track, key);
+        look.colour = custom.isTransparent() ? owner.session.trackColour(track) : custom;
+        look.steps = laneSteps(track, key);
+        look.read = owner.session.automationLaneRead(track, key) && owner.session.automationRead();
+        return look;
+    }
+    // D61.2, the board: parts are a faint track-colour band holding their Region curves; elsewhere a
+    // darker band where the Track curve plays as a dashed guide.
+    void paintRegionLane(juce::Graphics& g, int r, juce::Rectangle<int> laneArea)
+    {
+        const auto& row = rows[static_cast<size_t>(r)];
+        const auto track = owner.session.trackIdentity(row.laneOf);
+        const auto frame = frameFor(r);
+        const auto colour = owner.session.trackColour(track);
+        const auto parts = partsOn(row.laneOf);
+        juce::RectangleList<int> outside(laneArea), guide(laneArea);
+        std::vector<std::pair<PartInfo, juce::Rectangle<int>>> curved;
+        bool anyPoints = false;
+        for (const auto& part : parts)
+        {
+            const auto left = juce::roundToInt(frame.x(part.start)), right = juce::roundToInt(frame.x(part.start + part.length));
+            const auto band = laneArea.withLeft(std::max(laneArea.getX(), left)).withRight(std::min(laneArea.getRight(), right));
+            if (right <= laneArea.getX() || left >= laneArea.getRight()) continue;
+            outside.subtract(band);
+            g.setColour(colour.withAlpha(0.10f));
+            g.fillRect(band);
+            if (!automationEditor.pointsFor(owner.session, track, row.automation, part.identity).empty())
+            {
+                guide.subtract(band);
+                curved.push_back({ part, band });
+                anyPoints = true;
+            }
+        }
+        g.setColour(style::colours::automationOutside);
+        g.fillRectList(outside);
+        {
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(guide);
+            automationLane::paintGuide(g, owner.session.automationPoints(track, row.automation), frame, laneSteps(track, row.automation));
+        }
+        auto look = laneLook(track, row.automation);
+        for (const auto& [part, band] : curved)
+        {
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(band);
+            automationLane::Editor::Context context;
+            context.frame = frame;
+            regionFrame(context, part);
+            look.selected = automationEditor.selectionFor(track, row.automation, part.identity);
+            look.doomed = automationEditor.doomedFor(track, row.automation, part.identity);
+            automationLane::paint(g, automationEditor.pointsFor(owner.session, track, row.automation, part.identity), context.frame, look);
+        }
+        if (!anyPoints && owner.session.automationPoints(track, row.automation).empty())
+            automationLane::paintEmpty(g, frame.band.toNearestInt().getX() < laneArea.getX()
+                ? automationLane::Frame { frame.band.withX(static_cast<float>(laneArea.getX())), frame.originX, frame.pixelsPerBeat } : frame,
+                parts.empty() ? "Region automation lives in parts: add a part to this track"
+                              : "No Region automation yet: draw in a part with the Draw or Paint tool");
+    }
+    void updateAutomationControls()
+    {
+        juce::StringArray shown, gaps;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.automationLane() && !row.addLane) continue;
+            const auto track = owner.session.trackIdentity(row.laneOf);
+            const int indent = row.depth * indentStep;
+            const juce::Rectangle<int> bounds(owner.viewport.getViewPositionX() + indent, top(r), labelWidth - indent, height(r));
+            if (row.addLane)
+            {
+                const auto id = track[tracktion::IDs::id].toString();
+                gaps.add(id);
+                auto& button = addLaneButtons[id];
+                if (button == nullptr)
+                {
+                    button = std::make_unique<AddLaneButton>();
+                    addAndMakeVisible(*button);
+                }
+                button->setTitle(owner.session.trackName(track) + ": add an automation lane");
+                button->setTooltip("Add an automation lane (Automation: add parameter" + juce::String::fromUTF8("\xe2\x80\xa6")
+                                   + (owner.commandShortcut ? ", " + owner.commandShortcut(command::automationAddParameter) : juce::String()) + ")");
+                button->onClick = [this, track, id] { if (auto* b = addLaneButtons[id].get()) owner.showAutomationPicker(track, b); };
+                // Alone in the 28 px gap, aligned with the lane names' indent.
+                button->setBounds(bounds.getX() + 20, bounds.getY() + 4, 64, 20);
+                button->setVisible(!underTopBlock(r));
+                continue;
+            }
+            const auto id = laneID(track, row.automation);
+            shown.add(id);
+            auto& header = automationHeaders[id];
+            if (header == nullptr)
+            {
+                header = std::make_unique<AutomationLaneHeader>();
+                addAndMakeVisible(*header);
+            }
+            const auto key = row.automation;
+            const auto target = owner.session.automationTarget(track, key);
+            const auto name = !target ? key : target->group == "Channel" ? target->name
+                                                : target->group + juce::String::fromUTF8(" \xe2\x80\xba ") + target->name;
+            const bool hasCurve = owner.session.hasAutomation(track, key);
+            header->show(track, key, name, owner.session.trackColour(track), owner.session.automationLaneRead(track, key), hasCurve,
+                         owner.session.automationLaneRegion(track, key),
+                         owner.session.automationValueText(track, key, owner.session.automationCurrentValue(track, key)));
+            showValue(*header);
+            header->setShortcuts(owner.commandShortcut ? owner.commandShortcut(command::automationLaneRead) : juce::String(),
+                                 owner.commandShortcut ? owner.commandShortcut(command::automationHideLane) : juce::String(),
+                                 owner.commandShortcut ? owner.commandShortcut(command::automationLaneRegion) : juce::String());
+            header->onMode = [this, track, key](bool region)
+            {
+                focusLane(track, key);
+                automationEditor.clearSelection();
+                owner.apply(owner.session.setAutomationLaneRegion(track, key, region));
+                owner.refresh();
+            };
+            header->onFocus = [this, track, key] { focusLane(track, key); };
+            header->onMenu = [this, track, key](juce::Point<int> screen) { owner.showAutomationLaneMenu(track, key, screen); };
+            header->onPicker = [this, track, key, id]
+            {
+                focusLane(track, key);
+                if (auto* h = automationHeaders[id].get()) owner.showAutomationPicker(track, h);
+            };
+            header->onRead = [this, track, key]
+            {
+                focusLane(track, key);
+                owner.apply(owner.session.setAutomationLaneRead(track, key, !owner.session.automationLaneRead(track, key)));
+            };
+            header->onHide = [this, track, key]
+            {
+                owner.apply(owner.session.hideAutomationLane(track, key));
+                owner.refresh();
+            };
+            header->setBounds(bounds.withTrimmedTop(automationLane::gutter));
+            header->setVisible(!underTopBlock(r));
+        }
+        for (auto it = automationHeaders.begin(); it != automationHeaders.end();)
+            it = shown.contains(it->first) ? std::next(it) : automationHeaders.erase(it);
+        for (auto it = addLaneButtons.begin(); it != addLaneButtons.end();)
+            it = gaps.contains(it->first) ? std::next(it) : addLaneButtons.erase(it);
+    }
+    // D66: "Plays 9.1–11.1, 14.1–17.1" (bar.beat), or that the comp does not play the take.
+    juce::String takeCaption(const juce::ValueTree& track, int take) const
+    {
+        const auto at = [this](double beat)
+        {
+            const auto text = owner.session.formatPosition(timecode::Format::bars, beat);
+            return text.upToLastOccurrenceOf(".", false, false).upToLastOccurrenceOf(".", false, false);
+        };
+        juce::StringArray spans;
+        for (const auto& part : owner.session.partsWithTake(track, take))
+            for (const auto& [a, b] : owner.session.takeRanges(part, take))
+                spans.add(at(a) + juce::String::fromUTF8("\xe2\x80\x93") + at(b));
+        if (spans.isEmpty()) return owner.session.trackTakeCount(track) > take ? "Not in the comp" : juce::String();
+        if (spans.size() > 3) { spans.removeRange(3, spans.size()); spans.add(juce::String::fromUTF8("\xe2\x80\xa6")); }
+        return "Plays " + spans.joinIntoString(", ");
+    }
+    void updateTakeControls()
+    {
+        juce::StringArray shown;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.takeLane()) continue;
+            const auto track = owner.session.trackIdentity(row.laneOf);
+            const int take = row.take;
+            const auto id = laneID(track, "take:" + juce::String(take));
+            shown.add(id);
+            auto& header = takeHeaders[id];
+            if (header == nullptr)
+            {
+                header = std::make_unique<TakeLaneHeader>();
+                addAndMakeVisible(*header);
+                // The id fixes track and take, so the callbacks are set once: a refresh they cause (selecting the
+                // track) must not replace the function that is running.
+                header->onUse = [this, track, take]
+                {
+                    focusTake(track, take);
+                    owner.apply(owner.session.useWholeTake(owner.session.partsWithTake(track, take), take));
+                    owner.refresh();
+                };
+                header->pendingUse.fire = header->onUse;
+                header->onRename = [this, track, take] { focusTake(track, take); beginTakeRename(track, take); };
+                header->menu.onClick = [this, track, take, id]
+                {
+                    focusTake(track, take);
+                    if (auto* h = takeHeaders[id].get()) owner.showTakeLaneMenu(h->menu.getScreenBounds().getBottomLeft());
+                };
+            }
+            const auto shortcut = [this](int command) { return owner.commandShortcut ? owner.commandShortcut(command) : juce::String(); };
+            const auto name = owner.session.takeLaneName(track, take);
+            header->colour = owner.session.trackColour(track);
+            header->name = name;
+            header->caption = takeCaption(track, take);
+            header->focused = focusedTakeTrack == track && focusedTakeIndex == take;
+            header->setTitle(owner.session.trackName(track) + ": " + name + ", use the whole take");
+            header->setTooltip("Use whole take: " + name + (shortcut(command::takeUseWhole).isNotEmpty() ? " (" + shortcut(command::takeUseWhole) + ")" : juce::String())
+                               + juce::String::fromUTF8(" \xc2\xb7 double-click the name to rename"));
+            header->menu.setTitle(owner.session.trackName(track) + ": " + name + " menu");
+            const int indent = (row.depth + 1) * indentStep;
+            header->setBounds(owner.viewport.getViewPositionX() + indent, top(r) + automationLane::gutter,
+                              labelWidth - indent, height(r) - automationLane::gutter);
+            header->setVisible(!underTopBlock(r));
+            header->repaint();
+        }
+        for (auto it = takeHeaders.begin(); it != takeHeaders.end();)
+            it = shown.contains(it->first) ? std::next(it) : takeHeaders.erase(it);
+    }
+    void focusTake(const juce::ValueTree& track, int take)
+    {
+        focusedTakeTrack = track;
+        focusedTakeIndex = take;
+        partKeyboardTarget = false;
+        laneKeyboardTarget = false;
+        for (int i = 0; i < owner.session.trackNames().size(); ++i)
+            if (owner.session.trackIdentity(i) == track)
+            {
+                const auto& selected = owner.session.selectedTrackIdentities();
+                if (std::find(selected.begin(), selected.end(), track) == selected.end() && owner.session.selectTrack(i) && owner.onChanged)
+                    owner.onChanged();
+                break;
+            }
+        const auto focusedID = laneID(track, "take:" + juce::String(take));
+        for (auto& [id, header] : takeHeaders) { header->focused = id == focusedID; header->repaint(); }
+    }
+    // D66: each part's take on its lane: an 8 % band, 24 % where the comp plays the take, its notes at full
+    // strength there and at 35 % elsewhere; the comp drag shows the shared range overlay and its readout.
+    void paintTakeLanes(juce::Graphics& g, juce::Rectangle<int> area)
+    {
+        const auto x = [this](double beat) { return static_cast<float>(labelWidth + beat * scale); };
+        for (int r = 0; r < (paintingTopBlock ? topEnd : static_cast<int>(rows.size())); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.takeLane() || underTopBlock(r)) continue;
+            const auto track = owner.session.trackIdentity(row.laneOf);
+            const auto colour = owner.session.trackColour(track);
+            const float bandTop = static_cast<float>(top(r) + automationLane::gutter + 2);
+            const float bandHeight = static_cast<float>(height(r) - automationLane::gutter - 4);
+            for (const auto& part : partsOn(row.laneOf))
+            {
+                const int takes = owner.session.partTakeCount(part.identity);
+                if (row.take >= std::max(1, takes)) continue;
+                const juce::Rectangle<float> band(x(part.start), bandTop, static_cast<float>(part.length * scale), bandHeight);
+                if (!band.intersects(area.toFloat())) continue;
+                const juce::Graphics::ScopedSaveState saved(g);
+                g.reduceClipRegion(band.toNearestInt());
+                g.setColour(colour.withAlpha(0.08f));
+                g.fillRect(band);
+                g.setColour(colour.withAlpha(0.24f));
+                if (takes == 0) g.fillRect(band);
+                const auto shown = shownTakeRanges(part.identity, row.take);
+                for (const auto& [a, b] : shown)
+                    g.fillRect(juce::Rectangle<float>(x(a), bandTop, static_cast<float>((b - a) * scale), bandHeight));
+                auto notes = owner.session.takeNotes(part.identity, row.take);
+                if (draggingCut && draggingCut->part == part.identity)
+                    for (auto& n : notes)
+                        n.playing = std::any_of(shown.begin(), shown.end(), [&n](const auto& range) { return n.start >= range.first - 1.0e-9 && n.start < range.second - 1.0e-9; });
+                int low = 127, high = 0;
+                for (const auto& n : notes) { low = std::min(low, n.pitch); high = std::max(high, n.pitch); }
+                const float spread = static_cast<float>(std::max(1, high - low));
+                for (const auto& n : notes)
+                {
+                    g.setColour(colour.withAlpha(n.playing ? 1.0f : 0.35f));
+                    g.fillRect(juce::Rectangle<float>(x(n.start), bandTop + 3.0f + (high - n.pitch) / spread * (bandHeight - 9.0f),
+                                                      std::max(2.0f, static_cast<float>(n.length * scale) - 1.0f), 3.0f));
+                }
+            }
+            if (const auto& cut = draggingCut ? draggingCut : hoverCut;
+                cut && owner.session.trackIdentity(row.laneOf) == cut->track && owner.session.partTakeCount(cut->part) > row.take)
+            {
+                const double beat = draggingCut ? cutPreview : cut->beat;
+                const auto ranges = shownTakeRanges(cut->part, row.take);
+                if (std::any_of(ranges.begin(), ranges.end(), [beat](const auto& range)
+                        { return std::abs(range.first - beat) < 1.0e-6 || std::abs(range.second - beat) < 1.0e-6; }))
+                {
+                    g.setColour(palette::accent);
+                    g.fillRect(juce::Rectangle<float>(x(beat) - 1.0f, bandTop, 2.0f, bandHeight));
+                    if (draggingCut && row.take == draggingCut->take)
+                    {
+                        const auto text = "Cut " + owner.session.formatPosition(timecode::Format::bars, beat);
+                        g.setFont(10.0f);
+                        const auto chip = juce::Rectangle<float>(x(beat) + 4, bandTop + 1, juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) + 12, 16);
+                        g.setColour(palette::field);
+                        g.fillRoundedRectangle(chip, 2);
+                        g.setColour(palette::accent);
+                        g.drawText(text, chip, juce::Justification::centred, false);
+                    }
+                }
+            }
+            if (r == compRow)
+            {
+                const double a = std::min(compAnchor, compEnd), b = std::max(compAnchor, compEnd);
+                const juce::Rectangle<float> range(x(a), static_cast<float>(top(r) + automationLane::gutter),
+                                                   static_cast<float>((b - a) * scale), static_cast<float>(height(r) - automationLane::gutter));
+                style::paintRangeOverlay(g, range, true);
+                const auto text = owner.session.takeLaneName(owner.session.trackIdentity(row.laneOf), row.take) + juce::String::fromUTF8(" \xc2\xb7 ")
+                    + owner.session.formatPosition(timecode::Format::bars, a) + juce::String::fromUTF8(" \xe2\x86\x92 ")
+                    + owner.session.formatPosition(timecode::Format::bars, b);
+                g.setFont(10.0f);
+                const auto chip = juce::Rectangle<float>(range.getX() + 4, range.getY() + 3, juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) + 12, 16);
+                g.setColour(palette::field);
+                g.fillRoundedRectangle(chip, 2);
+                g.setColour(palette::accent);
+                g.drawText(text, chip, juce::Justification::centred, false);
+            }
+        }
+    }
+    // D66: on a part with takes, dashed section edges and a "Take n" caption per section.
+    void paintCompMarks(juce::Graphics& g, const juce::ValueTree& identity, double partStart, juce::Rectangle<float> rect, juce::Colour ink)
+    {
+        const int takes = owner.session.partTakeCount(identity);
+        if (takes < 2) return;
+        std::vector<std::pair<double, int>> sections;
+        for (int take = 0; take < takes; ++take)
+            for (const auto& [a, b] : shownTakeRanges(identity, take)) sections.emplace_back(a, take);
+        std::sort(sections.begin(), sections.end());
+        g.setFont(10.0f);
+        const float dashes[] { 3.0f, 3.0f };
+        for (const auto& [beat, take] : sections)
+        {
+            const float sx = rect.getX() + static_cast<float>((beat - partStart) * scale);
+            g.setColour(ink.withAlpha(0.55f));
+            if (sx > rect.getX() + 1.0f) g.drawDashedLine({ sx, rect.getY() + 16.0f, sx, rect.getBottom() - 2.0f }, dashes, 2, 1.0f);
+            g.setColour(ink.withAlpha(0.9f));
+            // Captions only where they clear the note marks: a compact part keeps its dashed edges alone.
+            if (rect.getHeight() >= 48)
+                g.drawText(owner.session.takeLaneName(identity.getParent(), take),
+                           juce::Rectangle<float>(sx + 5, rect.getBottom() - 14, 90, 12).toNearestInt(), juce::Justification::centredLeft, true);
+        }
+    }
+    void focusLane(const juce::ValueTree& track, const juce::String& key)
+    {
+        focusedLaneTrack = track;
+        focusedLaneKey = key;
+        partKeyboardTarget = false;
+        laneKeyboardTarget = true;
+        for (int i = 0; i < owner.session.trackNames().size(); ++i)
+            if (owner.session.trackIdentity(i) == track)
+            {
+                const auto& selected = owner.session.selectedTrackIdentities();
+                if (std::find(selected.begin(), selected.end(), track) == selected.end() && owner.session.selectTrack(i) && owner.onChanged)
+                    owner.onChanged();
+                break;
+            }
+    }
+    // The playhead moves: the headers' values follow it.
+    void updateAutomationValues()
+    {
+        for (auto& [id, header] : automationHeaders)
+            if (header->isVisible()) showValue(*header);
+    }
+    // The value at the playhead in its units; D62: a lane that writes says so beside it, in danger.
+    void showValue(AutomationLaneHeader& header)
+    {
+        const bool writing = owner.session.automationWriting(header.track, header.key);
+        header.setValue(owner.session.automationValueText(header.track, header.key, owner.session.automationCurrentValue(header.track, header.key))
+                        + (writing ? juce::String::fromUTF8(" \xc2\xb7 writing") : juce::String()), writing);
+    }
+    static constexpr int laneCaption = 18;
+    bool hasMacroLane(const juce::ValueTree& identity) const
+    {
+        return owner.session.hasPinnedMacros(identity) && owner.session.pinnedMacrosShown(identity);
+    }
+    // Rows of cells as wide as the lane's header, so every pinned macro is always visible.
+    int laneHeightFor(int track, int depth) const
+    {
+        const auto count = static_cast<int>(owner.session.pinnedMacros(owner.session.trackIdentity(track)).size());
+        const int per = std::max(1, (labelWidth - depth * indentStep - 12) / PinnedMacroGrid::cellWidth);
+        return laneCaption + std::max(1, (count + per - 1) / per) * PinnedMacroGrid::cellHeight + 4;
+    }
+    std::vector<Row> rows;
+    // Pixels a nested row's whole header steps right per folder depth.
+    static constexpr int indentStep = 12;
+    std::vector<int> rowTops { rulerBase };
+    // First pinned row; rows[pinnedStart..] are laid out in the sticky bottom block.
+    int pinnedStart = 0;
+    // D50: rows[0..topEnd) are pinned to the top and stick under the header.
+    int topEnd = 0;
+    // While painting the sticky top block, rows below it render nowhere.
+    bool paintingTopBlock = false;
+    ProjectSession::FolderInfo folderOf(const juce::String& id) const { return owner.session.folder(id); }
+    void rebuildRows()
+    {
+        rows.clear();
+        // D61: a channel's open automation lanes, then the "+ Lane" gap, while its lanes are shown.
+        const auto emitAutomation = [this](int channel, int depth, bool pinned)
+        {
+            const auto identity = owner.session.trackIdentity(channel);
+            if (!owner.session.automationLanesShown(identity)) return;
+            const auto lanes = owner.session.automationLanes(identity);
+            if (lanes.empty()) return;
+            for (const auto& open : lanes)
+            {
+                Row lane;
+                lane.laneOf = channel;
+                lane.depth = depth;
+                lane.pinned = pinned;
+                lane.automation = open.key;
+                lane.automationHeight = identity == resizingLaneTrack && open.key == resizingLaneKey ? resizePreview : open.height;
+                rows.push_back(lane);
+            }
+            Row add;
+            add.laneOf = channel;
+            add.depth = depth;
+            add.pinned = pinned;
+            add.addLane = true;
+            rows.push_back(add);
+        };
+        const int count = owner.session.trackNames().size();
+        const auto folders = owner.session.folders();
+        const auto folderByID = [&folders](const juce::String& id)
+        {
+            for (const auto& candidate : folders) if (candidate.id == id) return candidate;
+            return ProjectSession::FolderInfo();
+        };
+        const auto depthOf = [&](juce::String id)
+        {
+            int depth = 0;
+            for (auto parent = folderByID(id).parent; parent.isNotEmpty(); parent = folderByID(parent).parent) ++depth;
+            return depth;
+        };
+        const auto hiddenByAncestor = [&](const juce::String& id)
+        {
+            for (auto parent = folderByID(id).parent; parent.isNotEmpty(); parent = folderByID(parent).parent)
+                if (owner.session.folderCollapsed(parent)) return true;
+            return false;
+        };
+        const auto busRowOf = [&](const juce::String& id)
+        {
+            const auto definition = folderByID(id);
+            if (!definition.hasBus()) return -1;
+            for (int i = 0; i < count; ++i)
+                if (owner.session.trackIdentity(i) == definition.bus) return i;
+            return -1;
+        };
+        juce::StringArray emitted;
+        std::function<void(const juce::String&)> emitFolder = [&](const juce::String& id)
+        {
+            if (id.isEmpty() || emitted.contains(id) || !folderByID(id).id.isNotEmpty()) return;
+            const auto definition = folderByID(id);
+            if (definition.parent.isNotEmpty()) emitFolder(definition.parent);
+            emitted.add(id);
+            if (hiddenByAncestor(id)) return;
+            Row row;
+            row.isFolder = true;
+            row.folderID = id;
+            row.track = busRowOf(id);
+            row.depth = depthOf(id);
+            rows.push_back(row);
+        };
+        for (int i = 0; i < count; ++i)
+        {
+            // A bus folder is drawn by its folder row, so its channel is not a separate row.
+            bool folderBus = false;
+            for (const auto& definition : folders)
+                if (definition.hasBus() && owner.session.trackIdentity(i) == definition.bus) folderBus = true;
+            if (folderBus) continue;
+            // A pinned channel (bus, FX, master) is drawn in the fixed bottom block instead of
+            // scrolling with the music; a folder's bus channel keeps its folder row position.
+            if (trackRole::isPinned(owner.session.role(owner.session.trackIdentity(i)))) continue;
+            const auto identity = owner.session.trackIdentity(i);
+            // D54: a hidden channel keeps playing but has no row.
+            if (owner.session.trackHidden(identity)) continue;
+            const auto folderID = owner.session.trackFolder(identity);
+            if (folderID.isNotEmpty())
+            {
+                emitFolder(folderID);
+                if (owner.session.folderCollapsed(folderID) || hiddenByAncestor(folderID)) continue;
+            }
+            Row row;
+            row.track = i;
+            row.depth = folderID.isEmpty() ? 0 : depthOf(folderID) + 1;
+            rows.push_back(row);
+            // D66: the open take lanes, one per take index, right under the track.
+            if (owner.session.takeLanesShown(identity))
+                for (int take = 0; take < owner.session.trackTakeCount(identity); ++take)
+                {
+                    Row lane;
+                    lane.laneOf = i;
+                    lane.depth = row.depth;
+                    lane.take = take;
+                    rows.push_back(lane);
+                }
+            if (hasMacroLane(identity))
+            {
+                Row lane;
+                lane.laneOf = i;
+                lane.depth = row.depth;
+                rows.push_back(lane);
+            }
+            emitAutomation(i, row.depth, false);
+        }
+        // Folders without member channels still need a header row.
+        for (const auto& definition : folders) emitFolder(definition.id);
+        // D50: a row is pinned when its root folder, or its own root channel, is pinned to the top.
+        const auto pinnedRow = [&](const Row& row)
+        {
+            auto folderID = row.isFolder ? row.folderID
+                : owner.session.trackFolder(owner.session.trackIdentity(row.owner()));
+            if (folderID.isEmpty()) return owner.session.pinnedTop(owner.session.trackIdentity(row.owner()));
+            while (folderByID(folderID).parent.isNotEmpty()) folderID = folderByID(folderID).parent;
+            return owner.session.folderPinnedTop(folderID);
+        };
+        topEnd = static_cast<int>(std::stable_partition(rows.begin(), rows.end(), pinnedRow) - rows.begin());
+        pinnedStart = static_cast<int>(rows.size());
+        // D29: pinned channels close the list in role order (bus, FX, master). A bus channel that
+        // stands for a folder is drawn by its folder row and keeps its place among the music.
+        std::vector<std::pair<int, int>> pinned; // rank, track index
+        for (int i = 0; i < count; ++i)
+        {
+            const auto identity = owner.session.trackIdentity(i);
+            const auto role = owner.session.role(identity);
+            if (!trackRole::isPinned(role) || owner.session.trackHidden(identity)) continue;
+            bool folderBus = false;
+            for (const auto& definition : folders)
+                if (definition.hasBus() && identity == definition.bus) folderBus = true;
+            if (folderBus) continue;
+            pinned.emplace_back(trackRole::pinnedRank(role), i);
+        }
+        std::stable_sort(pinned.begin(), pinned.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& entry : pinned)
+        {
+            Row row;
+            row.track = entry.second;
+            row.pinned = true;
+            rows.push_back(row);
+            if (hasMacroLane(owner.session.trackIdentity(entry.second)))
+            {
+                Row lane;
+                lane.laneOf = entry.second;
+                lane.pinned = true;
+                rows.push_back(lane);
+            }
+            emitAutomation(entry.second, 0, true);
+        }
+
+        rowTops.assign(1, headerHeight());
+        for (const auto& row : rows)
+        {
+            int value = row.isFolder ? (row.folderID == resizingFolder ? resizePreview : owner.session.folderHeight(row.folderID))
+                      : row.automationLane() ? row.automationHeight + automationLane::gutter
+                      : row.addLane ? automationLane::addRowHeight
+                      : row.takeLane() ? takeLaneHeightOf(row) + automationLane::gutter
+                      : row.laneOf >= 0 ? laneHeightFor(row.laneOf, row.depth) : 26;
+            if (row.track >= 0)
+            {
+                const auto identity = owner.session.trackIdentity(row.track);
+                value = identity == resizingTrack ? resizePreview : owner.session.trackHeight(identity);
+                if (row.isFolder) value = std::max(value, 26);
+            }
+            rowTops.push_back(rowTops.back() + value);
+        }
+    }
+    int top(int row) const
+    {
+        row = std::clamp(row, 0, static_cast<int>(rows.size()));
+        if (row < topEnd) return owner.viewport.getViewPositionY() + rowTops[static_cast<size_t>(row)];
+        // Every pinned row, the first one included, is laid out in the sticky block.
+        if (row < pinnedStart) return rowTops[static_cast<size_t>(row)];
+        return pinnedTop() + rowTops[static_cast<size_t>(row)] - rowTops[static_cast<size_t>(pinnedStart)];
+    }
+    int height(int row) const { return rowTops[static_cast<size_t>(std::clamp(row + 1, 0, static_cast<int>(rowTops.size()) - 1))]
+        - rowTops[static_cast<size_t>(std::clamp(row, 0, static_cast<int>(rowTops.size()) - 1))]; }
+    // D50: bottom of the sticky top block (the body top when nothing is pinned).
+    int topBlockBottom() const { return owner.viewport.getViewPositionY() + rowTops[static_cast<size_t>(topEnd)]; }
+    // A scrolling row whose top slid under the sticky top block.
+    bool underTopBlock(int row) const { return row >= topEnd && row < pinnedStart && topEnd > 0 && top(row) < topBlockBottom(); }
+    int pinnedHeight() const { return rowTops.back() - rowTops[static_cast<size_t>(pinnedStart)]; }
+    // Bottom of the scrolling musical rows in content coordinates.
+    int normalContentBottom() const { return rowTops[static_cast<size_t>(pinnedStart)]; }
+    // The pinned block hugs the bottom of the visible area, never above its own content.
+    int pinnedTop() const
+    {
+        if (pinnedStart >= static_cast<int>(rows.size())) return normalContentBottom();
+        const int visibleBottom = owner.viewport.getViewPositionY() + owner.viewport.getMaximumVisibleHeight();
+        return std::max(normalContentBottom(), visibleBottom - pinnedHeight());
+    }
+    // Scrollable content ends with the pinned block, so the last musical row can clear it.
+    int contentHeight() const { return normalContentBottom() + pinnedHeight() + 38; }
+    int rowAt(float y) const
+    {
+        if (y < bodyTop()) return -1;
+        if (y < topBlockBottom())
+        {
+            for (int r = 0; r < topEnd; ++r)
+                if (y < top(r) + height(r)) return r;
+            return -1;
+        }
+        if (pinnedStart < static_cast<int>(rows.size()) && y >= pinnedTop())
+        {
+            for (int r = pinnedStart; r < static_cast<int>(rows.size()); ++r)
+                if (y >= top(r) && y < top(r + 1)) return r;
+            return -1;
+        }
+        if (y >= normalContentBottom()) return -1;
+        return static_cast<int>(std::upper_bound(rowTops.begin(), rowTops.end(), y) - rowTops.begin()) - 1;
+    }
+    // Channel index for hit testing; a bus folder row stands for its bus channel.
+    int trackAt(float y) const
+    {
+        const int row = rowAt(y);
+        return row < 0 ? -1 : rows[static_cast<size_t>(row)].track;
+    }
+    int rowOfTrack(int track) const
+    {
+        for (size_t i = 0; i < rows.size(); ++i)
+            if (rows[i].track == track) return static_cast<int>(i);
+        return -1;
+    }
+    int rowOfFolder(const juce::String& id) const
+    {
+        for (size_t i = 0; i < rows.size(); ++i)
+            if (rows[i].isFolder && rows[i].folderID == id) return static_cast<int>(i);
+        return -1;
+    }
+    bool trackVisible(int track) const { return rowOfTrack(track) >= 0; }
+    int edgeAt(juce::Point<float> point) const
+    {
+        if (point.y < bodyTop()) return -1;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            // Pinned rows keep their fixed block: no resize handle above or below them.
+            if ((row.track < 0 && !row.isFolder) || row.pinned) continue;
+            // The last musical row ends where the scrolling content ends, not where the pinned
+            // block happens to float: its seam stays grabbable unless the footer covers it.
+            const bool lastScrollingRow = r + 1 == pinnedStart;
+            const auto boundary = lastScrollingRow ? normalContentBottom() : top(r) + height(r);
+            // A seam scrolled under the sticky top block belongs to the block, not to the row.
+            if (r >= topEnd && boundary < topBlockBottom() + 3) continue;
+            if (lastScrollingRow && pinnedStart < static_cast<int>(rows.size()) && pinnedTop() < boundary - 3)
+                continue;
+            if (std::abs(point.y - boundary) <= 3) return r;
+        }
+        return -1;
+    }
+    void updateHeight()
+    {
+        rebuildRows();
+        setSize(getWidth(), std::max(owner.viewport.getMaximumVisibleHeight(), contentHeight()));
+        updateControls();
+        repaint();
+    }
+    static juce::Rectangle<float> previewBounds(juce::Rectangle<float> rect)
+    {
+        const auto offset = std::min(17.0f, rect.getHeight() - 3);
+        return {rect.getX(), rect.getY() + offset, rect.getWidth(),
+                std::max(1.0f, rect.getHeight() - offset - 4)};
+    }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        if (hoverCut && !draggingCut) { hoverCut.reset(); repaint(); }
+    }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        hoverVelocity(e.position);
+        if (owner.tool == Arrangement::Tool::cut) repaint();
+        const bool partEnd = resizingPart.isValid() || (owner.tool != Arrangement::Tool::paint
+            && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut && partEndAt(e.position).has_value()
+            && !inlineAreaAt(e.position));
+        if (inLocatorBand(e.position))
+        {
+            setMouseCursor(locatorBand::cursor(owner.session, locatorRow(e.position), e.position.x,
+                                               [this](double beat) { return xOfBeat(beat); }));
+            return;
+        }
+        const bool noteEdge = !partEnd && inlineEdgeAt(e.position);
+        if (const auto cut = takeEdgeAt(e.position) < 0 ? compCutAt(e.position) : std::nullopt;
+            cut.has_value() != hoverCut.has_value() || (cut && hoverCut && (cut->part != hoverCut->part || cut->beat != hoverCut->beat)))
+        {
+            hoverCut = cut;
+            repaint();
+        }
+        if (hoverCut) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
+        setMouseCursor(edgeAt(e.position) >= 0 || laneEdgeAt(e.position) >= 0 || takeEdgeAt(e.position) >= 0 || inlineLaneEdgeAt(e.position) ? juce::MouseCursor::UpDownResizeCursor
+                      : noteEdge             ? juce::MouseCursor::LeftRightResizeCursor
+                      : inRuler(e.position)  ? juce::MouseCursor::PointingHandCursor
+                      : partEnd              ? juce::MouseCursor::LeftRightResizeCursor
+                                             : style::toolCursor(owner.currentToolIcon()));
+    }
+    bool inRuler(juce::Point<float> point) const
+    {
+        const int y = owner.viewport.getViewPositionY();
+        return point.y >= y && point.y < y + rowsHeight() && point.x >= owner.viewport.getViewPositionX() + labelWidth;
+    }
+    bool inLocatorBand(juce::Point<float> point) const
+    {
+        const int y = owner.viewport.getViewPositionY() + rowsHeight();
+        return point.y >= y && point.y < y + locator::bandHeight && point.x >= owner.viewport.getViewPositionX() + labelWidth;
+    }
+    int locatorRow(juce::Point<float> point) const
+    {
+        return juce::roundToInt(point.y) - owner.viewport.getViewPositionY() - rowsHeight();
+    }
+    float xOfBeat(double beat) const { return static_cast<float>(labelWidth + beat * scale); }
+    std::optional<locatorBand::Gesture> locatorGesture;
+    void scrubTo(float x, bool press)
+    {
+        // The press halts playback through seek(); later drag positions reuse the lighter scrub path.
+        const auto beat = std::max(0.0, (x - labelWidth) / scale);
+        const auto result = press ? owner.session.seek(beat) : owner.session.scrub(beat);
+        if (result.failed()) { if (owner.onError) owner.onError(result.getErrorMessage()); }
+        else if (owner.onSeek) owner.onSeek();
+    }
+    juce::Rectangle<float> bounds(const PartInfo& p) const
+    {
+        // Parts of a hidden (collapsed) channel keep their model position but render nowhere.
+        const int row = rowOfTrack(p.track);
+        if (row < 0 || (paintingTopBlock && row >= topEnd)) return { 0, -10000, 0, 0 };
+        return { static_cast<float>(labelWidth + p.start * scale),
+                 static_cast<float>(top(row) + 3),
+                 static_cast<float>(std::max(6.0, p.length * scale)), height(row) - 6.0f };
+    }
+    void paint(juce::Graphics& g) override
+    {
+        paintRows(g);
+        // The seam closing the global band: rows scrolled under the sticky header never show through it.
+        g.setColour(palette::divider.brighter(0.5f));
+        g.fillRect(0, bodyTop() - style::globalSeam, getWidth(), style::globalSeam);
+    }
+    void paintRows(juce::Graphics& g)
+    {
+        // D50: the sticky top block paints over the rows that scroll under it.
+        const juce::Rectangle<int> block(0, bodyTop(), getWidth(), topBlockBottom() - bodyTop());
+        if (block.isEmpty()) { paintContent(g); return; }
+        {
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.excludeClipRegion(block);
+            paintContent(g);
+        }
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(block);
+        const juce::ScopedValueSetter<bool> topOnly(paintingTopBlock, true);
+        paintContent(g);
+        // A stronger 2-pixel seam marks where the pinned block ends.
+        g.setColour(palette::divider.brighter(0.5f));
+        g.fillRect(0, block.getBottom() - 2, getWidth(), 2);
+    }
+    void paintContent(juce::Graphics& g)
+    {
+        g.fillAll(palette::canvas);
+        const auto area = g.getClipBounds();
+        const auto tracks = owner.session.trackNames();
+        if (tracks.isEmpty())
+        {
+            g.setColour(palette::text);
+            g.setFont(16.0f);
+            g.drawFittedText("No tracks yet\nDouble-click the empty track column, add a track from the command search, or import MIDI.",
+                             getLocalBounds().reduced(24), juce::Justification::centred, 2);
+            return;
+        }
+        g.setFont(13.0f);
+        // Inside the sticky block only pinned rows draw their seams: scrolled rows pass beneath it.
+        for (int i = 0; i < (paintingTopBlock ? topEnd : static_cast<int>(rows.size())); ++i)
+        {
+            const auto& background = rows[static_cast<size_t>(i)];
+            // D59.2: a macro lane is a recessed band (its macros' automation has lanes of its own).
+            if (background.macroLane())
+            {
+                g.setColour(palette::canvas.withAlpha(0.6f));
+                g.fillRect(0, top(i), getWidth(), height(i));
+            }
+            // D61: an automation lane is recessed under its track and opens with its resize gutter;
+            // the "+ Lane" gap is the arrangement background. Neither draws a row rule.
+            if (background.automationLane())
+            {
+                g.setColour(style::colours::automationLane);
+                g.fillRect(0, top(i), getWidth(), height(i));
+                g.setColour(palette::surface);
+                g.fillRect(0, top(i), getWidth(), automationLane::gutter);
+                continue;
+            }
+            if (background.addLane)
+            {
+                g.setColour(palette::background);
+                g.fillRect(0, top(i), getWidth(), height(i));
+                continue;
+            }
+            if (background.takeLane())
+            {
+                g.setColour(style::colours::automationLane);
+                g.fillRect(0, top(i), getWidth(), height(i));
+                g.setColour(palette::surface);
+                g.fillRect(0, top(i), getWidth(), automationLane::gutter);
+                continue;
+            }
+            g.setColour(palette::divider);
+            g.drawHorizontalLine(top(i) + height(i), 0, static_cast<float>(getWidth()));
+        }
+        // D61.3 review: the project grid draws here as in the piano roll (`grid` lines, bars in `barLine`), so a
+        // snap change shows; a grid finer than 8 px (twice the roll's limit: rows of parts, not notes) is left undrawn
+        // but still snaps.
+        const auto fromBeat = std::max(0.0, (area.getX() - labelWidth) / scale);
+        const auto toBeat = (area.getRight() - labelWidth) / scale + 1.0;
+        if (const auto step = owner.session.gridStep(fromBeat, scale); step <= 0 || step * scale >= 8)
+        {
+            g.setColour(palette::grid);
+            for (const auto beat : owner.session.gridLines(fromBeat, toBeat, scale))
+                g.drawVerticalLine(juce::roundToInt(labelWidth + beat * scale), static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
+        }
+        // D43: bar lines follow the document's meter map; the ruler band itself is painted by the
+        // sticky tempo lane through paintRuler.
+        const auto bars = meter::thinned(owner.session.barsInRange(fromBeat - 1.0, toBeat), scale, 8);
+        for (const auto& bar : bars)
+        {
+            const int x = juce::roundToInt(labelWidth + bar.start * scale);
+            g.setColour(palette::barLine);
+            g.drawVerticalLine(x, static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
+        }
+        paintAutomationLanes(g, area);
+        paintTakeLanes(g, area);
+        const auto selection = owner.session.selectedParts();
+        const auto contains = [](const std::vector<juce::ValueTree>& list, const juce::ValueTree& id)
+        { return std::find(list.begin(), list.end(), id) != list.end(); };
+        // UI09: parts displaced by a move drag lift: they paint last, over one shared shadow.
+        const bool lifting = dragging && (previewStart != moving.start || previewTrack != moving.track);
+        auto parts = owner.session.parts();
+        const auto isMoving = [&](const auto& part)
+        { return dragging && (part.identity == moving.identity || (groupDrag && contains(selection, part.identity))); };
+        const auto firstLifted = std::stable_partition(parts.begin(), parts.end(),
+                                                       [&](const auto& part) { return !(lifting && isMoving(part)); });
+        for (auto it = parts.begin(); it != parts.end(); ++it)
+        {
+            auto part = *it;
+            const bool selected = contains(selection, part.identity) || contains(marqueeHits, part.identity);
+            // D46: a group drag previews every selected part by the dragged part's offset.
+            if (isMoving(part))
+            {
+                part.start += previewStart - moving.start;
+                part.track += previewTrack - moving.track;
+            }
+            if (it == firstLifted)
+            {
+                juce::Path lifted;
+                for (auto l = firstLifted; l != parts.end(); ++l)
+                {
+                    auto shifted = *l;
+                    shifted.start += previewStart - moving.start;
+                    shifted.track += previewTrack - moving.track;
+                    lifted.addRoundedRectangle(bounds(shifted), 2.0f);
+                }
+                style::paintLiftShadow(g, lifted);
+            }
+            if (resizingPart.isValid() && part.identity == resizingPart) part.length = partResizePreview;
+            const auto rect = bounds(part);
+            if (!rect.intersects(area.toFloat())) continue;
+            // Parts inherit their track's colour, including parts created, recorded, imported,
+            // duplicated, pasted or moved onto the track; the default is the palette's first colour.
+            const auto colour = owner.session.trackColour(owner.session.trackIdentity(part.track));
+            // Selection keeps the track colour and adds an outline; the hue is never replaced.
+            g.setColour(colour);
+            g.fillRoundedRectangle(rect, 2);
+            g.setColour(foregroundOn(colour));
+            if (selected) g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+            if (isEraseTarget(part.identity))
+            {
+                // Erase strokes show what will disappear before one undoable commit.
+                g.setColour(palette::background.withAlpha(0.6f));
+                g.fillRoundedRectangle(rect, 2);
+                g.setColour(palette::danger);
+                g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+                continue;
+            }
+            g.setFont(11.0f);
+            g.drawText(part.name, juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2,
+                       std::max(0.0f, rect.getWidth() - 14), 13).toNearestInt(), juce::Justification::centredLeft);
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(rect.toNearestInt());
+            if (inlinePart(part)) { paintInline(g, part, colour); continue; }
+            const auto previewArea = previewBounds(rect);
+            for (const auto& mark : notePreview(owner.session.notes(part.identity), part.length, previewArea))
+                g.fillRect(mark);
+            paintCompMarks(g, part.identity, it->start, rect, foregroundOn(colour));
+        }
+        paintFolderThumbnails(g, parts, area);
+        if (const auto recording = owner.session.recordingPreview())
+        {
+            const auto rect = bounds(recording->part);
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(rect.toNearestInt());
+            g.setColour(palette::selection.withAlpha(0.35f));
+            g.fillRoundedRectangle(rect, 2);
+            g.setColour(palette::danger);
+            g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+            const auto previewArea = previewBounds(rect);
+            for (const auto& mark : notePreview(recording->notes, recording->part.length, previewArea)) g.fillRect(mark);
+            g.setFont(11.0f);
+            g.drawText("Recording", rect.reduced(5, 0).removeFromTop(16).toNearestInt(), juce::Justification::centredLeft);
+        }
+        {
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(static_cast<int>(labelWidth), 0, std::max(0, getWidth() - static_cast<int>(labelWidth)), getHeight());
+            paintPendingParts(g);
+            paintCuts(g);
+            // D45: every marker crosses the track rows, over the parts; a range also marks its end.
+            // The lanes' live preview is drawn, so a line follows the marker while it is dragged.
+            paintMarkerLines(g, static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
+        }
+        if (marqueeArmed && !marqueeRect.isEmpty()) style::paintRangeOverlay(g, marqueeRect, true);
+        const int left = owner.viewport.getViewPositionX();
+        {
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), getHeight());
+            drawPlayhead(g, static_cast<float>(labelWidth + playheadBeat * scale), 0, static_cast<float>(getHeight()), palette::accent);
+        }
+        // Paint after musical content so scrolling parts and the playhead stay behind the fixed column.
+        g.setColour(palette::surface);
+        g.fillRect(left, 0, labelWidth, getHeight());
+        g.setFont(13.0f);
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            if (paintingTopBlock && r >= topEnd) break;
+            const auto& row = rows[static_cast<size_t>(r)];
+            const int y = top(r), rowHeight = height(r);
+            const int indent = row.depth * indentStep;
+            // Children step right as a whole; the gutter left of them carries the folder rails.
+            const int x0 = left + indent, width0 = labelWidth - indent;
+            if (row.isFolder)
+            {
+                const auto info = folderOf(row.folderID);
+                const bool collapsed = owner.session.folderCollapsed(row.folderID);
+                const bool selectedRow = owner.session.selectedFolder() == row.folderID
+                    || (row.track >= 0 && std::find(owner.session.selectedTrackIdentities().begin(),
+                           owner.session.selectedTrackIdentities().end(),
+                           owner.session.trackIdentity(row.track)) != owner.session.selectedTrackIdentities().end());
+                g.setColour(selectedRow ? palette::field : palette::surface);
+                g.fillRect(x0, y, width0, rowHeight);
+                if (info.colour.getAlpha() > 0)
+                {
+                    g.setColour(info.colour);
+                    g.fillRect(x0, y, 4, rowHeight);
+                }
+                else
+                {
+                    g.setColour(palette::accent);
+                    g.fillRect(x0, y, 3, rowHeight);
+                }
+                // Disclosure triangle: collapsed folders hide every member row.
+                juce::Path triangle;
+                // Name line on top, like a track header; the subtitle sits under it, never over it.
+                const int nameLine = std::min(rowHeight, 22);
+                const float cx = static_cast<float>(left + 10 + indent), cy = y + nameLine * 0.5f;
+                if (collapsed) { triangle.addTriangle(cx - 3, cy - 4, cx + 4, cy, cx - 3, cy + 4); }
+                else { triangle.addTriangle(cx - 4, cy - 3, cx + 4, cy - 3, cx, cy + 4); }
+                g.setColour(palette::text);
+                g.fillPath(triangle);
+                g.setFont(13.0f);
+                g.drawText(info.name, left + 20 + indent, y, std::max(20, labelWidth - 50 - indent),
+                           nameLine, juce::Justification::centredLeft);
+                if (row.track < 0 && rowHeight >= 34)
+                {
+                    g.setFont(10.0f);
+                    g.setColour(palette::secondary);
+                    g.drawText("visual folder", left + 20 + indent, y + 19,
+                               std::max(20, labelWidth - 30 - indent), 12, juce::Justification::centredLeft);
+                    g.setFont(13.0f);
+                }
+                g.setColour(palette::divider);
+                g.drawHorizontalLine(y + rowHeight, static_cast<float>(left), static_cast<float>(left + labelWidth));
+                continue;
+            }
+            if (row.automationLane() || row.addLane)
+            {
+                // D61: the lane header is its own component; the gap keeps the arrangement background.
+                if (row.addLane)
+                {
+                    g.setColour(palette::background);
+                    g.fillRect(x0, y, width0, rowHeight);
+                    continue;
+                }
+                // The lane's 4 px gutter separates it from the row above across the header as well.
+                g.setColour(palette::surface);
+                g.fillRect(left, y, labelWidth, automationLane::gutter);
+                g.setColour(style::colours::automationHeader);
+                g.fillRect(x0, y + automationLane::gutter, width0, rowHeight - automationLane::gutter);
+                continue;
+            }
+            if (row.takeLane())
+            {
+                // D66: the gutter crosses the header; the header component paints the rest, one step in.
+                g.setColour(palette::surface);
+                g.fillRect(left, y, labelWidth, automationLane::gutter);
+                g.fillRect(x0, y + automationLane::gutter, width0, rowHeight - automationLane::gutter);
+                continue;
+            }
+            if (row.laneOf >= 0)
+            {
+                // D59.2: the macro lane's header: a recessed band with its caption; the grid paints the cells.
+                g.setColour(palette::canvas);
+                g.fillRect(x0, y, width0, rowHeight);
+                g.setColour(owner.session.trackColour(owner.session.trackIdentity(row.laneOf)));
+                g.fillRect(x0, y, 3, rowHeight);
+                g.setColour(palette::secondary);
+                g.setFont(style::font(9.0f).boldened());
+                g.drawText("MACROS", x0 + 8, y + 3, width0 - 16, laneCaption - 4, juce::Justification::centredLeft, false);
+                g.setFont(13.0f);
+                g.setColour(palette::divider);
+                g.drawHorizontalLine(y + rowHeight, static_cast<float>(left), static_cast<float>(left + labelWidth));
+                continue;
+            }
+            const int track = row.track;
+            const auto identity = owner.session.trackIdentity(track);
+            const auto& selected = owner.session.selectedTrackIdentities();
+            const bool rowSelected = std::find(selected.begin(), selected.end(), identity) != selected.end();
+            if (rowSelected)
+            {
+                g.setColour(palette::field);
+                g.fillRect(x0, y, width0, rowHeight);
+                g.setColour(palette::accent);
+                g.fillRect(x0, y, 3, rowHeight);
+            }
+            // A custom track colour adds only the 4px strip; the header surface stays neutral.
+            if (owner.session.trackHasColour(identity))
+            {
+                const auto colour = owner.session.trackColour(identity);
+                g.setColour(colour);
+                g.fillRect(x0, y, 4, rowHeight);
+                if (rowSelected)
+                {
+                    g.setColour(palette::accent);
+                    g.fillRect(x0, y, 3, rowHeight);
+                }
+            }
+            int nameX = x0 + 6;
+            const auto role = owner.session.role(identity);
+            auto nameWidth = Controls::nameWidthFor(width0, rowHeight, role, owner.session.hasPinnedMacros(identity),
+                                                    owner.session.trackTakeCount(identity) >= 2) - keybedWidthFor(row.track);
+            if (const auto badge = trackRole::label(role); badge.isNotEmpty())
+            {
+                // The master badge carries a longer word, so its chip grows instead of clipping.
+                const int chipWidth = badge == "MASTER" ? 46 : 26;
+                const juce::Rectangle<int> chip(nameX, y + (rowHeight >= 70 ? 3 : std::max(2, (rowHeight - 13) / 2)),
+                                                chipWidth, 13);
+                const auto chipColour = roleColour(role);
+                g.setColour(chipColour);
+                g.fillRoundedRectangle(chip.toFloat(), 3);
+                g.setColour(foregroundOn(chipColour));
+                g.setFont(9.0f);
+                g.drawText(badge, chip, juce::Justification::centred);
+                g.setFont(13.0f);
+                nameX = chip.getRight() + 4;
+                nameWidth = std::max(20, nameWidth - (chipWidth + 4));
+            }
+            // D66: a track whose record mode differs from Global says so at the end of its name line.
+            if (const auto own = owner.session.trackRecordMode(identity); own && rowHeight >= 70 && trackRole::acceptsClips(role))
+            {
+                const auto word = takes::name(*own);
+                g.setFont(10.0f);
+                const int wordWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), word)) + 2;
+                const int capWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), "REC")) + 5;
+                const int right = nameX + nameWidth;
+                g.setColour(*own == takes::Mode::replace ? palette::danger : *own == takes::Mode::newTake ? palette::accent : palette::secondary);
+                g.drawText(word, right - wordWidth, y, wordWidth, 22, juce::Justification::centredRight, false);
+                g.setColour(palette::secondary);
+                g.drawText("REC", right - wordWidth - capWidth, y, capWidth, 22, juce::Justification::centredLeft, false);
+                nameWidth = std::max(20, nameWidth - wordWidth - capWidth - 6);
+                g.setFont(13.0f);
+            }
+            g.setColour(palette::text);
+            // The MASTER chip already names the master row, so it carries no track name.
+            if (role != ProjectSession::TrackRole::master)
+                g.drawText(owner.session.trackName(identity), nameX, y, nameWidth,
+                       rowHeight >= 70 ? 22 : rowHeight, juce::Justification::centredLeft);
+            g.setColour(palette::divider);
+            g.drawHorizontalLine(y + rowHeight, static_cast<float>(left), static_cast<float>(left + labelWidth));
+        }
+        // Folder rails: one continuous 3-pixel rail per enclosing folder, at that folder's own indent and
+        // in its colour, so a nested group reads as a bracket without crossing any control.
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (row.depth <= 0 || (paintingTopBlock && r >= topEnd)) continue;
+            auto folder = row.isFolder ? folderOf(row.folderID).parent
+                                       : owner.session.trackFolder(owner.session.trackIdentity(row.owner()));
+            for (int level = row.depth - 1; level >= 0 && folder.isNotEmpty(); --level, folder = folderOf(folder).parent)
+            {
+                const auto colour = folderOf(folder).colour;
+                g.setColour(colour.getAlpha() > 0 ? colour : palette::accent);
+                g.fillRect(left + level * indentStep, top(r), 3, height(r));
+            }
+        }
+        paintInlineKeybeds(g, left);
+        paintDragIndicator(g, left);
+        g.setColour(palette::divider);
+        g.drawVerticalLine(left + labelWidth - 1, 0, static_cast<float>(getHeight()));
+        paintPinnedBlock(g, left);
+    }
+    // D51: a folder row shows its members' parts, nested folders included, as dimmed read-only
+    // miniatures: one band per member, merged when the members outnumber readable bands.
+    void paintFolderThumbnails(juce::Graphics& g, const std::vector<PartInfo>& parts, juce::Rectangle<int> clip)
+    {
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.isFolder || (paintingTopBlock && r >= topEnd)) continue;
+            const juce::Rectangle<float> stripe(static_cast<float>(labelWidth), top(r) + 3.0f,
+                static_cast<float>(getWidth() - labelWidth), height(r) - 6.0f);
+            if (!stripe.intersects(clip.toFloat())) continue;
+            const auto members = owner.session.folderTracksDeep(row.folderID);
+            const int count = static_cast<int>(members.size());
+            if (count == 0) continue;
+            const int bands = std::clamp(static_cast<int>(stripe.getHeight() / 3.0f), 1, count);
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(stripe.getSmallestIntegerContainer());
+            for (const auto& part : parts)
+            {
+                const auto identity = owner.session.trackIdentity(part.track);
+                const auto member = std::find(members.begin(), members.end(), identity);
+                if (member == members.end()) continue;
+                style::FolderPart thumb { part.start, part.length,
+                    static_cast<int>(member - members.begin()) * bands / count, owner.session.trackColour(identity) };
+                const auto rect = style::folderPartBounds(stripe, thumb, 0, stripe.getWidth() / scale, bands);
+                if (!rect || !rect->intersects(clip.toFloat())) continue;
+                // Segments only: notes stay in the member rows.
+                g.setColour(thumb.colour.withMultipliedAlpha(0.45f));
+                g.fillRect(*rect);
+            }
+        }
+    }
+    // D43: bar numbers follow the meter map, and a bar that starts a change also shows that meter,
+    // so a 6/8 section is readable without a separate lane. Drawn in the sticky lane's coordinates.
+    void paintRuler(juce::Graphics& g)
+    {
+        const int left = owner.viewport.getViewPositionX();
+        const int band = rulerHeight();
+        g.setColour(palette::canvas);
+        g.fillRect(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band);
+        g.setColour(palette::surface);
+        g.fillRect(left, 0, labelWidth, band);
+        const auto fromBeat = std::max(0.0, static_cast<double>(left) / scale - 1.0);
+        const auto toBeat = (left + owner.viewport.getMaximumVisibleWidth() - labelWidth) / scale + 1.0;
+        const auto changes = owner.session.timeSignatures();
+        for (const auto& row : timelineRows::layout(owner.session.rulerRows(), rulerBase))
+        {
+            if (row.format != timecode::Format::bars) continue;
+            g.setFont(13.0f);
+            for (const auto& bar : meter::thinned(owner.session.barsInRange(fromBeat, toBeat), scale, 40))
+            {
+                const int x = juce::roundToInt(labelWidth + bar.start * scale);
+                if (x < left + labelWidth) continue;
+                g.setColour(palette::grid);
+                g.drawVerticalLine(x, static_cast<float>(row.top), static_cast<float>(row.top + row.height));
+                g.setColour(palette::secondary);
+                const bool startsChange = std::any_of(changes.begin(), changes.end(), [&bar](const meter::Change& change)
+                { return std::abs(change.startBeat - bar.start) < 1.0e-6; });
+                auto label = juce::String(bar.number);
+                if (startsChange) label += "  " + juce::String(bar.numerator) + "/" + juce::String(bar.denominator);
+                g.drawText(label, x + 4, row.top, 90, row.height, juce::Justification::centredLeft);
+            }
+        }
+        // D44: Timecode, Time and Samples stack under the first row with their names in the header column.
+        timelineRows::paintExtraRows(g, owner.session, rulerBase, { left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band },
+                                     fromBeat, toBeat, [this](double beat) { return static_cast<float>(labelWidth + beat * scale); });
+        timelineRows::paintCaptions(g, owner.session, rulerBase, { left, 0, labelWidth, band });
+        locatorBand::paint(g, owner.session, { left + labelWidth, rowsHeight(), std::max(0, getWidth() - left - labelWidth), locator::bandHeight },
+                           [this](double beat) { return xOfBeat(beat); }, locatorGesture);
+        locatorBand::paintCaptions(g, { left, rowsHeight(), labelWidth, locator::bandHeight });
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band);
+        drawPlayhead(g, static_cast<float>(labelWidth + playheadBeat * scale), 0, static_cast<float>(band), palette::accent);
+    }
+    // D45: every marker crosses the rows from top to bottom, the pinned footer included.
+    void paintMarkerLines(juce::Graphics& g, float top, float bottom)
+    {
+        for (const auto& m : markers.shown())
+        {
+            if (m.id == 0) continue; // the ghost of a marker being created
+            const auto colour = MarkerLanes::colourOf(owner.session, m);
+            g.setColour(colour.withAlpha(0.85f));
+            g.drawVerticalLine(juce::roundToInt(labelWidth + m.start * scale), top, bottom);
+            if (!m.range) continue;
+            g.setColour(colour.withAlpha(0.45f));
+            g.drawVerticalLine(juce::roundToInt(labelWidth + m.end * scale), top, bottom);
+        }
+    }
+    // The pinned block is an opaque footer: scrolled music never shows through it, and the same
+    // beat grid and playhead continue across it so the footer still reads as part of the timeline.
+    void paintPinnedBlock(juce::Graphics& g, int left)
+    {
+        const int count = static_cast<int>(rows.size());
+        if (pinnedStart >= count) return;
+        const int y = pinnedTop(), band = pinnedHeight();
+        const int laneX = left + labelWidth;
+        const int laneWidth = std::max(0, getWidth() - laneX);
+        g.setColour(palette::canvas);
+        g.fillRect(laneX, y, laneWidth, band);
+        // D43: the footer's bar grid is the same meter map the ruler above it draws.
+        const auto bars = meter::thinned(owner.session.barsInRange(
+            std::max(0.0, (owner.viewport.getViewPositionX() - labelWidth) / scale) - 1.0,
+            (owner.viewport.getViewPositionX() + owner.viewport.getMaximumVisibleWidth() - labelWidth) / scale + 1.0), scale, 8);
+        g.setColour(palette::grid);
+        for (const auto& bar : bars)
+            g.drawVerticalLine(juce::roundToInt(labelWidth + bar.start * scale), static_cast<float>(y), static_cast<float>(y + band));
+        for (int r = pinnedStart; r < count; ++r)
+        {
+            g.setColour(palette::divider);
+            g.drawHorizontalLine(top(r + 1), static_cast<float>(laneX), static_cast<float>(getWidth()));
+        }
+        // A stronger rule separates the pinned footer from the scrolling music above it.
+        g.setColour(palette::divider);
+        g.drawHorizontalLine(y - 1, 0, static_cast<float>(getWidth()));
+        {
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(laneX, y, laneWidth, band);
+            paintMarkerLines(g, static_cast<float>(y), static_cast<float>(y + band));
+        }
+        drawPlayhead(g, static_cast<float>(labelWidth + playheadBeat * scale), static_cast<float>(y),
+                     static_cast<float>(y + band), palette::accent);
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (partNameEditor.isVisible() && !finishPartRename()) return;
+        // D66 addition: double-clicking a part on a take lane opens that take in the MIDI editor.
+        if (const int takeRow = rowAt(e.position.y); takeRow >= 0 && rows[static_cast<size_t>(takeRow)].takeLane()
+            && e.position.x >= owner.viewport.getViewPositionX() + labelWidth && takeEdgeAt(e.position) < 0)
+        {
+            const auto& row = rows[static_cast<size_t>(takeRow)];
+            compRow = -1;
+            const double beat = beatAt(e.position.x);
+            for (const auto& part : partsOn(row.laneOf))
+                if (beat >= part.start && beat < part.start + part.length && owner.session.partTakeCount(part.identity) > row.take)
+                {
+                    owner.editTake(part.identity, row.take);
+                    return;
+                }
+            return;
+        }
+        if (const int laneRow = rowAt(e.position.y); laneRow >= 0 && rows[static_cast<size_t>(laneRow)].automationLane()
+            && e.position.x >= owner.viewport.getViewPositionX() + labelWidth)
+        {
+            if (const auto context = laneContext(laneRow, e.position.x))
+                if (const auto point = automationEditor.pointUnder(owner.session, *context, e.position))
+                    owner.editAutomationPoint(context->track, context->key, *point, e.getScreenPosition(), context->part);
+            return;
+        }
+        if (const auto part = inlineAreaAt(e.position))
+        {
+            if (const auto dot = velocityDotAt(*part, e.position)) editVelocity(*part, *dot);
+            return;
+        }
+        if (edgeAt(e.position) >= 0) return;
+        const auto left = owner.viewport.getViewPositionX();
+        const int rowIndex = rowAt(e.position.y);
+        const auto* rowData = rowIndex >= 0 ? &rows[static_cast<size_t>(rowIndex)] : nullptr;
+        if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && rowData != nullptr && rowData->laneOf < 0
+            && e.position.x >= left + 4
+            && e.position.x < left + 4 + Controls::nameWidthFor(labelWidth, height(rowIndex),
+                   rowData->track >= 0 ? owner.session.role(owner.session.trackIdentity(rowData->track))
+                                       : ProjectSession::TrackRole::hybrid,
+                   rowData->track >= 0 && owner.session.hasPinnedMacros(owner.session.trackIdentity(rowData->track)),
+                   rowData->track >= 0 && owner.session.trackTakeCount(owner.session.trackIdentity(rowData->track)) >= 2)
+            && e.position.y < top(rowIndex) + (height(rowIndex) >= 70 ? 22 : height(rowIndex)))
+        {
+            if (rowData->isFolder) owner.renameFolder(rowData->folderID);
+            else if (rowData->track >= 0) owner.renameTrack(owner.session.trackIdentity(rowData->track));
+            return;
+        }
+        if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu()
+            && e.position.x >= left + labelWidth)
+            for (const auto& part : owner.session.parts())
+                if (bounds(part).contains(e.position))
+                {
+                    dragging = false;
+                    // D46: double-clicking a selected part opens the whole selection with it active.
+                    if (!owner.session.setActivePart(part.identity)) owner.session.selectPart(part.identity);
+                    if (owner.onOpenEditor) owner.onOpenEditor();
+                    return;
+                }
+        if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && e.getNumberOfClicks() == 2
+            && e.position.x >= left && e.position.x < left + labelWidth
+            && e.position.y >= bodyTop() && rowAt(e.position.y) < 0)
+            owner.apply(owner.session.addTrack());
+    }
+    void setPlayhead(double beat)
+    {
+        if (beat == playheadBeat) return;
+        const auto invalidate = [this](double position)
+        {
+            const auto x = labelWidth + position * scale;
+            if (x >= labelWidth - 4 && x <= getWidth() + 4)
+                repaint(juce::Rectangle<float>(static_cast<float>(x - 5), 0, 10, static_cast<float>(getHeight())).getSmallestIntegerContainer());
+        };
+        invalidate(playheadBeat);
+        playheadBeat = beat;
+        invalidate(playheadBeat);
+    }
+    void selectHeaderRow(juce::Point<float> position, bool extend)
+    {
+        const int row = rowAt(position.y);
+        if (row < 0) return;
+        const auto& rowData = rows[static_cast<size_t>(row)];
+        const int left = owner.viewport.getViewPositionX();
+        if (rowData.isFolder)
+        {
+            // The disclosure triangle toggles the folder; the rest of the row selects it.
+            const int triangleX = left + 12 + rowData.depth * indentStep;
+            if (position.x <= triangleX + 4)
+                owner.session.setFolderCollapsed(rowData.folderID, !owner.session.folderCollapsed(rowData.folderID));
+            if (rowData.track >= 0) owner.session.selectTrack(rowData.track, extend);
+            else owner.session.clearTrackSelection();
+            owner.session.selectFolder(rowData.folderID);
+            partKeyboardTarget = false;
+            if (isShowing()) grabKeyboardFocus();
+            if (owner.onChanged) owner.onChanged();
+            repaint();
+            return;
+        }
+        // A macro lane's header selects the channel it belongs to.
+        if (owner.session.selectTrack(rowData.owner(), extend))
+        {
+            partKeyboardTarget = false;
+            if (isShowing()) grabKeyboardFocus();
+            if (owner.onChanged) owner.onChanged();
+            repaint();
+        }
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (partNameEditor.isVisible() && !finishPartRename()) return;
+        if (nameEditor.isVisible() && !finishRename()) return;
+        dragging = scrubbingPlayhead = false;
+        noteKeyboardTarget = false;
+        laneKeyboardTarget = false;
+        const bool inHeader = e.position.x < owner.viewport.getViewPositionX() + labelWidth;
+        const int popupRow = rowAt(e.position.y);
+        // D61: the lane's own menu, on its band.
+        if (e.mods.isPopupMenu() && popupRow >= 0 && rows[static_cast<size_t>(popupRow)].automationLane() && !inHeader)
+        {
+            const auto& row = rows[static_cast<size_t>(popupRow)];
+            const auto track = owner.session.trackIdentity(row.laneOf);
+            focusLane(track, row.automation);
+            owner.showAutomationLaneMenu(track, row.automation, e.getScreenPosition());
+            return;
+        }
+        // D66 addition: a take lane's bottom seam resizes that lane.
+        if (const int takeEdge = takeEdgeAt(e.position); takeEdge >= 0 && e.mods.isLeftButtonDown() && !e.mods.isPopupMenu())
+        {
+            const auto& edgeRow = rows[static_cast<size_t>(takeEdge)];
+            resizingTakeTrack = owner.session.trackIdentity(edgeRow.laneOf);
+            resizingTakeIndex = edgeRow.take;
+            focusTake(resizingTakeTrack, resizingTakeIndex);
+            resizeOriginal = resizePreview = owner.session.takeLaneHeight(resizingTakeTrack, resizingTakeIndex);
+            resizeDownY = e.position.y;
+            setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+            return;
+        }
+        // D66 addition: a comp cut on a take lane is dragged between its neighbours (one undo step on release).
+        if (const auto cut = e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() ? compCutAt(e.position) : std::nullopt)
+        {
+            focusTake(cut->track, cut->take);
+            draggingCut = cut;
+            cutPreview = cut->beat;
+            setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+            repaint();
+            return;
+        }
+        // D66: a take lane's band: its menu, or with Select a drag that comps the range (one undo step on release).
+        focusedTakeIndex = -1;
+        if (popupRow >= 0 && rows[static_cast<size_t>(popupRow)].takeLane() && !inHeader)
+        {
+            const auto& row = rows[static_cast<size_t>(popupRow)];
+            focusTake(owner.session.trackIdentity(row.laneOf), row.take);
+            if (e.mods.isPopupMenu()) { owner.showTakeLaneMenu(e.getScreenPosition()); return; }
+            focusedTakePart = {};
+            for (const auto& part : partsOn(row.laneOf))
+                if (const double beat = beatAt(e.position.x); beat >= part.start && beat < part.start + part.length
+                    && owner.session.partTakeCount(part.identity) > row.take)
+                    focusedTakePart = part.identity;
+            if (owner.tool == Arrangement::Tool::select)
+            {
+                compRow = popupRow;
+                compAnchor = compEnd = e.mods.isAltDown() ? beatAt(e.position.x) : owner.session.snapToGrid(beatAt(e.position.x), scale);
+                repaint();
+            }
+            return;
+        }
+        if (e.mods.isPopupMenu())
+        {
+            const auto row = trackAt(e.position.y);
+            // D43: right-clicking the bars row sets the meter of the bar under the pointer; D44: every
+            // ruler row also lists the timeline rows.
+            // The empty ruler band above the tempo header opens the same rows/markers menu.
+            const auto bandY = e.position.y - owner.viewport.getViewPositionY();
+            if (inHeader && bandY >= 0 && bandY < rulerHeight())
+            {
+                partKeyboardTarget = false;
+                if (isShowing()) grabKeyboardFocus();
+                owner.showMeterMenu(owner.session.positionInBeats(), e.getScreenPosition(), false);
+                return;
+            }
+            if (inRuler(e.position) || inLocatorBand(e.position))
+            {
+                partKeyboardTarget = false;
+                if (isShowing()) grabKeyboardFocus();
+                const auto y = juce::roundToInt(e.position.y) - owner.viewport.getViewPositionY();
+                bool barsRow = false;
+                for (const auto& row : timelineRows::layout(owner.session.rulerRows(), rulerBase))
+                    barsRow |= row.format == timecode::Format::bars && y >= row.top && y < row.top + row.height;
+                owner.showMeterMenu(std::max(0.0, (e.position.x - labelWidth) / scale), e.getScreenPosition(), barsRow);
+                return;
+            }
+            if (popupRow >= 0 && inHeader && rows[static_cast<size_t>(popupRow)].isFolder)
+            {
+                partKeyboardTarget = false;
+                if (isShowing()) grabKeyboardFocus();
+                owner.showFolderMenu(rows[static_cast<size_t>(popupRow)].folderID, e.getScreenPosition());
+                return;
+            }
+            if (inHeader && e.position.y >= bodyTop())
+            {
+                const auto names = owner.session.trackNames();
+                if (row >= 0 && row < names.size())
+                {
+                    partKeyboardTarget = false;
+                    if (isShowing()) grabKeyboardFocus();
+                    owner.showTrackMenu(owner.session.trackIdentity(row), e.getScreenPosition());
+                }
+            }
+            else if (!inHeader && e.position.y >= bodyTop())
+            {
+                const auto parts = owner.session.parts();
+                for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+                    if (bounds(*it).contains(e.position))
+                    {
+                        partKeyboardTarget = true;
+                        if (isShowing()) grabKeyboardFocus();
+                        owner.showPartMenu(it->identity, owner.session.trackIdentity(it->track), it->start, e.getScreenPosition());
+                        return;
+                    }
+                const auto track = owner.session.trackIdentity(row);
+                if (track.isValid())
+                {
+                    partKeyboardTarget = false;
+                    owner.session.selectTrack(row);
+                    if (isShowing()) grabKeyboardFocus();
+                    if (owner.onChanged) owner.onChanged();
+                    owner.showPartMenu({}, track, std::max(0.0, std::floor((e.position.x - labelWidth) / scale)), e.getScreenPosition());
+                }
+            }
+            return;
+        }
+        if (!e.mods.isLeftButtonDown()) return;
+        if (isShowing()) grabKeyboardFocus();
+        // D61: a lane's bottom seam resizes it; its band is edited by the armed tool.
+        if (const int laneEdge = laneEdgeAt(e.position); laneEdge >= 0)
+        {
+            const auto& edgeRow = rows[static_cast<size_t>(laneEdge)];
+            resizingLaneTrack = owner.session.trackIdentity(edgeRow.laneOf);
+            resizingLaneKey = edgeRow.automation;
+            resizeOriginal = resizePreview = edgeRow.automationHeight;
+            resizeDownY = e.position.y;
+            setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+            return;
+        }
+        if (const int laneRow = rowAt(e.position.y); laneRow >= 0 && rows[static_cast<size_t>(laneRow)].automationLane() && !inHeader)
+        {
+            const auto& row = rows[static_cast<size_t>(laneRow)];
+            focusLane(owner.session.trackIdentity(row.laneOf), row.automation);
+            const auto tool = owner.tool == Arrangement::Tool::draw ? automationLane::Editor::Tool::draw
+                            : owner.tool == Arrangement::Tool::paint ? automationLane::Editor::Tool::paint
+                            : owner.tool == Arrangement::Tool::erase ? automationLane::Editor::Tool::erase
+                            : owner.tool == Arrangement::Tool::cut ? automationLane::Editor::Tool::cut
+                            : owner.tool == Arrangement::Tool::shape ? automationLane::Editor::Tool::shape
+                                                                    : automationLane::Editor::Tool::select;
+            if (const auto context = laneContext(laneRow, e.position.x))
+                automationEditor.press(owner.session, *context, tool, e);
+            else if (tool == automationLane::Editor::Tool::draw || tool == automationLane::Editor::Tool::paint
+                     || tool == automationLane::Editor::Tool::shape)
+                owner.apply(juce::Result::fail(noPartMessage(laneRow, e.position.x)));
+            else
+                automationEditor.clearSelection();
+            repaint();
+            return;
+        }
+        if (rowAt(e.position.y) >= 0 && rows[static_cast<size_t>(rowAt(e.position.y))].addLane) return;
+        if (const int edge = edgeAt(e.position); edge >= 0)
+        {
+            partKeyboardTarget = false;
+            // A visual folder row resizes its own height; a channel or bus-folder row its channel's.
+            const auto& edgeRow = rows[static_cast<size_t>(edge)];
+            if (edgeRow.track >= 0)
+            {
+                resizingTrack = owner.session.trackIdentity(edgeRow.track);
+                resizeOriginal = resizePreview = owner.session.trackHeight(resizingTrack);
+            }
+            else
+            {
+                resizingFolder = edgeRow.folderID;
+                resizeOriginal = resizePreview = owner.session.folderHeight(resizingFolder);
+            }
+            resizeDownY = e.position.y;
+            setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+            return;
+        }
+        if (inHeader)
+        {
+            if (e.position.y >= bodyTop())
+            {
+                selectHeaderRow(e.position, e.mods.isShiftDown());
+                // Selecting ran a refresh, which cancels gestures: arm the drag afterwards.
+                const int row = rowAt(e.position.y);
+                if (row >= 0 && !rows[static_cast<size_t>(row)].isFolder && rows[static_cast<size_t>(row)].track >= 0
+                    && !rows[static_cast<size_t>(row)].pinned)
+                {
+                    dragArmed = true;
+                    dragActive = false;
+                    draggedTrack = owner.session.trackIdentity(rows[static_cast<size_t>(row)].track);
+                    dragDownPoint = e.position;
+                    updateDropTarget(e.position.y);
+                }
+            }
+            return;
+        }
+        if (inLocatorBand(e.position))
+        {
+            partKeyboardTarget = false;
+            locatorGesture = locatorBand::begin(owner.session, locatorRow(e.position), e.position.x, beatAt(e.position.x),
+                                                [this](double beat) { return xOfBeat(beat); });
+            return;
+        }
+        if (inRuler(e.position))
+        {
+            scrubbingPlayhead = true;
+            scrubTo(e.position.x, true);
+            return;
+        }
+        if (owner.tool == Arrangement::Tool::cut && e.position.y >= bodyTop())
+        {
+            beginCut(e);
+            return;
+        }
+        // D49: an inline part's note area edits notes; its label strip keeps part behaviour below.
+        if (const auto part = inlineAreaAt(e.position))
+        {
+            beginNoteGesture(*part, e);
+            return;
+        }
+        if (owner.tool == Arrangement::Tool::erase)
+        {
+            erasing = true;
+            collectErase(e.position, true);
+            return;
+        }
+        if (owner.tool == Arrangement::Tool::paint && e.position.y >= bodyTop())
+        {
+            beginPaint(e.position);
+            repaint();
+            return;
+        }
+        if (const auto end = partEndAt(e.position))
+        {
+            partKeyboardTarget = true;
+            owner.session.selectPart(end->identity);
+            if (owner.onChanged) owner.onChanged();
+            // Selecting refreshed the timeline and cancelled gestures; arm the resize afterwards.
+            resizingPart = end->identity;
+            partResizeStart = end->start;
+            partResizeOriginal = partResizePreview = end->length;
+            partResizeDownX = e.position.x;
+            setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
+        const auto parts = owner.session.parts();
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+            if (bounds(*it).contains(e.position))
+            {
+                partKeyboardTarget = true;
+                // D46: Cmd toggles a part, Shift selects the range from the last clicked part.
+                if (e.mods.isCommandDown() || (e.mods.isShiftDown() && rangeAnchor.isValid()))
+                {
+                    if (e.mods.isCommandDown()) togglePart(it->identity);
+                    else selectRange(it->identity);
+                    if (owner.onChanged) owner.onChanged();
+                    return;
+                }
+                rangeAnchor = it->identity;
+                moving = *it;
+                down = e.position;
+                previewStart = moving.start;
+                previewTrack = moving.track;
+                // Pressing a part of a multi-selection keeps it for a group drag; a click without a
+                // drag collapses the selection to that part on release.
+                const bool group = owner.session.isPartSelected(moving.identity) && owner.session.selectedParts().size() > 1;
+                if (group) owner.session.setActivePart(moving.identity);
+                else owner.session.selectPart(moving.identity);
+                if (owner.onChanged) owner.onChanged();
+                dragging = true;
+                groupDrag = group;
+                dragMoved = false;
+                return;
+            }
+        if (e.position.y >= bodyTop())
+        {
+            partKeyboardTarget = false;
+            const auto track = trackAt(e.position.y);
+            // Drawing stays on hybrid channels; FX returns and buses never host clips.
+            if (owner.tool == Arrangement::Tool::draw && track >= 0 && track < owner.session.trackNames().size()
+                && owner.session.canAcceptParts(owner.session.trackIdentity(track)))
+            {
+                partKeyboardTarget = true;
+                owner.apply(owner.session.addPart(track, std::max(0.0, std::floor((e.position.x - labelWidth) / scale))));
+            }
+            else
+            {
+                if (owner.session.selectTrack(track) && owner.onChanged) owner.onChanged();
+                // D46: with Select, a drag from empty track space draws a part marquee.
+                if (owner.tool == Arrangement::Tool::select || owner.tool == Arrangement::Tool::shape)
+                {
+                    marqueeArmed = true;
+                    marqueeExtend = e.mods.isCommandDown();
+                    marqueeDown = e.position;
+                    marqueeRect = {};
+                    marqueeHits.clear();
+                }
+            }
+        }
+    }
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        // Native text keys must not become part/track commands.
+        if (nameEditor.isVisible() || partNameEditor.isVisible()) return false;
+        if (noteGesture != NoteGesture::none)
+        {
+            if (key == juce::KeyPress(juce::KeyPress::escapeKey)) cancelNoteGesture();
+            return true; // Do not let editing shortcuts mutate the project mid-gesture.
+        }
+        if (resizingPart.isValid())
+        {
+            if (key == juce::KeyPress(juce::KeyPress::escapeKey))
+            {
+                cancel();
+                owner.refresh(); // discard a widened preview and restore the timeline geometry
+            }
+            return true; // Do not let editing shortcuts mutate the project mid-gesture.
+        }
+        if (resizingTrack.isValid() || resizingFolder.isNotEmpty() || locatorGesture)
+        {
+            if (key == juce::KeyPress(juce::KeyPress::escapeKey)) cancel();
+            return true; // Do not let editing shortcuts mutate the project mid-gesture.
+        }
+        if (automationEditor.active() || resizingLaneTrack.isValid() || resizingTakeTrack.isValid() || draggingCut)
+        {
+            if (key == juce::KeyPress(juce::KeyPress::escapeKey)) { cancel(); repaint(); }
+            return true;
+        }
+        // D61: Delete removes the selected automation points before any track or part command sees it.
+        if (automationEditor.hasSelection() && (key == juce::KeyPress(juce::KeyPress::deleteKey) || key == juce::KeyPress(juce::KeyPress::backspaceKey)))
+        {
+            owner.apply(automationEditor.deleteSelection(owner.session));
+            owner.refresh();
+            return true;
+        }
+        if (owner.onCommandKey) return owner.onCommandKey(key, partKeyboardTarget);
+        for (int action = 1; action <= 5; ++action)
+        {
+            const bool alternateDelete = action == 4 && key == juce::KeyPress(juce::KeyPress::deleteKey);
+            if (key != partShortcut(action) && !alternateDelete) continue;
+            if (action == 4 && !partKeyboardTarget)
+            {
+                owner.confirmDeleteTracks(owner.session.selectedTrackIdentities());
+                return true;
+            }
+            if (action != 5 && (!partKeyboardTarget || !owner.session.selectedPart().isValid())) return false;
+            if (action == 5 && (!owner.session.canPastePart() || !owner.session.selectedTrackIdentity().isValid())) return false;
+            cancel();
+            owner.performPartAction(action, owner.session.selectedPart(), owner.session.selectedTrackIdentity(),
+                                    owner.session.positionInBeats());
+            if (action == 3 || action == 5) partKeyboardTarget = true;
+            return true;
+        }
+        return false;
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (automationEditor.active()) { automationEditor.drag(e); repaint(); return; }
+        if (compRow >= 0)
+        {
+            compEnd = e.mods.isAltDown() ? beatAt(e.position.x) : owner.session.snapToGrid(beatAt(e.position.x), scale);
+            repaint();
+            return;
+        }
+        if (draggingCut)
+        {
+            // Snapped (Alt: free); the narrowed section keeps at least one grid step (Alt: one tick).
+            const double beat = beatAt(e.position.x);
+            const double step = e.mods.isAltDown() ? 1.0 / 960.0 : std::max(1.0 / 960.0, owner.session.gridStep(beat, scale));
+            const double wanted = e.mods.isAltDown() ? beat : owner.session.snapToGrid(beat, scale);
+            if (draggingCut->low + step <= draggingCut->high - step)
+                cutPreview = std::clamp(wanted, draggingCut->low + step, draggingCut->high - step);
+            repaint();
+            return;
+        }
+        if (resizingLaneTrack.isValid())
+        {
+            resizePreview = std::clamp(resizeOriginal + juce::roundToInt(e.position.y - resizeDownY),
+                ProjectSession::automationLaneMinimum, ProjectSession::automationLaneMaximum);
+            updateHeight();
+            return;
+        }
+        if (resizingTakeTrack.isValid())
+        {
+            resizePreview = std::clamp(resizeOriginal + juce::roundToInt(e.position.y - resizeDownY), trackHeight::minimum, trackHeight::maximum);
+            updateHeight();
+            return;
+        }
+        if (noteGesture != NoteGesture::none) { dragNoteGesture(e); return; }
+        if (erasing) { collectErase(e.position, false); return; }
+        if (cutting) { extendCut(e); return; }
+        if (painting) { extendPaint(e.position.x); return; }
+        if (locatorGesture)
+        {
+            // D39 snap at the sequencer scale; Alt bypasses it.
+            locatorBand::update(*locatorGesture, beatAt(e.position.x), [this, alt = e.mods.isAltDown()](double beat)
+            { return alt ? beat : owner.session.snapToGrid(beat, scale); });
+            lane.repaint();
+            return;
+        }
+        if (resizingPart.isValid())
+        {
+            const auto minimumEnd = partResizeStart + 1.0;
+            const auto maximumEnd = std::max(minimumEnd, 1000000.0);
+            auto end = partResizeStart + partResizeOriginal + (e.position.x - partResizeDownX) / scale;
+            // D39: the project grid at the sequencer scale; Alt bypasses it.
+            if (!e.mods.isAltDown()) end = owner.session.snapToGrid(end, scale);
+            end = std::clamp(end, minimumEnd, maximumEnd);
+            partResizePreview = end - partResizeStart;
+            setSize(std::max(getWidth(), juce::roundToInt(labelWidth + end * scale + 16)), getHeight());
+            repaint();
+            return;
+        }
+        if (dragArmed)
+        {
+            if (!dragActive && std::abs(e.position.y - dragDownPoint.y) < 4) return;
+            dragActive = true;
+            updateDropTarget(e.position.y);
+            repaint();
+            return;
+        }
+        if (scrubbingPlayhead)
+        {
+            scrubTo(e.position.x, false);
+            return;
+        }
+        if (resizingTrack.isValid() || resizingFolder.isNotEmpty())
+        {
+            resizePreview = std::clamp(resizeOriginal + juce::roundToInt(e.position.y - resizeDownY),
+                trackHeight::minimum, trackHeight::maximum);
+            updateHeight();
+            return;
+        }
+        if (marqueeArmed)
+        {
+            marqueeRect = juce::Rectangle<float>(marqueeDown, e.position);
+            marqueeHits.clear();
+            for (const auto& part : owner.session.parts())
+                if (bounds(part).intersects(marqueeRect)) marqueeHits.push_back(part.identity);
+            repaint();
+            return;
+        }
+        if (!dragging) return;
+        if (e.position.getDistanceFrom(down) > 2.0f) dragMoved = true;
+        const auto start = moving.start + (e.position.x - down.x) / scale;
+        // A group stops where its earliest part reaches the project start.
+        double groupStart = moving.start;
+        if (groupDrag)
+            for (const auto& part : owner.session.parts())
+                if (owner.session.isPartSelected(part.identity)) groupStart = std::min(groupStart, part.start);
+        previewStart = std::max(moving.start - groupStart, e.mods.isAltDown() ? start : owner.session.snapToGrid(start, scale));
+        previewTrack = e.position.y < bodyTop() ? 0 : trackAt(e.position.y);
+        // A part can only land on a musical channel: the pinned block is not a clip lane.
+        if (previewTrack < 0) previewTrack = std::max(0, owner.session.musicalTrackCount() - 1);
+        repaint();
+    }
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        if (draggingCut)
+        {
+            const auto cut = *draggingCut;
+            const double to = cutPreview;
+            draggingCut.reset();
+            hoverCut.reset();
+            if (std::abs(to - cut.beat) > 1.0e-9)
+            {
+                const auto result = owner.session.moveCompBoundary(cut.part, cut.beat, to);
+                owner.apply(result);
+                if (result.wasOk() && owner.onReadout) owner.onReadout("Comp cut moved to " + owner.session.formatPosition(timecode::Format::bars, to));
+                owner.refresh();
+            }
+            repaint();
+            return;
+        }
+        if (compRow >= 0)
+        {
+            const auto row = rows[static_cast<size_t>(std::min(compRow, static_cast<int>(rows.size()) - 1))];
+            const double a = std::min(compAnchor, compEnd), b = std::max(compAnchor, compEnd);
+            compRow = -1;
+            if (row.takeLane() && b > a)
+            {
+                const auto track = owner.session.trackIdentity(row.laneOf);
+                const auto result = owner.session.compTake(track, row.take, a, b);
+                owner.apply(result);
+                if (result.wasOk() && owner.onReadout)
+                    owner.onReadout("Comp take: " + owner.session.takeLaneName(owner.session.trackIdentity(row.laneOf), row.take) + " on "
+                                    + owner.session.formatPosition(timecode::Format::bars, a) + juce::String::fromUTF8("\xe2\x80\x93")
+                                    + owner.session.formatPosition(timecode::Format::bars, b));
+                owner.refresh();
+            }
+            repaint();
+            return;
+        }
+        if (automationEditor.active())
+        {
+            const auto result = automationEditor.release(owner.session);
+            owner.apply(result);
+            owner.refresh();
+            return;
+        }
+        if (resizingLaneTrack.isValid())
+        {
+            const auto track = resizingLaneTrack;
+            const auto key = resizingLaneKey;
+            const int value = resizePreview;
+            resizingLaneTrack = {};
+            resizingLaneKey.clear();
+            owner.apply(owner.session.setAutomationLaneHeight(track, key, value));
+            updateHeight();
+            setMouseCursor(style::toolCursor(owner.currentToolIcon()));
+            return;
+        }
+        if (resizingTakeTrack.isValid())
+        {
+            const auto track = resizingTakeTrack;
+            const int take = resizingTakeIndex, value = resizePreview;
+            resizingTakeTrack = {};
+            resizingTakeIndex = -1;
+            owner.apply(owner.session.setTakeLaneHeight(track, take, value));
+            updateHeight();
+            setMouseCursor(style::toolCursor(owner.currentToolIcon()));
+            return;
+        }
+        if (noteGesture != NoteGesture::none) { commitNoteGesture(); return; }
+        if (locatorGesture)
+        {
+            const auto gesture = *locatorGesture;
+            locatorGesture.reset();
+            lane.repaint();
+            if (gesture.moved) owner.apply(locatorBand::commit(owner.session, gesture));
+            return;
+        }
+        if (cutting)
+        {
+            const auto targets = cutTargets;
+            const auto beats = cutBeats;
+            cancelCut();
+            owner.cutParts(targets, beats);
+            return;
+        }
+        if (erasing || painting)
+        {
+            const auto erased = eraseTargets;
+            const auto painted = paintPreview;
+            erasing = painting = false;
+            eraseTargets.clear();
+            paintPreview.clear();
+            repaint();
+            if (!erased.empty()) owner.apply(owner.session.deleteParts(erased));
+            else if (!painted.empty()) owner.apply(owner.session.addParts(painted));
+            return;
+        }
+        if (resizingPart.isValid())
+        {
+            const auto target = resizingPart;
+            const auto length = partResizePreview;
+            resizingPart = {};
+            repaint();
+            const auto result = owner.session.resizePart(target, length);
+            owner.apply(result);
+            if (result.failed()) owner.refresh(); // restore the preview width after a blocked trim
+            return;
+        }
+        if (dragArmed)
+        {
+            finishTrackDrag();
+            return;
+        }
+        scrubbingPlayhead = false;
+        if (resizingTrack.isValid() || resizingFolder.isNotEmpty())
+        {
+            const auto target = resizingTrack;
+            const auto folder = resizingFolder;
+            const int value = resizePreview;
+            resizingTrack = {};
+            resizingFolder.clear();
+            owner.apply(folder.isNotEmpty() ? owner.session.setFolderHeight(folder, value) : owner.session.setTrackHeight(target, value));
+            updateHeight();
+            setMouseCursor(style::toolCursor(owner.currentToolIcon()));
+            return;
+        }
+        if (marqueeArmed)
+        {
+            marqueeArmed = false;
+            const auto hits = marqueeHits;
+            marqueeHits.clear();
+            marqueeRect = {};
+            repaint();
+            if (hits.empty()) return;
+            auto selection = marqueeExtend ? owner.session.selectedParts() : std::vector<juce::ValueTree>{};
+            for (const auto& hit : hits)
+                if (std::find(selection.begin(), selection.end(), hit) == selection.end()) selection.push_back(hit);
+            owner.session.selectParts(selection, marqueeExtend ? owner.session.selectedPart() : hits.front());
+            partKeyboardTarget = true;
+            if (owner.onChanged) owner.onChanged();
+            return;
+        }
+        if (!dragging) return;
+        dragging = false;
+        if (groupDrag)
+        {
+            groupDrag = false;
+            if (!dragMoved)
+            {
+                owner.session.selectPart(moving.identity);
+                if (owner.onChanged) owner.onChanged();
+            }
+            else owner.apply(owner.session.moveParts(owner.session.selectedParts(), previewTrack - moving.track,
+                                                     previewStart - moving.start));
+        }
+        else owner.apply(owner.session.movePart(moving.identity, previewTrack, previewStart));
+        repaint();
+    }
+    void cancel()
+    {
+        automationEditor.cancel();
+        if (compRow >= 0) { compRow = -1; repaint(); }
+        if (draggingCut) { draggingCut.reset(); repaint(); }
+        if (resizingLaneTrack.isValid()) { resizingLaneTrack = {}; resizingLaneKey.clear(); updateHeight(); }
+        if (resizingTakeTrack.isValid()) { resizingTakeTrack = {}; resizingTakeIndex = -1; updateHeight(); }
+        cancelNoteGesture();
+        abortStatePaint();
+        erasing = painting = false;
+        eraseTargets.clear();
+        paintPreview.clear();
+        cancelCut();
+        dragArmed = dragActive = false;
+        draggedTrack = {};
+        dropRow = -1;
+        dragging = scrubbingPlayhead = groupDrag = false;
+        if (marqueeArmed) { marqueeArmed = false; marqueeHits.clear(); marqueeRect = {}; repaint(); }
+        if (locatorGesture) { locatorGesture.reset(); lane.repaint(); }
+        resizingPart = {};
+        partResizePreview = 0;
+        if (resizingTrack.isValid() || resizingFolder.isNotEmpty())
+        {
+            resizingTrack = {};
+            resizingFolder.clear();
+            updateHeight();
+            setMouseCursor(style::toolCursor(owner.currentToolIcon()));
+        }
+    }
+    juce::ValueTree resizingTrack;
+    juce::String resizingFolder;
+    int resizeOriginal = trackHeight::normal, resizePreview = trackHeight::normal;
+    float resizeDownY = 0;
+    // Header drag: reorder channels and move them in or out of folders.
+    juce::ValueTree draggedTrack;
+    juce::Point<float> dragDownPoint;
+    bool dragArmed = false, dragActive = false;
+    int dropRow = -1, dropTrackIndex = -1;
+    juce::String dropFolder;
+    void updateDropTarget(float y)
+    {
+        const int row = rowAt(y);
+        int insertion = row < 0 ? static_cast<int>(rows.size())
+            : (y < top(row) + height(row) * 0.5f ? row : row + 1);
+        // Pinned channels keep their block order, so a musical channel can never be dropped inside it.
+        insertion = std::min(insertion, pinnedStart);
+        dropRow = insertion;
+        juce::String folder;
+        if (insertion > 0)
+        {
+            const auto& above = rows[static_cast<size_t>(insertion - 1)];
+            // Dropping under a folder header joins that folder; dropping under a member
+            // inherits its folder, so dragging past the last member leaves the folder.
+            folder = above.isFolder ? above.folderID : owner.session.trackFolder(owner.session.trackIdentity(above.owner()));
+        }
+        int trackIndex = owner.session.trackNames().size();
+        for (int i = insertion; i < static_cast<int>(rows.size()); ++i)
+            if (rows[static_cast<size_t>(i)].track >= 0) { trackIndex = rows[static_cast<size_t>(i)].track; break; }
+        dropFolder = folder;
+        dropTrackIndex = trackIndex;
+    }
+    // D94: a track preset or a plugin dragged from the Browser. A plugin over a channel's header, away
+    // from its edges, goes to that channel; anything else lands between rows like a moved track, and an
+    // effect over empty space lands nowhere.
+    bool browserDrop = false;
+    juce::ValueTree browserTarget;
+    int browserTargetRow = -1;
+    bool isInterestedInDragSource(const SourceDetails& details) override
+    {
+        return PresetList::isTrackPresetDrag(details.description) || PresetList::isPresetDrag(details.description)
+            || PluginList::pluginFor(details.description).has_value();
+    }
+    void itemDragMove(const SourceDetails& details) override
+    {
+        const auto plugin = PluginList::pluginFor(details.description);
+        const bool rack = PresetList::isPresetDrag(details.description);
+        const auto at = details.localPosition.toFloat();
+        browserTarget = {};
+        browserTargetRow = -1;
+        const int row = rowAt(at.y);
+        const int left = owner.viewport.getViewPositionX();
+        if ((plugin || rack) && row >= 0 && rows[static_cast<size_t>(row)].track >= 0 && at.x >= left && at.x < left + labelWidth
+            && at.y > top(row) + 6 && at.y < top(row) + height(row) - 6)
+        {
+            browserTargetRow = row;
+            browserTarget = owner.session.trackIdentity(rows[static_cast<size_t>(row)].track);
+        }
+        browserDrop = true;
+        if (browserTarget.isValid() || (plugin && !plugin->isInstrument)) dropRow = -1;
+        else updateDropTarget(at.y);
+        repaint();
+    }
+    void itemDragExit(const SourceDetails&) override
+    {
+        browserDrop = false;
+        dropRow = browserTargetRow = -1;
+        repaint();
+    }
+    void itemDropped(const SourceDetails& details) override
+    {
+        itemDragMove(details);
+        const auto target = browserTarget;
+        const int row = dropRow, index = dropTrackIndex;
+        const auto folder = dropFolder;
+        browserDrop = false;
+        dropRow = browserTargetRow = -1;
+        repaint();
+        if (const auto plugin = PluginList::pluginFor(details.description))
+        {
+            // An effect is a normal insert; an instrument takes the Plugin slot or makes a track.
+            if (target.isValid() && plugin->isInstrument) { if (owner.onInstrumentDropped) owner.onInstrumentDropped(target, *plugin); }
+            else if (target.isValid()) owner.apply(owner.session.loadEffect(*plugin, target));
+            else if (row >= 0) owner.apply(owner.session.addInstrumentTrack(*plugin, index, folder));
+            return;
+        }
+        // A rack template or preset: on a channel it goes into its chain, anywhere else it makes a track.
+        if (PresetList::isPresetDrag(details.description))
+        {
+            juce::String name;
+            const auto preset = PresetList::presetFor(details.description, &name);
+            if ((target.isValid() || row >= 0) && owner.onRackPresetDropped) owner.onRackPresetDropped(preset, name, target, index, folder);
+            return;
+        }
+        if (row >= 0 && owner.onTrackPresetDropped) owner.onTrackPresetDropped(PresetList::presetFor(details.description), index, folder);
+    }
+    void paintDragIndicator(juce::Graphics& g, int left)
+    {
+        if (browserDrop && browserTargetRow >= 0)
+        {
+            g.setColour(palette::accent.withAlpha(0.8f));
+            g.drawRect(juce::Rectangle<int>(left, top(browserTargetRow), labelWidth, height(browserTargetRow)).toFloat().reduced(0.75f), 1.5f);
+            return;
+        }
+        if ((!dragActive && !browserDrop) || dropRow < 0) return;
+        const int y = top(dropRow);
+        g.setColour(palette::accent);
+        g.fillRect(left, y - 1, labelWidth, 2);
+        g.fillRect(left, y - 1, 6, 2);
+    }
+    void finishTrackDrag()
+    {
+        const bool active = dragActive;
+        const auto target = draggedTrack;
+        const int index = dropTrackIndex;
+        const auto folder = dropFolder;
+        dragArmed = dragActive = false;
+        draggedTrack = {};
+        dropRow = -1;
+        if (active && target.isValid() && index >= 0)
+            owner.apply(owner.session.placeTrack(target, index, folder));
+        repaint();
+    }
+    // D49: inline note editing, one part at a time. Values are part-local beats; the pitch axis stays
+    // frozen while a gesture runs and refits on release. One gesture is one Tracktion transaction.
+    enum class NoteGesture { none, move, resize, resizeStart, lasso, paint, erase, velocity, laneResize, draw };
+    NoteGesture noteGesture = NoteGesture::none;
+    bool noteKeyboardTarget = false;
+    PartInfo notePart;
+    inlineNotes::Axis noteAxis;
+    std::vector<NoteEdit> noteStarting, notePreviewEdits;
+    std::vector<juce::ValueTree> noteBase, noteErase;
+    NoteValue noteAnchor;
+    juce::Point<float> noteDown, noteLast;
+    juce::Rectangle<float> noteLasso;
+    double paintAnchor = 0;
+    int paintPitchRow = 60, laneStart = 0, lanePreview = 0;
+    // Wheel scroll of each track's pitch axis, in semitones from the fitted range; session-local view.
+    std::vector<std::pair<juce::ValueTree, int>> pitchOffsets;
+    float wheelRemainder = 0;
+    int pitchOffset(int track) const
+    {
+        const auto id = owner.session.trackIdentity(track);
+        for (const auto& [tree, offset] : pitchOffsets) if (tree == id) return offset;
+        return 0;
+    }
+    int velocityHeightFor(int track) const
+    {
+        const auto id = owner.session.trackIdentity(track);
+        if (!owner.session.inlineVelocityLane(id)) return 0;
+        return noteGesture == NoteGesture::laneResize && track == notePart.track ? lanePreview
+                                                                                : owner.session.inlineVelocityHeight(id);
+    }
+    // Plain vertical wheel over an inline part or its header keybed scrolls that track's pitches.
+    bool wheelInline(juce::Point<float> position, const juce::MouseWheelDetails& wheel)
+    {
+        if (std::abs(wheel.deltaY) <= std::abs(wheel.deltaX)) return false;
+        int track = -1;
+        if (const auto part = inlineAreaAt(position)) track = part->track;
+        else if (const int r = rowAt(position.y); r >= 0 && !rows[static_cast<size_t>(r)].isFolder
+                 && keybedWidthFor(rows[static_cast<size_t>(r)].track) > 0)
+        {
+            const auto right = static_cast<float>(owner.viewport.getViewPositionX() + labelWidth);
+            if (position.x >= right - inlineKeybedWidth - 1 && position.x < right) track = rows[static_cast<size_t>(r)].track;
+        }
+        if (track < 0 || noteGesture != NoteGesture::none) return track >= 0;
+        wheelRemainder += wheel.deltaY * 8.0f; // the same direction the rows scroll: down shows lower pitches
+        const int steps = static_cast<int>(wheelRemainder);
+        if (steps == 0) return true;
+        wheelRemainder -= static_cast<float>(steps);
+        const auto fitted = trackAxis(track);
+        const auto moved = inlineNotes::scrolled(fitted, steps);
+        const auto id = owner.session.trackIdentity(track);
+        const auto offset = pitchOffset(track) + moved.low - fitted.low;
+        std::erase_if(pitchOffsets, [&id](const auto& entry) { return entry.first == id; });
+        if (offset != 0) pitchOffsets.emplace_back(id, offset);
+        repaint();
+        return true;
+    }
+    bool inlinePart(const PartInfo& part) const
+    { return owner.session.inlineEditing(owner.session.trackIdentity(part.track)); }
+    // One axis per track, fitted to the notes of all its parts, so the header keybed serves them all.
+    inlineNotes::Axis trackAxis(int track) const
+    {
+        if (noteGesture != NoteGesture::none && track == notePart.track) return noteAxis;
+        std::vector<NoteEdit> notes;
+        for (const auto& part : owner.session.parts())
+            if (part.track == track)
+                for (const auto& note : owner.session.notes(part.identity))
+                    if (note.value.start < part.length) notes.push_back(note);
+        return inlineNotes::scrolled(inlineNotes::fit(notes), pitchOffset(track));
+    }
+    inlineNotes::Layout inlineLayout(const PartInfo& part) const
+    {
+        return inlineNotes::layout(previewBounds(bounds(part)), part.length, trackAxis(part.track), velocityHeightFor(part.track));
+    }
+    static constexpr int inlineKeybedWidth = 20;
+    int keybedWidthFor(int track) const
+    {
+        return track >= 0 && owner.session.inlineEditing(owner.session.trackIdentity(track)) ? inlineKeybedWidth : 0;
+    }
+    void paintInlineKeybeds(juce::Graphics& g, int left)
+    {
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (row.isFolder || keybedWidthFor(row.track) == 0 || (paintingTopBlock && r >= topEnd)) continue;
+            const auto layout = inlineNotes::layout(previewBounds({ 0.0f, top(r) + 3.0f, 1.0f, height(r) - 6.0f }), 1,
+                                                    trackAxis(row.track), velocityHeightFor(row.track));
+            const juce::Rectangle<int> area(left + labelWidth - inlineKeybedWidth - 1, juce::roundToInt(layout.notes.getY()),
+                                            inlineKeybedWidth, juce::roundToInt(layout.notes.getHeight()));
+            style::paintKeybed(g, area, layout.axis.low, layout.axis.high, layout.rowPixels(), {}, palette::accent, -1, true);
+            // D49: the velocity lane's range beside it, top to bottom.
+            if (layout.velocity.getHeight() >= 22)
+            {
+                const auto lane = layout.velocity.withX(static_cast<float>(area.getX())).withWidth(static_cast<float>(area.getWidth()));
+                g.setColour(palette::secondary);
+                g.setFont(9.0f);
+                g.drawText("127", lane.withHeight(10), juce::Justification::centredRight, false);
+                g.drawText("1", lane.withTrimmedTop(lane.getHeight() - 10), juce::Justification::centredRight, false);
+            }
+        }
+    }
+    // The note under the pointer in an inline part, and where on it the pointer is.
+    struct NoteHit { NoteEdit note; juce::Rectangle<float> bounds; bool start = false, end = false; };
+    std::optional<NoteHit> inlineNoteAt(const PartInfo& part, juce::Point<float> position) const
+    {
+        const auto layout = inlineLayout(part);
+        if (!layout.notes.contains(position)) return {};
+        const auto notes = inlineNotesOf(part);
+        for (auto it = notes.rbegin(); it != notes.rend(); ++it)
+        {
+            const auto rect = layout.note(it->value);
+            if (!rect.expanded(0, layout.row() < 4 ? 2.0f : 0.0f).contains(position)) continue;
+            const auto handle = std::min(7.0f, rect.getWidth() * 0.4f);
+            return NoteHit { *it, rect, position.x <= rect.getX() + handle, position.x >= rect.getRight() - handle };
+        }
+        return {};
+    }
+    bool inlineLaneEdgeAt(juce::Point<float> position) const
+    {
+        const auto part = inlineAreaAt(position);
+        if (!part) return false;
+        const auto lane = inlineLayout(*part).velocity;
+        return !lane.isEmpty() && std::abs(position.y - lane.getY()) <= 3.0f;
+    }
+    bool inlineEdgeAt(juce::Point<float> position) const
+    {
+        if (owner.tool == Arrangement::Tool::erase || owner.tool == Arrangement::Tool::paint
+            || owner.tool == Arrangement::Tool::cut) return false;
+        const auto part = inlineAreaAt(position);
+        const auto hit = part ? inlineNoteAt(*part, position) : std::nullopt;
+        return hit && (hit->start || hit->end);
+    }
+    std::optional<PartInfo> inlineAreaAt(juce::Point<float> position) const
+    {
+        if (position.y < bodyTop() || position.x < owner.viewport.getViewPositionX() + labelWidth) return {};
+        if (const auto part = partAt(position); part && inlinePart(*part)
+            && previewBounds(bounds(*part)).contains(position))
+            return part;
+        return {};
+    }
+    // Notes the part shows: those inside its visible length, with the live gesture preview applied.
+    std::vector<NoteEdit> inlineNotesOf(const PartInfo& part) const
+    {
+        auto notes = owner.session.notes(part.identity);
+        if (noteGesture != NoteGesture::none && part.identity == notePart.identity)
+            for (const auto& edit : notePreviewEdits)
+            {
+                const auto at = std::find_if(notes.begin(), notes.end(), [&](const auto& n)
+                                             { return edit.identity.isValid() && n.identity == edit.identity; });
+                if (at != notes.end()) *at = edit; else notes.push_back(edit);
+            }
+        std::erase_if(notes, [&](const auto& n) { return n.value.start >= part.length || n.value.start + n.value.duration <= 0; });
+        return notes;
+    }
+    std::vector<juce::ValueTree> noteSelection() const
+    { return owner.selectedNotes ? owner.selectedNotes() : std::vector<juce::ValueTree>{}; }
+    static bool contains(const std::vector<juce::ValueTree>& list, const juce::ValueTree& id)
+    { return std::find(list.begin(), list.end(), id) != list.end(); }
+    void selectNotes(std::vector<juce::ValueTree> notes)
+    {
+        if (owner.onSelectNotes) owner.onSelectNotes(std::move(notes));
+        repaint();
+    }
+    void paintInline(juce::Graphics& g, const PartInfo& part, juce::Colour colour)
+    {
+        const auto layout = inlineLayout(part);
+        const auto ink = foregroundOn(colour);
+        const auto selection = noteSelection();
+        const auto& area = layout.notes;
+        // The piano-roll grid in miniature: black-key rows recessed, octave seams, grid and bar lines.
+        for (int pitch = layout.axis.low; pitch <= layout.axis.high; ++pitch)
+        {
+            const auto y = area.getY() + (layout.axis.high - pitch) * layout.row();
+            if (style::isBlackKey(pitch))
+            {
+                g.setColour(juce::Colours::black.withAlpha(0.12f));
+                g.fillRect(area.getX(), y, area.getWidth(), layout.row());
+            }
+            if (pitch % 12 == 0 && layout.row() >= 3)
+            {
+                g.setColour(ink.withAlpha(0.18f));
+                g.fillRect(area.getX(), y + layout.row() - 1, area.getWidth(), 1.0f);
+            }
+        }
+        const auto end = part.start + part.length;
+        if (owner.session.gridStep(part.start, scale) * scale >= 4)
+        {
+            g.setColour(ink.withAlpha(0.08f));
+            for (const auto beat : owner.session.gridLines(part.start, end, scale))
+                g.fillRect(layout.xOf(beat - part.start), area.getY(), 1.0f, area.getHeight());
+        }
+        g.setColour(ink.withAlpha(0.25f));
+        for (const auto& bar : meter::thinned(owner.session.barsInRange(part.start, end), scale, 8))
+            if (bar.start > part.start)
+                g.fillRect(layout.xOf(bar.start - part.start), area.getY(), 1.0f, area.getHeight());
+        // Notes as in the editor: the shared selection colour, names when there is room, edge handles.
+        // Notes scrolled out of the rows stay out: they never spill into the velocity lane.
+        const auto notes = inlineNotesOf(part);
+        {
+            juce::Graphics::ScopedSaveState rowsOnly(g);
+            g.reduceClipRegion(area.getSmallestIntegerContainer());
+            for (const auto& note : notes)
+            {
+                const auto rect = layout.note(note.value);
+                if (contains(noteErase, note.identity) && noteGesture == NoteGesture::erase)
+                {
+                    g.setColour(palette::danger);
+                    g.fillRect(rect);
+                    continue;
+                }
+                const bool selected = contains(selection, note.identity) || !note.identity.isValid();
+                const auto fill = selected ? palette::selection : ink.withAlpha(0.8f);
+                g.setColour(fill);
+                g.fillRoundedRectangle(rect, layout.row() >= 6 ? 2.0f : 0.0f);
+                const auto text = foregroundOn(selected ? palette::selection : ink);
+                if (rect.getWidth() > 28 && layout.row() >= 9)
+                {
+                    g.setColour(text);
+                    g.setFont(std::min(11.0f, layout.row() - 1));
+                    g.drawText(style::pitchName(note.value.pitch), rect.reduced(3, 0), juce::Justification::centredLeft, false);
+                }
+                if (selected && rect.getWidth() > 10 && layout.row() >= 6)
+                {
+                    g.setColour(text.withAlpha(0.9f));
+                    g.fillRect(rect.getX() + 2.0f, rect.getY() + 2, 1.5f, rect.getHeight() - 4);
+                    g.fillRect(rect.getRight() - 3.5f, rect.getY() + 2, 1.5f, rect.getHeight() - 4);
+                }
+            }
+        }
+        if (!layout.velocity.isEmpty())
+        {
+            g.setColour(palette::background.withAlpha(0.3f));
+            g.fillRect(layout.velocity);
+            for (const auto& note : notes)
+            {
+                const auto x = layout.xOf(note.value.start), y = layout.velocityY(note.value.velocity);
+                const bool selected = contains(selection, note.identity);
+                g.setColour(selected ? palette::selection : ink.withAlpha(0.7f));
+                g.fillRect(x, y, 2.0f, layout.velocity.getBottom() - y);
+                g.fillEllipse(x - 2.0f, y - 3.0f, 6.0f, 6.0f);
+            }
+            for (const auto& note : notes)
+                if (note.identity.isValid() && note.identity == shownVelocity && !velocityField.isVisible())
+                    velocity::paintBubble(g, { layout.xOf(note.value.start) + 1, layout.velocityY(note.value.velocity) },
+                                          note.value.velocity, bounds(part).getIntersection(layout.velocity.withTop(layout.notes.getY())));
+        }
+        if (noteGesture == NoteGesture::lasso && part.identity == notePart.identity && !noteLasso.isEmpty())
+            style::paintRangeOverlay(g, noteLasso, true);
+    }
+    double snapLocal(double local, bool bypass, grid::Rounding rounding = grid::Rounding::nearest) const
+    {
+        if (bypass) return local;
+        return owner.session.snapToGrid(notePart.start + local, scale, rounding) - notePart.start;
+    }
+    double cellAt(float x, bool bypass) const
+    {
+        const auto local = std::max(0.0, inlineLayout(notePart).beatAt(x));
+        if (bypass || owner.session.gridSetting().mode == grid::Mode::free) return std::floor(local * 960.0) / 960.0;
+        return std::max(0.0, snapLocal(local, false, grid::Rounding::down));
+    }
+    // Part-local values into the editor frame of ProjectSession's note API.
+    std::vector<NoteEdit> toFrame(std::vector<NoteEdit> notes) const
+    {
+        const auto offset = notePart.start - owner.session.editorOriginInBeats();
+        for (auto& note : notes) note.value.start += offset;
+        return notes;
+    }
+    // D49 velocity readout and entry: the dot under the pointer, its bubble and the numeric field.
+    juce::ValueTree shownVelocity;
+    velocity::Field velocityField;
+    std::vector<NoteEdit> velocityEditing;
+    PartInfo velocityPart;
+    std::optional<NoteEdit> velocityDotAt(const PartInfo& part, juce::Point<float> position) const
+    {
+        const auto layout = inlineLayout(part);
+        if (layout.velocity.isEmpty() || !layout.velocity.expanded(0, 4).contains(position)) return {};
+        float best = 8;
+        std::optional<NoteEdit> found;
+        for (const auto& note : inlineNotesOf(part))
+            if (const auto d = position.getDistanceFrom({ layout.xOf(note.value.start), layout.velocityY(note.value.velocity) }); d < best)
+            { best = d; found = note; }
+        return found;
+    }
+    void hoverVelocity(juce::Point<float> position)
+    {
+        if (noteGesture != NoteGesture::none) return;
+        const auto part = inlineAreaAt(position);
+        const auto dot = part ? velocityDotAt(*part, position) : std::nullopt;
+        const auto id = dot ? dot->identity : juce::ValueTree();
+        if (id == shownVelocity) return;
+        shownVelocity = id;
+        if (dot && owner.onReadout) owner.onReadout(velocity::readout({}, { *dot }));
+        repaint();
+    }
+    // Opens the field on a dot: it writes the selection when the note is part of it, else that note.
+    void editVelocity(const PartInfo& part, const NoteEdit& note)
+    {
+        cancelNoteGesture();
+        if (!owner.session.setActivePart(part.identity)) owner.session.selectPart(part.identity);
+        std::vector<NoteEdit> selected;
+        const auto selection = noteSelection();
+        for (const auto& n : inlineNotesOf(part)) if (contains(selection, n.identity)) selected.push_back(n);
+        velocityEditing = velocity::targets(selected, note);
+        velocityPart = part;
+        std::vector<juce::ValueTree> ids;
+        for (const auto& n : velocityEditing) ids.push_back(n.identity);
+        selectNotes(ids);
+        shownVelocity = {};
+        const auto layout = inlineLayout(part);
+        velocityField.open({ layout.xOf(note.value.start) + 1,
+                             std::clamp(layout.velocityY(note.value.velocity), layout.velocity.getY() + 10, layout.velocity.getBottom() - 10) },
+                           note.value.velocity);
+    }
+    void applyVelocityEntry(int value)
+    {
+        notePart = velocityPart;
+        const auto edits = toFrame(velocity::withVelocity(velocityEditing, value));
+        velocityEditing.clear();
+        owner.apply(owner.session.editNotes(edits));
+    }
+    // The command: the field on the first selected note of an inline part with a visible lane.
+    bool editSelectedVelocity()
+    {
+        const auto selection = noteSelection();
+        for (const auto& part : owner.session.parts())
+            if (inlinePart(part) && !inlineLayout(part).velocity.isEmpty())
+                for (const auto& note : inlineNotesOf(part))
+                    if (contains(selection, note.identity)) { editVelocity(part, note); return true; }
+        return false;
+    }
+    void beginNoteGesture(const PartInfo& part, const juce::MouseEvent& e)
+    {
+        // The edited part becomes the active part, so the MIDI editor shows the same notes.
+        if (!owner.session.setActivePart(part.identity)) owner.session.selectPart(part.identity);
+        partKeyboardTarget = true;
+        if (owner.onChanged) owner.onChanged();
+        // Selecting refreshed the window and cancelled gestures; arm the note gesture afterwards.
+        noteKeyboardTarget = true;
+        notePart = part;
+        noteAxis = trackAxis(part.track);
+        noteDown = noteLast = e.position;
+        noteStarting.clear(); notePreviewEdits.clear(); noteErase.clear(); noteLasso = {};
+        const auto layout = inlineLayout(part);
+        const auto notes = inlineNotesOf(part);
+        auto selection = noteSelection();
+        if (!layout.velocity.isEmpty() && std::abs(e.position.y - layout.velocity.getY()) <= 3.0f)
+        {
+            // The lane's top edge resizes it, like a lane header in the editor: up grows it.
+            laneStart = lanePreview = juce::roundToInt(layout.velocity.getHeight());
+            noteGesture = NoteGesture::laneResize;
+            return;
+        }
+        if (layout.velocity.contains(e.position))
+        {
+            // As in the editor: grab the nearest dot; its note joins (or becomes) the selection and
+            // the drag moves every selected velocity of the part by the same amount.
+            const auto dot = velocityDotAt(part, e.position);
+            if (!dot) return;
+            const auto found = dot->identity;
+            shownVelocity = found;
+            if (!contains(selection, found)) { selection = { found }; selectNotes(selection); }
+            for (const auto& note : notes) if (contains(selection, note.identity)) noteStarting.push_back(note);
+            noteGesture = NoteGesture::velocity;
+            return;
+        }
+        if (owner.tool == Arrangement::Tool::erase)
+        {
+            noteGesture = NoteGesture::erase;
+            collectNoteErase(e.position);
+            return;
+        }
+        if (const auto hit = owner.tool != Arrangement::Tool::paint ? inlineNoteAt(part, e.position) : std::nullopt)
+        {
+            const auto& id = hit->note.identity;
+            if (e.mods.isShiftDown() && contains(selection, id))
+            {
+                std::erase(selection, id);
+                selectNotes(selection);
+                return;
+            }
+            if (!contains(selection, id))
+            {
+                if (!e.mods.isShiftDown()) selection.clear();
+                selection.push_back(id);
+                selectNotes(selection);
+            }
+            noteAnchor = hit->note.value;
+            for (const auto& note : notes) if (contains(selection, note.identity)) noteStarting.push_back(note);
+            noteGesture = hit->start ? NoteGesture::resizeStart : hit->end ? NoteGesture::resize : NoteGesture::move;
+            return;
+        }
+        const int pitch = std::clamp(layout.pitchAt(e.position.y), layout.axis.low, layout.axis.high);
+        if (owner.tool == Arrangement::Tool::paint && !e.mods.isShiftDown())
+        {
+            noteGesture = NoteGesture::paint;
+            paintAnchor = cellAt(e.position.x, e.mods.isAltDown());
+            paintPitchRow = pitch;
+            extendNotePaint(e.position.x, e.mods.isAltDown());
+            return;
+        }
+        if (owner.tool == Arrangement::Tool::draw && !e.mods.isShiftDown())
+        {
+            // As in the editor: the press places the note, dragging before release sets its length.
+            const auto length = owner.noteLength ? owner.noteLength(false) : 1.0;
+            noteAnchor = { std::min(cellAt(e.position.x, e.mods.isAltDown()), part.length - 1.0 / 960.0), length, pitch, 80 };
+            notePreviewEdits = { { {}, noteAnchor } };
+            selectNotes({});
+            noteGesture = NoteGesture::draw;
+            return;
+        }
+        noteBase = e.mods.isShiftDown() ? selection : std::vector<juce::ValueTree>{};
+        selectNotes(noteBase);
+        noteGesture = NoteGesture::lasso;
+    }
+    void extendNotePaint(float x, bool bypass)
+    {
+        const auto length = owner.noteLength ? owner.noteLength(true) : 1.0;
+        if (length <= 0) return;
+        const auto start = paintStepStart(paintAnchor, cellAt(x, bypass), length);
+        if (start < 0 || start >= notePart.length) return;
+        for (const auto& note : notePreviewEdits)
+            if (std::abs(note.value.start - start) < 1.0e-9) return;
+        notePreviewEdits.push_back({ {}, { start, length, paintPitchRow, 80 } });
+        repaint();
+    }
+    void collectNoteErase(juce::Point<float> position)
+    {
+        const auto layout = inlineLayout(notePart);
+        if (!layout.notes.contains(position)) return;
+        for (const auto& note : inlineNotesOf(notePart))
+            if (layout.note(note.value).expanded(0, layout.row() < 4 ? 2.0f : 0.0f).contains(position)
+                && !contains(noteErase, note.identity))
+                noteErase.push_back(note.identity);
+        repaint();
+    }
+    void dragVelocity(juce::Point<float> position)
+    {
+        const auto layout = inlineLayout(notePart);
+        int low = 127, high = 1;
+        for (const auto& note : noteStarting) { low = std::min(low, note.value.velocity); high = std::max(high, note.value.velocity); }
+        const int delta = std::clamp(juce::roundToInt((noteDown.y - position.y) * 127 / std::max(1.0f, layout.velocity.getHeight() - 2)),
+                                     1 - low, 127 - high);
+        notePreviewEdits = noteStarting;
+        for (auto& note : notePreviewEdits) note.value.velocity += delta;
+        if (owner.onReadout) owner.onReadout(velocity::readout(noteStarting, notePreviewEdits));
+        repaint();
+    }
+    void dragNoteGesture(const juce::MouseEvent& e)
+    {
+        const bool alt = e.mods.isAltDown();
+        const auto dx = (e.position.x - noteDown.x) / scale;
+        switch (noteGesture)
+        {
+            case NoteGesture::move:
+            {
+                const auto layout = inlineLayout(notePart);
+                const int target = inlineNotes::reach(noteAxis, layout.pitchAt(e.position.y));
+                notePreviewEdits = movedNotes(noteStarting, notePart.length, snapLocal(noteAnchor.start + dx, alt) - noteAnchor.start,
+                                              target - noteAnchor.pitch, notePart.start);
+                break;
+            }
+            case NoteGesture::resize:
+            {
+                const auto end = noteAnchor.start + noteAnchor.duration;
+                notePreviewEdits = resizedNotes(noteStarting, notePart.length, snapLocal(end + dx, alt) - end);
+                break;
+            }
+            case NoteGesture::resizeStart:
+                notePreviewEdits = resizedNotesFromStart(noteStarting, notePart.length,
+                                                         snapLocal(noteAnchor.start + dx, alt) - noteAnchor.start, notePart.start);
+                break;
+            case NoteGesture::lasso:
+            {
+                const auto layout = inlineLayout(notePart);
+                noteLasso = juce::Rectangle<float>(noteDown, e.position).getIntersection(layout.notes);
+                auto selection = noteBase;
+                for (const auto& note : inlineNotesOf(notePart))
+                    if (layout.note(note.value).intersects(noteLasso) && !contains(selection, note.identity))
+                        selection.push_back(note.identity);
+                selectNotes(selection);
+                break;
+            }
+            case NoteGesture::paint: extendNotePaint(e.position.x, alt); break;
+            case NoteGesture::draw:
+            {
+                // A jitter of a few pixels keeps the proposed length; past it the end follows the grid,
+                // never shorter than one grid step (or one tick in Free/Alt).
+                if (e.position.getDistanceFrom(noteDown) < 3.0f) break;
+                const auto step = alt || owner.session.gridSetting().mode == grid::Mode::free
+                    ? 1.0 / 960.0 : owner.session.gridStep(notePart.start + noteAnchor.start, scale);
+                notePreviewEdits.front().value.duration = std::max(step,
+                    snapLocal(inlineLayout(notePart).beatAt(e.position.x), alt) - noteAnchor.start);
+                break;
+            }
+            case NoteGesture::erase: collectNoteErase(e.position); break;
+            case NoteGesture::velocity: dragVelocity(e.position); break;
+            case NoteGesture::laneResize:
+                lanePreview = std::clamp(laneStart + juce::roundToInt(noteDown.y - e.position.y),
+                                         ProjectSession::inlineVelocityMinimum, ProjectSession::inlineVelocityMaximum);
+                break;
+            case NoteGesture::none: break;
+        }
+        repaint();
+    }
+    void commitNoteGesture()
+    {
+        const auto gesture = noteGesture;
+        const auto edits = toFrame(notePreviewEdits);
+        const auto erased = noteErase;
+        const auto lane = lanePreview;
+        cancelNoteGesture();
+        switch (gesture)
+        {
+            case NoteGesture::move: case NoteGesture::resize: case NoteGesture::resizeStart: case NoteGesture::velocity:
+                if (!edits.empty()) owner.apply(owner.session.editNotes(edits));
+                break;
+            case NoteGesture::draw:
+            {
+                std::vector<juce::ValueTree> added;
+                const auto result = owner.session.addNotes({ edits.front().value }, added);
+                owner.apply(result);
+                if (result.wasOk())
+                {
+                    if (owner.onDrawLength) owner.onDrawLength(edits.front().value.duration);
+                    selectNotes(added);
+                }
+                break;
+            }
+            case NoteGesture::paint:
+            {
+                std::vector<NoteValue> values;
+                for (const auto& edit : edits) values.push_back(edit.value);
+                std::vector<juce::ValueTree> added;
+                const auto result = owner.session.addNotes(values, added);
+                owner.apply(result);
+                if (result.wasOk()) selectNotes(added);
+                break;
+            }
+            case NoteGesture::erase:
+                if (!erased.empty()) owner.apply(owner.session.deleteNotes(erased));
+                break;
+            case NoteGesture::laneResize:
+                owner.session.setInlineVelocityHeight(owner.session.trackIdentity(notePart.track), lane);
+                if (owner.onChanged) owner.onChanged();
+                break;
+            case NoteGesture::lasso: case NoteGesture::none: break;
+        }
+    }
+    void cancelNoteGesture()
+    {
+        if (noteGesture == NoteGesture::none) return;
+        noteGesture = NoteGesture::none;
+        shownVelocity = {}; // the next pointer move reads the dot again
+        noteStarting.clear(); notePreviewEdits.clear(); noteErase.clear(); noteLasso = {};
+        repaint();
+    }
+    Arrangement& owner;
+    PartInfo moving;
+    juce::Point<float> down;
+    juce::ValueTree resizingPart;
+    double partResizeStart = 0, partResizeOriginal = 0, partResizePreview = 0, partResizeDownX = 0;
+    double playheadBeat = 0, previewStart = 0;
+    int previewTrack = 0;
+    bool dragging = false, partKeyboardTarget = true;
+    // D46: part multi-selection state: the last plain-clicked part anchors Shift ranges.
+    juce::ValueTree rangeAnchor;
+    bool groupDrag = false, dragMoved = false, marqueeArmed = false, marqueeExtend = false;
+    juce::Point<float> marqueeDown;
+    juce::Rectangle<float> marqueeRect;
+    std::vector<juce::ValueTree> marqueeHits;
+    void togglePart(const juce::ValueTree& identity)
+    {
+        auto selection = owner.session.selectedParts();
+        rangeAnchor = identity;
+        if (const auto at = std::find(selection.begin(), selection.end(), identity); at != selection.end())
+        {
+            if (selection.size() == 1) return; // the selection never becomes empty
+            selection.erase(at);
+            const auto active = owner.session.selectedPart();
+            owner.session.selectParts(selection, active == identity ? juce::ValueTree() : active);
+            return;
+        }
+        selection.push_back(identity);
+        owner.session.selectParts(selection, identity);
+    }
+    void selectRange(const juce::ValueTree& identity)
+    {
+        const auto parts = owner.session.parts();
+        const auto find = [&parts](const juce::ValueTree& id) { return std::find_if(parts.begin(), parts.end(),
+            [&id](const PartInfo& part) { return part.identity == id; }); };
+        const auto from = find(rangeAnchor), to = find(identity);
+        if (from == parts.end() || to == parts.end()) { owner.session.selectPart(identity); rangeAnchor = identity; return; }
+        const auto start = std::min(from->start, to->start), end = std::max(from->start + from->length, to->start + to->length);
+        const auto low = std::min(from->track, to->track), high = std::max(from->track, to->track);
+        std::vector<juce::ValueTree> selection;
+        for (const auto& part : parts)
+            if (part.track >= low && part.track <= high && part.start < end && part.start + part.length > start)
+                selection.push_back(part.identity);
+        owner.session.selectParts(selection, identity);
+    }
+    bool scrubbingPlayhead = false;
+    // Paint and Erase are gesture tools: one Tracktion transaction per stroke, previewed here.
+    static constexpr double barLength = 4, paintedLength = 16;
+    double beatAt(float x) const { return std::max(0.0, (x - labelWidth) / scale); }
+    std::optional<PartInfo> partEndAt(juce::Point<float> position) const
+    {
+        if (position.y < bodyTop()) return {};
+        const auto parts = owner.session.parts();
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+        {
+            const auto rect = bounds(*it);
+            if (position.y < rect.getY() || position.y > rect.getBottom()) continue;
+            if (position.x >= rect.getRight() - 6.0f && position.x <= rect.getRight() + 3.0f)
+                return *it;
+        }
+        return {};
+    }
+    std::optional<PartInfo> partAt(juce::Point<float> position) const
+    {
+        const auto parts = owner.session.parts();
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+            if (bounds(*it).contains(position)) return *it;
+        return {};
+    }
+    bool isEraseTarget(const juce::ValueTree& identity) const
+    { return std::find(eraseTargets.begin(), eraseTargets.end(), identity) != eraseTargets.end(); }
+    void collectErase(juce::Point<float> position, bool begin)
+    {
+        if (begin) eraseTargets.clear();
+        if (const auto part = partAt(position))
+            if (!isEraseTarget(part->identity))
+            {
+                eraseTargets.push_back(part->identity);
+                repaint();
+            }
+    }
+    // D92 scissors: the targets are fixed at the press, the stroke collects project-beat cuts.
+    std::vector<juce::ValueTree> cutTargetsAt(juce::Point<float> position) const
+    {
+        const auto part = position.y >= bodyTop() ? partAt(position) : std::nullopt;
+        if (!part) return {};
+        const auto selected = owner.session.selectedParts();
+        return contains(selected, part->identity) ? selected : std::vector<juce::ValueTree> { part->identity };
+    }
+    double cutBeatAt(float x, bool alt) const
+    {
+        const auto beat = beatAt(x);
+        return alt ? std::round(beat * 960.0) / 960.0 : owner.session.snapToGrid(beat, scale);
+    }
+    void beginCut(const juce::MouseEvent& e)
+    {
+        partKeyboardTarget = true;
+        cutTargets = cutTargetsAt(e.position);
+        if (cutTargets.empty()) return;
+        cutBeats = { cutBeatAt(e.position.x, e.mods.isAltDown()) };
+        cutting = true;
+        repaint();
+    }
+    void extendCut(const juce::MouseEvent& e)
+    {
+        const bool alt = e.mods.isAltDown();
+        const auto beat = cutBeatAt(e.position.x, alt), last = cutBeats.back();
+        const auto add = [this](double value)
+        {
+            if (cutBeats.size() < 512 && std::none_of(cutBeats.begin(), cutBeats.end(), [&](double b) { return std::abs(b - value) < 1.0e-6; }))
+                cutBeats.push_back(value);
+        };
+        if (alt || owner.session.gridSetting().mode == grid::Mode::free) { if (std::abs(beat - last) * scale >= 4.0) add(beat); }
+        else
+            for (const auto line : owner.session.gridLines(std::min(last, beat), std::max(last, beat), scale))
+                if (line >= std::min(last, beat) - 1.0e-6 && line <= std::max(last, beat) + 1.0e-6) add(line);
+        repaint();
+    }
+    void cancelCut() { cutting = false; cutTargets.clear(); cutBeats.clear(); }
+    void paintCuts(juce::Graphics& g) const
+    {
+        if (owner.tool != Arrangement::Tool::cut) return;
+        auto targets = cutTargets;
+        auto beats = cutBeats;
+        if (!cutting)
+        {
+            const auto point = getMouseXYRelative().toFloat();
+            if (!isMouseOver()) return;
+            targets = cutTargetsAt(point);
+            beats = { cutBeatAt(point.x, juce::ModifierKeys::currentModifiers.isAltDown()) };
+        }
+        g.setColour(palette::accent);
+        for (const auto& part : owner.session.parts())
+        {
+            if (!contains(targets, part.identity)) continue;
+            const auto rect = bounds(part);
+            for (const auto beat : beats)
+                if (beat > part.start + 1.0e-6 && beat < part.start + part.length - 1.0e-6)
+                    g.drawLine(xOfBeat(beat), rect.getY() - 1, xOfBeat(beat), rect.getBottom() + 1, 1.5f);
+        }
+    }
+    std::vector<juce::ValueTree> cutTargets;
+    std::vector<double> cutBeats;
+    bool cutting = false;
+    void beginPaint(juce::Point<float> position)
+    {
+        const int track = trackAt(position.y);
+        if (track < 0 || track >= owner.session.trackNames().size()
+            || !owner.session.canAcceptParts(owner.session.trackIdentity(track))) return;
+        // Parts are painted bar-aligned and contiguous, so a stroke reads as one musical run.
+        paintTrack = track;
+        paintPreview = { { track, std::floor(beatAt(position.x) / barLength) * barLength, paintedLength } };
+        painting = true;
+        partKeyboardTarget = true;
+    }
+    void extendPaint(float x)
+    {
+        if (!painting || paintPreview.empty()) return;
+        const auto beat = beatAt(x);
+        bool changed = false;
+        while (paintPreview.size() < 512 && paintPreview.back().start + paintPreview.back().length <= beat)
+        {
+            const auto end = paintPreview.back().start + paintPreview.back().length;
+            paintPreview.push_back({ paintTrack, end, paintedLength });
+            changed = true;
+        }
+        if (changed) repaint();
+    }
+    void paintPendingParts(juce::Graphics& g) const
+    {
+        for (const auto& spec : paintPreview)
+        {
+            PartInfo info;
+            info.track = spec.track;
+            info.start = spec.start;
+            info.length = spec.length;
+            const auto rect = bounds(info);
+            g.setColour(palette::accent.withAlpha(0.20f));
+            g.fillRoundedRectangle(rect, 2);
+            g.setColour(palette::accent);
+            g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+        }
+    }
+    std::vector<ProjectSession::PartSpec> paintPreview;
+    std::vector<juce::ValueTree> eraseTargets;
+    int paintTrack = 0;
+    bool painting = false, erasing = false;
+};
+
+void Arrangement::paint(juce::Graphics& g) { g.fillAll(palette::background); }
+
+Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_unique<Timeline>(*this))
+{
+    for (auto* button : { &selectButton, &drawButton, &paintButton, &eraseButton, &cutButton, &shapeButton })
+    {
+        // Icon-only tools: the active tool is a glyph colour, never a filled tile or underline.
+        addAndMakeVisible(button);
+        button->setClickingTogglesState(true);
+        button->setRadioGroupId(2);
+    }
+    selectButton.setToggleState(true, juce::dontSendNotification);
+    // D49: the Durata seed for inline Draw and Paint, the same values as the editor's.
+    addChildComponent(noteLengthBox);
+    noteLengthBox.setTitle("Inline note length");
+    noteLengthBox.setTooltip("Length of new inline notes (Durata, shared with the MIDI editor)");
+    noteLengthBox.addItemList({ "1/16", "1/8", "1/4", "1/2", "1 battuta" }, 1);
+    noteLengthBox.setSelectedId(3, juce::dontSendNotification);
+    noteLengthBox.onChange = [this]
+    {
+        const double values[] { 0.25, 0.5, 1, 2, 4 };
+        if (onNoteLength && noteLengthBox.getSelectedItemIndex() >= 0) onNoteLength(values[noteLengthBox.getSelectedItemIndex()]);
+    };
+    selectButton.onClick = [this] { setTool(Tool::select); };
+    drawButton.onClick = [this] { setTool(Tool::draw); };
+    paintButton.onClick = [this] { setTool(Tool::paint); };
+    eraseButton.onClick = [this] { setTool(Tool::erase); };
+    cutButton.onClick = [this] { setTool(Tool::cut); };
+    shapeButton.onClick = [this] { setTool(Tool::shape); };
+    addAndMakeVisible(shapeMenu);
+    shapeMenu.onCommand = [this](int id)
+    {
+        if (onCommand) onCommand(id);
+        setTool(Tool::shape);
+    };
+    shapeMenu.shortcut = [this](int id) { return commandShortcut ? commandShortcut(id) : juce::String(); };
+    // D61.3 review: the project grid, as the MIDI editor's tool row shows it (the owner wires the two boxes).
+    addAndMakeVisible(gridBox);
+    addAndMakeVisible(gridFeelBox);
+    // As in the MIDI editor: the boxes are the snap grid, not the Shape period.
+    addAndMakeVisible(snapLabel);
+    snapLabel.setColour(juce::Label::textColourId, palette::secondary);
+    snapLabel.setFont(style::font(12.0f));
+    for (auto* button : { &fitWidthButton, &fitHeightButton })
+    {
+        addAndMakeVisible(button);
+        button->setMouseClickGrabsKeyboardFocus(false);
+    }
+    fitWidthButton.onClick = [this] { fitWidth(); };
+    fitHeightButton.onClick = [this] { fitHeight(); };
+    addAndMakeVisible(viewport);
+    viewport.onScroll = [this] { timeline->updateControls(); timeline->repaint(); updateFitButtons(); };
+    viewport.onWheel = [this](const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+    {
+        // D49: a plain wheel over an inline part scrolls its track's pitches instead of the rows.
+        if (!e.mods.isAnyModifierKeyDown() && timeline->wheelInline(e.getEventRelativeTo(timeline.get()).position, wheel)) return true;
+        return scrollBars.wheel(e, wheel);
+    };
+    viewport.setViewedComponent(timeline.get(), false);
+    scrollBars.onZoom = [this](bool vertical, bool in, std::optional<juce::Point<int>> anchor)
+    {
+        if (vertical) zoomTracks(in, anchor ? std::optional<int>(anchor->y) : std::nullopt);
+        else zoom(in ? 1.25 : 1.0 / 1.25, anchor ? std::optional<int>(anchor->x) : std::nullopt);
+    };
+    refresh();
+}
+Arrangement::~Arrangement() { viewport.setViewedComponent(nullptr, false); }
+style::Icon Arrangement::currentToolIcon() const
+{
+    switch (tool)
+    {
+        case Tool::draw: return style::Icon::draw;
+        case Tool::paint: return style::Icon::paint;
+        case Tool::erase: return style::Icon::erase;
+        case Tool::cut: return style::Icon::scissors;
+        case Tool::shape: return style::Icon::shape;
+        case Tool::select: break;
+    }
+    return style::Icon::select;
+}
+void Arrangement::setTool(Tool value)
+{
+    timeline->cancel();
+    tool = value;
+    // The pointer follows the tool immediately, even before the mouse moves again.
+    timeline->setMouseCursor(style::toolCursor(currentToolIcon()));
+    const bool selects = tool == Tool::select || tool == Tool::cut || tool == Tool::shape;
+    timeline->lane.setTool(tool == Tool::erase ? TempoLane::Tool::erase : selects ? TempoLane::Tool::select : TempoLane::Tool::draw);
+    timeline->markers.setTool(tool == Tool::erase ? MarkerLanes::Tool::erase : selects ? MarkerLanes::Tool::select : MarkerLanes::Tool::draw);
+    timeline->lane.setToolCursor(style::toolCursor(currentToolIcon()));
+    timeline->markers.setToolCursor(style::toolCursor(currentToolIcon()));
+    timeline->blocks.setToolCursor(style::toolCursor(currentToolIcon()));
+    selectButton.setToggleState(tool == Tool::select, juce::dontSendNotification);
+    drawButton.setToggleState(tool == Tool::draw, juce::dontSendNotification);
+    paintButton.setToggleState(tool == Tool::paint, juce::dontSendNotification);
+    eraseButton.setToggleState(tool == Tool::erase, juce::dontSendNotification);
+    cutButton.setToggleState(tool == Tool::cut, juce::dontSendNotification);
+    shapeButton.setToggleState(tool == Tool::shape, juce::dontSendNotification);
+    if (tool == Tool::select || tool == Tool::draw) timeline->partKeyboardTarget = true;
+    timeline->repaint();
+}
+void Arrangement::cutParts(std::vector<juce::ValueTree> parts, std::vector<double> beats)
+{
+    if (parts.empty() || beats.empty()) return;
+    if (!session.splitCrossesNotes(parts, beats))
+    {
+        apply(session.splitParts(parts, beats, true));
+        return;
+    }
+    juce::Component::SafePointer<Arrangement> safe(this);
+    cutConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Notes cross the cut")
+        .withMessage("Cut the crossing notes at the line, or keep each one whole in the part where it starts?")
+        .withAssociatedComponent(this).withButton("Split notes", 1).withButton("Keep notes whole", 2).withButton("Cancel", 0),
+        [safe, parts = std::move(parts), beats = std::move(beats)](int result)
+        { if (safe && result != 0) safe->apply(safe->session.splitParts(parts, beats, result == 1)); });
+}
+void Arrangement::splitAtPlayhead()
+{
+    auto targets = session.selectedParts();
+    if (targets.empty())
+        for (const auto& part : session.parts())
+            if (part.track == session.selectedTrackIndex()) targets.push_back(part.identity);
+    cutParts(targets, { session.positionInBeats() });
+}
+void Arrangement::addTrackNow() { apply(session.addTrack()); }
+void Arrangement::addPartNow()
+{
+    const auto track = session.selectedTrackIndex();
+    double end = 0;
+    for (const auto& part : session.parts()) if (part.track == track) end = std::max(end, part.start + part.length);
+    timeline->partKeyboardTarget = true;
+    apply(session.addPart(track, end));
+}
+int Arrangement::trackColumnWidth() const { return timeline->labelWidth; }
+void Arrangement::setTrackColumnWidth(int width)
+{
+    // The column stops growing so that at least the documented minimum header width stays as
+    // musical canvas. D25's inspector column is outside this viewport, so the remainder is the
+    // design's minimum canvas, not a copy of the old window geometry.
+    const int canvasFloor = style::metrics::minimumHeaderWidth;
+    const int value = std::clamp(width, 130, std::max(130, std::min(600, viewport.getMaximumVisibleWidth() - canvasFloor)));
+    const int delta = value - timeline->labelWidth;
+    timeline->labelWidth = value;
+    timeline->setSize(std::max(viewport.getMaximumVisibleWidth(), timeline->getWidth() + delta), timeline->getHeight());
+    timeline->updateControls();
+    timeline->repaint();
+}
+void Arrangement::updateTrackControls() { timeline->updateControls(); }
+void Arrangement::updateCommandHints()
+{
+    timeline->updateControls();
+    if (!commandShortcut) return;
+    const auto hint = [this](juce::Button& button, int id)
+    { button.setTooltip(button.getTitle() + "  (" + commandShortcut(id) + ")"); };
+    hint(selectButton, command::arrangementSelect); hint(drawButton, command::arrangementDraw);
+    hint(paintButton, command::arrangementPaint); hint(eraseButton, command::arrangementErase); hint(cutButton, command::arrangementCut);
+    hint(shapeButton, command::arrangementShape);
+    hint(fitWidthButton, command::fitArrangementWidth); hint(fitHeightButton, command::fitArrangementHeight);
+}
+bool Arrangement::fitActive(int id) const
+{
+    const auto width = id == command::fitArrangementWidth;
+    const auto& fits = session.arrangementFits();
+    const auto& after = width ? fits.afterWidth : fits.afterHeight;
+    if (!after.active) return false;
+    std::vector<juce::String> tracks;
+    for (const auto& entry : after.heights) tracks.push_back(entry.first);
+    auto now = fitState(width, tracks);
+    now.active = true;
+    return now == after;
+}
+void Arrangement::updateFitButtons()
+{
+    fitWidthButton.setToggleState(fitActive(command::fitArrangementWidth), juce::dontSendNotification);
+    fitHeightButton.setToggleState(fitActive(command::fitArrangementHeight), juce::dontSendNotification);
+}
+bool Arrangement::editVelocity() { return timeline->editSelectedVelocity(); }
+bool Arrangement::noteKeysTarget() const { return timeline->partKeyboardTarget && timeline->noteKeyboardTarget; }
+void Arrangement::toggleInlineEditing(bool velocityLane)
+{
+    auto targets = session.selectedTrackIdentities();
+    std::erase_if(targets, [this, velocityLane](const auto& track)
+                  { return velocityLane ? !session.inlineEditing(track) : !session.canAcceptParts(track); });
+    if (targets.empty()) return;
+    const auto on = [this, velocityLane](const auto& track)
+    { return velocityLane ? session.inlineVelocityLane(track) : session.inlineEditing(track); };
+    const bool enable = !std::all_of(targets.begin(), targets.end(), on);
+    if (velocityLane) session.setInlineVelocityLane(targets, enable);
+    else session.setInlineEditing(targets, enable);
+    timeline->cancel();
+    if (onChanged) onChanged();
+}
+bool Arrangement::partKeysTarget() const { return timeline->partKeyboardTarget; }
+void Arrangement::focusTimeline() { if (timeline->isShowing()) timeline->grabKeyboardFocus(); }
+bool Arrangement::tempoKeysTarget() const { return timeline->lane.hasKeyboardFocus(false); }
+bool Arrangement::tempoHasSelection() const { return timeline->lane.hasSelection(); }
+void Arrangement::focusTempo() { if (timeline->lane.isShowing()) timeline->lane.grabKeyboardFocus(); }
+bool Arrangement::markerKeysTarget() const { return timeline->markers.hasKeyboardFocus(false); }
+bool Arrangement::markerHasSelection() const { return !timeline->markers.selectedMarkers().empty(); }
+std::vector<int> Arrangement::selectedMarkers() const { return timeline->markers.selectedMarkers(); }
+void Arrangement::selectMarkers(std::vector<int> ids) { timeline->markers.select(std::move(ids)); }
+std::vector<int> Arrangement::takeLaneRows() const
+{
+    std::vector<int> result;
+    for (int r = 0; r < static_cast<int>(timeline->rows.size()); ++r)
+        if (timeline->rows[static_cast<size_t>(r)].takeLane()) result.push_back(r);
+    return result;
+}
+juce::Button* Arrangement::takesChip(const juce::ValueTree& track) const
+{
+    for (auto& c : timeline->controls) if (c->target == track) return &c->takesToggle;
+    return nullptr;
+}
+juce::Button* Arrangement::takeLaneHeader(const juce::ValueTree& track, int take) const
+{
+    const auto it = timeline->takeHeaders.find(Timeline::laneID(track, "take:" + juce::String(take)));
+    return it == timeline->takeHeaders.end() ? nullptr : it->second.get();
+}
+juce::Point<float> Arrangement::takeLanePoint(int row, double beat) const
+{
+    return { static_cast<float>(timeline->labelWidth + beat * timeline->scale), static_cast<float>(timeline->top(row) + 20) };
+}
+juce::Point<float> Arrangement::takeLaneSeam(int row, double beat) const
+{
+    return { static_cast<float>(timeline->labelWidth + beat * timeline->scale), static_cast<float>(timeline->top(row) + timeline->height(row)) };
+}
+void Arrangement::takeLaneHeaderAction(const juce::ValueTree& track, int take, bool rename) const
+{
+    const auto found = timeline->takeHeaders.find(timeline->laneID(track, "take:" + juce::String(take)));
+    if (found == timeline->takeHeaders.end()) return;
+    if (auto& header = *found->second; rename) { if (header.onRename) header.onRename(); }
+    else if (header.onUse) header.onUse();
+}
+juce::TextEditor* Arrangement::nameField() const { return timeline->nameEditor.isVisible() ? &timeline->nameEditor : nullptr; }
+std::optional<std::pair<juce::ValueTree, int>> Arrangement::focusedTakeLane() const
+{
+    if (timeline == nullptr || timeline->focusedTakeIndex < 0 || !timeline->focusedTakeTrack.isValid()) return std::nullopt;
+    if (session.trackTakeCount(timeline->focusedTakeTrack) <= timeline->focusedTakeIndex) return std::nullopt;
+    return std::pair { timeline->focusedTakeTrack, timeline->focusedTakeIndex };
+}
+void Arrangement::editTake(const juce::ValueTree& part, int take)
+{
+    const auto result = session.editTake(part, take);
+    apply(result);
+    if (result.failed()) return;
+    refresh();
+    if (onOpenEditor) onOpenEditor();
+}
+void Arrangement::showTakeLaneMenu(juce::Point<int> position)
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());
+    const auto add = [&](int id, const juce::String& label, bool danger = false)
+    {
+        juce::PopupMenu::Item item(label);
+        item.itemID = id;
+        item.isEnabled = !session.isRecording();
+        if (danger) item.colour = palette::danger;
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+        menu.addItem(std::move(item));
+    };
+    add(command::takeUseWhole, "Use whole take");
+    add(command::takeRename, juce::String::fromUTF8("Rename\xe2\x80\xa6"));
+    add(command::takeEdit, "Edit in editor");
+    add(command::takeToNewTrack, "Take to new track");
+    menu.addSeparator();
+    add(command::takeDelete, "Delete take", true);
+    juce::Component::SafePointer<Arrangement> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ position.x, position.y, 1, 1 }),
+                       [safe](int id) { if (safe && id != 0) safe->performCommand(id); });
+}
+void Arrangement::performCommand(int id)
+{
+    timeline->endStatePaint();
+    // D61: a lane pressed last takes the track height presets and steps, exactly like a track.
+    if (id >= command::trackMicro && id <= command::trackHeightDecrease && timeline->laneKeyboardTarget)
+        if (const auto lane = focusedAutomationLane())
+        {
+            int height = session.automationLaneDefault;
+            for (const auto& open : session.automationLanes(lane->first)) if (open.key == lane->second) height = open.height;
+            const int value = id >= command::trackMicro && id <= command::trackJumbo
+                ? trackHeight::presets[static_cast<size_t>(id - command::trackMicro)]
+                : std::clamp(height + (id == command::trackHeightIncrease ? trackHeight::step : -trackHeight::step),
+                             trackHeight::minimum, trackHeight::maximum);
+            apply(session.setAutomationLaneHeight(lane->first, lane->second, value));
+            refresh();
+            return;
+        }
+    // D66 addition: and so does a take lane pressed last.
+    if (id >= command::trackMicro && id <= command::trackHeightDecrease)
+        if (const auto lane = focusedTakeLane())
+        {
+            const int height = session.takeLaneHeight(lane->first, lane->second);
+            const int value = id >= command::trackMicro && id <= command::trackJumbo
+                ? trackHeight::presets[static_cast<size_t>(id - command::trackMicro)]
+                : std::clamp(height + (id == command::trackHeightIncrease ? trackHeight::step : -trackHeight::step),
+                             trackHeight::minimum, trackHeight::maximum);
+            timeline->cancel();
+            apply(session.setTakeLaneHeight(lane->first, lane->second, value));
+            refresh();
+            return;
+        }
+    if (id >= command::trackMicro && id <= command::trackHeightDecrease)
+    {
+        timeline->cancel();
+        applyHeightCommand(id, session.selectedTrackIdentity());
+        return;
+    }
+    if (id == command::takeRename || id == command::takeEdit)
+    {
+        const auto lane = focusedTakeLane();
+        if (!lane) { if (onError) onError("Press a take lane first."); return; }
+        if (id == command::takeRename) { timeline->beginTakeRename(lane->first, lane->second); return; }
+        // The part pressed on the lane, else the selected part holding the take, else the first one.
+        const auto holders = session.partsWithTake(lane->first, lane->second);
+        auto target = holders.empty() ? juce::ValueTree() : holders.front();
+        if (std::find(holders.begin(), holders.end(), session.selectedPart()) != holders.end()) target = session.selectedPart();
+        if (std::find(holders.begin(), holders.end(), timeline->focusedTakePart) != holders.end()) target = timeline->focusedTakePart;
+        if (target.isValid()) editTake(target, lane->second);
+        return;
+    }
+    // D66: the take commands act on the take lane pressed last (Flatten on the selected parts with takes, else
+    // on that lane's track); Show take lanes on the selected track.
+    if (id == command::takeLanes)
+    {
+        const auto track = session.selectedTrackIdentity();
+        session.setTakeLanesShown(track, !session.takeLanesShown(track));
+        refresh();
+        if (onChanged) onChanged();
+        return;
+    }
+    if (id == command::takeUseWhole || id == command::takeDelete || id == command::takeToNewTrack || id == command::takeFlatten)
+    {
+        const auto lane = focusedTakeLane();
+        if (id == command::takeFlatten)
+        {
+            std::vector<juce::ValueTree> targets;
+            for (const auto& part : session.selectedParts()) if (session.partTakeCount(part) >= 2) targets.push_back(part);
+            if (targets.empty() && lane) for (const auto& part : session.partsWithTake(lane->first, 1)) targets.push_back(part);
+            apply(session.flattenComp(targets));
+        }
+        else if (!lane) { if (onError) onError("Press a take lane first."); return; }
+        else
+        {
+            const auto parts = session.partsWithTake(lane->first, lane->second);
+            apply(id == command::takeUseWhole ? session.useWholeTake(parts, lane->second)
+                  : id == command::takeDelete ? session.deleteTake(parts, lane->second)
+                                              : session.takeToNewTrack(parts, lane->second));
+            if (id == command::takeDelete) timeline->focusedTakeIndex = -1;
+        }
+        refresh();
+        if (onChanged) onChanged();
+        return;
+    }
+    switch (id)
+    {
+        case command::trackMute: timeline->toggleState(session.selectedTrackIdentity(), false); break;
+        case command::trackSolo: timeline->toggleState(session.selectedTrackIdentity(), true); break;
+        case command::chooseTrackColour: chooseTrackColour(session.selectedTrackIdentity()); break;
+        case command::resetTrackColour: apply(session.resetTrackColour(session.selectedTrackIdentity())); break;
+        case command::addTrack: addTrackNow(); break;
+        case command::addPart: addPartNow(); break;
+        case command::renameTrack: renameTrack(session.selectedTrackIdentity()); break;
+        case command::renamePart: renamePart(session.selectedPart()); break;
+        case command::arrangementSelect: setTool(Tool::select); break;
+        case command::arrangementDraw: setTool(Tool::draw); break;
+        case command::arrangementPaint: setTool(Tool::paint); break;
+        case command::arrangementErase: setTool(Tool::erase); break;
+        case command::arrangementCut: setTool(Tool::cut); break;
+        case command::arrangementShape: setTool(Tool::shape); break;
+        case command::insertTempoPoint: timeline->lane.insertAtPlayhead(); break;
+        case command::editTempoPoint: timeline->lane.editSelected(); break;
+        case command::tempoPointRamp: timeline->lane.toggleRamp(); break;
+        case command::collapseTempoTrack: timeline->lane.toggleCollapsed(); break;
+        case command::addMarkerAtPlayhead: timeline->markers.addAtPlayhead(); break;
+        case command::addMarkerTrack: timeline->markers.addLane(); break;
+        case command::renameMarker: timeline->markers.renameSelected(); break;
+        case command::toggleMarkerLock: timeline->markers.toggleLockSelected(); break;
+        case command::setLoopToMarkerRange: timeline->markers.loopSelected(); break;
+        case command::chooseMarkerTrackColour: timeline->markers.chooseLaneColour(); break;
+        case command::resetMarkerTrackColour: timeline->markers.resetLaneColour(); break;
+        case command::moveMarkerTrackUp: timeline->markers.moveLane(-1); break;
+        case command::moveMarkerTrackDown: timeline->markers.moveLane(1); break;
+        case command::chooseMarkerColour: timeline->markers.chooseMarkerColour(); break;
+        case command::resetMarkerColour: timeline->markers.resetMarkerColour(); break;
+        case command::deleteSelection:
+            if (tempoKeysTarget()) { timeline->lane.deleteSelection(); break; }
+            if (markerKeysTarget()) { timeline->markers.deleteSelection(); break; }
+            if (!timeline->partKeyboardTarget) { confirmDeleteTracks(session.selectedTrackIdentities()); break; }
+            performPartAction(4, session.selectedPart(), {}, 0); break;
+        case command::copy:
+            if (hasAutomationSelection()) { automationClipboard(id); break; }
+            performPartAction(1, session.selectedPart(), {}, 0); break;
+        case command::cutSelection: automationClipboard(id); break;
+        case command::openPart: performPartAction(2, session.selectedPart(), {}, 0); break;
+        case command::duplicate:
+            if (hasAutomationSelection()) { automationClipboard(id); break; }
+            performPartAction(3, session.selectedPart(), {}, 0); break;
+        case command::paste:
+            if (canPasteAutomation()) { automationClipboard(id); break; }
+            performPartAction(5, {}, session.selectedTrackIdentity(), session.positionInBeats());
+            timeline->partKeyboardTarget = true;
+            break;
+        case command::pinToTop: togglePinTop(); break;
+        case command::hideSelectedTracks: apply(session.setTracksHidden(session.selectedTrackIdentities(), true)); break;
+        case command::showAllTracks:
+        {
+            std::vector<juce::ValueTree> all;
+            for (int i = 0; i < session.trackNames().size(); ++i) all.push_back(session.trackIdentity(i));
+            apply(session.setTracksHidden(all, false));
+            break;
+        }
+        case command::trackVisibility: showVisibilityMenu(); break;
+        case command::showArrangementTrack:
+            session.setArrangementTrackShown(!session.arrangementTrackShown());
+            if (onChanged) onChanged();
+            break;
+        case command::addArrangementBlock:
+        {
+            // A new block follows the last one (bar 1 on an empty lane), four bars long.
+            const auto blocks = session.arrangementBlocks();
+            const auto at = blocks.empty() ? 0.0 : blocks.back().end;
+            int created = 0;
+            const auto result = session.addArrangementBlock(at, at + arrangementBlockLength(session, at),
+                                                            "Block " + juce::String(session.arrangementBlocks().size() + 1), &created);
+            if (result.wasOk()) timeline->blocks.select(created);
+            apply(result);
+            break;
+        }
+        case command::toggleArrangementWeld: apply(session.setArrangementWelded(!session.arrangementWelded())); break;
+        case command::renameArrangementBlock: timeline->blocks.renameSelected(); break;
+        case command::duplicateArrangementBlock: apply(session.duplicateArrangementBlock(selectedArrangementBlock())); break;
+        case command::deleteArrangementBlock: apply(session.deleteArrangementBlock(selectedArrangementBlock())); break;
+        case command::insertArrangementBlock:
+        {
+            const auto at = session.positionInBeats();
+            apply(session.insertArrangementBlock(at, arrangementBlockLength(session, at),
+                                                 "Block " + juce::String(session.arrangementBlocks().size() + 1)));
+            break;
+        }
+        case command::appendBlockToPlaylist:
+        {
+            auto list = session.playlist();
+            list.push_back(selectedArrangementBlock());
+            apply(session.setPlaylist(list));
+            break;
+        }
+        case command::clearPlaylist: apply(session.setPlaylist({})); break;
+        case command::togglePlaylistPlayback:
+            if (session.playlistPlayback()) session.stopPlaylist();
+            else apply(session.startPlaylist());
+            if (onChanged) onChanged();
+            break;
+        case command::flattenPlaylist:
+        {
+            juce::Component::SafePointer<Arrangement> safe(this);
+            folderConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
+                .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Flatten playlist?")
+                .withMessage("The song is rewritten in playlist order, with each block's parts repeated as listed, and the "
+                             "arrangement blocks are removed. Parts between blocks inside the arranged region are removed and "
+                             "later parts follow the new end. Tempo, meter and markers stay. One undo restores everything.")
+                .withAssociatedComponent(this).withButton("Cancel", 0).withButton("Flatten", 1),
+                [safe](int result)
+                {
+                    if (!safe || result != 1) return;
+                    const auto entries = safe->session.playlist().size();
+                    const auto flattened = safe->session.flattenPlaylist();
+                    safe->apply(flattened);
+                    if (flattened.wasOk() && safe->onReadout)
+                        safe->onReadout("Flattened " + juce::String(entries) + " playlist entries into the timeline; the blocks were removed.");
+                });
+            break;
+        }
+        case command::recallViewPreset1: case command::recallViewPreset2: case command::recallViewPreset3:
+        case command::recallViewPreset4: case command::recallViewPreset5: case command::recallViewPreset6:
+        case command::recallViewPreset7: case command::recallViewPreset8: case command::recallViewPreset9:
+        case command::recallViewPreset10:
+            apply(session.recallViewPreset(id - command::recallViewPreset1 + 1)); break;
+        case command::saveViewPreset: showSavePresetMenu(); break;
+        case command::newFolder: case command::moveFolderMembership: case command::toggleFolder:
+        case command::folderToBus: case command::folderToVisual: case command::unfoldFolder:
+        case command::deleteFolder:
+            performFolderCommand(id);
+            break;
+        default: break;
+    }
+}
+std::vector<Arrangement::RowInfo> Arrangement::rowInfo() const
+{
+    std::vector<RowInfo> result;
+    if (timeline == nullptr) return result;
+    for (const auto& row : timeline->rows)
+        result.push_back({ row.isFolder, row.folderID, row.track, row.depth });
+    return result;
+}
+int Arrangement::rowOfTrackIndex(int track) const
+{
+    return timeline == nullptr ? -1 : timeline->rowOfTrack(track);
+}
+int Arrangement::rowTop(int row) const { return timeline == nullptr ? 0 : timeline->top(row); }
+int Arrangement::rowHeight(int row) const { return timeline == nullptr ? 0 : timeline->height(row); }
+void Arrangement::setPlaylistShown(bool shown) { if (timeline) timeline->blocks.setPlaylistShown(shown); }
+juce::Component& Arrangement::timelineView() const { return *timeline; }
+int Arrangement::automationRow(const juce::ValueTree& track, const juce::String& key) const
+{
+    for (int r = 0; r < static_cast<int>(timeline->rows.size()); ++r)
+    {
+        const auto& row = timeline->rows[static_cast<size_t>(r)];
+        if (row.automationLane() && row.automation == key && session.trackIdentity(row.laneOf) == track) return r;
+    }
+    return -1;
+}
+bool Arrangement::addLaneRow(int row) const
+{
+    return juce::isPositiveAndBelow(row, static_cast<int>(timeline->rows.size())) && timeline->rows[static_cast<size_t>(row)].addLane;
+}
+automationLane::Frame Arrangement::automationFrame(int row) const { return timeline->frameFor(row); }
+int Arrangement::automationEdgeAt(juce::Point<float> point) const { return timeline->laneEdgeAt(point); }
+AutomationLaneHeader* Arrangement::automationHeader(const juce::ValueTree& track, const juce::String& key) const
+{
+    const auto it = timeline->automationHeaders.find(Timeline::laneID(track, key));
+    return it == timeline->automationHeaders.end() ? nullptr : it->second.get();
+}
+juce::Button* Arrangement::automationModeChip(const juce::ValueTree& track) const
+{
+    for (auto& c : timeline->controls) if (c->target == track && c->modeChip.isVisible()) return &c->modeChip;
+    return nullptr;
+}
+juce::Button* Arrangement::automationChip(const juce::ValueTree& track) const
+{
+    for (auto& c : timeline->controls) if (c->target == track) return &c->automationToggle;
+    return nullptr;
+}
+std::set<size_t> Arrangement::automationSelection(const juce::ValueTree& track, const juce::String& key) const
+{
+    return timeline->automationEditor.selectionFor(track, key);
+}
+void Arrangement::showAutomationPicker(const juce::ValueTree& track, juce::Component* anchor, bool region)
+{
+    if (!track.isValid() || !session.automationTarget(track, "channel/volume")) return;
+    if (anchor == nullptr)
+        for (auto& c : timeline->controls)
+            if (c->target == track && c->isVisible()) anchor = c->automationToggle.isVisible() ? static_cast<juce::Component*>(&c->automationToggle) : c.get();
+    const auto touched = session.lastTouchedParameter();
+    auto picker = std::make_unique<AutomationPicker>(session.automationTargets(track),
+                                                     touched && touched->first == track ? touched->second : juce::String());
+    juce::Component::SafePointer<Arrangement> safe(this);
+    auto* raw = picker.get();
+    raw->onChoose = [safe, track, raw, region](const juce::String& key)
+    {
+        if (!safe) return;
+        if (auto* box = raw->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+        safe->openAutomationLane(track, key, region);
+    };
+    const auto area = anchor != nullptr ? anchor->getScreenBounds() : getScreenBounds().withSizeKeepingCentre(1, 1);
+    auto& box = juce::CallOutBox::launchAsynchronously(std::move(picker), area, nullptr);
+    box.setLookAndFeel(&getLookAndFeel());
+}
+void Arrangement::chooseAutomationLaneColour(const juce::ValueTree& track, const juce::String& key)
+{
+    const auto custom = session.automationLaneColour(track, key);
+    chooseColour("Automation", custom.isTransparent() ? session.trackColour(track) : custom, [this, track, key](juce::Colour colour)
+    {
+        apply(session.setAutomationLaneColour(track, key, colour));
+        refresh();
+    });
+}
+void Arrangement::showAutomationLaneMenu(const juce::ValueTree& track, const juce::String& key, juce::Point<int> screen)
+{
+    timeline->focusLane(track, key);
+    const bool hasCurve = session.hasAutomation(track, key);
+    juce::PopupMenu menu;
+    const auto add = [&](int id, const juce::String& text, bool enabled, bool ticked = false)
+    {
+        juce::PopupMenu::Item item(text);
+        item.itemID = id; item.isEnabled = enabled; item.isTicked = ticked;
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+        menu.addItem(std::move(item));
+    };
+    add(command::automationSimplify, "Simplify curve", hasCurve);
+    add(command::automationResetLane, "Reset lane", true);
+    add(command::automationDelete, "Delete automation", hasCurve);
+    add(command::automationLaneRead, "Lane read", hasCurve, hasCurve && session.automationLaneRead(track, key));
+    add(command::automationLaneRegion, "Region points", true, session.automationLaneRegion(track, key));
+    menu.addSeparator();
+    int height = session.automationLaneDefault;
+    for (const auto& open : session.automationLanes(track)) if (open.key == key) height = open.height;
+    juce::PopupMenu heights;
+    for (int i = 0; i < static_cast<int>(trackHeight::presets.size()); ++i)
+    {
+        juce::PopupMenu::Item item(trackHeight::names[static_cast<size_t>(i)]);
+        item.itemID = command::trackMicro + i;
+        item.isTicked = height == trackHeight::presets[static_cast<size_t>(i)];
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(item.itemID);
+        heights.addItem(std::move(item));
+    }
+    menu.addSubMenu("Height", heights);
+    add(command::automationLaneColour, juce::String::fromUTF8("Colour\xe2\x80\xa6"), true);
+    add(command::automationResetLaneColour, "Reset colour", !session.automationLaneColour(track, key).isTransparent());
+    add(command::automationRandomLaneColours, "Random colours", true);
+    menu.addSeparator();
+    add(command::automationHideLane, "Hide lane", true);
+    menu.setLookAndFeel(&getLookAndFeel());
+    juce::Component::SafePointer<Arrangement> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screen.x, screen.y, 1, 1 }),
+        [safe, track, key](int id)
+        {
+            if (!safe || id == 0) return;
+            safe->timeline->focusLane(track, key);
+            if (safe->onCommand) safe->onCommand(id);
+        });
+}
+bool Arrangement::automationKeysTarget() const { return timeline != nullptr && timeline->laneKeyboardTarget; }
+bool Arrangement::hasAutomationSelection() const { return automationKeysTarget() && timeline->automationEditor.hasSelection(); }
+bool Arrangement::canPasteAutomation() const
+{
+    return automationKeysTarget() && automationLane::Editor::canPaste() && focusedAutomationLane().has_value();
+}
+void Arrangement::automationClipboard(int id)
+{
+    auto& editor = timeline->automationEditor;
+    const auto playhead = session.positionInBeats();
+    if (id == command::copy) editor.copySelection(session);
+    else if (id == command::cutSelection) apply(editor.cutSelection(session));
+    else if (id == command::paste) apply(editor.paste(session, focusedAutomationLane(), playhead));
+    else if (id == command::duplicate) apply(editor.duplicateSelection(session, session.gridStep(playhead, timeline->scale)));
+    refresh();
+}
+void Arrangement::updateShape() { shapeMenu.update(); }
+int Arrangement::gridValue() const { return session.gridValue(viewport.getViewPositionX() / std::max(1.0, timeline->scale), timeline->scale); }
+void Arrangement::syncGrid()
+{
+    gridControls::sync(gridBox, gridFeelBox, session.gridSetting(), gridValue());
+    timeline->repaint();
+}
+void Arrangement::openAutomationLane(const juce::ValueTree& track, const juce::String& key, bool region)
+{
+    auto result = session.addAutomationLane(track, key);
+    if (result.wasOk() && region) result = session.setAutomationLaneRegion(track, key, true);
+    apply(result);
+    timeline->focusLane(track, key);
+    refresh();
+    if (onChanged) onChanged();
+}
+std::optional<std::pair<juce::ValueTree, juce::String>> Arrangement::focusedAutomationLane() const
+{
+    if (timeline == nullptr || !timeline->focusedLaneTrack.isValid()) return {};
+    for (const auto& lane : session.automationLanes(timeline->focusedLaneTrack))
+        // A Region lane also lives in the roll, shown there while the arrangement hides the track's lanes.
+        if (lane.key == timeline->focusedLaneKey && (session.automationLanesShown(timeline->focusedLaneTrack) || lane.region))
+            return std::pair { timeline->focusedLaneTrack, timeline->focusedLaneKey };
+    return {};
+}
+void Arrangement::editAutomationPoint(const juce::ValueTree& track, const juce::String& key, size_t index, juce::Point<int> screen,
+                                      const juce::ValueTree& part)
+{
+    const auto points = automationLane::Editor::load(session, track, key, part);
+    if (index >= points.size()) return;
+    // A Region point's position is typed in project bars, like a Track point's.
+    double origin = 0.0;
+    for (const auto& p : session.parts()) if (p.identity == part) origin = p.start;
+    auto editor = std::make_unique<AutomationPointEditor>(session.automationValueText(track, key, points[index].value),
+                                                          session.formatPosition(timecode::Format::bars, points[index].beat + origin));
+    juce::Component::SafePointer<Arrangement> safe(this);
+    editor->onCommit = [safe, track, key, index, part, origin](const juce::String& valueText, const juce::String& positionText)
+    {
+        if (!safe) return false;
+        const auto value = safe->session.automationValueFromText(track, key, valueText);
+        const auto beat = safe->session.parsePosition(timecode::Format::bars, positionText);
+        if (!value || !beat)
+        {
+            if (safe->onError) safe->onError(!value ? "Type a value in the parameter's units, such as " + safe->session.automationValueText(track, key, 0.5) + "."
+                                                    : juce::String("Type a position as bar.beat.sixteenth.tick, such as 9.1.1.000."));
+            return false;
+        }
+        safe->apply(safe->timeline->automationEditor.setPoint(safe->session, track, key, index, *beat - origin, *value, part));
+        safe->refresh();
+        return true;
+    };
+    auto& box = juce::CallOutBox::launchAsynchronously(std::move(editor), juce::Rectangle<int>(screen.x, screen.y, 1, 1), nullptr);
+    box.setLookAndFeel(&getLookAndFeel());
+}
+int Arrangement::selectedArrangementBlock() const { return timeline == nullptr ? 0 : timeline->blocks.selectedBlock(); }
+int Arrangement::rowAt(int y) const { return timeline == nullptr ? -1 : timeline->rowAt(static_cast<float>(y)); }
+void Arrangement::apply(const juce::Result& result)
+{
+    if (result.failed()) { if (onError) onError(result.getErrorMessage()); }
+    else if (onChanged) onChanged();
+}
+namespace
+{
+// D43: the meters offered by the ruler menu. The list stays short on purpose; the map itself accepts
+// any numerator 1-64 over 1, 2, 4, 8, 16 or 32, which is what a MIDI import may deliver.
+struct MeterChoice { int numerator, denominator; };
+constexpr MeterChoice meterChoices[] { {4, 4}, {3, 4}, {2, 4}, {6, 8}, {9, 8}, {12, 8}, {5, 4}, {7, 8}, {5, 8} };
+constexpr int meterRemoveID = 100;
+}
+// D43: the meter menu is the contextual entry to the same session calls the command registry uses.
+// The common meters cover what a composer reaches for; any other pair is a MIDI import or, later, the
+// dedicated meter lane.
+juce::PopupMenu Arrangement::meterMenu(double beat) const
+{
+    juce::PopupMenu menu;
+    const auto bars = session.barsInRange(beat, beat + 1.0e-6);
+    const auto barStart = bars.empty() ? 0.0 : bars.front().start;
+    const auto barNumber = bars.empty() ? 1 : bars.front().number;
+    const auto changes = session.timeSignatures();
+    const bool hasChange = std::any_of(changes.begin(), changes.end(), [barStart](const meter::Change& change)
+    { return std::abs(change.startBeat - barStart) < 1.0e-6; });
+    menu.addSectionHeader("Time signature at bar " + juce::String(barNumber));
+    for (size_t i = 0; i < std::size(meterChoices); ++i)
+        menu.addItem(static_cast<int>(i) + 1,
+                     juce::String(meterChoices[i].numerator) + "/" + juce::String(meterChoices[i].denominator));
+    if (hasChange && barStart > 1.0e-9)
+    {
+        menu.addSeparator();
+        menu.addItem(meterRemoveID, "Remove time signature change");
+    }
+    return menu;
+}
+void Arrangement::showMeterMenu(double beat, juce::Point<int> screenPosition, bool withMeter)
+{
+    const auto bars = session.barsInRange(beat, beat + 1.0e-6);
+    const auto barStart = bars.empty() ? 0.0 : bars.front().start;
+    auto menu = withMeter ? meterMenu(beat) : juce::PopupMenu();
+    if (rulerRowsMenu)
+    {
+        if (withMeter) menu.addSeparator();
+        const auto rows = rulerRowsMenu(); // the iterator only references the menu
+        for (juce::PopupMenu::MenuItemIterator it(rows); it.next();) menu.addItem(it.getItem());
+    }
+    juce::Component::SafePointer<Arrangement> safe(this);
+    menu.showMenuAsync(
+        juce::PopupMenu::Options().withTargetScreenArea({ screenPosition.x, screenPosition.y, 1, 1 }),
+        [safe, barStart](int result)
+        {
+            if (safe == nullptr || result == 0) return;
+            // Registry rows carry their command ID, far above the meter choices.
+            if (result >= command::palette) { if (safe->onCommand) safe->onCommand(result); return; }
+            if (result == meterRemoveID)
+            {
+                safe->apply(safe->session.removeTimeSignature(barStart));
+                return;
+            }
+            const auto index = static_cast<size_t>(result - 1);
+            if (index >= std::size(meterChoices)) return;
+            safe->apply(safe->session.setTimeSignature(barStart, meterChoices[index].numerator,
+                                                       meterChoices[index].denominator));
+        });
+}
+void Arrangement::showMeterMenuAtPlayhead()
+{
+    showMeterMenu(session.positionInBeats(), getScreenPosition() + juce::Point<int>(0, 0));
+}
+juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
+{
+    juce::PopupMenu menu;
+    const auto addAction = [&](int action, const juce::String& label, bool enabled = true)
+    {
+        juce::PopupMenu::Item item(label);
+        item.itemID = action;
+        item.isEnabled = enabled;
+        const int ids[] { 0, command::copy, command::openPart, command::duplicate, command::deleteSelection,
+                          command::paste, command::renamePart };
+        item.shortcutKeyDescription = commandShortcut ? commandShortcut(ids[action]) : partShortcut(action).getTextDescriptionWithIcons();
+        if (action == 4 && !commandShortcut)
+            item.shortcutKeyDescription += " / " + juce::KeyPress(juce::KeyPress::deleteKey).getTextDescriptionWithIcons();
+        menu.addItem(std::move(item));
+    };
+    if (identity.isValid())
+    {
+        addAction(1, "Copy");
+        addAction(2, "Open in Piano Roll");
+        addAction(6, "Rename Part...");
+        addAction(3, "Duplicate");
+        // D66: Takes (board "D66 · Comp gesture, menus and states"); the take's index is in the action.
+        if (const int takes = session.partTakeCount(identity); takes >= 2)
+        {
+            menu.addSeparator();
+            juce::PopupMenu sub;
+            const auto withKey = [&](juce::PopupMenu& into, int action, const juce::String& label, int command, bool ticked = false, bool danger = false)
+            {
+                juce::PopupMenu::Item item(label);
+                item.itemID = action;
+                item.isTicked = ticked;
+                item.isEnabled = !session.isRecording();
+                if (danger) item.colour = palette::danger;
+                if (commandShortcut && command != 0) item.shortcutKeyDescription = commandShortcut(command);
+                into.addItem(std::move(item));
+            };
+            int trackIndex = 0;
+            for (const auto& p : session.parts()) if (p.identity == identity) trackIndex = p.track;
+            const auto track = session.trackIdentity(trackIndex);
+            withKey(sub, takeActionLanes, "Show take lanes", command::takeLanes, session.takeLanesShown(track));
+            sub.addSeparator();
+            juce::PopupMenu whole, edit, copy, remove;
+            for (int take = 0; take < takes; ++take)
+            {
+                const auto name = session.takeLaneName(track, take);
+                withKey(whole, takeActionWhole + take, name, 0);
+                withKey(edit, takeActionEdit + take, name, 0);
+                withKey(copy, takeActionCopy + take, name, 0);
+                withKey(remove, takeActionDelete + take, name, 0, false, true);
+            }
+            sub.addSubMenu("Use whole take", whole, !session.isRecording());
+            sub.addSubMenu("Edit take", edit, !session.isRecording());
+            sub.addSubMenu("Take to new track", copy, !session.isRecording());
+            sub.addSubMenu("Delete take", remove, !session.isRecording());
+            sub.addSeparator();
+            withKey(sub, takeActionFlatten, "Flatten comp", command::takeFlatten);
+            menu.addSubMenu("Takes", sub);
+        }
+        menu.addSeparator();
+        addAction(4, "Delete");
+        menu.addSeparator();
+    }
+    addAction(5, "Paste", session.canPastePart());
+    return menu;
+}
+void Arrangement::showPartMenu(const juce::ValueTree& identity, const juce::ValueTree& track,
+                               double start, juce::Point<int> position)
+{
+    timeline->cancel();
+    if (identity.isValid())
+    {
+        if (!session.setActivePart(identity) && !session.selectPart(identity)) return;
+        if (onChanged) onChanged();
+    }
+    auto menu = partMenu(identity);
+    menu.setLookAndFeel(&getLookAndFeel());
+    juce::Component::SafePointer<Arrangement> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({position.x, position.y, 1, 1}),
+        [safe, identity, track, start](int result)
+        {
+            if (safe && result != 0) safe->performPartAction(result, identity, track, start);
+        });
+}
+void Arrangement::performPartAction(int action, const juce::ValueTree& identity, const juce::ValueTree& track, double start)
+{
+    // Use captured identities, not a selection which may have changed while the menu was open.
+    if (action == 1) apply(session.copyPart(identity));
+    if (action == 2)
+    {
+        if (!session.setActivePart(identity) && !session.selectPart(identity)) { if (onError) onError("Part no longer exists."); return; }
+        if (onChanged) onChanged();
+        if (onOpenEditor) onOpenEditor();
+    }
+    if (action == 3) apply(session.duplicatePart(identity));
+    // D46: deleting a part of a multi-selection deletes the whole selection in one undo step.
+    if (action == 4)
+        apply(session.isPartSelected(identity) && session.selectedParts().size() > 1 ? session.deleteParts(session.selectedParts())
+                                                                                   : session.deletePart(identity));
+    if (action == 6) renamePart(identity);
+    // D66: the part menu's Takes entries act on that part alone.
+    if (action == takeActionLanes) { session.setTakeLanesShown(track, !session.takeLanesShown(track)); refresh(); }
+    if (action == takeActionFlatten) apply(session.flattenComp({ identity }));
+    if (action >= takeActionWhole && action < takeActionWhole + 100) apply(session.useWholeTake({ identity }, action - takeActionWhole));
+    if (action >= takeActionCopy && action < takeActionCopy + 100) apply(session.takeToNewTrack({ identity }, action - takeActionCopy));
+    if (action >= takeActionDelete && action < takeActionDelete + 100) apply(session.deleteTake({ identity }, action - takeActionDelete));
+    if (action >= takeActionEdit && action < takeActionEdit + 100) { editTake(identity, action - takeActionEdit); return; }
+    if (action >= takeActionLanes) { refresh(); if (onChanged) onChanged(); }
+    if (action == 5)
+    {
+        int index = 0;
+        while (index < session.trackNames().size() && session.trackIdentity(index) != track) ++index;
+        apply(session.pastePart(index, start));
+    }
+}
+juce::PopupMenu Arrangement::heightMenu(const juce::ValueTree& identity) const
+{
+    juce::PopupMenu menu;
+    const int height = session.trackHeight(identity);
+    for (int i = 0; i < static_cast<int>(trackHeight::presets.size()); ++i)
+    {
+        juce::PopupMenu::Item item(trackHeight::names[i]);
+        item.itemID = command::trackMicro + i;
+        item.isEnabled = identity.isValid();
+        item.isTicked = height == trackHeight::presets[i];
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(item.itemID);
+        menu.addItem(std::move(item));
+    }
+    return menu;
+}
+void Arrangement::applyHeightCommand(int id, const juce::ValueTree& target)
+{
+    const int height = session.trackHeight(target);
+    const int value = id >= command::trackMicro && id <= command::trackJumbo
+        ? trackHeight::presets[id - command::trackMicro]
+        : std::clamp(height + (id == command::trackHeightIncrease ? trackHeight::step : -trackHeight::step),
+                     trackHeight::minimum, trackHeight::maximum);
+    apply(session.setTrackHeight(target, value));
+}
+juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
+{
+    juce::PopupMenu menu;
+    const bool single = session.selectedTrackIdentities().size() == 1 && identity.isValid();
+    juce::PopupMenu::Item rename("Rename Track");
+    rename.itemID = 1;
+    rename.isEnabled = single && session.role(identity) != ProjectSession::TrackRole::master;
+    if (commandShortcut) rename.shortcutKeyDescription = commandShortcut(command::renameTrack);
+    menu.addItem(std::move(rename));
+    menu.addSubMenu("Track Height", heightMenu(identity));
+    juce::PopupMenu::Item colour("Track Colour...");
+    colour.itemID = command::chooseTrackColour;
+    colour.isEnabled = single;
+    if (commandShortcut) colour.shortcutKeyDescription = commandShortcut(command::chooseTrackColour);
+    menu.addItem(std::move(colour));
+    juce::PopupMenu::Item reset("Reset Track Colour");
+    reset.itemID = command::resetTrackColour;
+    reset.isEnabled = single;
+    if (commandShortcut) reset.shortcutKeyDescription = commandShortcut(command::resetTrackColour);
+    menu.addItem(std::move(reset));
+    juce::PopupMenu::Item random(session.selectedTrackIdentities().size() > 1 ? "Random Track Colours" : "Random Track Colour");
+    random.itemID = command::randomTrackColours;
+    random.isEnabled = identity.isValid();
+    if (commandShortcut) random.shortcutKeyDescription = commandShortcut(command::randomTrackColours);
+    menu.addItem(std::move(random));
+    const auto role = session.role(identity);
+    const bool master = role == ProjectSession::TrackRole::master;
+    if (identity.isValid())
+    {
+        const auto add = [&](int id, const juce::String& label, bool enabled)
+        {
+            juce::PopupMenu::Item item(label);
+            item.itemID = id;
+            item.isEnabled = enabled;
+            item.shortcutKeyDescription = commandShortcut ? commandShortcut(id) : juce::String();
+            menu.addItem(std::move(item));
+        };
+        menu.addSeparator();
+        // The master ends the mix: no sends, no instrument and no folders, only inserts and output.
+        if (master)
+        {
+            add(command::masterMono, session.masterMono() ? "MONO Listening: On" : "MONO Listening: Off", true);
+            add(command::trackEffect, "Master audio effects...", true);
+            add(command::trackOutput, "Audio Output: " + session.audioOutputName(identity) + "...", true);
+        }
+        else
+        {
+            add(command::trackSends, "Sends...", trackRole::acceptsSends(role) && !session.isRecording());
+            add(command::trackEffect, "Audio effects...", true);
+            add(command::trackBusOutput, "Output: " + session.audioOutputName(identity) + "...", true);
+            // D93: the Tracks-menu actions on the clicked selection, one undo step each.
+            const bool several = session.selectedTrackIdentities().size() > 1;
+            add(command::routeSelectionToNewBus, several ? "Route Selected to New Bus" : "Route to New Bus", !session.isRecording());
+            add(command::sendSelectionToNewFx, several ? "Send Selected to New FX Track" : "Send to New FX Track",
+                trackRole::acceptsSends(role) && !session.isRecording());
+            if (trackRole::acceptsClips(role))
+            {
+                // D66: the track's record mode (Global follows the transport's) and its take lanes.
+                juce::PopupMenu modes;
+                const auto own = session.trackRecordMode(identity);
+                for (const auto& [id, mode, label] : { std::tuple { command::trackRecordModeGlobal, std::optional<takes::Mode>(), "Global (" + takes::name(session.recordMode()) + ")" },
+                                                       std::tuple { command::trackRecordModeMerge, std::optional(takes::Mode::merge), juce::String("Merge") },
+                                                       std::tuple { command::trackRecordModeReplace, std::optional(takes::Mode::replace), juce::String("Replace") },
+                                                       std::tuple { command::trackRecordModeNewTake, std::optional(takes::Mode::newTake), juce::String("New take") } })
+                {
+                    juce::PopupMenu::Item item(label);
+                    item.itemID = id;
+                    item.isTicked = own == mode;
+                    item.isEnabled = single && !session.isRecording();
+                    if (mode == takes::Mode::replace) item.colour = palette::danger;
+                    if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+                    modes.addItem(std::move(item));
+                    if (id == command::trackRecordModeGlobal) modes.addSeparator();
+                }
+                menu.addSubMenu("Record Mode: " + (own ? takes::name(*own) : juce::String("Global")), modes, !session.isRecording());
+                if (const int takes = session.trackTakeCount(identity); takes >= 2)
+                {
+                    juce::PopupMenu::Item lanes("Show Take Lanes (" + juce::String(takes) + ")");
+                    lanes.itemID = command::takeLanes;
+                    lanes.isTicked = session.takeLanesShown(identity);
+                    if (commandShortcut) lanes.shortcutKeyDescription = commandShortcut(command::takeLanes);
+                    menu.addItem(std::move(lanes));
+                }
+                add(command::instruments, "FX 1 (VI): " + session.instrumentName(identity) + "...", true);
+                add(command::inlineEditing, session.inlineEditing(identity) ? "Inline Note Editing: On" : "Inline Note Editing: Off", true);
+                add(command::inlineVelocityLane, session.inlineVelocityLane(identity) ? "Inline Velocity Lane: On" : "Inline Velocity Lane: Off",
+                    session.inlineEditing(identity));
+            }
+            add(command::saveTrackPreset, juce::String::fromUTF8("Save Track as Preset…"), single);
+            add(command::hideSelectedTracks, session.selectedTrackIdentities().size() > 1 ? "Hide Selected Tracks" : "Hide Track", true);
+            add(command::pinToTop, session.pinnedTop(identity) ? "Unpin from Top" : "Pin to Top",
+                !trackRole::isPinned(role) && session.trackFolder(identity).isEmpty());
+            add(command::newFolder, "Group in New Folder", !trackRole::isPinned(role));
+            add(command::moveFolderMembership, "Move to Folder...", !trackRole::isPinned(role));
+        }
+        menu.addSeparator();
+    }
+    // Deleting the master is never offered: it is the document's fixed output stage.
+    if (master) return menu;
+    juce::PopupMenu::Item remove(session.selectedTrackIdentities().size() > 1 ? "Delete Selected Tracks" : "Delete Track");
+    remove.itemID = 2;
+    if (commandShortcut) remove.shortcutKeyDescription = commandShortcut(command::deleteSelection);
+    menu.addItem(std::move(remove));
+    return menu;
+}
+void Arrangement::showTrackMenu(const juce::ValueTree& identity, juce::Point<int> position)
+{
+    timeline->cancel();
+    auto targets = session.selectedTrackIdentities();
+    if (std::find(targets.begin(), targets.end(), identity) == targets.end())
+    {
+        for (int i = 0; i < session.trackNames().size(); ++i)
+            if (session.trackIdentity(i) == identity) { session.selectTrack(i); break; }
+        targets = {identity};
+        if (onChanged) onChanged();
+    }
+    auto menu = trackMenu(identity);
+    menu.setLookAndFeel(&getLookAndFeel());
+    juce::Component::SafePointer<Arrangement> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({position.x, position.y, 1, 1}),
+        [safe, identity, targets](int result)
+        {
+            if (!safe) return;
+            if (result == 1 && targets.size() == 1) safe->renameTrack(identity);
+            if (result == 2) safe->confirmDeleteTracks(targets);
+            if (result == command::chooseTrackColour && targets.size() == 1) safe->chooseTrackColour(identity);
+            if (result == command::resetTrackColour && targets.size() == 1)
+                safe->apply(safe->session.resetTrackColour(identity));
+            if (result == command::randomTrackColours) safe->apply(safe->session.randomiseTrackColours(targets));
+            if (result >= command::trackMicro && result <= command::trackJumbo)
+                safe->applyHeightCommand(result, identity);
+            if (result == command::trackSends || result == command::trackEffect
+                || result == command::trackBusOutput || result == command::instruments
+                || result == command::newFolder || result == command::moveFolderMembership
+                || result == command::inlineEditing || result == command::inlineVelocityLane
+                || result == command::pinToTop || result == command::hideSelectedTracks
+                || result == command::routeSelectionToNewBus || result == command::sendSelectionToNewFx
+                || result == command::saveTrackPreset || result == command::takeLanes
+                || (result >= command::trackRecordModeGlobal && result <= command::trackRecordModeNewTake))
+                if (safe->onTrackCommand) safe->onTrackCommand(result, identity);
+        });
+}
+void Arrangement::confirmDeleteTracks(const std::vector<juce::ValueTree>& targets)
+{
+    if (targets.empty()) return;
+    // The master is never a delete target: selection, Delete and the context menu all skip it.
+    std::vector<juce::ValueTree> deletable;
+    for (const auto& identity : targets)
+        if (session.role(identity) != ProjectSession::TrackRole::master) deletable.push_back(identity);
+    if (deletable.empty()) return;
+    // Ignore repeated Delete while the captured batch is awaiting confirmation.
+    if (awaitingTrackDeletion) return;
+    const bool populated = std::any_of(deletable.begin(), deletable.end(),
+        [this](const auto& identity) { return session.trackHasParts(identity); });
+    if (!populated)
+    {
+        const auto result = session.deleteTracks(deletable);
+        if (result.wasOk()) { if (onChanged) onChanged(); }
+        else confirmDisconnectAndDelete(deletable, result.getErrorMessage());
+        return;
+    }
+    juce::StringArray names;
+    for (const auto& identity : deletable) names.add(session.trackName(identity));
+    const bool multiple = deletable.size() > 1;
+    juce::Component::SafePointer<Arrangement> safe(this);
+    awaitingTrackDeletion = true;
+    deleteConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle(multiple ? "Delete tracks?" : "Delete track?")
+        .withMessage("Delete " + names.joinIntoString(", ") + " and all their parts? This can be undone.")
+        .withAssociatedComponent(this).withButton("Cancel", 0).withButton(multiple ? "Delete tracks" : "Delete track", 1),
+        [safe, deletable](int result)
+        {
+            if (!safe) return;
+            safe->awaitingTrackDeletion = false;
+            if (result != 1) return;
+            const auto deleted = safe->session.deleteTracks(deletable);
+            if (deleted.wasOk()) { if (safe->onChanged) safe->onChanged(); }
+            else safe->confirmDisconnectAndDelete(deletable, deleted.getErrorMessage());
+        });
+}
+void Arrangement::confirmDisconnectAndDelete(const std::vector<juce::ValueTree>& targets, juce::String message)
+{
+    // Incoming routes are never cut silently: the user confirms the explicit disconnect.
+    if (awaitingTrackDeletion) return;
+    awaitingTrackDeletion = true;
+    juce::Component::SafePointer<Arrangement> safe(this);
+    deleteConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::WarningIcon).withTitle("Disconnect and delete?")
+        .withMessage(message + "\n\nDisconnect those routes and delete the channel? This can be undone.")
+        .withAssociatedComponent(this).withButton("Cancel", 0).withButton("Disconnect and delete", 1),
+        [safe, targets](int result)
+        {
+            if (!safe) return;
+            safe->awaitingTrackDeletion = false;
+            if (result == 1) safe->apply(safe->session.deleteTracks(targets, true));
+        });
+}
+void Arrangement::renameFolder(const juce::String& id)
+{
+    if (session.folder(id).id.isEmpty()) return;
+    session.selectFolder(id);
+    timeline->beginFolderRename(id);
+}
+juce::PopupMenu Arrangement::folderMenu(const juce::String& id) const
+{
+    juce::PopupMenu menu;
+    const auto info = session.folder(id);
+    if (info.id.isEmpty()) return menu;
+    const auto add = [&](int commandID, juce::String label, bool enabled = true, bool ticked = false)
+    {
+        juce::PopupMenu::Item item(label);
+        item.itemID = commandID;
+        item.isEnabled = enabled;
+        item.isTicked = ticked;
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(commandID);
+        menu.addItem(std::move(item));
+    };
+    menu.addSectionHeader(info.name + (info.hasBus() ? " — bus folder" : " — visual folder"));
+    menu.addItem(1, "Rename Folder...");
+    menu.addItem(2, "Move Selected Tracks Into This Folder", !session.selectedTrackIdentities().empty());
+    // Colours are chosen with the shared picker, never from a fixed list.
+    menu.addItem(3, "Folder Colour...");
+    menu.addItem(4, "Reset Folder Colour", info.colour.getAlpha() > 0);
+    menu.addSeparator();
+    add(command::toggleFolder, session.folderCollapsed(id) ? "Expand Folder" : "Collapse Folder");
+    add(command::pinToTop, session.folderPinnedTop(id) ? "Unpin Folder from Top" : "Pin Folder to Top", info.parent.isEmpty());
+    add(command::moveFolderMembership, "Move Selected Tracks Into This Folder");
+    add(command::folderToBus, "Convert to Bus Folder", !info.hasBus());
+    add(command::folderToVisual, "Convert to Visual Folder", info.hasBus());
+    add(command::saveTrackPreset, juce::String::fromUTF8("Save Folder as Preset…"));
+    menu.addSeparator();
+    add(command::unfoldFolder, "Remove Folder (Keep Tracks)");
+    add(command::deleteFolder, "Delete Folder and Tracks...");
+    return menu;
+}
+void Arrangement::showFolderMenu(const juce::String& id, juce::Point<int> position)
+{
+    timeline->cancel();
+    session.selectFolder(id);
+    if (const auto info = session.folder(id); info.hasBus())
+        for (int i = 0; i < session.trackNames().size(); ++i)
+            if (session.trackIdentity(i) == info.bus) session.selectTrack(i);
+    session.selectFolder(id);
+    if (onChanged) onChanged();
+    auto menu = folderMenu(id);
+    menu.setLookAndFeel(&getLookAndFeel());
+    juce::Component::SafePointer<Arrangement> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({position.x, position.y, 1, 1}),
+        [safe, id](int result)
+        {
+            if (!safe || result == 0) return;
+            if (result == 1) { safe->renameFolder(id); return; }
+            if (result == 2)
+            {
+                safe->apply(safe->session.moveTracksToFolder(safe->session.selectedTrackIdentities(), id));
+                safe->session.selectFolder(id);
+                return;
+            }
+            if (result == 3)
+            {
+                const auto initial = safe->session.folder(id).colour;
+                safe->chooseColour("Folder", initial.getAlpha() > 0 ? initial : safe->session.trackColour({}),
+                    [safe, id](juce::Colour colour) { if (safe) safe->apply(safe->session.setFolderColour(id, colour)); });
+                return;
+            }
+            if (result == 4) { safe->apply(safe->session.setFolderColour(id, juce::Colours::transparentBlack)); return; }
+            safe->performFolderCommand(result);
+        });
+}
+void Arrangement::confirmFolderDecision(const juce::String& id, const juce::String& title, const juce::String& message,
+                                        const juce::String& action, std::function<void(const juce::String&)> run)
+{
+    if (awaitingFolderDecision) return;
+    awaitingFolderDecision = true;
+    juce::Component::SafePointer<Arrangement> safe(this);
+    folderConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle(title).withMessage(message)
+        .withAssociatedComponent(this).withButton("Cancel", 0).withButton(action, 1),
+        [safe, id, run](int result)
+        {
+            if (!safe) return;
+            safe->awaitingFolderDecision = false;
+            if (result == 1 && run) run(id);
+        });
+}
+// D54: every channel with a tick when shown, then the presets. A click toggles one channel.
+void Arrangement::showVisibilityMenu()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());
+    const auto shortcut = [this](int id) { return commandShortcut ? commandShortcut(id) : juce::String(); };
+    menu.addSectionHeader("Shown tracks");
+    for (int i = 0; i < session.trackNames().size(); ++i)
+    {
+        const auto identity = session.trackIdentity(i);
+        menu.addItem(1000 + i, session.trackName(identity), true, !session.trackHidden(identity));
+    }
+    menu.addSeparator();
+    juce::PopupMenu::Item all("Show All Tracks");
+    all.itemID = command::showAllTracks;
+    all.shortcutKeyDescription = shortcut(command::showAllTracks);
+    menu.addItem(std::move(all));
+    juce::PopupMenu recall;
+    const auto presets = session.viewPresets();
+    for (int slot = 1; slot <= ProjectSession::viewPresetCount; ++slot)
+    {
+        const auto found = std::find_if(presets.begin(), presets.end(), [slot](const auto& p) { return p.slot == slot; });
+        juce::PopupMenu::Item item(juce::String(slot) + ": " + (found != presets.end() ? found->name : juce::String("(empty)")));
+        item.itemID = command::recallViewPreset1 + slot - 1;
+        item.isEnabled = found != presets.end();
+        item.shortcutKeyDescription = shortcut(item.itemID);
+        recall.addItem(std::move(item));
+    }
+    menu.addSubMenu("Recall View Preset", recall);
+    juce::PopupMenu::Item save("Save View Preset...");
+    save.itemID = command::saveViewPreset;
+    save.shortcutKeyDescription = shortcut(command::saveViewPreset);
+    menu.addItem(std::move(save));
+    juce::Component::SafePointer<Arrangement> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(),
+        [safe](int result)
+        {
+            if (!safe || result == 0) return;
+            if (result >= 1000)
+            {
+                const auto identity = safe->session.trackIdentity(result - 1000);
+                if (identity.isValid()) safe->apply(safe->session.setTracksHidden({ identity }, !safe->session.trackHidden(identity)));
+                return;
+            }
+            if (safe->onCommand) safe->onCommand(result);
+        });
+}
+void Arrangement::showSavePresetMenu()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());
+    menu.addSectionHeader("Save the shown tracks and folder states to");
+    const auto presets = session.viewPresets();
+    for (int slot = 1; slot <= ProjectSession::viewPresetCount; ++slot)
+    {
+        const auto found = std::find_if(presets.begin(), presets.end(), [slot](const auto& p) { return p.slot == slot; });
+        menu.addItem(slot, juce::String(slot) + ": " + (found != presets.end() ? found->name + " (replace)" : juce::String("(empty)")));
+    }
+    juce::Component::SafePointer<Arrangement> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [safe, presets](int slot)
+    {
+        if (!safe || slot == 0) return;
+        const auto found = std::find_if(presets.begin(), presets.end(), [slot](const auto& p) { return p.slot == slot; });
+        auto* window = new juce::AlertWindow("Save view preset " + juce::String(slot), "Name this view.", juce::MessageBoxIconType::NoIcon, safe);
+        window->addTextEditor("name", found != presets.end() ? found->name : "View " + juce::String(slot));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, slot](int result)
+        {
+            if (safe && result == 1) safe->apply(safe->session.saveViewPreset(slot, window->getTextEditorContents("name")));
+        }), true);
+    });
+}
+void Arrangement::togglePinTop()
+{
+    // A selected folder row pins the folder; otherwise the selected root channels.
+    if (const auto folder = session.selectedFolder(); folder.isNotEmpty())
+    {
+        apply(session.setPinnedTop({}, { folder }, !session.folderPinnedTop(folder)));
+        return;
+    }
+    const auto tracks = session.selectedTrackIdentities();
+    if (!tracks.empty()) apply(session.setPinnedTop(tracks, {}, !session.pinnedTop(tracks.front())));
+}
+void Arrangement::performFolderCommand(int id)
+{
+    const auto target = session.folderTarget();
+    switch (id)
+    {
+        case command::pinToTop: togglePinTop(); return;
+        // D94: the folder stays selected, so the command saves it with its tracks.
+        case command::saveTrackPreset: if (onCommand) onCommand(id); return;
+        case command::newFolder:
+        {
+            const auto members = session.selectedTrackIdentities();
+            if (members.empty()) { if (onError) onError("Select one or more channels to group in a folder."); return; }
+            apply(session.createFolder("Folder " + juce::String(session.folders().size() + 1), members));
+            return;
+        }
+        case command::moveFolderMembership:
+        {
+            // The membership menu lists "no folder" plus every folder; a bus folder also
+            // re-routes the moved channels, which the session performs in one transaction.
+            juce::PopupMenu menu;
+            menu.setLookAndFeel(&getLookAndFeel());
+            menu.addSectionHeader("Move " + juce::String(session.selectedTrackIdentities().size()) + " selected channel(s)");
+            menu.addItem(1, "No Folder (keep routing)", !session.folderTarget().isEmpty());
+            const auto folders = session.folders();
+            for (size_t i = 0; i < folders.size(); ++i)
+                menu.addItem(static_cast<int>(i) + 10,
+                    folders[i].name + (folders[i].hasBus() ? " (bus folder)" : " (visual folder)"),
+                    !session.selectedTrackIdentities().empty());
+            juce::Component::SafePointer<Arrangement> safe(this);
+            const auto members = session.selectedTrackIdentities();
+            menu.showMenuAsync(menuAnchor::options(nullptr),
+                [safe, members, folders](int result)
+                {
+                    if (!safe || result == 0) return;
+                    const juce::String target = result == 1 ? juce::String()
+                        : juce::isPositiveAndBelow(result - 10, static_cast<int>(folders.size()))
+                            ? folders[static_cast<size_t>(result - 10)].id : juce::String();
+                    safe->apply(safe->session.moveTracksToFolder(members, target));
+                });
+            return;
+        }
+        case command::toggleFolder:
+        {
+            if (target.isEmpty()) { if (onError) onError("Select a folder or a channel inside one."); return; }
+            session.setFolderCollapsed(target, !session.folderCollapsed(target));
+            session.selectFolder(target);
+            if (onChanged) onChanged();
+            return;
+        }
+        case command::folderToBus:
+        {
+            if (target.isEmpty()) { if (onError) onError("Select a folder to convert."); return; }
+            const auto info = session.folder(target);
+            if (info.id.isEmpty()) { if (onError) onError("Folder no longer exists."); return; }
+            if (info.hasBus()) { if (onError) onError("This folder is already a bus folder."); return; }
+            confirmFolderDecision(target, "Convert folder to bus?",
+                session.folderOutputPreview(target) + "\n\nSends and effect state are preserved; the conversion is undoable.",
+                "Convert to bus", [safe = juce::Component::SafePointer<Arrangement>(this)](const juce::String& id)
+                {
+                    if (!safe) return;
+                    safe->apply(safe->session.convertFolderToBus(id));
+                    safe->session.selectFolder(id);
+                });
+            return;
+        }
+        case command::folderToVisual:
+        {
+            if (target.isEmpty()) { if (onError) onError("Select a bus folder to convert."); return; }
+            const auto info = session.folder(target);
+            if (!info.hasBus()) { if (onError) onError("This folder is already visual-only."); return; }
+            const auto conflicts = session.folderConversionConflicts(target);
+            if (conflicts.isNotEmpty())
+            {
+                if (onError) onError("Conversion back needs explicit handling:\n" + conflicts);
+                return;
+            }
+            confirmFolderDecision(target, "Convert bus folder to visual?",
+                "Member outputs return to the routing they had before the conversion and the folder bus channel is removed.\n\n"
+                + session.folderOutputPreview(target).replace("Bus \"", "the previous output of \""),
+                "Convert to visual", [safe = juce::Component::SafePointer<Arrangement>(this)](const juce::String& id)
+                {
+                    if (!safe) return;
+                    safe->apply(safe->session.convertFolderToVisual(id));
+                    safe->session.selectFolder(id);
+                });
+            return;
+        }
+        case command::unfoldFolder:
+        {
+            if (target.isEmpty()) { if (onError) onError("Select a folder to remove."); return; }
+            confirmFolderDecision(target, "Remove folder?",
+                "The folder is removed and its channels are kept, in their current order and routing.",
+                "Remove folder", [safe = juce::Component::SafePointer<Arrangement>(this)](const juce::String& id)
+                { if (safe) safe->apply(safe->session.removeFolder(id)); });
+            return;
+        }
+        case command::deleteFolder:
+        {
+            if (target.isEmpty()) { if (onError) onError("Select a folder to delete."); return; }
+            const auto info = session.folder(target);
+            juce::StringArray names;
+            for (const auto& identity : session.folderTracks(target)) names.add(session.trackName(identity));
+            confirmFolderDecision(target, "Delete folder and its channels?",
+                "This deletes the folder and " + juce::String(names.size()) + " channel(s)"
+                + (names.isEmpty() ? juce::String() : ": " + names.joinIntoString(", "))
+                + ". Incoming routes are disconnected. This can be undone.",
+                "Delete folder and channels", [safe = juce::Component::SafePointer<Arrangement>(this)](const juce::String& id)
+                { if (safe) safe->apply(safe->session.deleteFolderWithContents(id)); });
+            return;
+        }
+        default: break;
+    }
+}
+void Arrangement::renameTrack(const juce::ValueTree& identity)
+{
+    timeline->beginRename(identity);
+}
+void Arrangement::renamePart(const juce::ValueTree& identity)
+{
+    timeline->beginPartRename(identity);
+}
+struct Arrangement::ColourDialogWindow : juce::DialogWindow
+{
+    // Any close gesture (X, Escape) cancels the preview without touching the model.
+    ColourDialogWindow(Arrangement& a, juce::String title, juce::Colour background)
+        : DialogWindow(title, background, true, true), owner(a) {}
+    void closeButtonPressed() override { owner.cancelColour(); }
+    Arrangement& owner;
+};
+struct Arrangement::ColourChooser : juce::Component
+{
+    ColourChooser(Arrangement& a, const juce::String& what, juce::Colour initial)
+        : owner(a),
+          selector(juce::ColourSelector::showColourAtTop | juce::ColourSelector::editableColour
+                 | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace)
+    {
+        selector.setCurrentColour(initial, juce::dontSendNotification);
+        addAndMakeVisible(selector);
+        addAndMakeVisible(okButton);
+        addAndMakeVisible(cancelButton);
+        selector.setTitle(what + " colour picker. Preview here; OK applies one undoable change, Cancel or Escape discards it.");
+        okButton.setTitle("Apply " + what.toLowerCase() + " colour");
+        cancelButton.setTitle("Cancel " + what.toLowerCase() + " colour change");
+        okButton.onClick = [this] { owner.confirmColour(selector.getCurrentColour()); };
+        cancelButton.onClick = [this] { owner.cancelColour(); };
+    }
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(8);
+        selector.setBounds(area.removeFromTop(area.getHeight() - 40));
+        auto buttons = area.reduced(0, 4);
+        cancelButton.setBounds(buttons.removeFromRight(86));
+        buttons.removeFromRight(8);
+        okButton.setBounds(buttons.removeFromRight(86));
+    }
+    Arrangement& owner;
+    juce::ColourSelector selector;
+    juce::TextButton okButton { "OK" }, cancelButton { "Cancel" };
+};
+void Arrangement::chooseColour(const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> applyColour)
+{
+    if (colourDialog) return;
+    timeline->cancel();
+    auto* chooser = new ColourChooser(*this, what, initial);
+    auto* window = new ColourDialogWindow(*this, what + " Colour", palette::background);
+    window->setUsingNativeTitleBar(true);
+    window->setResizable(true, false);
+    window->setContentOwned(chooser, true);
+    window->setAssociatedComponent(this);
+    window->centreAroundComponent(this, 470, 370);
+    window->setVisible(true);
+    colourDialog.reset(window);
+    colourApply = std::move(applyColour);
+}
+void Arrangement::chooseTrackColour(const juce::ValueTree& identity)
+{
+    if (!identity.isValid()) return;
+    // The track header and all its parts use the chosen colour.
+    chooseColour("Track", session.trackColour(identity), [this, identity](juce::Colour colour)
+    { apply(session.setTrackColour(identity, colour)); });
+}
+void Arrangement::confirmColour(const juce::Colour& colour)
+{
+    const auto applyColour = std::exchange(colourApply, {});
+    cancelColour();
+    if (applyColour) applyColour(colour);
+}
+void Arrangement::cancelColour()
+{
+    colourApply = {};
+    if (colourDialog)
+    {
+        colourDialog->setVisible(false);
+        colourDialog.reset();
+    }
+}
+void Arrangement::setPlayhead(double projectBeat)
+{
+    timeline->setPlayhead(projectBeat);
+    timeline->lane.setPlayhead(projectBeat);
+    timeline->markers.setPlayhead(projectBeat);
+    timeline->blocks.setPlayhead(projectBeat);
+    if (const auto recording = session.recordingPreview())
+    {
+        timeline->setSize(std::max(timeline->getWidth(), juce::roundToInt(timeline->labelWidth
+            + (recording->part.start + recording->part.length + 4) * timeline->scale)), timeline->getHeight());
+        timeline->repaint();
+    }
+}
+void Arrangement::showNoteLength(double beats)
+{
+    const double values[] { 0.25, 0.5, 1, 2, 4 };
+    for (int i = 0; i < 5; ++i)
+        if (std::abs(values[i] - beats) < 1.0e-9) noteLengthBox.setSelectedId(i + 1, juce::dontSendNotification);
+}
+void Arrangement::refresh()
+{
+    bool inlineTrack = false;
+    for (int i = 0; i < session.trackNames().size(); ++i) inlineTrack |= session.inlineEditing(session.trackIdentity(i));
+    noteLengthBox.setVisible(inlineTrack);
+    timeline->setScale(session.viewZoom().arrangementPixelsPerBeat);
+    syncGrid();
+    setPlayhead(session.positionInBeats());
+    timeline->cancel();
+    timeline->lane.refresh();
+    timeline->markers.refresh();
+    timeline->blocks.refresh();
+    displayed = session.parts();
+    const auto names = session.trackNames();
+    timeline->setTitle(names.isEmpty() ? "No tracks yet. Add a track or import MIDI." : "Arrangiamento MIDI");
+    double end = 32;
+    for (const auto& part : displayed)
+        end = std::max(end, part.start + part.length + 16);
+    timeline->rebuildRows();
+    timeline->setSize(std::max(viewport.getMaximumVisibleWidth(), juce::roundToInt(timeline->labelWidth + end * timeline->scale)),
+                      std::max(viewport.getMaximumVisibleHeight(), timeline->contentHeight()));
+    timeline->updateControls();
+    timeline->repaint();
+    updateFitButtons();
+}
+void Arrangement::setScale(double pixelsPerBeat, int viewX)
+{
+    auto zoom = session.viewZoom();
+    zoom.arrangementPixelsPerBeat = pixelsPerBeat;
+    session.setViewZoom(zoom);
+    refresh();
+    viewport.setViewPosition(viewX, viewport.getViewPositionY());
+}
+void Arrangement::zoom(double factor, std::optional<int> anchorX)
+{
+    // The track column is sticky, so viewport x maps to content x + scroll.
+    const auto anchor = anchorX.value_or(timeline->labelWidth);
+    const auto beat = (viewport.getViewPositionX() + anchor - timeline->labelWidth) / timeline->scale;
+    const auto scale = std::clamp(timeline->scale * factor, ProjectSession::ViewZoom::minArrangement,
+                                  ProjectSession::ViewZoom::maxArrangement);
+    setScale(scale, juce::roundToInt(timeline->labelWidth + beat * scale - anchor));
+}
+void Arrangement::zoomTracks(bool in, std::optional<int> anchorY)
+{
+    std::vector<std::pair<juce::ValueTree, int>> heights;
+    double ratio = 0;
+    for (int i = 0; i < session.trackNames().size(); ++i)
+    {
+        const auto track = session.trackIdentity(i);
+        const auto height = session.trackHeight(track);
+        // Every step moves at least one pixel, so small tracks still grow and shrink.
+        const auto next = std::clamp(in ? std::max(height + 1, juce::roundToInt(height * 1.25))
+                                        : std::min(height - 1, juce::roundToInt(height / 1.25)),
+                                     trackHeight::minimum, trackHeight::maximum);
+        heights.emplace_back(track, next);
+        if (next != height && ratio == 0) ratio = static_cast<double>(next) / height;
+    }
+    if (ratio == 0) return; // Every track is already at the limit: no undo step.
+    const auto header = timeline->headerHeight();
+    const auto anchor = anchorY.value_or(header);
+    const auto content = viewport.getViewPositionY() + anchor - header;
+    const auto result = session.setTrackHeights(heights);
+    apply(result);
+    if (result.failed()) return;
+    refresh();
+    viewport.setViewPosition(viewport.getViewPositionX(), std::max(0, juce::roundToInt(content * ratio) + header - anchor));
+}
+juce::ValueTree Arrangement::trackWithId(const juce::String& id) const
+{
+    for (int i = 0; i < session.trackNames().size(); ++i)
+        if (const auto track = session.trackIdentity(i); track[tracktion::IDs::id].toString() == id) return track;
+    return {};
+}
+Arrangement::Fit Arrangement::fitState(bool width, const std::vector<juce::String>& tracks) const
+{
+    if (width) return { timeline->scale, viewport.getViewPositionX(), viewport.getMaximumVisibleWidth(), {} };
+    Fit fit { 0, viewport.getViewPositionY(), viewport.getMaximumVisibleHeight(), {} };
+    for (const auto& id : tracks)
+        if (const auto track = trackWithId(id); track.isValid()) fit.heights.emplace_back(id, session.trackHeight(track));
+    return fit;
+}
+bool Arrangement::restoreFit(int id)
+{
+    if (!fitActive(id)) return false;
+    auto& fits = session.arrangementFits();
+    if (id == command::fitArrangementWidth)
+    {
+        fits.afterWidth.active = false;
+        setScale(fits.beforeWidth.scale, fits.beforeWidth.view);
+    }
+    else
+    {
+        fits.afterHeight.active = false;
+        std::vector<std::pair<juce::ValueTree, int>> heights;
+        for (const auto& [track, height] : fits.beforeHeight.heights)
+            if (const auto tree = trackWithId(track); tree.isValid()) heights.emplace_back(tree, height);
+        apply(session.setTrackHeights(heights));
+        refresh();
+        viewport.setViewPosition(viewport.getViewPositionX(), fits.beforeHeight.view);
+    }
+    updateFitButtons();
+    return true;
+}
+void Arrangement::forgetEndedFits()
+{
+    auto& fits = session.arrangementFits();
+    fits.afterWidth.active = fitActive(command::fitArrangementWidth);
+    fits.afterHeight.active = fitActive(command::fitArrangementHeight);
+}
+void Arrangement::restoreFitView()
+{
+    const auto& fits = session.arrangementFits();
+    viewport.setViewPosition(fits.afterWidth.active ? fits.afterWidth.view : viewport.getViewPositionX(),
+                             fits.afterHeight.active ? fits.afterHeight.view : viewport.getViewPositionY());
+    updateFitButtons();
+}
+void Arrangement::fitWidth()
+{
+    if (restoreFit(command::fitArrangementWidth)) return;
+    const auto parts = session.parts();
+    auto end = session.projectRange().end;
+    for (const auto& part : parts) end = std::max(end, part.start + part.length);
+    // An empty project still shows its first 16 bars.
+    if (parts.empty())
+        if (const auto bars = session.barsInRange(0, 16 * 256.0); bars.size() >= 16) end = std::max(end, bars[15].start + bars[15].length);
+    const auto width = viewport.getMaximumVisibleWidth() - timeline->labelWidth;
+    if (!(end > 0) || width <= 0) return;
+    auto& fits = session.arrangementFits();
+    fits.beforeWidth = fitState(true);
+    setScale(width / end, 0);
+    fits.afterWidth = fitState(true);
+    fits.afterWidth.active = true;
+    updateFitButtons();
+}
+std::vector<int> Arrangement::fitHeightRows() const
+{
+    // Every visible channel row, whatever the selection; folder headers never count.
+    std::vector<int> all;
+    for (int r = 0; r < static_cast<int>(timeline->rows.size()); ++r)
+    {
+        const auto& row = timeline->rows[static_cast<size_t>(r)];
+        if (!row.isFolder && row.track >= 0) all.push_back(r);
+    }
+    return all;
+}
+void Arrangement::fitHeight()
+{
+    if (restoreFit(command::fitArrangementHeight)) return;
+    const auto targets = fitHeightRows();
+    if (targets.empty()) return;
+    auto& t = *timeline;
+    const auto isTarget = [&targets](int r) { return std::find(targets.begin(), targets.end(), r) != targets.end(); };
+    // The span from the first to the last scrolling target fills the area under the sticky header;
+    // the rows in between that are not targets, and the sticky pinned block, keep their height.
+    int first = -1, last = -1, others = 0;
+    for (const auto r : targets) if (r < t.pinnedStart) { if (first < 0) first = r; last = r; }
+    for (int r = 0; r < static_cast<int>(t.rows.size()); ++r)
+        if (!isTarget(r) && ((first >= 0 && r > first && r < last) || r >= t.pinnedStart)) others += t.height(r);
+    const auto available = viewport.getMaximumVisibleHeight() - t.headerHeight() - others;
+    const auto height = std::clamp(available / static_cast<int>(targets.size()), trackHeight::minimum, trackHeight::maximum);
+    std::vector<juce::String> tracks;
+    std::vector<std::pair<juce::ValueTree, int>> fitted;
+    for (const auto r : targets)
+    {
+        const auto track = session.trackIdentity(t.rows[static_cast<size_t>(r)].track);
+        tracks.push_back(track[tracktion::IDs::id].toString());
+        fitted.emplace_back(track, height);
+    }
+    const auto before = fitState(false, tracks);
+    const auto result = session.setTrackHeights(fitted);
+    apply(result);
+    if (result.failed()) return;
+    refresh();
+    if (first >= 0) viewport.setViewPosition(viewport.getViewPositionX(), t.top(first) - t.headerHeight());
+    auto& fits = session.arrangementFits();
+    fits.beforeHeight = before;
+    fits.afterHeight = fitState(false, tracks);
+    fits.afterHeight.active = true;
+    updateFitButtons();
+}
+void Arrangement::resized()
+{
+    // One tool row above the timeline and nothing else: parts and tracks are chosen on the surface
+    // itself (click, context menu, inline rename), so no selector row duplicates the model.
+    auto row = getLocalBounds().removeFromTop(28);
+    int x = 0;
+    for (auto* button : { &selectButton, &drawButton, &paintButton, &eraseButton, &cutButton, &shapeButton })
+    { button->setBounds(row.getX() + x, row.getY(), 28, 28); x += 32; }
+    // The board: the shape menu right beside the Shape tool, then the project grid.
+    shapeMenu.setBounds(row.getX() + x + 2, row.getY() + 2, 150, 24);
+    x += 162;
+    snapLabel.setBounds(row.getX() + x, row.getY() + 2, 40, 24);
+    x += 40;
+    gridBox.setBounds(row.getX() + x, row.getY() + 2, 112, 24);
+    gridFeelBox.setBounds(row.getX() + x + 118, row.getY() + 2, 92, 24);
+    x += 216;
+    noteLengthBox.setBounds(row.getX() + x + 8, row.getY() + 3, 96, 22);
+    fitHeightButton.setBounds(row.removeFromRight(28));
+    row.removeFromRight(4);
+    fitWidthButton.setBounds(row.removeFromRight(28));
+    scrollBars.layout({ 0, 36, getWidth(), getHeight() - 36 });
+    setTrackColumnWidth(trackColumnWidth());
+    refresh();
+}
+}

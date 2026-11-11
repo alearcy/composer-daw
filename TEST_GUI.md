@@ -1,0 +1,104 @@
+# Provare la GUI
+
+## Settings, avvio e correzioni del 2026-11-09 (D96, D97)
+
+1. Menu dell'app: c'è solo **Settings…** (⌘,). Si apre sulla categoria usata l'ultima volta; scrivere "latency" lascia Audio (3) e Plugins (1); un risultato apre la sua pagina; Escape svuota la ricerca, un secondo Escape chiude. Audio settings (⌘⌥,), Configure keyboard shortcuts e Discover plugins aprono la stessa finestra sulla loro pagina.
+2. **File > Nuovo**: nessuna traccia, nessuna parte.
+3. Salvare un documento con plugin, chiudere e riaprire l'app: compare "Opening last session" con nome, percorso e plugin, poi la sessione. Con Settings › Startup spento, o con il file spostato, si apre una sessione vuota e la riga di stato spiega perché.
+4. Piano roll: la rotella sui tasti del keybed scorre in verticale (⌘-rotella zooma). La velocity lane ha lo stesso fondo scuro delle lane CC. Una lane CC continua con un solo punto disegna una linea piatta fino al bordo destro.
+5. Legato: selezionare più note (anche l'ultima della selezione) e premere Legato: ogni nota selezionata che ha una nota successiva nella parte si allunga fino a lei più l'overlap.
+6. Colori casuali: menu della traccia › Random Track Colour(s) sulle tracce selezionate; menu della lane di automazione › Random colours; nell'Articulation Split, menu del colore di una riga › Random colours for all rows. Un solo Annulla per ciascuno.
+7. Ricerca plugin: nei menu FX 1, Audio effects (anche prima/dopo uno slot), New FX send, Monitor FX e Add node del rack la prima voce "Search…" apre la lista con filtro.
+
+## Ombre morbide (UI09)
+
+1. Trascinate una o più note nel piano roll e una o più parti nell'arrangement: appena si spostano devono "sollevarsi" con un'ombra morbida sotto e passare sopra le altre; un semplice clic, un resize o il disegno non mostrano ombra.
+2. Fader e manopole hanno sempre la loro ombra, anche fermi; l'ombra della manopola del pan non è tagliata sotto.
+3. Sotto la barra di trasporto c'è una sfumatura scura breve nel margine, mai una linea; a destra del channel strip nessuna ombra.
+4. La manopola Width ha la stessa dimensione e ombra del pan, senza stanghetta: un ventaglio che si apre da una sola linea (0%) a 60° per lato (100%) e scorre morbido al doppio clic o cambiando traccia.
+5. I tasti neri del keybed proiettano un'ombra leggera sui bianchi.
+6. Paint con lunghezza nota 1/4 e griglia 1/16: le note sono da 1/4, una dopo l'altra, senza sovrapposizioni.
+7. Il channel strip non ha bordi colorati; con un colore traccia personalizzato ha la stessa tinta tenue della header.
+8. Scroll, zoom e playback restano fluidi durante il drag.
+
+## Chrome, menu e trasporto (UI07)
+
+1. In alto: barra dei menu **File** / **Edit**, poi la barra di trasporto disegnata con le icone back-to-start, play, stop, record, loop, e l'ingranaggio dei settings all'estrema destra. A destra dei menu il nome del documento con `*` quando ci sono modifiche.
+2. **File**: Nuovo, Apri, Salva, Salva come, separatore, Importa MIDI, Esporta MIDI. **Edit**: Annulla, Ripeti, separatore, Copia, Incolla, Duplica, Elimina. Le voci devono mostrare le scorciatoie correnti e disattivarsi quando l'azione non è disponibile (per esempio Annulla senza storia, Incolla senza appunti). Se rimappate una scorciatoia da **Keyboard...**, il menu deve mostrare la nuova combinazione.
+3. **Ingranaggio**: contiene **Audio settings** e **Configure keyboard shortcuts**. È l'unico punto per queste due superfici.
+4. Trasporto: play/stop, back-to-start, record e loop sono solo icone senza etichette; il passaggio del mouse deve mostrare nome e scorciatoia. Il loop deve accendersi in accento e ripetere la parte selezionata (o l'intero arrangiamento se nessuna parte è selezionata). Verificare che dopo Nuovo/Apri il loop sia spento.
+5. Barra comandi: **Commands...** a destra dei menu apre la ricerca azioni; ogni strumento e ogni comando dei menu deve comparire nella ricerca.
+
+## Piano roll
+
+1. Aprire `Composer DAW.app` e poi `Examples/PianoRoll.composer` con **File > Apri**.
+2. I quattro strumenti sono le prime icone della riga dell'editor: **Select**, **Draw**, **Paint**, **Erase**, nella stessa sequenza del sequencer. Scegliendo Draw/Paint/Erase il puntatore del mouse diventa matita/pennello/gomma (con la punta come punto di clic); **Select** riporta la freccia, il bordo destro di una nota mostra ancora il cursore di ridimensionamento e il righello la mano. Con **Draw**, fare clic nella griglia per inserire una nota; trascinare il corpo per cambiare tempo/altezza, il bordo destro per la durata.
+3. Con **Paint**, trascinare orizzontalmente: deve comparire una nota per cella di snap. Un solo Annulla deve togliere l'intera striscia dipinta.
+4. Con **Erase**, cliccare o trascinare sulle note: vengono segnate e cancellate al rilascio; un solo Annulla le riporta.
+5. Con **Select**, provare il riquadro di selezione. Maiusc+clic aggiunge o toglie una nota; Cmd+A seleziona tutte le note quando il piano roll ha il focus. Il riquadro resta da confermare nell'uso manuale: la simulazione CUA non ha dato una prova conclusiva di questo gesto nella build finale.
+6. Provare **Snap**, **Durata**, zoom +/-, **Duplica**, **Elimina**. Cmd+Z annulla, Cmd+Maiusc+Z ripete, Cmd+D duplica. Fare prima clic nel piano roll per dare il focus all'editor.
+7. Tab scorre le note; F6 passa ai campi numerici. Nell'ispettore, **Invio applica** il valore a tutte le note selezionate. Escape ripristina il campo e riporta il focus al piano roll. Inizio è espresso in quarti a partire da 1, durata in quarti, pitch MIDI 0-127 e velocity 1-127.
+8. **File > Salva come** per una propria copia `.composer`, poi chiudere e riaprire con **Apri**. Provare **File > Nuovo** o la chiusura dopo una modifica: **Annulla** deve lasciare la composizione aperta, **Salva** deve salvare prima di proseguire.
+
+## Progetto e arrangiamento D03
+
+1. Aprire `Examples/Arrangement-D03.composer`: due tracce, due parti, sette note. La seconda parte inizia al quarto 17 (battuta 5). **Parte da editare** sceglie la parte mostrata nel piano roll; i valori delle note restano relativi alla parte.
+2. Nel sequencer ci sono solo i quattro strumenti (Select, Draw, Paint, Erase): niente selettori **Parte da editare** / **Traccia**, niente campo **Inizio**, e niente pulsanti `+ Traccia`, `+ Parte`, `Duplica parte`, `Elimina parte`, `Track...`, `+` sotto le tracce. La parte si sceglie cliccandola (o doppio clic per aprirla nel piano roll), la traccia cliccandone l'intestazione. Creare una traccia da **Commands...** ("Add track"), dal menu contestuale dell'intestazione o con doppio clic sulla colonna vuota; creare una parte con **Draw** o con il menu contestuale della timeline.
+3. **Paint** nel sequencer: trascinare sulla timeline vuota e verificare che le parti vengano create contigue e allineate alla battuta, con un solo Annulla per l'intera striscia. **Erase**: trascinare sulle parti e verificare che vengano segnate e cancellate al rilascio, con un solo Annulla.
+4. Con **Select** trascinare la parte nella timeline: verificare spostamento sulla stessa traccia, su un'altra traccia e undo/redo. Il trascinamento nella timeline usa snap al quarto e una sola transazione al rilascio: questo gesto va ancora confermato manualmente, la simulazione CUA e rimasta inconclusiva.
+5. **Duplica** ed **Elimina** sono nel menu contestuale della parte, in **Edit** e nei comandi; la duplicazione crea una copia indipendente subito dopo l'originale e l'eliminazione è annullabile. Modificare le note della copia e controllare che l'originale resti invariato.
+6. Salvare una propria copia `.composer`, riaprirla e controllare tracce, parti, note e posizioni. I documenti versione 1 sono leggibili; il salvataggio produce versione 2.
+7. **File > Esporta MIDI** salva l'intero arrangiamento. **File > Importa MIDI** apre un nuovo progetto, con richiesta di salvataggio se quello corrente e modificato. Provare anche `Examples/Arrangement-D03.mid`. I confini delle clip restano nel progetto `.composer`; il MIDI conserva eventi e posizioni musicali. Importare puo suddividere una traccia in piu tracce per canale.
+8. Provare errori senza perdere il lavoro: file MIDI malformato, note senza note-off, metro diverso da 4/4, note sovrapposte dello stesso pitch/canale nella stessa traccia, destinazione non scrivibile. Formati supportati: 0/1 PPQ, tempo 20–300 BPM; export formato 1, risoluzione 9600 tick per quarto. I metadati testuali oltre al nome traccia non sono importati.
+
+Prova CUA del 24 ottobre 2026: nuova traccia/parte e note, cambio parte, movimento numerico sulla stessa traccia, undo/redo, duplicazione, eliminazione, salvataggio e riapertura, esportazione MIDI e reimportazione come progetto non salvato osservati. Errore di sovrapposizione osservato senza scrittura del MIDI. Revisione visiva della finestra standard; dimensione minima, trascinamento delle clip e selezione a riquadro restano prove manuali.
+
+La riproduzione non è ancora disponibile. Trasporto, editing audio, progressioni di accordi e routing restano task successivi. VoiceOver completo e usabilità musicale richiedono ancora prove manuali. Il segnalatore di modifiche è conservativo e può restare acceso dopo undo fino al prossimo salvataggio.
+
+Per segnalare un problema sono utili: gesto o scorciatoia, valori prima/dopo, risultato atteso, risultato osservato e l'eventuale file `.composer` di prova.
+
+
+## D04 — Transport and MIDI output
+
+Follow the [D04 manual acceptance procedure](Specs/D04-Transport.md#manual-acceptance). Select a MIDI destination connected to an external instrument or software synthesizer; the app contains no synthesizer. GUI actions, listening and physical timing remain pending.
+
+## D08 — Hosted instruments and hybrid tracks
+
+Follow the [D08 manual acceptance procedure](Specs/D08-Hybrid-Instruments.md#manual-acceptance). Select a track using Traccia or a timeline row before changing Instrument or Track MIDI; empty tracks are supported. The installed-instrument lifecycle probes do not establish audible sound, physical routing or user acceptance.
+
+## Moving playhead
+
+Follow the [D04 playhead checks](Specs/D04-Transport.md#moving-playhead--2026-10-25): both views follow the same transport, with a local origin for offset MIDI parts. Verify Stop/Start/seek, zoom/scroll, part changes and dragging during playback.
+
+Click either ruler to move the shared playhead; playback stops before seeking. Follow the [ruler checks](Specs/D04-Transport.md#ruler-click-seeking--2026-10-25), including offset parts, zoom/scroll and click behavior outside the rulers.
+
+
+## D15 — MIDI recording (user-owned acceptance)
+
+GUI tests are reserved for the user, as requested on 2026-10-25. Follow the [D15 acceptance steps](Specs/D15-MIDI-Recording.md#user-acceptance-pending) and report GUI behaviour and listening separately. Automated software MIDI results are recorded in that specification.
+
+## D26 — FX returns and buses
+
+Follow the [D26 manual acceptance procedure](Specs/D26-FX-And-Bus-Tracks.md#manual-acceptance). Create an FX return and a bus, route two tracks into the bus and send both to the FX return, load an external effect, then check dry/wet, pre/post fader, mute/solo propagation, cycle rejection and disconnect-then-delete. Audible routing and latency remain unverified by automation.
+
+## D27 — Folders and bus folders
+
+Follow the [D27 manual acceptance procedure](Specs/D27-Track-Folders.md#manual-acceptance). Group channels in a visual folder, collapse/expand, save and reopen, then convert the folder to a bus and back. Conversion lists the output changes and refuses when a member route or the bus contents changed; remove-folder and delete-folder are separate actions.
+
+Drag fix round: with playback running, toggle a track's monitoring control and confirm the transport keeps playing. Select several channels, right-click one and choose *Group in folder* / *Move to folder* and confirm every selected channel joins. Drag a channel header between rows to reorder it, drag it under a folder header to join the folder, and drag it out to a position below the folder to leave it; each drop is one undo step. Then convert a folder with a nested folder to a bus and confirm every contained channel (including the nested one) feeds the folder bus.
+
+## UI07 — Chrome, menu, barra di trasporto e strumenti
+
+Procedura completa in [UI07](Specs/UI07-Workspace-Chrome.md): barra menu File/Edit, ingranaggio dei settings (Audio settings, keyboard shortcuts), barra di trasporto disegnata con back-to-start/play/stop/record/loop, loop della parte selezionata, quattro strumenti Select/Draw/Paint/Erase in sequencer e piano roll con Paint ed Erase reali in una sola transazione per striscia, e rimozione dei pulsanti duplicati. Le prove automatiche, le build e i render sono in quella specifica; gesti, ascolto e VoiceOver restano da provare a mano.
+
+## F03 — Window, session and transport
+
+Follow the [F03 manual acceptance procedure](Specs/F03-Window-Session-Transport-Polish.md#manual-acceptance). It covers the launch size of the project window, the editor panel across a reopen, the save-then-quit check, plugin windows that stay in front without taking the transport away, the second Stop press and the play-start caret beside Play.
+
+## D59.1 — FX Racks
+
+Select a track, press **FX Racks** in the status row (or *Toggle FX racks* in Commands) and click **+ New rack**: a box with In and Out appears and the track's inserts list it. Right-click the graph to add Crossover, M/S Encode, M/S Decode, Gain and Mix; drag nodes, drag from an output pin to an input pin to make a cable, click a cable or a node and press Delete; undo each step. Turn a node's power glyph off and see it dim. Change the Crossover's band count and its split knobs, move the Gain fader. Add a VST3/AU effect from *Plugin* and double-click it for its window. Click the rack's insert slot in the mixer: the tab opens on that box. Save, reopen, compare. Listening: split a string section with the Crossover into three compressors and back to Out; an M/S pair with EQs on Mid and Side. See [D59](Specs/D59-FX-Composer.md).
+
+## D59.4 review 3 — FX Racks tab, folding, board 9 nodes
+
+Open **FX Racks** on a track: the panel opens at the tallest the window allows; drag the divider, switch to Mixer and back: each keeps its own height, and so does a saved and reopened project. Add three racks: the newest fills the tab, the others are 32 px spines in chain order with **+ New rack** always at the end. Click a spine: it opens and the other folds; Shift-click a spine: two racks share the width. Try *FX Racks: Fold or unfold rack*, *Focus next rack*, *Focus previous rack* from Commands. On a node, **▾** folds it to one line (power, name, ▸, pins on the edges, tooltip on each pin); **▸** or a double-click on it opens it; *Fold all* / *Unfold all*; undo must not touch folds. With an LFO cabled to a folded node, the "~" chip sits on its header and opens the callout; drag the LFO's hollow pin over a folded node and hold: it opens, drop on a knob, it folds again. The same folds show in the detached window (⧉). Board 9: LFO glyph shapes, one Rate knob (Sync through 1/8, 1/8 T, 1/8 ·; Hz continuous), Retrig and Snap menus; Pump's Rate or Note on the trigger row, Lookahead knob; Arpeggiator in two rows with Rate among the knobs, Order dimmed outside Notes. Listening: the LFO and Arpeggiator rates heard against the grid. See [D59](Specs/D59-FX-Composer.md).

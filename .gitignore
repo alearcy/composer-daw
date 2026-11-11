@@ -1,0 +1,10 @@
+/build*/
+/.serena/
+/graphify-out/
+/.dependencies/
+/Composer DAW.app
+.DS_Store
+todo.txt
+/Examples/
+/.impeccable/
+/.dsh-plugins/

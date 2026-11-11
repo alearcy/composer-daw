@@ -1,0 +1,1156 @@
+#include "MainComponent.h"
+#include "AudioSettingsPanel.h"
+#include "SidechainHeader.h"
+
+namespace composer
+{
+MainComponent::CommandContext MainComponent::commandContext() const
+{
+    if (commandContextOverride) return *commandContextOverride;
+    if (commandPalette && commandPalette->isVisible()) return paletteContext;
+    auto* focused = juce::Component::getCurrentlyFocusedComponent();
+    if (dynamic_cast<juce::TextEditor*>(focused)) return CommandContext::text;
+    if (focused && rackEditor.owns(focused)) return CommandContext::racks; // the tab or a detached rack window
+    if (focused && roll.isVisible() && (&roll == focused || roll.isParentOf(focused))) return CommandContext::notes;
+    if (arrangement.tempoKeysTarget()) return CommandContext::tempo;
+    if (arrangement.markerKeysTarget()) return CommandContext::markers;
+    if (arrangement.noteKeysTarget()) return CommandContext::inlineNotes;
+    return arrangement.partKeysTarget() ? CommandContext::parts : CommandContext::tracks;
+}
+bool MainComponent::dispatchCommandKey(const juce::KeyPress& key, CommandContext context)
+{
+    if (commandPalette && commandPalette->isVisible()) return false;
+    if (session.learningTapTrigger() && key.getKeyCode() == juce::KeyPress::escapeKey)
+    { session.learnTapTrigger(false); showStatus("MIDI tap learning cancelled"); return true; }
+    const juce::ScopedValueSetter<std::optional<CommandContext>> scope(commandContextOverride, context);
+    return commands.dispatch(key);
+}
+void MainComponent::initialiseCommands()
+{
+    const int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier,
+              alt = juce::ModifierKeys::altModifier;
+    const auto key = [](int code, int modifiers = 0) { return juce::KeyPress(code, modifiers, 0); };
+    const auto editable = [this] { return commandContext() != CommandContext::text; };
+    const auto hasPart = [this, editable] { return editable() && session.selectedPart().isValid(); };
+    const auto hasTrack = [this, editable] { return editable() && session.selectedTrackIdentity().isValid(); };
+    // Hybrid-only actions: FX returns and buses are routing channels, not clip lanes.
+    const auto hybrid = [this, hasTrack] { return hasTrack() && session.canAcceptParts(session.selectedTrackIdentity()); };
+    const auto notes = [this, hasPart]
+    {
+        const auto context = commandContext();
+        return hasPart() && ((editorOpen && context == CommandContext::notes) || context == CommandContext::inlineNotes);
+    };
+    const auto selection = [this, hasPart, notes]
+    {
+        return notes() ? !roll.selectedNotes().empty() : hasPart() && commandContext() == CommandContext::parts;
+    };
+    const auto arrange = [this](int id) { return [this, id] { arrangement.performCommand(id); }; };
+    std::vector<Commands::Entry> entries;
+    const auto add = [&](int id, juce::String name, juce::String category, juce::String description,
+                         juce::Array<juce::KeyPress> defaults, std::function<void()> run,
+                         std::function<bool()> enabled = {})
+    { entries.push_back({id, std::move(name), std::move(category), std::move(description), std::move(defaults), std::move(run), std::move(enabled)}); };
+    add(command::palette, "Search actions", "Application", "Quick command palette Spotlight search", {key('P', cmd | shift)}, [this] { showCommandPalette(); });
+    add(command::keybindings, "Configure keyboard shortcuts", "Application", "Edit keybindings and reset defaults", {key('K', cmd | alt)}, [this] { showKeybindings(); });
+    add(command::newDocument, "New composition", "File", "Create a document", {key('N', cmd)}, [this] { this->newDocument(); });
+    add(command::openDocument, "Open composition", "File", "Load a saved project", {key('O', cmd)}, [this] { this->openDocument(); });
+    add(command::save, "Save composition", "File", "Save project", {key('S', cmd)}, [this] { saveDocument(false); });
+    add(command::saveAs, "Save composition as", "File", "Save project to another file", {key('S', cmd | shift)}, [this] { saveDocument(true); });
+    add(command::openRecentSession, "Open selected recent session", "File", "Open the session selected in the startup chooser", {},
+        [this] { if (chooserView) chooserView->openSelected(); }, [this] { return chooserView != nullptr && chooserView->canOpenSelected(); });
+    add(command::removeRecentSession, "Remove recent session from list", "File", "Remove the session selected in the startup chooser from the recent list; the file is kept", {},
+        [this] { if (chooserView) chooserView->removeSelected(); }, [this] { return chooserView != nullptr && chooserView->selectedFile() != juce::File(); });
+    add(command::clearRecentSessions, "Clear recent sessions", "File", "Empty the recent sessions list after a confirmation", {},
+        [this] { clearRecentSessions(); }, [this] { return !session.recentDocuments().empty(); });
+    add(command::undo, "Undo", "Edit", "Undo last project action", {key('Z', cmd)}, [this] { this->undo(); }, [this] { return session.canUndo(); });
+    add(command::redo, "Redo", "Edit", "Redo project action", {key('Z', cmd | shift)}, [this] { this->redo(); }, [this] { return session.canRedo(); });
+    add(command::playStop, "Play / Stop", "Transport", "Toggle playback", {key(juce::KeyPress::spaceKey)}, [this]
+    {
+        if (session.isPlaying()) stopButton.onClick(); else playButton.onClick();
+    }, [this, editable] { return editable() && (session.isPlaying() || session.canPlay()); });
+    add(command::stop, "Stop playback and recording", "Transport", "Stop transport and release held notes", {key(juce::KeyPress::spaceKey, shift)}, [this] { stopButton.onClick(); }, editable);
+    add(command::start, "Go to project start", "Transport", "Move the playhead to the project start", {key(juce::KeyPress::homeKey)}, [this] { rewindButton.onClick(); }, editable);
+    add(command::loopTransport, "Loop transport", "Transport", "Repeat the loop locators; without them, the selected part or the whole arrangement", {key('L')}, [this] { loopButton.onClick(); }, editable);
+    add(command::tapTempo, "Tap tempo", "Transport", "Each tap is one beat of the meter's denominator; from the second tap the averaged tempo is written at the playhead", {key('T', shift)},
+        [this] { if (showResult(session.tapTempo(juce::Time::getMillisecondCounterHiRes() * 0.001))) updateTransport(); }, editable);
+    add(command::tapTempoLearn, "Tap tempo: learn MIDI trigger", "Transport", "The next note or CC from a MIDI input becomes the tap trigger; Escape cancels", {},
+        [this]
+        {
+            const bool start = !session.learningTapTrigger();
+            session.learnTapTrigger(start);
+            showStatus(start ? "Play the note or move the controller that should tap the tempo | Escape cancels"
+                             : "MIDI tap learning cancelled");
+        });
+    add(command::tapTempoClear, "Tap tempo: clear MIDI trigger", "Transport", "Remove the learned MIDI tap trigger", {},
+        [this] { session.setTapTrigger(std::nullopt); showStatus("MIDI tap trigger removed"); },
+        [this] { return session.tapTrigger().has_value(); });
+    add(command::conductor, "Conductor", "Transport", "While on, taps during playback make the tempo follow and write it as ramps; the original tempo returns after the last tap", {},
+        [this]
+        {
+            session.setConductorEnabled(!session.conductorEnabled());
+            updateTransport();
+            showStatus(session.conductorEnabled() ? "Conductor on: tap during playback to lead the tempo" : "Conductor off");
+        }, editable);
+    // D42 tempo track: the edits act on the tempo row; insertion and collapsing work from anywhere.
+    add(command::insertTempoPoint, "Insert tempo point at playhead", "Tempo", "Add a tempo point at the playhead with the tempo there", {},
+        [this] { arrangement.performCommand(command::insertTempoPoint); arrangement.focusTempo(); }, editable);
+    add(command::editTempoPoint, "Edit tempo point value…", "Tempo", "Type the BPM of the selected tempo point; Enter commits, Escape cancels", {},
+        arrange(command::editTempoPoint), [this] { return commandContext() == CommandContext::tempo && arrangement.tempoHasSelection(); });
+    add(command::tempoPointRamp, "Tempo point: ramp to next", "Tempo", "Toggle the selected tempo points between a linear ramp to the next point and a step", {},
+        arrange(command::tempoPointRamp), [this] { return commandContext() == CommandContext::tempo && arrangement.tempoHasSelection(); });
+    add(command::collapseTempoTrack, "Collapse tempo track", "Tempo", "Collapse or expand the tempo row under the ruler", {},
+        arrange(command::collapseTempoTrack), editable);
+    // D45 markers: adding, navigation and the list work from anywhere; edits act on the selected markers.
+    const auto markerSelection = [this, editable] { return editable() && arrangement.markerHasSelection(); };
+    add(command::addMarkerAtPlayhead, "Add marker at playhead", "Markers", "Drop a point marker at the playhead on the focused marker track, also while playing or recording", {},
+        [this] { arrangement.performCommand(command::addMarkerAtPlayhead); }, editable);
+    add(command::previousMarker, "Go to previous marker", "Markers", "Move the playhead to the previous marker on any marker track", {},
+        [this] { locateMarker(marker::previous(session.markers(), session.positionInBeats()), "No marker before the playhead"); }, editable);
+    add(command::nextMarker, "Go to next marker", "Markers", "Move the playhead to the next marker on any marker track", {},
+        [this] { locateMarker(marker::next(session.markers(), session.positionInBeats()), "No marker after the playhead"); }, editable);
+    add(command::goToMarker, "Go to marker…", "Markers", "Type a marker id or part of its name to move the playhead there", {},
+        [this] { showGoToMarker(); }, editable);
+    for (int n = 1; n <= 9; ++n)
+        add(command::goToMarker1 + n - 1, "Go to marker " + juce::String(n), "Markers", "Move the playhead to the marker with id " + juce::String(n), {},
+            [this, n] { locateMarker(session.markerById(n), "There is no marker " + juce::String(n)); }, editable);
+    add(command::addMarkerTrack, "Add marker track", "Markers", "Add a marker lane under the tempo row", {},
+        [this] { arrangement.performCommand(command::addMarkerTrack); }, editable);
+    add(command::showMarkerList, "Marker list", "Markers", "Open the table of every marker: edit id, name, position, anchor and colour", {},
+        [this] { showMarkerList(); }, editable);
+    add(command::renameMarker, "Rename marker", "Markers", "Edit the selected marker name inline; Enter commits, Escape cancels", {},
+        arrange(command::renameMarker), markerSelection);
+    add(command::toggleMarkerLock, "Lock marker to timecode", "Markers", "Keep the selected markers on their time when the tempo changes, or let them follow the bars again", {},
+        arrange(command::toggleMarkerLock), markerSelection);
+    add(command::setLoopToMarkerRange, "Set loop to marker range", "Markers", "Loop the selected range marker and turn looping on", {},
+        arrange(command::setLoopToMarkerRange), markerSelection);
+    // D45 follow-up: marker-track colour and order act on the focused marker track (else the first);
+    // marker colours on the selected markers. Colours come from the same picker as track colours.
+    const auto hasMarkerTrack = [this, editable] { return editable() && !session.markerLanes().empty(); };
+    add(command::chooseMarkerTrackColour, "Choose marker track colour", "Markers", "Pick a colour for the focused marker track; its markers without their own colour use it", {},
+        arrange(command::chooseMarkerTrackColour), hasMarkerTrack);
+    add(command::resetMarkerTrackColour, "Reset marker track colour", "Markers", "Return the focused marker track to its default colour", {},
+        arrange(command::resetMarkerTrackColour), hasMarkerTrack);
+    add(command::moveMarkerTrackUp, "Move marker track up", "Markers", "Move the focused marker track one place up", {},
+        arrange(command::moveMarkerTrackUp), hasMarkerTrack);
+    add(command::moveMarkerTrackDown, "Move marker track down", "Markers", "Move the focused marker track one place down", {},
+        arrange(command::moveMarkerTrackDown), hasMarkerTrack);
+    add(command::chooseMarkerColour, "Choose marker colour", "Markers", "Pick a colour of their own for the selected markers", {},
+        arrange(command::chooseMarkerColour), markerSelection);
+    add(command::resetMarkerColour, "Use marker track colour", "Markers", "The selected markers take their marker track's colour again", {},
+        arrange(command::resetMarkerColour), markerSelection);
+    // D90 locators: loop, punch and project ranges from the selection or the playhead.
+    const auto withSelection = [this, editable] { return editable() && selectionRange().has_value(); };
+    const auto locate = [this](locator::Kind kind, std::optional<locator::Range> range, const juce::String& done)
+    {
+        if (showResult(session.setLocators(kind, range))) { refresh(); showStatus(done); }
+    };
+    const auto loopBase = [this] { return session.loopLocators().value_or(session.automaticLoop()); };
+    const auto punchBase = [this] { return session.punchRange().value_or(session.projectRange()); };
+    add(command::setLoopFromSelection, "Set loop from selection", "Locators", "The loop locators span the selected notes or part", {},
+        [this, locate] { locate(locator::Kind::loop, selectionRange(), "Loop set from the selection"); }, withSelection);
+    add(command::setLoopStartAtPlayhead, "Set loop start at playhead", "Locators", "Move the loop start to the playhead", {},
+        [this, locate, loopBase] { locate(locator::Kind::loop, locator::Range { session.positionInBeats(), loopBase().end }, "Loop start set"); }, editable);
+    add(command::setLoopEndAtPlayhead, "Set loop end at playhead", "Locators", "Move the loop end to the playhead", {},
+        [this, locate, loopBase] { locate(locator::Kind::loop, locator::Range { loopBase().start, session.positionInBeats() }, "Loop end set"); }, editable);
+    add(command::clearLoop, "Clear loop", "Locators", "Remove the loop locators; the loop follows the selected part again", {},
+        [locate] { locate(locator::Kind::loop, std::nullopt, "Loop locators cleared: the loop follows the selection"); },
+        [this, editable] { return editable() && session.loopLocators().has_value(); });
+    add(command::togglePunch, "Toggle punch", "Locators", "Record only between punch in and punch out", {},
+        [this] { punchButton.onClick(); }, editable);
+    add(command::setPunchFromSelection, "Set punch from selection", "Locators", "Punch in and out span the selected notes or part", {},
+        [this, locate] { locate(locator::Kind::punch, selectionRange(), "Punch set from the selection"); }, withSelection);
+    add(command::setPunchInAtPlayhead, "Set punch in at playhead", "Locators", "Move punch in to the playhead", {},
+        [this, locate, punchBase] { locate(locator::Kind::punch, locator::Range { session.positionInBeats(), punchBase().end }, "Punch in set"); }, editable);
+    add(command::setPunchOutAtPlayhead, "Set punch out at playhead", "Locators", "Move punch out to the playhead", {},
+        [this, locate, punchBase] { locate(locator::Kind::punch, locator::Range { punchBase().start, session.positionInBeats() }, "Punch out set"); }, editable);
+    add(command::clearPunch, "Clear punch", "Locators", "Remove punch in and out", {},
+        [locate] { locate(locator::Kind::punch, std::nullopt, "Punch range cleared"); },
+        [this, editable] { return editable() && session.punchRange().has_value(); });
+    add(command::setProjectStartAtPlayhead, "Set project start at playhead", "Locators", "Back to start and the render begin at the playhead", {},
+        [this] { if (showResult(session.setProjectStart(session.positionInBeats()))) { refresh(); showStatus("Project start set"); } }, editable);
+    add(command::setProjectEndAtPlayhead, "Set project end at playhead", "Locators", "Playback stops and the render ends at the playhead", {},
+        [this] { if (showResult(session.setProjectEnd(session.positionInBeats()))) { refresh(); showStatus("Project end set"); } }, editable);
+    add(command::projectEndFollowsContent, "Project end follows content", "Locators", "The project end moves with the end of the last part again", {},
+        [this] { if (showResult(session.setProjectEnd(std::nullopt))) { refresh(); showStatus("The project end follows the content"); } },
+        [this, editable] { return editable() && !session.projectEndFollowsContent(); });
+    add(command::metronome, "Toggle metronome", "Transport", "Click track that follows the tempo with a bar-one accent; its level lives in Audio settings", {key('K')}, [this] { metronomeButton.onClick(); }, editable);
+    // F03: the two play-start modes. The caret beside Play projects them; both stay assignable.
+    // Their availability follows the document, not the focused field, so the caret's menu is not
+    // dead while the composer is typing in the note inspector.
+    const auto transportMode = [this] { return session.canPlay(); };
+    add(command::playModeResume, "Play starts at the playhead", "Transport", "Resume where the playhead is: after a stop, playback continues from that point", {},
+        [this] { session.setPlayStartMode(ProjectSession::PlayStartMode::resume); refresh(); showStatus("Play starts at the playhead"); }, transportMode);
+    add(command::playModePrevious, "Play starts at the last start", "Transport", "Replay from the position the previous playback started at, until the playhead moves", {},
+        [this] { session.setPlayStartMode(ProjectSession::PlayStartMode::previousStart); refresh(); showStatus("Play starts at the last start position"); }, transportMode);
+    add(command::lowLatencyToggle, "Toggle low latency", "Audio", "Reduce the audio buffer; plugins and PDC remain active", {},
+        [this] { if (showResult(session.setLowLatencyEnabled(!session.lowLatencyRequested()))) showStatus(session.lowLatencyStatus()); refreshAudioSettingsHints(); },
+        [this, editable] { return editable() && !session.lowLatencyAutomatic() && !session.isRecording(); });
+    add(command::lowLatencyManual, "Low latency: manual activation", "Settings", "Activate low latency with its command or Audio settings control", {},
+        [this] { showResult(session.setLowLatencyAutomatic(false)); refreshAudioSettingsHints(); }, [this] { return !session.isRecording(); });
+    add(command::lowLatencyAutomatic, "Low latency: when armed", "Settings", "Use the low-latency buffer while a recording track is armed", {},
+        [this] { showResult(session.setLowLatencyAutomatic(true)); refreshAudioSettingsHints(); }, [this] { return !session.isRecording(); });
+    add(command::lowLatencyBuffer, "Choose low-latency buffer", "Settings", "Choose a supported device buffer in Audio settings", {},
+        [this]
+        {
+            showSettings(settingsAudio);
+            if (auto* panel = audioSettingsPanel()) panel->focusLatencyBuffer();
+        }, [this] { return !session.isRecording(); });
+    add(command::trackTimeOffset, "Edit track time offset", "Track", "Negative plays earlier; positive later. Saved with the track and undoable", {},
+        [this]
+        {
+            setInspectorVisible(true);
+            inspectorViewport.setViewPosition(0, std::max(0, strip.timeOffsetTop() - inspectorViewport.getHeight() / 2));
+            strip.editTimeOffset();
+        }, [this, hasTrack] { return hasTrack() && !session.isRecording(); });
+    // D46: several parts in one editor. Part commands need an open editor holding more than one part.
+    const auto multiPart = [this, editable] { return editable() && editorOpen && session.selectedParts().size() > 1; };
+    const auto trackParts = [this]
+    {
+        std::vector<juce::ValueTree> result;
+        const auto& tracks = session.selectedTrackIdentities();
+        for (const auto& part : session.parts())
+        {
+            const auto track = session.trackIdentity(part.track);
+            if (track == session.selectedTrackIdentity() || std::find(tracks.begin(), tracks.end(), track) != tracks.end())
+                result.push_back(part.identity);
+        }
+        return result;
+    };
+    add(command::selectAllPartsOfTrack, "Select all parts of track", "Edit", "Select every part of the selected tracks; the MIDI editor opens them together", {},
+        [this, trackParts]
+        {
+            if (session.selectParts(trackParts(), session.selectedPart())) { refresh(); showStatus("All parts of the track selected"); }
+        }, [editable, trackParts] { return editable() && !trackParts().empty(); });
+    add(command::nextActivePart, "Next active part", "Piano Roll", "Make the next shown part of the MIDI editor active", {},
+        [this] { roll.stepActivePart(1); }, multiPart);
+    add(command::previousActivePart, "Previous active part", "Piano Roll", "Make the previous shown part of the MIDI editor active", {},
+        [this] { roll.stepActivePart(-1); }, multiPart);
+    add(command::cyclePartVisibility, "Cycle part visibility", "Piano Roll", "Shown, ghost, hidden: the part last touched in the part column, else the active part", {},
+        [this] { roll.cyclePartVisibility(); }, multiPart);
+    add(command::showAllParts, "Show all parts", "Piano Roll", "Show and make editable every part open in the MIDI editor", {},
+        [this] { roll.showParts(false); }, multiPart);
+    add(command::showOnlyActivePart, "Show only active part", "Piano Roll", "The other open parts become ghosts: visible reference, not editable", {},
+        [this] { roll.showParts(true); }, multiPart);
+    add(command::togglePartColumn, "Toggle part column", "View", "Show or hide the list of open parts beside the keybed", {},
+        [this] { roll.togglePartColumn(); }, [this, editable] { return editable() && editorOpen; });
+    const auto articulationReady = [this, notes] { return notes() && roll.articulationFocus(); };
+    add(command::articulationShow, "Articulations: show or hide lanes", "Piano Roll", "Show the active part's articulation band", {},
+        [this] { roll.articulationCommand(command::articulationShow); }, hasPart);
+    add(command::articulationFold, "Articulations: fold or unfold rows", "Piano Roll", "Fold the Split group without changing directions", {},
+        [this] { roll.articulationCommand(command::articulationFold); }, [this, hasPart] { return hasPart() && roll.articulationsShown(); });
+    add(command::articulationFocus, "Articulations: focus lanes", "Piano Roll", "Show the lanes and focus the active part's articulation row", {},
+        [this] { showLowerTab(LowerTab::roll); roll.articulationCommand(command::articulationFocus); }, hasPart);
+    const auto articulationAction = [&](int id, const char* name, const char* description, juce::Array<juce::KeyPress> keys)
+    { add(id, name, "Piano Roll", description, keys, [this, id] { roll.articulationCommand(id); },
+        [this, articulationReady] { return articulationReady() && roll.canEditArticulations(); }); };
+    articulationAction(command::articulationInsert, "Articulations: insert direction", "Insert the focused row at the edit cursor", { key('N') });
+    articulationAction(command::articulationNextRow, "Articulations: next row", "Focus the next articulation row", { key(juce::KeyPress::downKey) });
+    articulationAction(command::articulationPreviousRow, "Articulations: previous row", "Focus the previous articulation row", { key(juce::KeyPress::upKey) });
+    for (const auto id : { command::articulationNext, command::articulationPrevious })
+        add(id, id == command::articulationNext ? "Articulations: next direction" : "Articulations: previous direction", "Piano Roll",
+            "Select a direction in source order", { key(juce::KeyPress::tabKey, id == command::articulationPrevious ? shift : 0) },
+            [this, id] { roll.articulationCommand(id); }, articulationReady);
+    for (const auto id : { command::articulationMoveLeft, command::articulationMoveRight, command::articulationMoveUp, command::articulationMoveDown })
+    {
+        const bool horizontal = id == command::articulationMoveLeft || id == command::articulationMoveRight;
+        const char* name = id == command::articulationMoveLeft ? "Articulations: move start left"
+            : id == command::articulationMoveRight ? "Articulations: move start right"
+            : id == command::articulationMoveUp ? "Articulations: move to previous row" : "Articulations: move to next row";
+        const int code = id == command::articulationMoveLeft ? juce::KeyPress::leftKey
+            : id == command::articulationMoveRight ? juce::KeyPress::rightKey
+            : id == command::articulationMoveUp ? juce::KeyPress::upKey : juce::KeyPress::downKey;
+        add(id, name, "Piano Roll", horizontal ? "Move selected starts by one grid step" : "Move selected directions to an adjacent row",
+            { key(code, horizontal ? 0 : shift) }, [this, id] { roll.articulationCommand(id); },
+            [this, articulationReady] { return articulationReady() && roll.hasArticulationSelection(); });
+    }
+    roll.onArticulationCommand = [this](int id) { commands.invoke(id); };
+    roll.articulationCommandHint = [this](int id)
+    { const auto* entry = commands.find(id); const auto binding = commands.shortcut(id); return entry ? entry->name + (binding.isEmpty() ? juce::String() : juce::String::fromUTF8(" · ") + binding) : juce::String(); };
+    // D28: controller lanes. The lane is view state of the part; the data is real MIDI in the clip.
+    const auto hasLane = [this, hasPart] { return hasPart() && roll.controllerLaneType() >= 0; };
+    add(command::addControllerLane, "Add controller lane…", "View", "Show a MIDI controller below the notes; lanes stack above velocity", {},
+        [this] { showControllerLaneMenu(); }, hasPart);
+    add(command::removeControllerLane, "Remove controller lane", "View", "Remove the focused controller lane from this part; its data stays in the part", {},
+        [this] { showResult(session.removeControllerLane(session.selectedPart(), roll.controllerLaneType())); refresh(); }, hasLane);
+    add(command::collapseControllerLane, "Collapse controller lane", "View", "Collapse or expand the focused controller lane", {},
+        [this] { toggleControllerLaneCollapsed(); }, hasLane);
+    add(command::simplifyControllerLane, "Simplify controller lane", "View", "Redraw the focused lane with fewer points while keeping its shape", {},
+        [this] { showResult(session.simplifyControllerLane(session.selectedPart(), roll.controllerLaneType())); refresh(); }, hasLane);
+    const auto hasCurve = [this, hasPart] { return hasPart() && roll.hasControllerCurveTarget(); };
+    add(command::editControllerCurvature, juce::String::fromUTF8("Edit controller curvature\xe2\x80\xa6"), "Piano Roll",
+        "Type the curvature of the focused controller segment, or of every selected one; 0 is straight", {},
+        [this] { editControllerCurvature(); }, hasCurve);
+    add(command::resetControllerCurvature, "Reset controller curvature", "Piano Roll",
+        "Return the focused controller segment, or every selected one, to a straight ramp", {},
+        [this] { showResult(roll.setControllerCurvature(0)); refresh(); }, hasCurve);
+    add(command::renameControllerLane, "Rename controller lane", "View", "Edit the focused lane name inline; Enter commits, Escape cancels, Tab renames the next lane", {},
+        [this] { roll.renameControllerLane(); }, hasLane);
+    // D43: the document's meter. The command and the ruler context menu are the same menu, so the
+    // meter is reachable from Commands search, from an assigned keystroke and from the bar itself.
+    add(command::insertTimeSignature, "Time signature…", "Edit", "Set the meter of the bar under the playhead, or remove the change there", {},
+        [this] { arrangement.showMeterMenuAtPlayhead(); }, editable);
+    // D44: timeline rows are document view state; the last row on cannot be turned off.
+    const int rowCommands[] { command::toggleRulerBars, command::toggleRulerTimecode, command::toggleRulerTime, command::toggleRulerSamples };
+    for (size_t i = 0; i < std::size(rowCommands); ++i)
+    {
+        const auto format = timecode::formats[i];
+        add(rowCommands[i], juce::String("Show ") + timecode::name(format) + " row", "View",
+            juce::String("Show or hide the ") + timecode::name(format) + " row in both rulers", {},
+            [this, format] { if (showResult(session.toggleRulerRow(format))) { refresh(); roll.resized(); } }, editable);
+    }
+    add(command::timecodeSettings, "Timecode settings…", "View", "Choose the frame rate and the timecode at project start", {},
+        [this] { showTimecodeSettings(); }, editable);
+    // D31: chase is an application setting, not musical state: it never dirties the document.
+    add(command::chaseMidiState, "Chase MIDI state on locate", "Transport", "Restore controllers, pitch bend, channel pressure and aftertouch from the parts before the play position", {},
+        [this] { showResult(session.setMidiChaseEnabled(!session.midiChaseEnabled())); refresh(); }, editable);
+    add(command::record, "Record MIDI", "Transport", "Start a MIDI take on the armed track, or selected track if none armed", {key('R')}, [this] { recordButton.onClick(); }, [this, editable] { return editable() && recordButton.isEnabled(); });
+    // D65: Capture MIDI recovers the last phrase played on the record target without Record.
+    add(command::captureMidi, "Capture MIDI", "Transport", "Add the last phrase played on the armed track, or selected track if none armed, without recording it", {},
+        [this] { captureButton.onClick(); }, [this, editable] { return editable() && !session.isRecording() && session.pendingCapture().has_value(); });
+    // D66: the global record mode (the transport chip's menu) and the selected track's own (its menus).
+    for (const auto& [id, mode, text] : { std::tuple { command::recordModeMerge, takes::Mode::merge, "a take joins the material it overlaps" },
+                                          std::tuple { command::recordModeReplace, takes::Mode::replace, "a take replaces what its range held" },
+                                          std::tuple { command::recordModeNewTake, takes::Mode::newTake, "a take becomes a new take of the part under it" } })
+        add(id, "Record mode: " + takes::name(mode), "Transport", juce::String("Tracks on Global: ") + text, {},
+            [this, mode = mode] { if (showResult(session.setRecordMode(mode))) showStatus("Record mode: " + takes::name(mode)); refresh(); },
+            [this, editable] { return editable() && !session.isRecording(); });
+    for (const auto& [id, mode, text] : { std::tuple { command::trackRecordModeGlobal, std::optional<takes::Mode>(), "follow the transport's record mode" },
+                                          std::tuple { command::trackRecordModeMerge, std::optional(takes::Mode::merge), "always Merge" },
+                                          std::tuple { command::trackRecordModeReplace, std::optional(takes::Mode::replace), "always Replace" },
+                                          std::tuple { command::trackRecordModeNewTake, std::optional(takes::Mode::newTake), "always New take" } })
+        add(id, "Track record mode: " + (mode ? takes::name(*mode) : juce::String("Global")), "Track", juce::String("Selected track: ") + text, {},
+            [this, mode = mode] { showResult(session.setTrackRecordMode(session.selectedTrackIdentity(), mode)); refresh(); },
+            [this, hybrid] { return hybrid() && !session.isRecording(); });
+    // D66: take lanes and the take actions (on the take lane pressed last; Flatten also on selected parts).
+    add(command::takeLanes, "Show take lanes", "Track", "Show or hide the selected track's take lanes", {},
+        arrange(command::takeLanes), [this, hasTrack] { return hasTrack() && session.trackTakeCount(session.selectedTrackIdentity()) >= 2; });
+    const auto takeReady = [this, editable] { return editable() && !session.isRecording() && arrangement.focusedTakeLane().has_value(); };
+    add(command::takeUseWhole, "Takes: Use whole take", "Track", "The take lane pressed last plays in all of its parts", {},
+        arrange(command::takeUseWhole), takeReady);
+    add(command::takeDelete, "Takes: Delete take", "Track", "Remove the take lane pressed last; its sections pass to the previous take", {},
+        arrange(command::takeDelete), takeReady);
+    add(command::takeToNewTrack, "Takes: Take to new track", "Track", "Copy the take lane pressed last to a new track below", {},
+        arrange(command::takeToNewTrack), takeReady);
+    add(command::takeRename, "Takes: Rename Take", "Track", "Rename the take lane pressed last; Tab moves to the next name", {},
+        arrange(command::takeRename), takeReady);
+    add(command::takeEdit, "Takes: Edit Take", "Track", "Show the take lane pressed last in the MIDI editor; the comp is unchanged", {},
+        arrange(command::takeEdit), takeReady);
+    add(command::takeFlatten, "Takes: Flatten comp", "Track", "What the comp plays becomes the part; the other takes are removed", {},
+        arrange(command::takeFlatten), [this, editable, takeReady]
+        {
+            if (!editable() || session.isRecording()) return false;
+            for (const auto& part : session.selectedParts()) if (session.partTakeCount(part) >= 2) return true;
+            return takeReady();
+        });
+    add(command::monitor, "Toggle Track MIDI Monitoring", "Track", "Forward selected MIDI input to the instrument; does not mute plugin audio return", {key('M')}, [this]
+    {
+        session.setMonitoring(!session.monitoring()); refresh();
+    }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+    add(command::trackMute, "Toggle Track Mute", "Track", "Toggle selected track mute", {},
+        arrange(command::trackMute), hasTrack);
+    // D49: inline note editing per track; mixed selections turn it on everywhere.
+    const auto anyTrack = [this, editable](auto test)
+    {
+        return [this, editable, test]
+        {
+            const auto& tracks = session.selectedTrackIdentities();
+            return editable() && std::any_of(tracks.begin(), tracks.end(), [this, test](const auto& t) { return (session.*test)(t); });
+        };
+    };
+    add(command::inlineEditing, "Toggle inline MIDI editing", "Track", "Edit the notes of the selected tracks' parts directly in the arrangement", {},
+        [this] { arrangement.toggleInlineEditing(false); }, anyTrack(&ProjectSession::canAcceptParts));
+    add(command::inlineVelocityLane, "Toggle inline velocity lane", "Track", "Show or hide the velocity strip of inline-edited parts on the selected tracks", {},
+        [this] { arrangement.toggleInlineEditing(true); }, anyTrack(&ProjectSession::inlineEditing));
+    add(command::trackSolo, "Toggle Track Solo", "Track", "Toggle selected track solo (additive)", {},
+        arrange(command::trackSolo), hasTrack);
+    add(command::chooseTrackColour, "Choose Track Colour", "Track", "Pick a colour for the selected track, reused by all its parts", {},
+        [this] { arrangement.performCommand(command::chooseTrackColour); }, hasTrack);
+    add(command::resetTrackColour, "Reset Track Colour", "Track", "Return the selected track to the established default colour", {},
+        [this] { arrangement.performCommand(command::resetTrackColour); }, hasTrack);
+    add(command::randomTrackColours, "Random Track Colours", "Track", "Give each selected track a distinct random colour, in one undo step", {},
+        [this] { showResult(session.randomiseTrackColours(session.selectedTrackIdentities())); refresh(); }, hasTrack);
+    add(command::trackArm, "Toggle track record enable", "Track", "Arm one recording target without starting transport", {},
+        [this] { showResult(session.toggleRecordArm(session.selectedTrackIdentity())); refresh(); },
+        [this, hybrid] { return hybrid() && !session.isRecording(); });
+    add(command::trackInput, "Choose Track Inputs", "Track", "Choose MIDI and physical audio inputs independently", {},
+        [this] { showTrackRouting(true); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+    add(command::trackAudioInput, "Choose Track Audio Input", "Track", "Choose None or an enabled physical mono/stereo input, independently of MIDI", {},
+        [this] { showAudioInputMenu(); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+    add(command::trackAudioMonitor, "Toggle Track Audio Input Monitoring", "Track", "Monitor only the selected physical input; avoid feedback and duplicated plugin returns", {},
+        [this] { toggleAudioMonitoring(); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+    add(command::audioInputGroups, "Configure Audio Input Groups", "Settings", "Split an enabled input into mono channels or combine adjacent channels into stereo", {},
+        [this] { showAudioInputMenu(true); }, [this] { return !session.isRecording(); });
+    add(command::trackOutput, "Choose Track Output", "Track", "Choose an enabled audio-interface output channel group", {},
+        [this] { showTrackRouting(false); }, hasTrack);
+    add(command::trackColumnWider, "Widen track column", "View", "Show more track controls horizontally", {},
+        [this] { arrangement.setTrackColumnWidth(arrangement.trackColumnWidth() + 24); }, editable);
+    add(command::trackColumnNarrower, "Narrow track column", "View", "Reduce track header width", {},
+        [this] { arrangement.setTrackColumnWidth(arrangement.trackColumnWidth() - 24); }, editable);
+    add(command::trackColumnReset, "Reset track column width", "View", "Restore compact track headers", {},
+        [this] { arrangement.setTrackColumnWidth(130); }, editable);
+    add(command::settings, juce::String::fromUTF8("Settings…"), "Application", "Every application setting by category, with a search", {key(',', cmd)}, [this] { showSettings(); });
+    add(command::audioSettings, "Audio settings", "Settings", "Audio device inputs, outputs, sample rate and buffer size", {key(',', cmd | alt)}, [this] { showAudioSettings(); });
+    add(command::selectAllAudioInputs, "Select All Audio Inputs", "Settings", "Enable every input channel on the selected interface without enabling monitoring", {},
+        [this] { selectAllAudioChannels(true); }, [this, editable] { return editable() && !session.isRecording(); });
+    add(command::selectAllAudioOutputs, "Select All Audio Outputs", "Settings", "Enable every output channel on the selected interface", {},
+        [this] { selectAllAudioChannels(false); }, [this, editable] { return editable() && !session.isRecording(); });
+    add(command::instruments, "Choose track FX slot 1 (VI)", "Instrument", "Load a VST3 or Audio Unit instrument into the first serial plugin slot", {key('I', cmd)}, [this] { showInstrumentMenu(); }, hybrid);
+    add(command::discoverPlugins, "Discover plugins", "Instrument", "Scan VST3 and Audio Unit instruments", {key('I', cmd | alt)}, [this] { showPluginSettings(); });
+    add(command::instrumentEditor, "Open instrument editor", "Instrument", "Show selected track plugin window, or its instrument rack in the FX Racks tab", {key('E', cmd | alt)}, [this] { openEffectEditor(-1); }, [this, hybrid] { return hybrid() && session.instrumentName() != "None"; });
+    // D58: they act on the frontmost window of a plugin with a sidechain input.
+    add(command::pluginSidechainSources, "Plugin: Sidechain sources...", "Instrument",
+        "Choose the tracks that feed the frontmost plugin window's sidechain", {},
+        [] { if (auto* header = SidechainHeader::front()) header->showSelector(); },
+        [] { return SidechainHeader::front() != nullptr; });
+    add(command::pluginSidechainToggle, "Plugin: Toggle sidechain", "Instrument",
+        "Turn the frontmost plugin window's sidechain on or off, keeping its sources", {},
+        [] { if (auto* header = SidechainHeader::front()) header->toggle(); },
+        [] { auto* header = SidechainHeader::front(); return header != nullptr && header->canToggle(); });
+    add(command::removeInstrument, "Remove track instrument", "Instrument", "Remove selected track plugin", {key(juce::KeyPress::backspaceKey, cmd | alt)}, [this] { showResult(session.removeInstrument()); refresh(); }, [this, hybrid] { return hybrid() && session.instrumentName() != "None"; });
+    add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); });
+    add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
+    add(command::addTrack, "New Audio/MIDI Track", "Track", "Create a track for MIDI and audio parts and an instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
+    add(command::addFxTrack, "New FX Track", "Track", "Create an FX return channel that receives sends", {}, [this]
+    { showResult(session.addFxTrack()); refresh(); }, editable);
+    add(command::addBusTrack, "New Bus Track", "Track", "Create a subgroup bus that receives track outputs and sends", {}, [this]
+    { showResult(session.addBusTrack()); refresh(); }, editable);
+    // D93: compound creation, each one undo step.
+    add(command::addMultipleTracks, "Add Multiple Tracks...", "Track", "Create several tracks of one type with name, colour, output, folder and instrument", {},
+        [this] { showAddTracksDialog(); }, editable);
+    add(command::routeSelectionToNewBus, "Route Selected to New Bus", "Track", "Create a bus and route the selected tracks' outputs to it", {},
+        [this] { showResult(session.routeToNewBus(session.selectedTrackIdentities())); refresh(); },
+        [this, editable] { return editable() && session.selectedTrackIdentity().isValid()
+                               && session.role(session.selectedTrackIdentity()) != ProjectSession::TrackRole::master; });
+    add(command::sendSelectionToNewFx, "Send Selected to New FX Track", "Track", "Create an FX track with a post-fader 0 dB send from each selected track", {},
+        [this] { showResult(session.sendToNewChannel(session.selectedTrackIdentities(), ProjectSession::TrackRole::fx)); refresh(); },
+        [this, editable] { return editable() && session.selectedTrackIdentity().isValid()
+                               && trackRole::acceptsSends(session.role(session.selectedTrackIdentity())); });
+    add(command::trackBusOutput, "Choose bus or master output", "Track", "Route the selected track into a subgroup bus or back to the master output", {},
+        [this] { showBusOutputMenu(); }, hasTrack);
+    // D29: the master's mono listen is a command like any other channel action, with a
+    // user-assignable keystroke and no default binding.
+    add(command::masterMono, "Toggle master mono", "Track", "Listen to the master in mono after the fader; the master meter shows the folded signal", {},
+        [this] { showResult(session.setMasterMono(!session.masterMono())); refresh(); },
+        [this] { return session.hasMasterTrack(); });
+    add(command::trackSends, "Edit track sends", "Track", "Create, level, enable and place sends into FX returns", {},
+        [this] { showSendsMenu(); }, [this, hasTrack] { return hasTrack() && trackRole::acceptsSends(session.role(session.selectedTrackIdentity())); });
+    add(command::trackEffect, "Track audio effects", "Track", "Load, open or remove a VST3/AU audio effect on the selected channel", {},
+        [this] { showEffectMenu(); }, hasTrack);
+    add(command::trackInspector, "Toggle channel strip inspector", "View", "Show or hide the selected channel's full strip left of the sequencer", {key('Y', cmd | alt)}, [this] { setInspectorVisible(!inspectorVisible); }, editable);
+    add(command::renameTrack, "Rename selected track", "Track", "Change track name", {key(juce::KeyPress::F2Key)}, arrange(command::renameTrack), [this, hasTrack] { return hasTrack() && session.selectedTrackIdentities().size() == 1
+                               && session.role(session.selectedTrackIdentity()) != ProjectSession::TrackRole::master; });
+    for (int i = 0; i < static_cast<int>(trackHeight::presets.size()); ++i)
+    {
+        const int id = command::trackMicro + i;
+        add(id, "Track Height: " + juce::String(trackHeight::names[i]), "Track", "Set selected track height", {},
+            arrange(id), hasTrack);
+    }
+    add(command::trackHeightIncrease, "Increase Track Height", "Track", "Grow selected track by four logical pixels", {},
+        arrange(command::trackHeightIncrease), [this, hasTrack]
+        {
+            // D66 addition: a take lane pressed last takes the height commands.
+            if (const auto lane = arrangement.focusedTakeLane()) return session.takeLaneHeight(lane->first, lane->second) < trackHeight::maximum;
+            return hasTrack() && session.trackHeight(session.selectedTrackIdentity()) < trackHeight::maximum;
+        });
+    add(command::trackHeightDecrease, "Decrease Track Height", "Track", "Shrink selected track by four logical pixels", {},
+        arrange(command::trackHeightDecrease), [this, hasTrack]
+        {
+            if (const auto lane = arrangement.focusedTakeLane()) return session.takeLaneHeight(lane->first, lane->second) > trackHeight::minimum;
+            return hasTrack() && session.trackHeight(session.selectedTrackIdentity()) > trackHeight::minimum;
+        });
+    add(command::newFolder, "Group tracks in folder", "Folder", "Group the selected channels in a named visual folder", {},
+        arrange(command::newFolder), [this] { return !session.selectedTrackIdentities().empty(); });
+    add(command::moveFolderMembership, "Move tracks to folder", "Folder", "Move selected channels into a folder, or out of one", {},
+        arrange(command::moveFolderMembership), [this]
+        { return !session.selectedTrackIdentities().empty() || !session.folderTarget().isEmpty(); });
+    add(command::toggleFolder, "Collapse or expand folder", "Folder", "Toggle folder membership visibility", {},
+        arrange(command::toggleFolder), [this] { return !session.folderTarget().isEmpty(); });
+    add(command::folderToBus, "Convert folder to bus", "Folder", "Create a subgroup bus and route the folder channels into it", {},
+        arrange(command::folderToBus), [this]
+        { const auto id = session.folderTarget(); return !id.isEmpty() && !session.folder(id).hasBus(); });
+    add(command::folderToVisual, "Convert bus folder to visual", "Folder", "Restore the saved channel outputs and remove the folder bus", {},
+        arrange(command::folderToVisual), [this]
+        { const auto id = session.folderTarget(); return !id.isEmpty() && session.folder(id).hasBus(); });
+    add(command::unfoldFolder, "Remove folder keep tracks", "Folder", "Remove the folder definition without deleting its channels", {},
+        arrange(command::unfoldFolder), [this] { return !session.folderTarget().isEmpty(); });
+    add(command::deleteFolder, "Delete folder and tracks", "Folder", "Delete the folder and every channel inside it after confirmation", {},
+        arrange(command::deleteFolder), [this] { return !session.folderTarget().isEmpty(); });
+    add(command::pinToTop, "Pin to top", "Track", "Pin the selected root tracks or root folder to a block that stays above the scrolling tracks; again to unpin", {},
+        arrange(command::pinToTop), [this]
+        {
+            if (const auto folder = session.selectedFolder(); folder.isNotEmpty()) return session.folder(folder).parent.isEmpty();
+            const auto tracks = session.selectedTrackIdentities();
+            return !tracks.empty() && std::all_of(tracks.begin(), tracks.end(), [this](const auto& t)
+                { return session.trackFolder(t).isEmpty() && !trackRole::isPinned(session.role(t)); });
+        });
+    add(command::hideSelectedTracks, "Hide selected tracks", "View", "Remove the selected channels from the arrangement rows; they keep playing", {},
+        arrange(command::hideSelectedTracks), hasTrack);
+    add(command::showAllTracks, "Show all tracks", "View", "Show every hidden channel again", {}, arrange(command::showAllTracks), [this]
+    {
+        for (int i = 0; i < session.trackNames().size(); ++i) if (session.trackHidden(session.trackIdentity(i))) return true;
+        return false;
+    });
+    add(command::trackVisibility, "Track visibility list", "View", "Tick the channels shown in the arrangement and recall or save view presets", {},
+        arrange(command::trackVisibility), editable);
+    add(command::saveViewPreset, "Save view preset", "View", "Store the shown channels and folder states in one of ten named presets", {},
+        arrange(command::saveViewPreset), editable);
+    for (int slot = 1; slot <= ProjectSession::viewPresetCount; ++slot)
+    {
+        const int id = command::recallViewPreset1 + slot - 1;
+        add(id, "Recall view preset " + juce::String(slot), "View", "Show the channels and folder states saved in view preset " + juce::String(slot), {},
+            arrange(id), [this, slot]
+            {
+                const auto presets = session.viewPresets();
+                return std::any_of(presets.begin(), presets.end(), [slot](const auto& p) { return p.slot == slot; });
+            });
+    }
+    // D53: the arrangement track and its playlist.
+    const auto hasBlock = [this, editable] { return editable() && arrangement.selectedArrangementBlock() != 0; };
+    const auto hasPlaylist = [this, editable] { return editable() && !session.playlist().empty(); };
+    add(command::showArrangementTrack, "Show arrangement track", "Arrangement", "Show or hide the song-form block lane under the markers", {},
+        arrange(command::showArrangementTrack), editable);
+    add(command::addArrangementBlock, "Add arrangement block", "Arrangement", "Add a four-bar block right after the last block", {},
+        arrange(command::addArrangementBlock), editable);
+    add(command::toggleArrangementWeld, "Weld or loosen arrangement blocks", "Arrangement",
+        "Welded blocks carry their content when moved, duplicated, deleted or inserted; loose blocks move alone", {},
+        arrange(command::toggleArrangementWeld), editable);
+    add(command::renameArrangementBlock, "Rename arrangement block", "Arrangement", "Rename the selected block", {},
+        arrange(command::renameArrangementBlock), hasBlock);
+    add(command::duplicateArrangementBlock, "Duplicate arrangement block", "Arrangement", "Copy the selected block right after itself; welded, later content makes room", {},
+        arrange(command::duplicateArrangementBlock), hasBlock);
+    add(command::deleteArrangementBlock, "Delete arrangement block", "Arrangement", "Delete the selected block; welded, its parts go and later content closes the gap", {},
+        arrange(command::deleteArrangementBlock), hasBlock);
+    add(command::insertArrangementBlock, "Insert arrangement block", "Arrangement", "Insert a four-bar block at the playhead; welded, later content makes room", {},
+        arrange(command::insertArrangementBlock), editable);
+    add(command::appendBlockToPlaylist, "Add block to playlist", "Arrangement", "Append the selected block to the playlist", {},
+        arrange(command::appendBlockToPlaylist), hasBlock);
+    add(command::clearPlaylist, "Clear playlist", "Arrangement", "Remove every playlist entry", {}, arrange(command::clearPlaylist), hasPlaylist);
+    add(command::togglePlaylistPanel, "Show playlist panel", "View", "Show or hide the playlist docked right of the arrangement", {},
+        [this] { playlistVisible = !playlistVisible; monitorFxVisible = browserVisible = false; refresh(); }, editable);
+    // D60: Monitor FX is machine state, so neither command depends on the document being editable.
+    add(command::toggleMonitorFxPanel, "Show Monitor FX panel", "View", "Show or hide the listening-only effects per output pair, docked right", {},
+        [this] { monitorFxVisible = !monitorFxVisible; playlistVisible = browserVisible = false; refresh(); }, [] { return true; });
+    add(command::bypassMonitorFx, "Bypass Monitor", "Audio",
+        "Switch Monitor off, so the master plays on its own route, or on again through every output pair's Monitor FX", {},
+        [this] { session.monitorFx().setEnabled(!session.monitorFx().enabled()); }, [] { return true; });
+    add(command::togglePlaylistPlayback, "Play playlist", "Arrangement", "Play the playlist from its first entry, jumping at each block end; again to stop", {},
+        arrange(command::togglePlaylistPlayback), [this, hasPlaylist] { return hasPlaylist() || session.playlistPlayback(); });
+    add(command::flattenPlaylist, "Flatten playlist", "Arrangement", "Write the playlist order into the timeline in one undo step", {},
+        arrange(command::flattenPlaylist), hasPlaylist);
+    add(command::addPart, "Add MIDI part", "Arrangement", "Create a part after the last part on selected track", {key('N', cmd | alt)}, arrange(command::addPart), hybrid);
+    // command::movePart is retired with the arrangement selector row: a part is moved by dragging it
+    // in the timeline or through ProjectSession::movePart from a future inspector. Its persisted ID
+    // stays reserved and it is never registered.
+    // Copy follows the focus: parts in the arrangement, selected controller points in a lane.
+    // D61.3: in a lane, the selected automation points come first (the roll's Region lane, the arrangement's lanes).
+    const auto rollAutomation = [this] { return commandContext() == CommandContext::notes && roll.hasAutomationSelection(); };
+    const auto laneAutomation = [this] { return commandContext() != CommandContext::notes && arrangement.hasAutomationSelection(); };
+    add(command::copy, "Copy selection", "Edit", "Copy the selected part, or the selected controller or automation points",
+        {key('C', cmd)}, [this, rollAutomation]
+    {
+        if (roll.articulationFocus() && commandContext() == CommandContext::notes) roll.articulationCommand(command::copy);
+        else if (rollAutomation()) roll.automationClipboard(command::copy);
+        else if (commandContext() == CommandContext::notes && roll.hasControllerSelection()) roll.copyControllerSelection();
+        else arrangement.performCommand(command::copy);
+    }, [this, hasPart, rollAutomation, laneAutomation] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
+        return rollAutomation() || laneAutomation()
+        || (hasPart() && (commandContext() == CommandContext::parts
+                          || (commandContext() == CommandContext::notes && roll.hasControllerSelection()))); });
+    add(command::cutSelection, "Cut selection", "Edit", "Copy the selected controller or automation points and remove them in one undo step",
+        {key('X', cmd)}, [this, rollAutomation]
+    {
+        if (roll.articulationFocus() && commandContext() == CommandContext::notes) roll.articulationCommand(command::cutSelection);
+        else if (rollAutomation()) roll.automationClipboard(command::cutSelection);
+        else if (commandContext() == CommandContext::notes && roll.hasControllerSelection())
+        {
+            roll.copyControllerSelection();
+            roll.deleteControllerSelection();
+        }
+        else arrangement.performCommand(command::cutSelection);
+    }, [this, rollAutomation, laneAutomation] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
+        return rollAutomation() || laneAutomation()
+        || (commandContext() == CommandContext::notes && roll.hasControllerSelection()); });
+    add(command::openPart, "Open part in Piano Roll", "Arrangement", "Open MIDI editor for selected part", {key(juce::KeyPress::returnKey)}, arrange(command::openPart), [this, hasPart] { return hasPart() && commandContext() == CommandContext::parts; });
+    add(command::duplicate, "Duplicate selection", "Edit", "Duplicate selected part, notes or controller points according to focus", {key('D', cmd)}, [this]
+    {
+        if (commandContext() == CommandContext::racks) rackEditor.duplicateSelection();
+        else if (commandContext() == CommandContext::inlineNotes) roll.duplicateSelection();
+        else if (commandContext() == CommandContext::notes)
+        {
+            if (roll.articulationFocus()) roll.articulationCommand(command::duplicate);
+            else if (roll.hasAutomationSelection()) roll.automationClipboard(command::duplicate);
+            else if (roll.hasControllerSelection()) roll.duplicateControllerSelection();
+            else roll.duplicateSelection();
+        }
+        else arrangement.performCommand(command::duplicate);
+    }, [this, selection, rollAutomation, laneAutomation] { if (commandContext() == CommandContext::racks) return rackEditor.canDuplicateSelection();
+                           if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
+                           return selection() || rollAutomation() || laneAutomation()
+                               || (commandContext() == CommandContext::notes && roll.hasControllerSelection()); });
+    add(command::deleteSelection, "Delete selection", "Edit", "Delete selected parts, tracks, notes or controller points according to focus", {key(juce::KeyPress::backspaceKey), key(juce::KeyPress::deleteKey)}, [this]
+    {
+        if (commandContext() == CommandContext::racks) rackEditor.deleteSelection();
+        else if (commandContext() == CommandContext::inlineNotes) roll.deleteSelection();
+        else if (commandContext() == CommandContext::notes)
+        {
+            if (roll.articulationFocus()) roll.articulationCommand(command::deleteSelection);
+            else if (roll.hasAutomationSelection()) roll.deleteAutomationSelection();
+            else if (roll.hasControllerSelection()) roll.deleteControllerSelection();
+            else roll.deleteSelection();
+        }
+        else arrangement.performCommand(command::deleteSelection);
+    }, [this, selection, hasTrack] { if (commandContext() == CommandContext::racks) return rackEditor.canDeleteSelection();
+                                     if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
+                                     return selection() || (commandContext() == CommandContext::notes
+                                                                    && (roll.hasControllerSelection() || roll.hasAutomationSelection()))
+                                             || (commandContext() == CommandContext::tracks && hasTrack())
+                                             || (commandContext() == CommandContext::tempo && arrangement.tempoHasSelection())
+                                             || (commandContext() == CommandContext::markers && arrangement.markerHasSelection()); });
+    add(command::renamePart, "Rename selected part", "Arrangement", "Edit the selected part name inline; Enter commits, Escape cancels",
+        {key(juce::KeyPress::F2Key, shift)}, arrange(command::renamePart), hasPart);
+    add(command::paste, "Paste at playhead", "Edit", "Paste the copied part onto the selected track, or copied controller or automation points into the focused lane",
+        {key('V', cmd)}, [this]
+    {
+        if (commandContext() == CommandContext::notes && roll.articulationFocus()) roll.articulationCommand(command::paste);
+        else if (commandContext() == CommandContext::notes && roll.canPasteAutomation()) roll.automationClipboard(command::paste);
+        else if (commandContext() == CommandContext::notes && roll.canPasteControllerPoints()) roll.pasteControllerPoints();
+        else arrangement.performCommand(command::paste);
+    }, [this, hybrid] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.canPasteArticulations();
+        return (hybrid() && session.canPastePart() && commandContext() != CommandContext::notes)
+                             || (commandContext() != CommandContext::notes && arrangement.canPasteAutomation())
+                             || (commandContext() == CommandContext::notes && (roll.canPasteAutomation() || roll.canPasteControllerPoints())); });
+    add(command::selectAll, "Select all", "Piano Roll", "Select every note in the part, or every point of the focused controller lane", {key('A', cmd)}, [this]
+    {
+        if (commandContext() == CommandContext::notes && roll.articulationFocus()) roll.articulationCommand(command::selectAll);
+        else if (commandContext() == CommandContext::notes && roll.controllerLaneType() >= 0) roll.selectAllControllerPoints();
+        else roll.selectAll();
+    }, notes);
+    add(command::toggleEditor, "Toggle editor", "View", "Show or hide the editor (piano roll) in the lower panel", {key('E', cmd)}, [this]
+    { if (editorOpen && !session.mixerShown() && !session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::roll); }, hasPart);
+    add(command::closeEditor, "Close MIDI editor", "View", "Hide lower piano-roll panel", {key('E', cmd | shift)}, [this] { setEditorOpen(false); }, [this] { return editorOpen; });
+    // D56: the lower panel's two tabs, and the mixer bank's sections.
+    add(command::showPianoRoll, "Show piano roll", "View", "Show the piano roll in the lower panel", {},
+        [this] { showLowerTab(LowerTab::roll); }, hasPart);
+    add(command::showMixer, "Toggle mixer", "View", "Show or hide the mixer bank in the lower panel", {key(juce::KeyPress::F3Key)},
+        [this] { if (editorOpen && session.mixerShown()) setEditorOpen(false); else showLowerTab(LowerTab::mixer); }, editable);
+    // D59: the FX Racks tab and its graph actions; the shared Delete removes rack nodes or cables.
+    add(command::showFxRacks, "Toggle FX racks", "View", "Show or hide the FX Racks tab: the selected track's racks and their graphs", {},
+        [this] { if (editorOpen && session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::racks); }, editable);
+    add(command::newRack, "FX Racks: New rack on selected track", "Mixer", "Append an empty rack as the last insert of the selected track", {},
+        [this] { showLowerTab(LowerTab::racks); rackEditor.addRack(); }, [this, editable] { return editable() && rackEditor.canAddRack(); });
+    add(command::rackBypassSelection, "FX Racks: Bypass selected nodes", "Mixer", "Bypass the selected rack nodes, or enable them when all are bypassed", {},
+        [this] { rackEditor.bypassSelection(); }, [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canBypassSelection(); });
+    add(command::rackAddNode, "FX Racks: Add node", "Mixer", "Add a plugin or a native node (Gain, M/S, Crossover, Mix) to the focused rack", {},
+        [this] { rackEditor.showAddNodeMenu(); }, [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canAddNode(); });
+    for (int row = 0; row < 16; ++row)
+        add(command::articulationSkipFirst1 + row, "Articulation row " + juce::String(row + 1) + ": Skip first note", "Mixer",
+            "Toggle Advance only for overlapping notes on this row of the selected Articulation Split", {},
+            [this, row] { rackEditor.toggleArticulationFirst(row); },
+            [this, row, editable] { return editable() && (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canEditArticulationRow(row); });
+    for (int row = 0; row < 16; ++row)
+    {
+        const auto available = [this, row, editable]
+        { return editable() && (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canEditArticulationRow(row); };
+        add(command::articulationColour1 + row, "Articulation row " + juce::String(row + 1) + ": Choose colour", "Mixer",
+            "Choose this articulation's colour for its piano-roll spans", {},
+            [this, row] { rackEditor.chooseArticulationColour(row); }, available);
+        add(command::articulationResetColour1 + row, "Articulation row " + juce::String(row + 1) + ": Use track colour", "Mixer",
+            "Restore the owning track's colour for this articulation", {},
+            [this, row] { rackEditor.resetArticulationColour(row); }, available);
+    }
+    add(command::articulationRandomColours, "Articulation: random row colours", "Mixer",
+        "Give every row of the selected Articulation Split a distinct random colour, in one undo step", {},
+        [this] { rackEditor.randomiseArticulationColours(); },
+        [this, editable] { return editable() && (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canEditArticulationRow(0); });
+    // D59.2: the selected macro of the focused rack.
+    const auto macroReady = [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.hasSelectedMacro(); };
+    add(command::rackMacroMap, "FX Racks: Map selected macro", "Mixer", "Enter or leave map mode: click or move the parameters the selected macro should drive", {},
+        [this] { rackEditor.toggleMapMode(); }, [this, macroReady] { return macroReady() || rackEditor.mapModeOn(); });
+    add(command::rackMacroLearn, "FX Racks: MIDI learn selected macro", "Mixer", "The next MIDI controller moved on any input drives the selected macro", {},
+        [this] { rackEditor.learnSelectedMacro(); }, macroReady);
+    add(command::rackMacroPin, "FX Racks: Pin selected macro in track", "Mixer", "Show or hide the selected macro in its track's macro lane and the mixer's macro column", {},
+        [this] { rackEditor.pinSelectedMacro(); }, macroReady);
+    add(command::rackMacroEdit, "FX Racks: Edit macro mappings", "Mixer", "Open the selected macro's mapping editor: targets, ranges, curves, type and MIDI", {},
+        [this] { rackEditor.editSelectedMacro(); }, macroReady);
+    add(command::rackMacroRename, "FX Racks: Rename selected macro", "Mixer", "Rename the selected macro", {},
+        [this] { rackEditor.renameSelectedMacro(); }, macroReady);
+    add(command::showPinnedMacros, "Tracks: Show macro lane", "Track", "Show or hide the lane of pinned macros under the selected track", {},
+        [this] { const auto t = session.selectedTrackIdentity(); showResult(session.setPinnedMacrosShown(t, !session.pinnedMacrosShown(t))); refresh(); },
+        [this] { return session.hasPinnedMacros(session.selectedTrackIdentity()); });
+    // D61: automation. The lane commands act on the lane last pressed; the others on the selected channel.
+    const auto focusedLane = [this] { return arrangement.focusedAutomationLane(); };
+    add(command::automationAddParameter, juce::String::fromUTF8("Automation: add parameter\xe2\x80\xa6"), "Track",
+        "Open the parameter picker for the selected channel and add a lane for the chosen parameter", {},
+        [this] { arrangement.showAutomationPicker(session.selectedTrackIdentity()); },
+        [this] { return session.selectedTrackIdentity().isValid(); });
+    add(command::automationAddLastTouched, "Automation: add last touched parameter", "Track",
+        "Add a lane for the parameter last moved by hand, a plugin window included", {},
+        [this]
+        {
+            if (const auto touched = session.lastTouchedParameter())
+            {
+                showResult(session.addAutomationLane(touched->first, touched->second));
+                refresh();
+            }
+        },
+        [this] { return session.lastTouchedParameter().has_value(); });
+    add(command::automationShowLanes, "Tracks: Show automation lanes", "Track", "Show or hide the selected channel's automation lanes", {},
+        [this] { const auto t = session.selectedTrackIdentity(); showResult(session.setAutomationLanesShown(t, !session.automationLanesShown(t))); refresh(); },
+        [this] { return !session.automationLanes(session.selectedTrackIdentity()).empty(); });
+    add(command::automationShowAutomated, "Tracks: Show automated lanes", "Track", "Open a lane for every parameter of the selected channel that has a curve", {},
+        [this] { showResult(session.showAutomatedLanes(session.selectedTrackIdentity())); refresh(); },
+        [this] { return session.automatedParameterCount(session.selectedTrackIdentity()) > 0; });
+    add(command::automationHideLane, "Automation: hide lane", "Track", "Hide the focused automation lane; its curve keeps playing", {},
+        [this, focusedLane] { if (const auto lane = focusedLane()) { showResult(session.hideAutomationLane(lane->first, lane->second)); refresh(); } },
+        [focusedLane] { return focusedLane().has_value(); });
+    add(command::automationDelete, "Automation: delete automation", "Track", "Remove every point of the focused lane's curve", {},
+        [this, focusedLane] { if (const auto lane = focusedLane()) { showResult(session.deleteAutomation(lane->first, lane->second)); refresh(); } },
+        [this, focusedLane] { const auto lane = focusedLane(); return lane && session.hasAutomation(lane->first, lane->second); });
+    add(command::automationLaneRegion, "Automation: lane Region/Track", "Track",
+        "Switch the focused lane between Region points, which live in parts, and Track points, which ignore them", {},
+        [this, focusedLane]
+        {
+            if (const auto lane = focusedLane())
+            {
+                showResult(session.setAutomationLaneRegion(lane->first, lane->second, !session.automationLaneRegion(lane->first, lane->second)));
+                refresh();
+            }
+        },
+        [focusedLane] { return focusedLane().has_value(); });
+    add(command::automationSimplify, "Automation: simplify curve", "Track",
+        "Remove the points the focused lane's curve does not need (its Region points in Region mode), in one undo step", {},
+        [this, focusedLane]
+        {
+            if (const auto lane = focusedLane())
+            {
+                showResult(session.simplifyAutomation(lane->first, lane->second, session.automationLaneRegion(lane->first, lane->second)));
+                refresh();
+            }
+        },
+        [this, focusedLane] { const auto lane = focusedLane(); return lane && session.hasAutomation(lane->first, lane->second); });
+    add(command::automationAddRegionLane, juce::String::fromUTF8("Piano Roll: Automation (region)\xe2\x80\xa6"), "Piano Roll",
+        "Choose a parameter for a Region lane of the shown part's track; its points live in the parts", {},
+        [this] { const auto part = session.selectedPart(); if (part.isValid()) arrangement.showAutomationPicker(part.getParent(), &roll, true); },
+        [this] { return session.selectedPart().isValid(); });
+    add(command::automationResetLane, "Automation: reset lane", "Track",
+        "Remove the focused lane's curve and return its parameter to the default value, in one undo step", {},
+        [this, focusedLane] { if (const auto lane = focusedLane()) { showResult(session.resetAutomation(lane->first, lane->second)); refresh(); } },
+        [focusedLane] { return focusedLane().has_value(); });
+    add(command::automationLaneColour, juce::String::fromUTF8("Automation: lane colour\xe2\x80\xa6"), "Track",
+        "Choose the colour of the focused lane's curve and points with the colour picker", {},
+        [this, focusedLane] { if (const auto lane = focusedLane()) arrangement.chooseAutomationLaneColour(lane->first, lane->second); },
+        [focusedLane] { return focusedLane().has_value(); });
+    // The selected tracks, plus the focused lane's own track.
+    const auto laneTracks = [this, focusedLane]
+    {
+        auto tracks = session.selectedTrackIdentities();
+        if (const auto lane = focusedLane(); lane && std::find(tracks.begin(), tracks.end(), lane->first) == tracks.end())
+            tracks.push_back(lane->first);
+        return tracks;
+    };
+    add(command::automationRandomLaneColours, "Automation: random lane colours", "Track",
+        "Give every open automation lane of the selected tracks a distinct random colour, in one undo step", {},
+        [this, laneTracks] { showResult(session.randomiseAutomationLaneColours(laneTracks())); refresh(); },
+        [this, editable, laneTracks]
+        {
+            if (!editable()) return false;
+            for (const auto& track : laneTracks())
+                if (!session.automationLanes(track).empty()) return true;
+            return false;
+        });
+    add(command::automationResetLaneColour, "Automation: reset lane colour", "Track",
+        "Give the focused lane's curve its track's colour again", {},
+        [this, focusedLane] { if (const auto lane = focusedLane()) { showResult(session.setAutomationLaneColour(lane->first, lane->second, {})); refresh(); } },
+        [this, focusedLane] { const auto lane = focusedLane(); return lane && !session.automationLaneColour(lane->first, lane->second).isTransparent(); });
+    add(command::automationLaneRead, "Automation: lane read", "Track", "Read or ignore the focused lane's curve (R)", {},
+        [this, focusedLane]
+        {
+            if (const auto lane = focusedLane())
+            {
+                showResult(session.setAutomationLaneRead(lane->first, lane->second, !session.automationLaneRead(lane->first, lane->second)));
+                refresh();
+            }
+        },
+        [this, focusedLane] { const auto lane = focusedLane(); return lane && session.hasAutomation(lane->first, lane->second); });
+    add(command::automationRead, "Transport: Automation read", "Transport", "Read every automation curve, or ignore them all and keep the controls where they are put", {},
+        [this] { session.setAutomationRead(!session.automationRead()); updateTransport(); refresh(); });
+    // D62: the selected channels' automation mode; the chips' menu runs the same commands.
+    const auto modeTargets = [this]
+    {
+        auto targets = session.selectedTrackIdentities();
+        if (targets.empty() && session.selectedTrackIdentity().isValid()) targets.push_back(session.selectedTrackIdentity());
+        return targets;
+    };
+    const auto modeReady = [this, modeTargets] { return !modeTargets().empty() && !session.isRecording(); };
+    for (const auto& [id, mode, text] : { std::tuple { command::automationModeRead, tracktion::AutomationMode::read, "play their curves, write nothing" },
+                                          std::tuple { command::automationModeTouch, tracktion::AutomationMode::touch, "write while a control is held, then glide back" },
+                                          std::tuple { command::automationModeLatch, tracktion::AutomationMode::latch, "write from the first move until stop" },
+                                          std::tuple { command::automationModeWrite, tracktion::AutomationMode::write, "rewrite every lane from play to stop, then Latch" } })
+        add(id, "Automation mode: " + ProjectSession::automationModeName(mode), "Track",
+            juce::String("Selected channels ") + text, {},
+            [this, modeTargets, mode = mode] { showResult(session.setAutomationMode(modeTargets(), mode)); refresh(); }, modeReady);
+    add(command::automationModeCycle, "Automation mode: cycle", "Track", "Selected channels: Read, Touch, Latch, Write, then Read again", {},
+        [this, modeTargets]
+        {
+            if (showResult(session.cycleAutomationMode(modeTargets())))
+                showStatus("Automation mode: " + ProjectSession::automationModeName(session.automationMode(modeTargets().front())));
+            refresh();
+        }, modeReady);
+    add(command::automationModeAllRead, "Automation mode: all channels to Read", "Track", "Every channel back to Read: nothing writes", {},
+        [this] { showResult(session.setAllAutomationRead()); refresh(); }, [this] { return !session.isRecording(); });
+    add(command::automationSettings, "Settings: Automation...", "Application", "The Touch glide back to the curve", {},
+        [this] { showAutomationSettings(); });
+    add(command::toggleMacroColumn, "Mixer: Toggle macro column", "Mixer", "Open or close the pinned-macro column beside the selected track's strip", {},
+        [this] { mixer.toggleMacroColumn(session.selectedTrackIdentity()); },
+        [this] { return session.hasPinnedMacros(session.selectedTrackIdentity()); });
+    add(command::rackMacroReset, "FX Racks: Reset selected macro", "Mixer", "Return the selected macro to its default value", {},
+        [this] { rackEditor.resetSelectedMacro(); }, macroReady);
+    // D59.4: the focused rack's A/B snapshots of its macros, and the morph between them.
+    const auto rackReady = [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.focusedRack().isNotEmpty(); };
+    const auto morphReady = [this, rackReady]
+    { const auto s = session.snapshots(rackEditor.focusedRack()); return rackReady() && (s.storedA || s.storedB); };
+    for (const auto& [id, b] : { std::pair { command::rackStoreSnapshotA, false }, std::pair { command::rackStoreSnapshotB, true } })
+        add(id, juce::String("FX Racks: Store snapshot ") + (b ? "B" : "A"), "Mixer",
+            juce::String("Keep every macro of the focused rack as snapshot ") + (b ? "B" : "A") + ", the morph's " + (b ? "right" : "left") + " end", {},
+            [this, b = b] { showResult(session.storeSnapshot(rackEditor.focusedRack(), b)); refresh(); }, rackReady);
+    for (const auto& [id, b] : { std::pair { command::rackMorphToA, false }, std::pair { command::rackMorphToB, true } })
+        add(id, juce::String("FX Racks: Morph to ") + (b ? "B" : "A"), "Mixer",
+            juce::String("Move the focused rack's morph to snapshot ") + (b ? "B" : "A") + ", setting its macros there", {},
+            [this, b = b] { showResult(session.setMorph(rackEditor.focusedRack(), b ? 1.0 : 0.0)); refresh(); }, morphReady);
+    // D59.4 review 3: folding nodes and racks (view state, no undo step) and swapping the focused rack.
+    add(command::rackFoldNodes, "FX Racks: Fold or unfold selected nodes", "Mixer",
+        "Show the selected nodes as one line (power, name, pins), or open them again", {},
+        [this] { rackEditor.foldSelection(); }, [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canBypassSelection(); });
+    add(command::rackFoldAll, "FX Racks: Fold all", "Mixer", "Fold every node of the focused rack to one line", {},
+        [this] { rackEditor.foldAll(true); }, rackReady);
+    add(command::rackUnfoldAll, "FX Racks: Unfold all", "Mixer", "Open every node of the focused rack", {},
+        [this] { rackEditor.foldAll(false); }, rackReady);
+    add(command::rackFoldRack, "FX Racks: Fold or unfold rack", "Mixer", "Fold the focused rack to its spine in the FX Racks tab, or open it again", {},
+        [this] { rackEditor.foldFocusedRack(); }, [this] { return rackEditor.isVisible() && rackEditor.focusedRack().isNotEmpty(); });
+    for (const auto& [id, step] : { std::pair { command::rackFocusNext, 1 }, std::pair { command::rackFocusPrevious, -1 } })
+        add(id, juce::String("FX Racks: Focus ") + (step > 0 ? "next" : "previous") + " rack", "Mixer",
+            juce::String("Open the selected track's ") + (step > 0 ? "next" : "previous") + " rack in the FX Racks tab, folding the others to spines", {},
+            [this, step = step] { showLowerTab(LowerTab::racks); rackEditor.focusAdjacentRack(step); },
+            [this] { return rackEditor.canFocusAdjacentRack(); });
+    // D59.5: rack presets and the missing plugin's Replace…. D94: the rack browser is the Browser's Racks
+    // segment; the old command keeps its ID and binding and opens it there.
+    add(command::rackShowBrowser, "FX Racks: Show rack browser", "Mixer",
+        "Show the Browser on its Racks segment: templates and rack presets", {},
+        [this] { showBrowser(Browser::racks); }, editable);
+    add(command::showBrowser, "Show browser", "View",
+        "Show or hide the Browser docked right of the arrangement: track presets, rack presets and plugins", {},
+        [this] { showBrowser(browser.segment()); }, editable);
+    add(command::browserTracks, "Browser: Tracks", "View", "Show the Browser on its track presets", {},
+        [this] { showBrowser(Browser::tracks); }, editable);
+    add(command::browserRacks, "Browser: Racks", "View", "Show the Browser on its rack templates and presets", {},
+        [this] { showBrowser(Browser::racks); }, editable);
+    add(command::browserPlugins, "Browser: Plugins", "View", "Show the Browser on the installed plugins", {},
+        [this] { showBrowser(Browser::plugins); }, editable);
+    add(command::saveTrackPreset, juce::String::fromUTF8("Tracks: Save track as preset…"), "Tracks",
+        "Save the selected track, or the selected folder with its tracks, to a category of the track library", {},
+        [this] { saveTrackPreset(); }, [this, editable] { return editable() && canSaveTrackPreset(); });
+    add(command::rackSavePreset, juce::String::fromUTF8("FX Racks: Save rack as preset…"), "Mixer",
+        "Save the focused rack, with its plugins' state, macros and modulators, to a category of the rack library", {},
+        [this] { rackEditor.savePreset(); }, [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canSavePreset(); });
+    add(command::rackDelete, "FX Racks: Delete rack", "Mixer",
+        "Delete the focused rack with its plugins; Delete does the same in the FX Racks tab when nothing in the rack is selected", {},
+        [this] { rackEditor.deleteRack(); }, [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canDeleteRack(); });
+    add(command::rackReplaceMissing, juce::String::fromUTF8("FX Racks: Replace missing plugin…"), "Mixer",
+        "Choose an installed plugin to take the selected missing plugin's place and cables", {},
+        [this] { rackEditor.replaceMissing(); }, [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canReplaceMissing(); });
+    // D59.3a: the instrument rack in the Plugin slot.
+    add(command::newInstrumentRack, "FX Racks: New instrument rack", "Instrument",
+        "Put an empty instrument rack in the selected track's Plugin slot: MIDI nodes and several instruments in one graph", {},
+        [this] { putInstrumentRack(false); },
+        [this, hybrid] { return hybrid() && session.instrumentName() == "None" && !session.isLoadingInstrument(); });
+    add(command::wrapInstrumentRack, "FX Racks: Wrap instrument in rack", "Instrument",
+        "Move the selected track's instrument into a new instrument rack, keeping its sound and state", {},
+        [this] { putInstrumentRack(true); },
+        [this, hybrid] { return hybrid() && session.instrumentName() != "None" && !session.isLoadingInstrument()
+                                && session.instrumentRack(session.selectedTrackIdentity()).isEmpty(); });
+    const std::tuple<int, int, const char*> sections[] {
+        { command::mixerSectionInput, ProjectSession::mixerInput, "input" },
+        { command::mixerSectionTrim, ProjectSession::mixerTrim, "trim" },
+        { command::mixerSectionInserts, ProjectSession::mixerInserts, "plugin and inserts" },
+        { command::mixerSectionSends, ProjectSession::mixerSends, "sends" },
+        { command::mixerSectionRecord, ProjectSession::mixerRecord, "record and monitor" },
+        { command::mixerSectionOutput, ProjectSession::mixerOutput, "output" } };
+    for (const auto& [id, section, label] : sections)
+        add(id, "Mixer: show " + juce::String(label), "Mixer", "Show or hide the " + juce::String(label) + " section on every mixer strip", {},
+            [this, section = section] { session.setMixerSections(session.mixerSections() ^ section); refresh(); }, editable);
+    // Each surface answers its own tool keys: the arrangement keys never fire while the piano roll
+    // has focus, and the roll keys never fire from the arrangement.
+    const auto arrangementTools = [this, editable] { return editable() && commandContext() != CommandContext::notes; };
+    const auto rollTools = [this, hasPart] { return hasPart() && editorOpen && commandContext() == CommandContext::notes; };
+    add(command::arrangementSelect, "Arrangement: Select tool", "Arrangement", "Select and move parts", {key('V')}, arrange(command::arrangementSelect), arrangementTools);
+    add(command::arrangementDraw, "Arrangement: Draw tool", "Arrangement", "Draw one new MIDI part per click", {key('B')}, arrange(command::arrangementDraw), arrangementTools);
+    add(command::arrangementPaint, "Arrangement: Paint tool", "Arrangement", "Paint consecutive MIDI parts while dragging", {key('P')}, arrange(command::arrangementPaint), arrangementTools);
+    add(command::arrangementErase, "Arrangement: Erase tool", "Arrangement", "Erase the parts under the pointer in one undoable stroke", {key('E')}, arrange(command::arrangementErase), arrangementTools);
+    add(command::noteSelect, "Piano Roll: Select tool", "Piano Roll", "Select, move and resize notes", {key('1')}, [this]
+    { roll.setTool(PianoRoll::Tool::select); updateToolStates(); }, rollTools);
+    add(command::noteDraw, "Piano Roll: Draw tool", "Piano Roll", "Draw one MIDI note per gesture", {key('2')}, [this]
+    { roll.setTool(PianoRoll::Tool::draw); updateToolStates(); }, rollTools);
+    add(command::notePaint, "Piano Roll: Paint tool", "Piano Roll", "Paint repeated MIDI notes while dragging", {key('3')}, [this]
+    { roll.setTool(PianoRoll::Tool::paint); updateToolStates(); }, rollTools);
+    add(command::noteErase, "Piano Roll: Erase tool", "Piano Roll", "Erase notes under the pointer in one undoable stroke", {key('4')}, [this]
+    { roll.setTool(PianoRoll::Tool::erase); updateToolStates(); }, rollTools);
+    add(command::arrangementCut, "Arrangement: Scissors tool", "Arrangement", "Cut parts at the pointer; drag to cut at every grid line (Alt: no snap)", {key('C')}, arrange(command::arrangementCut), arrangementTools);
+    add(command::noteCut, "Piano Roll: Scissors tool", "Piano Roll", "Cut notes at the pointer; drag to cut at every grid line (Alt: no snap)", {key('C')}, [this]
+    { roll.setTool(PianoRoll::Tool::cut); updateToolStates(); }, rollTools);
+    add(command::arrangementShape, "Arrangement: Shape tool", "Arrangement",
+        "Draw the chosen shape on an automation lane: drag sets length and amplitude, the grid the period (Alt: no snap)",
+        {key('S')}, arrange(command::arrangementShape), arrangementTools);
+    add(command::noteShape, "Piano Roll: Shape tool", "Piano Roll",
+        "Draw the chosen shape on a Region automation lane: drag sets length and amplitude, the grid the period (Alt: no snap)",
+        {key('S')}, [this] { roll.setTool(PianoRoll::Tool::shape); updateToolStates(); }, rollTools);
+    for (int shape = 0; shape < static_cast<int>(automationLane::shapeNames.size()); ++shape)
+        add(command::shapeLine + shape, juce::String("Shape: ") + automationLane::shapeNames[static_cast<size_t>(shape)], "Edit",
+            juce::String("Make the Shape tool draw ") + juce::String(automationLane::shapeNames[static_cast<size_t>(shape)]).toLowerCase(), {},
+            [this, shape]
+            {
+                automationLane::currentShape() = static_cast<automationLane::Shape>(shape);
+                arrangement.updateShape();
+                rollShapeMenu.update();
+            });
+    // Review 2026-11-05: the Shape period follows the grid or takes a value of its own.
+    const auto setPeriod = [this](std::function<void(automationLane::ShapePeriod&)> change)
+    {
+        change(automationLane::currentShapePeriod());
+        arrangement.updateShape();
+        rollShapeMenu.update();
+    };
+    add(command::shapePeriodGrid, "Shape period: grid", "Edit", "The Shape tool repeats its shape once per grid step", {},
+        [setPeriod] { setPeriod([](auto& p) { p.value = -1; }); });
+    for (int i = 0; i < static_cast<int>(automationLane::shapePeriodValues.size()); ++i)
+    {
+        const auto value = automationLane::shapePeriodValues[static_cast<size_t>(i)];
+        const auto name = value == grid::bar ? juce::String("1 bar") : grid::name(value, grid::Feel::straight);
+        add(command::shapePeriodBar + i, "Shape period: " + name, "Edit", "The Shape tool repeats its shape every " + name, {},
+            [setPeriod, value] { setPeriod([value](auto& p) { p.value = value; }); });
+    }
+    add(command::shapePeriodTriplet, "Shape period: triplet", "Edit", "Switch the Shape tool's own period between straight and triplet", {},
+        [setPeriod] { setPeriod([](auto& p) { p.triplet = !p.triplet; }); },
+        [] { return automationLane::currentShapePeriod().value > 0; });
+    add(command::splitAtPlayhead, "Split at playhead", "Edit", "Cut the selected parts or notes at the playhead; with no selection, everything it crosses", {key('T', cmd)}, [this]
+    { if (commandContext() == CommandContext::notes) roll.splitAtPlayhead(); else arrangement.splitAtPlayhead(); }, [this, editable]
+    { return editable() && (commandContext() == CommandContext::notes ? editorOpen && session.selectedPart().isValid() : true); });
+    // F05: the Window menu. Zoom toggles between the usable screen area and the previous bounds.
+    add(command::minimiseWindow, "Minimise window", "Window", "Minimise the project window to the Dock", {key('M', cmd)}, [this]
+    { if (auto* peer = getPeer()) peer->setMinimised(true); });
+    add(command::zoomWindow, "Zoom window", "Window", "Fill the usable screen area; again returns to the previous size", {}, [this] { zoomWindow(); });
+    // D48: zoom and fit act on the focused surface; both surfaces share the default keys.
+    add(command::zoomIn, "Zoom piano roll in", "View", "Increase horizontal note scale", {key('=', cmd), key('+', cmd)}, [this] { roll.zoom(1.25); }, rollTools);
+    add(command::zoomOut, "Zoom piano roll out", "View", "Decrease horizontal note scale", {key('-', cmd)}, [this] { roll.zoom(1.0 / 1.25); }, rollTools);
+    add(command::fitRollWidth, "Fit piano roll width", "View", "The edited part fills the width; again returns to the previous view", {key('W')}, [this] { roll.fitWidth(); }, rollTools);
+    add(command::fitRollHeight, "Fit piano roll height", "View", "The pitch range of the selected notes, else of all notes, fills the height; again returns to the previous view", {key('H')}, [this] { roll.fitHeight(); }, rollTools);
+    add(command::arrangementZoomIn, "Zoom arrangement in", "View", "Increase horizontal arrangement scale", {key('=', cmd), key('+', cmd)}, [this] { arrangement.zoom(1.25); }, arrangementTools);
+    add(command::arrangementZoomOut, "Zoom arrangement out", "View", "Decrease horizontal arrangement scale", {key('-', cmd)}, [this] { arrangement.zoom(1.0 / 1.25); }, arrangementTools);
+    add(command::fitArrangementWidth, "Fit arrangement width", "View", "All content fills the width; again returns to the previous view", {key('W')}, [this] { arrangement.fitWidth(); }, arrangementTools);
+    add(command::fitArrangementHeight, "Fit arrangement height", "View", "The selected tracks, else all visible tracks, share the visible height; again returns to the previous view", {key('H')},
+        [this] { arrangement.fitHeight(); }, [this, arrangementTools] { return arrangementTools() && arrangement.canFitHeight(); });
+    // D91: vertical zoom; ⌘⇧= may arrive as ⌘⇧+ and ⌘⇧− as ⌘⇧_ depending on the layout.
+    const juce::Array<juce::KeyPress> verticalIn { key('=', cmd | shift), key('+', cmd | shift) }, verticalOut { key('-', cmd | shift), key('_', cmd | shift) };
+    add(command::rollZoomInVertically, "Zoom piano roll vertically in", "View", "Taller pitch rows", verticalIn, [this] { roll.zoomRows(true); }, rollTools);
+    add(command::rollZoomOutVertically, "Zoom piano roll vertically out", "View", "Shorter pitch rows", verticalOut, [this] { roll.zoomRows(false); }, rollTools);
+    add(command::arrangementZoomInVertically, "Zoom arrangement vertically in", "View", "Every track one step taller, proportions kept", verticalIn, [this] { arrangement.zoomTracks(true); }, arrangementTools);
+    add(command::arrangementZoomOutVertically, "Zoom arrangement vertically out", "View", "Every track one step shorter, proportions kept", verticalOut, [this] { arrangement.zoomTracks(false); }, arrangementTools);
+    add(command::legato, "Legato", "Piano Roll", "Extend each selected note to the next attack of its part plus the overlap ticks; same pitches never overlap", {},
+        [this] { roll.legato(session.legatoOverlapTicks()); },
+        [this, hasPart] { return hasPart() && (editorOpen || commandContext() == CommandContext::inlineNotes) && !roll.selectedNotes().empty(); });
+    add(command::editVelocity, "Edit velocity value…", "Piano Roll", "Type the velocity of the selected notes (1–127) over the dot; Enter applies, Escape cancels", {},
+        [this]
+        {
+            if (commandContext() == CommandContext::inlineNotes) { if (!arrangement.editVelocity()) showStatus("Show the inline velocity lane to type a velocity", true); }
+            else roll.editVelocity();
+        },
+        [this, notes] { return notes() && !roll.selectedNotes().empty(); });
+    add(command::focusInspector, "Focus note inspector", "Piano Roll", "Edit pitch start duration velocity values", {key(juce::KeyPress::F6Key)}, [this] { roll.onFocusInspector(); }, [this, notes] { return notes() && !roll.selectedNotes().empty(); });
+    // D39: the project grid, shared by the piano roll and the arrangement.
+    const auto feelToggle = [this](grid::Feel feel)
+    { return [this, feel] { changeGrid([feel](grid::Setting& s) { s.feel = s.feel == feel ? grid::Feel::straight : feel; }); }; };
+    const auto stepGrid = [this](int direction)
+    {
+        return [this, direction]
+        {
+            const auto current = session.gridSetting().mode == grid::Mode::free ? 16 : roll.gridValue();
+            const auto* found = std::find(std::begin(grid::values), std::end(grid::values), current);
+            const auto index = std::clamp(static_cast<int>(found - std::begin(grid::values)) + direction,
+                                          0, static_cast<int>(std::size(grid::values)) - 1);
+            changeGrid([index](grid::Setting& s) { s.mode = grid::Mode::fixed; s.value = grid::values[index]; });
+        };
+    };
+    add(command::gridAuto, "Grid: Auto", "Grid", "Toggle a grid value that follows the zoom", {key('G')}, [this]
+    {
+        const auto value = roll.gridValue();
+        changeGrid([value](grid::Setting& s)
+        {
+            if (s.mode == grid::Mode::automatic) { s.mode = grid::Mode::fixed; s.value = value; }
+            else s.mode = grid::Mode::automatic;
+        });
+    }, editable);
+    add(command::gridFiner, "Grid: finer", "Grid", "Halve the grid value", {key('[')}, stepGrid(1), editable);
+    add(command::gridCoarser, "Grid: coarser", "Grid", "Double the grid value, up to one bar", {key(']')}, stepGrid(-1), editable);
+    add(command::gridTriplet, "Grid: triplet", "Grid", "Toggle triplet grid values", {key('T')}, feelToggle(grid::Feel::triplet), editable);
+    add(command::gridDotted, "Grid: dotted", "Grid", "Toggle dotted grid values", {key('.')}, feelToggle(grid::Feel::dotted), editable);
+    add(command::gridFree, "Grid: free", "Grid", "Turn snapping off", {}, [this]
+    { changeGrid([](grid::Setting& s) { s.mode = grid::Mode::free; }); }, editable);
+    add(command::addNote, "Add MIDI note", "Piano Roll", "Insert a note at the visible grid start", {key('N')}, [this] { roll.addNote(); }, notes);
+
+    commands.onError = [this](auto message) { showStatus(message, true); };
+    commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
+    commands.initialise(std::move(entries));
+    installMacMenu();
+    arrangement.onCommandKey = [this](const auto& k, bool part)
+    {
+        return dispatchCommandKey(k, arrangement.tempoKeysTarget() ? CommandContext::tempo
+                                     : arrangement.markerKeysTarget() ? CommandContext::markers
+                                     : arrangement.noteKeysTarget() ? CommandContext::inlineNotes
+                                     : part ? CommandContext::parts : CommandContext::tracks);
+    };
+    arrangement.commandShortcut = [this](int id) { return commands.shortcut(id); };
+    strip.commandShortcut = mixer.commandShortcut = arrangement.commandShortcut; // D61 automation menus
+    arrangement.onTrackCommand = [this](int id, const juce::ValueTree& target)
+    {
+        for (int i = 0; i < session.trackNames().size(); ++i)
+            if (session.trackIdentity(i) == target)
+            {
+                // Keep a multi-channel selection: a context-menu action on one of the
+                // selected channels must still apply to every selected channel.
+                const auto& selected = session.selectedTrackIdentities();
+                if (std::find(selected.begin(), selected.end(), target) == selected.end())
+                    session.selectTrack(i);
+                session.selectFolder({});
+                const juce::ScopedValueSetter<std::optional<CommandContext>> scope(commandContextOverride, CommandContext::tracks);
+                commands.invoke(id);
+                return;
+            }
+    };
+    roll.onCommandKey = [this](const auto& k) { return dispatchCommandKey(k, CommandContext::notes); };
+    // Retain editing focus when opening command search from the transport bar.
+    commandsButton.setMouseClickGrabsKeyboardFocus(false);
+    commandsButton.onClick = [this] { showCommandPalette(); };
+    commandPalette = std::make_unique<CommandPalette>(commands);
+    addChildComponent(*commandPalette);
+    commandPalette->onDismiss = [this] { dismissCommandPalette(); };
+    // D61.3: "Automation: add {owner › parameter}" for the selected channel, as results of Automation: add parameter….
+    commandPalette->offers = [this](const juce::String& query)
+    {
+        std::vector<CommandPalette::Offer> offers;
+        const auto track = session.selectedTrackIdentity();
+        if (!track.isValid()) return offers;
+        const auto words = juce::StringArray::fromTokens(query.toLowerCase(), " \t", "");
+        juce::StringArray open;
+        for (const auto& lane : session.automationLanes(track)) open.add(lane.key);
+        for (const auto& target : session.automationTargets(track))
+        {
+            const auto label = target.group == "Channel" ? target.name : target.group + juce::String::fromUTF8(" \xe2\x80\xba ") + target.name;
+            const auto name = open.contains(target.key) ? "Automation: show " + label + " lane" : "Automation: add " + label;
+            const auto haystack = (name + " " + target.group).toLowerCase();
+            bool match = true;
+            for (const auto& word : words) match &= haystack.contains(word);
+            if (!match) continue;
+            const auto key = target.key;
+            offers.push_back({ name, command::automationAddParameter, [this, track, key] { arrangement.openAutomationLane(track, key); } });
+            if (offers.size() >= 50) break;
+        }
+        return offers;
+    };
+    commandPalette->onChooseOffer = [this](std::function<void()> run)
+    {
+        const auto context = paletteContext;
+        dismissCommandPalette();
+        const juce::ScopedValueSetter<std::optional<CommandContext>> scope(commandContextOverride, context);
+        if (run) run();
+    };
+    commandPalette->onChoose = [this](int id)
+    {
+        const auto context = paletteContext;
+        dismissCommandPalette();
+        const juce::ScopedValueSetter<std::optional<CommandContext>> scope(commandContextOverride, context);
+        commands.invoke(id);
+    };
+    updateCommandHints();
+}
+void MainComponent::showCommandPalette()
+{
+    if (commandPalette->isVisible()) { dismissCommandPalette(); return; }
+    roll.cancelGesture();
+    paletteContext = commandContext();
+    palettePreviousFocus = juce::Component::getCurrentlyFocusedComponent();
+    if (paletteContext == CommandContext::text)
+    {
+        paletteContext = arrangement.partKeysTarget() ? CommandContext::parts : CommandContext::tracks;
+        for (auto& field : fields) if (palettePreviousFocus.getComponent() == &field) paletteContext = CommandContext::notes;
+    }
+    commandPalette->setBounds(getLocalBounds());
+    commandPalette->setVisible(true);
+    commandPalette->toFront(false);
+    commandPalette->begin(paletteContext == CommandContext::notes ? "Piano Roll"
+        : paletteContext == CommandContext::tracks ? "Tracks" : "Parts");
+}
+void MainComponent::dismissCommandPalette()
+{
+    commandPalette->setVisible(false);
+    if (palettePreviousFocus && palettePreviousFocus->isShowing()) palettePreviousFocus->grabKeyboardFocus();
+    else arrangement.focusTimeline();
+    palettePreviousFocus = nullptr;
+}
+void MainComponent::showKeybindings() { showSettings(settingsKeys); }
+void MainComponent::updateCommandHints()
+{
+    const auto hint = [this](juce::Button& button, int id)
+    { button.setTooltip(commands.find(id)->name + "  (" + commands.shortcut(id) + ")"); };
+    hint(commandsButton, command::palette);
+    hint(playButton, command::playStop); hint(stopButton, command::stop); hint(rewindButton, command::start);
+    hint(recordButton, command::record); updateCaptureButton(); hint(punchButton, command::togglePunch); hint(loopButton, command::loopTransport);
+    hint(metronomeButton, command::metronome);
+    hint(automationReadButton, command::automationRead);
+    hint(tapButton, command::tapTempo);
+    hint(conductorButton, command::conductor);
+    updateMonitorFx();
+    browser.updateHints();
+    rackEditor.refresh();
+    browserButton.setTooltip("Show browser  (" + commands.shortcut(command::showBrowser) + ")");
+    // The caret has no binding of its own: it names both play-start modes with their live bindings.
+    {
+        juce::StringArray modes;
+        for (const auto id : { command::playModeResume, command::playModePrevious })
+            if (const auto* entry = commands.find(id))
+            {
+                const auto shortcut = commands.shortcut(id);
+                modes.add(shortcut == "Unassigned" ? entry->name : entry->name + " (" + shortcut + ")");
+            }
+        playModeButton.setTooltip("Play start mode  |  " + modes.joinIntoString("  |  "));
+    }
+    refreshAudioSettingsHints();
+    strip.setTimeOffsetHint(commands.shortcut(command::trackTimeOffset));
+    hint(editorButton, command::toggleEditor); hint(closeEditorButton, command::closeEditor);
+    hint(mixerButton, command::showMixer); hint(racksButton, command::showFxRacks); hint(inspectorButton, command::trackInspector);
+    hint(rollSelectButton, command::noteSelect); hint(rollDrawButton, command::noteDraw);
+    hint(rollPaintButton, command::notePaint); hint(rollEraseButton, command::noteErase); hint(rollCutButton, command::noteCut);
+    hint(rollShapeButton, command::noteShape);
+    hint(legatoButton, command::legato);
+    hint(duplicateButton, command::duplicate); hint(deleteButton, command::deleteSelection);
+    hint(rollFitWidthButton, command::fitRollWidth); hint(rollFitHeightButton, command::fitRollHeight);
+    {
+        juce::StringArray grid;
+        for (const auto id : { command::gridAuto, command::gridFiner, command::gridCoarser, command::gridFree })
+            if (const auto* entry = commands.find(id))
+                grid.add(entry->name + " (" + commands.shortcut(id) + ")");
+        for (auto* box : { &snapBox, &arrangement.gridBox })
+            box->setTooltip("Snap grid  |  " + grid.joinIntoString("  |  "));
+        for (auto* box : { &feelBox, &arrangement.gridFeelBox })
+            box->setTooltip("Grid feel  |  Triplet (" + commands.shortcut(command::gridTriplet)
+                + ")  |  Dotted (" + commands.shortcut(command::gridDotted) + ")");
+    }
+    help.setText("Tab: cycle notes | Arrows: move\nEscape: cancel gesture\nDuplicate: " + commands.shortcut(command::duplicate)
+        + "\nSearch: " + commands.shortcut(command::palette) + "\nKeyboard... edits shortcuts", juce::dontSendNotification);
+    roll.setKeyboardHelp("Add note: " + commands.shortcut(command::addNote)
+        + ". Select all: " + commands.shortcut(command::selectAll)
+        + ". Duplicate: " + commands.shortcut(command::duplicate)
+        + ". Delete: " + commands.shortcut(command::deleteSelection)
+        + ". Inspector: " + commands.shortcut(command::focusInspector)
+        + ". Tab cycles notes. Arrows move notes. Escape cancels a gesture.");
+    arrangement.updateCommandHints();
+}
+}

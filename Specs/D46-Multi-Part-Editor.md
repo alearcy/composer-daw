@@ -1,0 +1,104 @@
+# D46 — Several MIDI parts in one editor, with per-part visibility
+
+## Status
+
+Specified 2026-10-30 from the composer interview; implemented 2026-10-30; accepted by the composer 2026-10-30. Builds on [D14](D14-MIDI-Editor-Panel.md) (editor
+panel), [D16](D16-Part-Context-Menu.md) (part actions), [D22](D22-Track-Colours.md) (track colours),
+[D28](D28-MIDI-Controller-Lanes.md) (lanes) and [D37](D37-Note-Driven-Part-Growth.md) (part growth).
+
+## Requirement (composer interview, 2026-10-30)
+
+1. **Multi-part selection in the arrangement.** Cmd-click adds or removes a part. Shift-click selects
+   every part between the last clicked part and this one: the time range from the earlier start to
+   the later end, on the tracks between the two (inclusive). With the Select tool, a drag from empty
+   track space draws a marquee that selects the parts it touches (Cmd adds to the selection). A
+   command **Select all parts of track** selects every part of the selected track(s). A plain click
+   selects one part, as today.
+2. **Group move and delete.** Dragging a selected part moves the whole selection by the same time
+   and track offset (snap on the dragged part, Alt bypasses). The move is refused when any part would
+   land before beat 0 or on a track that cannot host parts. Delete removes every selected part. One
+   undo step each. Copy, duplicate and rename stay single-part (the clicked/active part).
+3. **Opening.** Double-click or the editor toggle opens every selected part together, across tracks.
+   While the editor is open it follows the arrangement selection: a new selection replaces the set.
+4. **Active part.** One part of the set is active: the clicked one when opening, then chosen in the
+   part column, by clicking one of its notes, or by command. New notes (Draw, Paint, paste, add)
+   go into the active part. Notes of every *shown* part can be selected, moved, resized, deleted and
+   edited; a note always stays in its own part, which grows per D37. Velocity and controller lanes,
+   the ruler part-end handle (D34) and the part-relative commands show and edit the active part only.
+5. **Visibility per part.** Three states: **shown** (drawn and editable), **ghost** (dimmed,
+   read-only reference, not selectable) and **hidden** (not drawn). The active part is always shown;
+   making it ghost or hidden moves the active role to the next shown part, and refuses when none is
+   left. The editor time span is the union of the shown and ghost parts.
+6. **Colours.** Notes keep their track colour (D22); the active part is full strength, the other
+   shown parts slightly dimmed, ghosts dimmer and never selectable.
+7. **Part column.** A narrow, resizable column at the left of the keybed lists the open parts (track
+   colour swatch, part name, track name). Click a row makes that part active; its eye glyph cycles
+   shown → ghost → hidden. The column can be hidden.
+8. **Deletion.** A part removed from the set (delete, undo) leaves the set; if it was active the next
+   shown part becomes active. The editor closes only when no part remains.
+9. **Persistence.** The part selection, the active part, each part's visibility and whether the
+   editor is open are saved in `.composer` and restored on reopen. They are view state: never in the
+   undo history.
+
+## Commands
+
+Through the registry, the Actions list and Commands search, with assignable keystrokes and live
+bindings in menus (D17): Select all parts of track, Next active part, Previous active part, Cycle
+part visibility, Show all parts, Show only active part (others ghost), Toggle part column. Part
+commands are enabled only with an open editor holding more than one part, except Select all parts
+of track (needs a selected track with parts) and Toggle part column (needs an open editor).
+
+## Edge cases
+
+- A shift-click without a previous click behaves as a plain click.
+- A marquee that touches nothing leaves the part selection as it is (the model has no empty part
+  selection); the press still selects the track under it.
+- A note edit touching notes of several parts grows each part on its own; one undo step for all.
+- Ghost notes are not hit targets: a click there acts on empty grid (Draw adds to the active part);
+  they never enter a marquee.
+- Hiding every non-active part leaves the editor as the single-part editor of D14.
+- Files from before D46 open with one selected part, all parts shown, editor closed.
+
+## Acceptance
+
+- Unit: selection gestures (toggle, range, marquee), group move/delete with refusal, active-part
+  fallbacks, visibility cycle, cross-part note edit with growth in one undo, persistence round trip.
+- GUI: open three parts from two tracks, edit notes in each, ghost and hide, column and commands —
+  recorded separately from the automated tests.
+
+## Design notes
+
+- **Editor frame.** `ProjectSession::editorOriginInBeats()` is the earliest start of the shown and
+  ghost parts; `notes()`, `addNotes`, `editNotes`, `deleteNotes` and `seekInSelectedPart` speak that
+  frame, so the piano roll and the note inspector kept their coordinate code. With one part the frame
+  is the part's local time, as before. Lanes and the part-end grip convert to the active part with
+  `PianoRoll::activeOffsetInBeats()`.
+- **Selection.** `partSelection` beside the active `clip`; a selection that lost the active clip reads
+  as `{clip}`, so every older `clip =` site keeps meaning "select only this part". Saved as
+  `composerSelectedParts` (EditItemIDs); visibility is the clip property `composerEditorVisibility`,
+  written without undo. Editor open/closed was already saved (F03). No schema bump.
+- **Growth.** `editNotes` groups changes by owning part (`partOfNote` walks up to the MIDICLIP) and
+  applies D37 growth per part through `planPartGrowth`, all in one transaction.
+- The visibility mark is drawn in place rather than added to the style kit's icon set.
+
+## Commands added
+
+Seven registry entries appended after `projectEndFollowsContent`, no default keys, in Commands search
+and Edit > Parts (column toggle ticked): Select all parts of track, Next/Previous active part, Cycle
+part visibility, Show all parts, Show only active part, Toggle part column. Registry count 158.
+
+## Evidence (2026-10-30)
+
+- Build: all `build-tracktion-matched` targets built.
+- Automatic: `ctest --test-dir build-tracktion-matched` **5/5 passed**; `ctest --test-dir build-style-kit`
+  **1/1 passed**. `Tests/MultiPartChecks.h` (**D46 multi-part editor PASS**): selection order and
+  active part, editor frame and span, new notes into the active part, cross-part edit with per-part
+  growth and one undo, left growth of a non-active part, cross-part delete, ghost/hidden rules and
+  active hand-off, visibility outside history, group move with refusals, save/reopen of selection,
+  active part and visibility, active-part deletion hand-off; arrangement Cmd-click, Shift range,
+  group drag and undo, click-collapse, marquee, Select all parts of track, group delete; editor
+  column show/hide, the six editor commands, note click activating its part. Existing checks updated
+  for the registry count and the Edit > Parts submenu.
+- GUI: the Debug app launched (process up, macOS microphone prompt); window and gestures not
+  inspected. Composer GUI acceptance, listening and hardware: not tested.
+- GUI (composer, 2026-10-30): "perfetto funziona" — accepted.
