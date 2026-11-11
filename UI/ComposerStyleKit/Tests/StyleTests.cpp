@@ -752,7 +752,7 @@ int main(int argc, char** argv)
             width = std::max(width, w);
             height += h;
         }
-        check(width > 0 && height == 8 * 22 + 3 * 9, "Menu rows are 22 pixels, separators 9");
+        check(width > 0 && height == 8 * 26 + 3 * 9, "Menu rows are 26 pixels, separators 9");
         juce::Image sheet(juce::Image::ARGB, width + 2 * border + 40, height + 2 * border + 40, true);
         {
             juce::Graphics g(sheet);
@@ -770,12 +770,12 @@ int main(int argc, char** argv)
             }
         }
         // The Delete row's label is danger; the highlighted Takes row is peacock.
-        const auto deleteY = 20 + border + 8 * 22 + 3 * 9 - 11;
+        const auto deleteY = 20 + border + 8 * 26 + 3 * 9 - 13;
         bool danger = false;
         for (int x = 20 + border + 22; x < 20 + border + 60; ++x)
             danger |= sheet.getPixelAt(x, deleteY).getRed() > 150 && sheet.getPixelAt(x, deleteY).getGreen() < 150;
         check(danger, "A destructive entry paints its label in danger");
-        check(sheet.getPixelAt(20 + border + width / 2, 20 + border + 4 * 22 + 9 + 11) == colours::peacock, "The highlighted row is peacock");
+        check(sheet.getPixelAt(20 + border + width / 2, 20 + border + 4 * 26 + 9 + 13) == colours::peacock, "The highlighted row is peacock");
         juce::MemoryOutputStream menuStream;
         const auto menuFile = juce::File(juce::String::fromUTF8(argv[2])).getChildFile("context-menu.png");
         check(juce::PNGImageFormat().writeImageToStream(sheet, menuStream) && menuFile.replaceWithData(menuStream.getData(), menuStream.getDataSize()),

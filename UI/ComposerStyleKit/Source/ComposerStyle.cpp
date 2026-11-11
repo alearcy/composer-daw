@@ -584,7 +584,7 @@ void LookAndFeel::drawMenuBarItem(juce::Graphics& g, int width, int height, int,
 }
 namespace
 {
-constexpr int menuRow = 22, menuSeparator = 9, menuPad = 6, menuTick = 16, menuArrow = 12;
+constexpr int menuRow = 26, menuSeparator = 9, menuPad = 6, menuTick = 16, menuArrow = 12;
 }
 bool isDestructiveMenuLabel(const juce::String& text)
 {
@@ -594,7 +594,7 @@ bool isDestructiveMenuLabel(const juce::String& text)
             return true;
     return false;
 }
-juce::Font LookAndFeel::getPopupMenuFont() { return font(12.0f); }
+juce::Font LookAndFeel::getPopupMenuFont() { return font(14.0f); }
 int LookAndFeel::getPopupMenuBorderSize() { return 4; }
 void LookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, int height)
 {
@@ -649,10 +649,10 @@ void LookAndFeel::drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int
     r.removeFromRight(2);
     if (shortcutKeyText.isNotEmpty())
     {
-        g.setFont(font(metrics::small));
+        g.setFont(font(metrics::body));
         g.setColour(quiet);
         g.drawText(shortcutKeyText, r, juce::Justification::centredRight, false);
-        r.removeFromRight(juce::GlyphArrangement::getStringWidthInt(font(metrics::small), shortcutKeyText) + 12);
+        r.removeFromRight(juce::GlyphArrangement::getStringWidthInt(font(metrics::body), shortcutKeyText) + 12);
     }
     g.setFont(getPopupMenuFont());
     g.setColour(ink);
@@ -660,7 +660,7 @@ void LookAndFeel::drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int
 }
 void LookAndFeel::drawPopupMenuSectionHeader(juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name)
 {
-    g.setFont(font(metrics::small).boldened());
+    g.setFont(font(12.0f).boldened());
     g.setColour(colours::secondary);
     g.drawFittedText(name, area.withTrimmedLeft(menuPad).withTrimmedBottom(2), juce::Justification::bottomLeft, 1);
 }

@@ -387,7 +387,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto hint = [&](juce::Button& b, int id, juce::String text)
             {
                 b.setTitle(name + ": " + text);
-                b.setTooltip(b.getTitle() + (timeline.owner.commandShortcut ? " (" + timeline.owner.commandShortcut(id) + ")" : ""));
+                b.setTooltip(withShortcut(b.getTitle(), timeline.owner.commandShortcut ? timeline.owner.commandShortcut(id) : juce::String()));
             };
             if (s.hasPinnedMacros(target))
             {
@@ -1537,7 +1537,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 }
                 button->setTitle(owner.session.trackName(track) + ": add an automation lane");
                 button->setTooltip("Add an automation lane (Automation: add parameter" + juce::String::fromUTF8("\xe2\x80\xa6")
-                                   + (owner.commandShortcut ? ", " + owner.commandShortcut(command::automationAddParameter) : juce::String()) + ")");
+                                   + withShortcut({}, owner.commandShortcut ? owner.commandShortcut(command::automationAddParameter) : juce::String(), ", ", {}) + ")");
                 button->onClick = [this, track, id] { if (auto* b = addLaneButtons[id].get()) owner.showAutomationPicker(track, b); };
                 // Alone in the 28 px gap, aligned with the lane names' indent.
                 button->setBounds(bounds.getX() + 20, bounds.getY() + 4, 64, 20);
@@ -4435,7 +4435,7 @@ void Arrangement::updateCommandHints()
     timeline->updateControls();
     if (!commandShortcut) return;
     const auto hint = [this](juce::Button& button, int id)
-    { button.setTooltip(button.getTitle() + "  (" + commandShortcut(id) + ")"); };
+    { button.setTooltip(withShortcut(button.getTitle(), commandShortcut(id), "  (")); };
     hint(selectButton, command::arrangementSelect); hint(drawButton, command::arrangementDraw);
     hint(paintButton, command::arrangementPaint); hint(eraseButton, command::arrangementErase); hint(cutButton, command::arrangementCut);
     hint(shapeButton, command::arrangementShape);

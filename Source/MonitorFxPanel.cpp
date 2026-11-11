@@ -22,7 +22,7 @@ MonitorFxPanel::MonitorFxPanel(ProjectSession& s) : session(s)
 }
 void MonitorFxPanel::refresh()
 {
-    closeButton.setTooltip("Close Monitor FX" + (commandShortcut ? " (" + commandShortcut(command::toggleMonitorFxPanel) + ")" : juce::String()));
+    closeButton.setTooltip(withShortcut("Close Monitor FX", commandShortcut ? commandShortcut(command::toggleMonitorFxPanel) : juce::String()));
     layoutRows();
     repaint();
 }

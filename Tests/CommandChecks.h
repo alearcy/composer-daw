@@ -376,7 +376,7 @@ struct CommandChecks
             {
                 const juce::KeyPress modeKey('N', juce::ModifierKeys::shiftModifier | juce::ModifierKeys::altModifier, 0);
                 main.commands.manager.getKeyMappings()->addKeyPress(command::recordModeMerge, modeKey);
-                require(main.commands.shortcut(command::recordModeMerge) != "Unassigned", "D66 a record mode takes an assigned key");
+                require(main.commands.shortcut(command::recordModeMerge).isNotEmpty(), "D66 a record mode takes an assigned key");
                 main.commands.manager.getKeyMappings()->removeKeyPress(modeKey);
             }
             // D65: Capture MIDI is searchable, unassigned by default, assignable, and its glyph shows the live binding.
@@ -389,7 +389,7 @@ struct CommandChecks
                 main.commands.manager.getKeyMappings()->addKeyPress(command::captureMidi, captureKey);
                 main.updateCommandHints();
                 require(main.captureButton.getTooltip().contains(main.commands.shortcut(command::captureMidi))
-                        && main.commands.shortcut(command::captureMidi) != "Unassigned", "D65 the glyph tooltip shows the assigned key");
+                        && main.commands.shortcut(command::captureMidi).isNotEmpty(), "D65 the glyph tooltip shows the assigned key");
                 main.commands.manager.getKeyMappings()->removeKeyPress(captureKey);
                 main.updateCommandHints();
             }
@@ -437,7 +437,7 @@ struct CommandChecks
             // D40: the three tap actions are searchable; Tap tempo taps, the clear action needs a trigger.
             for (const auto id : { command::tapTempo, command::tapTempoLearn, command::tapTempoClear })
                 require(std::find(ids.begin(), ids.end(), id) != ids.end(), "Every tap tempo action is discoverable in Commands search");
-            require(main.commands.shortcut(command::tapTempo).isNotEmpty() && main.commands.shortcut(command::tapTempo) != "Unassigned"
+            require(main.commands.shortcut(command::tapTempo).isNotEmpty() && main.commands.shortcut(command::tapTempo).isNotEmpty()
                         && main.tapButton.getTooltip().contains(main.commands.shortcut(command::tapTempo)),
                     "Tap tempo has a default key shown in the TAP tooltip");
             require(!main.commands.enabled(command::tapTempoClear), "Clear MIDI trigger needs a trigger");

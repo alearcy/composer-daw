@@ -95,10 +95,11 @@ public:
     void setLatencyHints(const juce::String& manual, const juce::String& automatic,
                          const juce::String& toggle, const juce::String& buffer)
     {
-        manualMode.setTooltip("Manual activation " + manual);
-        automaticMode.setTooltip("Follow the armed track " + automatic);
-        latencyToggle.setTooltip("Toggle low latency " + toggle);
-        latencyBuffer.setTooltip("Low-latency device buffer " + buffer + ". Plugins and PDC remain active.");
+        const auto key = [](const juce::String& k) { return k.isEmpty() ? k : " " + k; };
+        manualMode.setTooltip("Manual activation" + key(manual));
+        automaticMode.setTooltip("Follow the armed track" + key(automatic));
+        latencyToggle.setTooltip("Toggle low latency" + key(toggle));
+        latencyBuffer.setTooltip("Low-latency device buffer" + key(buffer) + ". Plugins and PDC remain active.");
     }
     void focusLatencyBuffer() { latencyBuffer.grabKeyboardFocus(); latencyBuffer.showPopup(); }
     void resized() override
@@ -133,8 +134,9 @@ public:
     }
     void setHints(const juce::String& inputs, const juce::String& outputs)
     {
-        allInputs.setTooltip("Select All Audio Inputs (" + inputs + "). Monitoring stays unchanged.");
-        allOutputs.setTooltip("Select All Audio Outputs (" + outputs + ").");
+        const auto key = [](const juce::String& k) { return k.isEmpty() ? k : " (" + k + ")"; };
+        allInputs.setTooltip("Select All Audio Inputs" + key(inputs) + ". Monitoring stays unchanged.");
+        allOutputs.setTooltip("Select All Audio Outputs" + key(outputs) + ".");
     }
     void setFeedback(const juce::String& message) { feedback.setText(message, juce::dontSendNotification); }
     std::function<void(bool)> onLatencyMode;

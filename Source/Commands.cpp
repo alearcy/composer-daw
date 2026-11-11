@@ -77,7 +77,7 @@ juce::String Commands::shortcut(int id) const
     juce::StringArray descriptions;
     for (const auto& key : manager.getKeyMappings()->getKeyPressesAssignedToCommand(id))
         descriptions.add(key.getTextDescriptionWithIcons());
-    return descriptions.isEmpty() ? "Unassigned" : descriptions.joinIntoString(" / ");
+    return descriptions.joinIntoString(" / ");
 }
 std::vector<int> Commands::search(const juce::String& query) const
 {

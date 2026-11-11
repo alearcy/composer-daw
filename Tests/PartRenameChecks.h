@@ -211,7 +211,7 @@ inline void composer::PartRenameChecks::checkCommand(const juce::File& directory
     const auto results = main.commands.search("Rename selected part");
     require(std::find(results.begin(), results.end(), command::renamePart) != results.end(),
         "Rename Part appears in Commands search");
-    require(main.commands.shortcut(command::renamePart) != "Unassigned", "Rename Part has a default keystroke");
+    require(main.commands.shortcut(command::renamePart).isNotEmpty(), "Rename Part has a default keystroke");
 
     juce::Viewport* viewport = nullptr;
     for (auto* child : main.arrangement.getChildren())

@@ -59,7 +59,7 @@ public:
     int timeOffsetTop() const { return timeOffset.getY(); }
     void editTimeOffset() { timeOffset.showTextBox(); }
     void setTimeOffsetHint(const juce::String& binding)
-    { timeOffset.setTooltip("Track time offset (" + binding + "). Negative plays earlier, positive later. Double-click or Option-click resets to zero."); }
+    { timeOffset.setTooltip("Track time offset" + (binding.isEmpty() ? binding : " (" + binding + ")") + ". Negative plays earlier, positive later. Double-click or Option-click resets to zero."); }
     // Content height for the scrolling host; the strip itself never clips a section away.
     int preferredHeight() const { return contentHeight; }
     juce::String selectedChannelName() const;

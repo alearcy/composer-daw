@@ -322,7 +322,7 @@ juce::PopupMenu ShapeMenuButton::menu() const
         glyph->setStrokeThickness(1.3f);
         item.image = std::move(glyph);
         item.isTicked = i == current;
-        if (shortcut) if (const auto keys = shortcut(item.itemID); keys.isNotEmpty() && keys != "Unassigned") item.shortcutKeyDescription = keys;
+        if (shortcut) if (const auto keys = shortcut(item.itemID); keys.isNotEmpty()) item.shortcutKeyDescription = keys;
         result.addItem(std::move(item));
     }
     // The period: the grid, or a value of its own (straight or triplet).
@@ -334,7 +334,7 @@ juce::PopupMenu ShapeMenuButton::menu() const
         item.itemID = id;
         item.isTicked = ticked;
         item.isEnabled = enabled;
-        if (shortcut) if (const auto keys = shortcut(id); keys.isNotEmpty() && keys != "Unassigned") item.shortcutKeyDescription = keys;
+        if (shortcut) if (const auto keys = shortcut(id); keys.isNotEmpty()) item.shortcutKeyDescription = keys;
         result.addItem(std::move(item));
     };
     add(command::shapePeriodGrid, "Grid", period.value < 0);

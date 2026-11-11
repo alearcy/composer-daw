@@ -56,7 +56,7 @@ void Browser::rescan()
 
 void Browser::updateHints()
 {
-    const auto hint = [this](int id) { return commandShortcut ? " (" + commandShortcut(id) + ")" : juce::String(); };
+    const auto hint = [this](int id) { return commandShortcut ? withShortcut({}, commandShortcut(id)) : juce::String(); };
     for (int i = 0; i < 3; ++i) segmentButtons[i].setTooltip("Browser: " + segmentButtons[i].getButtonText() + hint(segmentCommands[i]));
     closeButton.setTooltip("Close browser" + hint(command::showBrowser));
 }

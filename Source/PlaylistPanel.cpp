@@ -33,10 +33,10 @@ void PlaylistPanel::refresh()
     if (selected >= static_cast<int>(entries.size())) selected = static_cast<int>(entries.size()) - 1;
     playButton.setButtonText(session.playlistPlayback() ? "Stop" : "Play");
     const auto hint = [this](juce::Button& b, int id)
-    { b.setTooltip(b.getButtonText() + (commandShortcut ? " (" + commandShortcut(id) + ")" : juce::String())); };
+    { b.setTooltip(withShortcut(b.getButtonText(), commandShortcut ? commandShortcut(id) : juce::String())); };
     hint(playButton, command::togglePlaylistPlayback);
     hint(flattenButton, command::flattenPlaylist);
-    closeButton.setTooltip("Close playlist" + (commandShortcut ? " (" + commandShortcut(command::togglePlaylistPanel) + ")" : juce::String()));
+    closeButton.setTooltip(withShortcut("Close playlist", commandShortcut ? commandShortcut(command::togglePlaylistPanel) : juce::String()));
     playButton.setEnabled(!entries.empty() || session.playlistPlayback());
     flattenButton.setEnabled(!entries.empty());
     addButton.setEnabled(!session.arrangementBlocks().empty());

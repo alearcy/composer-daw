@@ -447,7 +447,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     };
     arrangement.onSelectNotes = [this](std::vector<juce::ValueTree> ids) { roll.setSelectedNotes(std::move(ids)); };
     arrangement.noteLength = [this](bool paint) { return roll.noteLengthFor(paint); };
-    roll.onEdited = [this] { refresh(); showStatus("Edit applied | Undo: " + commands.shortcut(command::undo)); };
+    roll.onEdited = [this] { refresh(); showStatus(withShortcut("Edit applied", commands.shortcut(command::undo), " | Undo: ", {})); };
     roll.onStatus = [this](auto text) { showStatus(text, true); };
     roll.onPartsChanged = [this] { refresh(); };
     roll.onFocusInspector = [this] { if (fields[0].isEnabled()) fields[0].grabKeyboardFocus(); else arrangement.focusTimeline(); };
@@ -902,7 +902,7 @@ void MainComponent::showSettings(int category)
             chase->onClick = [safe, toggle] { if (safe) safe->commands.invoke(command::chaseMidiState); if (safe) toggle->setToggleState(safe->session.midiChaseEnabled(), juce::dontSendNotification); };
             rows->add("Chase MIDI state", std::move(chase), "Restore controllers, pitch bend and pressure from the parts before the play position");
             auto trigger = std::make_unique<juce::TextButton>(safe->session.tapTrigger() ? safe->session.tapTrigger()->describe() : juce::String("Learn..."));
-            trigger->setTooltip("Learn the MIDI note or CC that taps the tempo  (" + safe->commands.shortcut(command::tapTempoLearn) + ")");
+            trigger->setTooltip(withShortcut("Learn the MIDI note or CC that taps the tempo", safe->commands.shortcut(command::tapTempoLearn), "  ("));
             trigger->onClick = [safe] { if (safe) safe->commands.invoke(command::tapTempoLearn); };
             rows->add("Tap tempo trigger", std::move(trigger), "The next note or CC from a MIDI input becomes the trigger; Escape cancels");
             auto clear = std::make_unique<juce::TextButton>("Clear trigger");
@@ -2221,7 +2221,7 @@ void MainComponent::updateCaptureButton()
     const bool ready = phrase.has_value();
     captureButton.setEnabled(ready);
     captureButton.setToggleState(ready, juce::dontSendNotification); // ready is the accent glyph
-    auto tip = commands.find(command::captureMidi)->name + "  (" + commands.shortcut(command::captureMidi) + ")";
+    auto tip = withShortcut(commands.find(command::captureMidi)->name, commands.shortcut(command::captureMidi), "  (");
     if (ready)
         tip << " - " << phrase->notes << (phrase->notes == 1 ? " note, " : " notes, ")
             << juce::String(phrase->editEnd - phrase->editStart, 1) << " s";
@@ -2237,7 +2237,7 @@ void MainComponent::updateTransport()
     for (const auto& d : session.midiInputs()) if (d.identifier == session.midiInputID(target)) inputAvailable = true;
     recordButton.setEnabled(target.isValid() && inputAvailable && !session.isRecording());
     recordButton.setToggleState(session.isRecording(), juce::dontSendNotification);
-    recordButton.setTooltip(commands.find(command::record)->name + "  (" + commands.shortcut(command::record) + ")");
+    recordButton.setTooltip(withShortcut(commands.find(command::record)->name, commands.shortcut(command::record), "  ("));
     updateCaptureButton();
     recordModeButton.mode = session.recordMode();
     recordModeButton.setEnabled(!session.isRecording());
@@ -2879,9 +2879,9 @@ struct StartupLoadingView final : juce::Component
     void paint(juce::Graphics& g) override
     {
         g.fillAll(palette::canvas);
-        constexpr int width = 360, shown = 12;
+        constexpr int width = 440, shown = 12;
         const int rows = std::min(static_cast<int>(plugins.size()), shown) + (static_cast<int>(plugins.size()) > shown ? 1 : 0);
-        const int height = 16 + 22 + 16 + 14 + 18 + 16 + rows * 22 + 14 + 16;
+        const int height = 18 + 26 + 18 + 14 + 18 + 18 + rows * 26 + 14 + 18;
         auto area = getLocalBounds().withSizeKeepingCentre(width, height);
         const auto line = [&](int h, const juce::String& text, float size, juce::Colour colour, bool bold = false)
         {
@@ -2889,33 +2889,33 @@ struct StartupLoadingView final : juce::Component
             g.setFont(bold ? style::font(size).boldened() : style::font(size));
             g.drawText(text, area.removeFromTop(h), juce::Justification::centredLeft, true);
         };
-        line(16, verb, 11.0f, palette::secondary);
-        line(22, session.getFileNameWithoutExtension(), 16.0f, palette::text, true);
-        line(16, session.getFullPathName(), 11.0f, palette::secondary);
+        line(18, verb, 13.0f, palette::secondary);
+        line(26, session.getFileNameWithoutExtension(), 20.0f, palette::text, true);
+        line(18, session.getFullPathName(), 13.0f, palette::secondary);
         area.removeFromTop(6);
         auto bar = area.removeFromTop(4).toFloat();
         g.setColour(palette::field); g.fillRoundedRectangle(bar, 2.0f);
         g.setColour(palette::accent.withAlpha(0.35f)); g.fillRoundedRectangle(bar, 2.0f);
         area.removeFromTop(14);
-        line(16, plugins.empty() ? juce::String("No plugins to load")
+        line(18, plugins.empty() ? juce::String("No plugins to load")
                                  : "Loading " + juce::String(plugins.size()) + (plugins.size() == 1 ? " active plugin" : " active plugins"),
-             11.0f, palette::secondary);
+             13.0f, palette::secondary);
         for (int i = 0; i < std::min(static_cast<int>(plugins.size()), shown); ++i)
         {
-            auto row = area.removeFromTop(22);
+            auto row = area.removeFromTop(26);
             const auto& entry = plugins[(size_t) i];
-            g.setFont(style::font(10.0f));
-            g.setColour(palette::secondary);
-            const int placeWidth = juce::roundToInt(juce::TextLayout::getStringWidth(style::font(10.0f), entry.place)) + 4;
-            g.drawText(entry.place, row.removeFromRight(std::min(placeWidth, width / 2)), juce::Justification::centredRight, true);
             g.setFont(style::font(12.0f));
+            g.setColour(palette::secondary);
+            const int placeWidth = juce::roundToInt(juce::TextLayout::getStringWidth(style::font(12.0f), entry.place)) + 4;
+            g.drawText(entry.place, row.removeFromRight(std::min(placeWidth, width / 2)), juce::Justification::centredRight, true);
+            g.setFont(style::font(14.0f));
             g.setColour(palette::text);
             g.drawText(entry.plugin, row.withTrimmedLeft(20), juce::Justification::centredLeft, true);
         }
         if (static_cast<int>(plugins.size()) > shown)
-            line(22, juce::String::fromUTF8("    … and ") + juce::String(static_cast<int>(plugins.size()) - shown) + " more", 12.0f, palette::secondary);
+            line(26, juce::String::fromUTF8("    … and ") + juce::String(static_cast<int>(plugins.size()) - shown) + " more", 14.0f, palette::secondary);
         area.removeFromTop(14);
-        line(16, "Large sample libraries can take a while.", 11.0f, palette::secondary);
+        line(18, "Large sample libraries can take a while.", 13.0f, palette::secondary);
     }
     juce::File session;
     juce::String verb;
@@ -3144,7 +3144,7 @@ void MainComponent::updateMonitorFx()
     const auto hint = [this](int id)
     {
         const auto* entry = commands.find(id);
-        return entry == nullptr ? juce::String() : entry->name + " (" + commands.shortcut(id) + ")";
+        return entry == nullptr ? juce::String() : withShortcut(entry->name, commands.shortcut(id));
     };
     monitorFxButton.setTooltip(juce::String(describe) + " | " + hint(command::toggleMonitorFxPanel));
     monitorBypassButton.setTooltip(juce::String(describe) + " | " + hint(command::bypassMonitorFx));

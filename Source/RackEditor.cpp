@@ -3256,7 +3256,7 @@ void RackEditor::NodeView::showMenu()
     const auto binding = [this](int id)
     {
         const auto key = graph.editor.shortcutFor ? graph.editor.shortcutFor(id) : juce::String();
-        return key == "Unassigned" ? juce::String() : key;
+        return key;
     };
     menu.addItem(1, node.bypassed ? "Enable node" : "Bypass node");
     menu.addItem(2, "Open plugin window", node.plugin && !node.missing);
@@ -3603,7 +3603,7 @@ void RackEditor::MacroCell::showMenu()
     const auto binding = [this](int id)
     {
         const auto key = editor.shortcutFor ? editor.shortcutFor(id) : juce::String();
-        return key == "Unassigned" ? juce::String() : key;
+        return key;
     };
     const auto item = [&](int id, const juce::String& text, int command, bool ticked = false)
     {
@@ -3708,7 +3708,7 @@ public:
         const auto binding = [this](int id)
         {
             const auto key = editor.shortcutFor ? editor.shortcutFor(id) : juce::String();
-            return key.isEmpty() || key == "Unassigned" ? juce::String() : " (" + key + ")";
+            return withShortcut({}, key);
         };
         for (const auto& [button, b, store] : { std::tuple { &storeA, false, true }, std::tuple { &storeB, true, true },
                                           std::tuple { &toA, false, false }, std::tuple { &toB, true, false } })
@@ -4004,12 +4004,12 @@ public:
             juce::PopupMenu::Item save(juce::String::fromUTF8("Save rack as preset…"));
             save.itemID = 1;
             const auto key = editor.shortcutFor ? editor.shortcutFor(command::rackSavePreset) : juce::String();
-            save.shortcutKeyDescription = key == "Unassigned" ? juce::String() : key;
+            save.shortcutKeyDescription = key;
             menu.addItem(std::move(save));
             juce::PopupMenu::Item remove("Delete rack");
             remove.itemID = 2;
             const auto removeKey = editor.shortcutFor ? editor.shortcutFor(command::rackDelete) : juce::String();
-            remove.shortcutKeyDescription = removeKey == "Unassigned" ? juce::String() : removeKey;
+            remove.shortcutKeyDescription = removeKey;
             menu.addItem(std::move(remove));
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&more),
                 [safe = juce::Component::SafePointer<RackEditor>(&editor), id = rack.id](int choice)

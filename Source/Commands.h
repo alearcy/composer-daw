@@ -126,6 +126,10 @@ enum ID
 };
 }
 
+// Appends a live binding to a label; an unbound command adds nothing.
+inline juce::String withShortcut(const juce::String& text, const juce::String& key, const juce::String& open = " (", const juce::String& close = ")")
+{ return key.isEmpty() ? text : text + open + key + close; }
+
 class Commands final : public juce::ApplicationCommandTarget, private juce::ChangeListener
 {
 public:

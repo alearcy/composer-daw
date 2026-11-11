@@ -1128,7 +1128,7 @@ void MainComponent::showKeybindings() { showSettings(settingsKeys); }
 void MainComponent::updateCommandHints()
 {
     const auto hint = [this](juce::Button& button, int id)
-    { button.setTooltip(commands.find(id)->name + "  (" + commands.shortcut(id) + ")"); };
+    { button.setTooltip(withShortcut(commands.find(id)->name, commands.shortcut(id), "  (")); };
     hint(commandsButton, command::palette);
     hint(playButton, command::playStop); hint(stopButton, command::stop); hint(rewindButton, command::start);
     hint(recordButton, command::record); updateCaptureButton(); hint(punchButton, command::togglePunch); hint(loopButton, command::loopTransport);
@@ -1139,7 +1139,7 @@ void MainComponent::updateCommandHints()
     updateMonitorFx();
     browser.updateHints();
     rackEditor.refresh();
-    browserButton.setTooltip("Show browser  (" + commands.shortcut(command::showBrowser) + ")");
+    browserButton.setTooltip(withShortcut("Show browser", commands.shortcut(command::showBrowser), "  ("));
     // The caret has no binding of its own: it names both play-start modes with their live bindings.
     {
         juce::StringArray modes;
@@ -1147,7 +1147,7 @@ void MainComponent::updateCommandHints()
             if (const auto* entry = commands.find(id))
             {
                 const auto shortcut = commands.shortcut(id);
-                modes.add(shortcut == "Unassigned" ? entry->name : entry->name + " (" + shortcut + ")");
+                modes.add(withShortcut(entry->name, shortcut));
             }
         playModeButton.setTooltip("Play start mode  |  " + modes.joinIntoString("  |  "));
     }
@@ -1165,21 +1165,21 @@ void MainComponent::updateCommandHints()
         juce::StringArray grid;
         for (const auto id : { command::gridAuto, command::gridFiner, command::gridCoarser, command::gridFree })
             if (const auto* entry = commands.find(id))
-                grid.add(entry->name + " (" + commands.shortcut(id) + ")");
+                grid.add(withShortcut(entry->name, commands.shortcut(id)));
         for (auto* box : { &snapBox, &arrangement.gridBox })
             box->setTooltip("Snap grid  |  " + grid.joinIntoString("  |  "));
         for (auto* box : { &feelBox, &arrangement.gridFeelBox })
-            box->setTooltip("Grid feel  |  Triplet (" + commands.shortcut(command::gridTriplet)
-                + ")  |  Dotted (" + commands.shortcut(command::gridDotted) + ")");
+            box->setTooltip("Grid feel  |  " + withShortcut("Triplet", commands.shortcut(command::gridTriplet))
+                + "  |  " + withShortcut("Dotted", commands.shortcut(command::gridDotted)));
     }
-    help.setText("Tab: cycle notes | Arrows: move\nEscape: cancel gesture\nDuplicate: " + commands.shortcut(command::duplicate)
-        + "\nSearch: " + commands.shortcut(command::palette) + "\nKeyboard... edits shortcuts", juce::dontSendNotification);
-    roll.setKeyboardHelp("Add note: " + commands.shortcut(command::addNote)
-        + ". Select all: " + commands.shortcut(command::selectAll)
-        + ". Duplicate: " + commands.shortcut(command::duplicate)
-        + ". Delete: " + commands.shortcut(command::deleteSelection)
-        + ". Inspector: " + commands.shortcut(command::focusInspector)
-        + ". Tab cycles notes. Arrows move notes. Escape cancels a gesture.");
+    help.setText("Tab: cycle notes | Arrows: move\nEscape: cancel gesture"
+        + withShortcut({}, commands.shortcut(command::duplicate), "\nDuplicate: ", {})
+        + withShortcut({}, commands.shortcut(command::palette), "\nSearch: ", {}) + "\nKeyboard... edits shortcuts", juce::dontSendNotification);
+    const auto spoken = [this](const char* name, int id) { return withShortcut({}, commands.shortcut(id), juce::String(name) + ": ", ". "); };
+    roll.setKeyboardHelp(spoken("Add note", command::addNote) + spoken("Select all", command::selectAll)
+        + spoken("Duplicate", command::duplicate) + spoken("Delete", command::deleteSelection)
+        + spoken("Inspector", command::focusInspector)
+        + "Tab cycles notes. Arrows move notes. Escape cancels a gesture.");
     arrangement.updateCommandHints();
 }
 }
