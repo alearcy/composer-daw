@@ -737,6 +737,7 @@ ProjectSession::~ProjectSession()
     engine->getDeviceManager().deviceManager.removeChangeListener(this);
     resetMeterClient();
     endTrackStateGesture(); cancelInstrumentLoad(); detachLiveInputFeedback(); stop();
+    tapInhibitor.reset(); // declared before `edit`, so it would outlive it
     tapLearn.reset();
     releaseMacroListeners();
     automationTouch.reset();
@@ -2647,6 +2648,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     chase::Registry::instance().clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
+    endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
     edit = std::move(candidate);
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
@@ -5684,6 +5686,7 @@ juce::Result ProjectSession::open(const juce::File& file)
     chase::Registry::instance().clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
+    endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
     edit = std::move(candidate);
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
@@ -5882,6 +5885,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     chase::Registry::instance().clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
+    endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
     edit = std::move(candidate);
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();

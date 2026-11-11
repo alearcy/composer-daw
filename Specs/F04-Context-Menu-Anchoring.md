@@ -5,6 +5,11 @@
 Implemented 2026-11-02. Automated: `checkMenuAnchoring` and the full ctest suite pass; the app
 launches. The GUI gestures below remain the composer's acceptance.
 
+2026-11-11: `checkMenuAnchoring` failed once ("A hidden window offers no anchor") because it compared
+every fallback with a pointer position read once at its start, so a real mouse move during the run
+broke it. Each fallback is now checked as a 1×1 area at the pointer read just before or after the
+call. `ctest -j2 --repeat until-fail:3`: 9/9 passed. Not run with the mouse deliberately moving.
+
 ## Problem
 
 Several menus open far from where they were invoked. They pass the whole arrangement as the

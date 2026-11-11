@@ -4,8 +4,7 @@ The single ordered plan: take the first line of the first incomplete wave, spec 
 A line becomes a link once its specification exists in `Specs/`; when the task is done its line is removed.
 A spec in `Specs/` that this list does not link is done.
 
-**0 Fixes.**
-- F06 — Transport test fails intermittently under `ctest -j2` (Tracktion assertion `tracktion_Edit.cpp:739`); passes alone and with `-j1`: find the shared resource or race
+**0 Fixes.** Done.
 
 **1 Foundations.** PDC first: it gates the mixer, sidechain, freeze, bounce and render. Done.
 

@@ -21,15 +21,23 @@ inline void checkMenuAnchoring()
     menuAnchor::mark(control, "sends");
     menuAnchor::mark(hidden, "output");
 
-    const auto pointer = juce::Rectangle<int>(1, 1).withPosition(juce::Desktop::getMousePosition());
+    // The real mouse may move during the run, so read the pointer around each call, not once.
+    const auto atPointer = [](auto get)
+    {
+        const auto before = juce::Desktop::getMousePosition();
+        const juce::Rectangle<int> result = get();
+        const auto after = juce::Desktop::getMousePosition();
+        return result.getWidth() == 1 && result.getHeight() == 1
+            && (result.getPosition() == before || result.getPosition() == after);
+    };
     require(menuAnchor::find(window, "sends") == &control, "A tagged control on screen is found by kind");
     require(menuAnchor::find(window, "output") == nullptr, "A control clipped by its viewport is not an anchor");
     require(menuAnchor::area(&control) == control.getScreenBounds(), "A menu opens on the clicked control's screen area");
     require(menuAnchor::options(&control).getTargetScreenArea() == control.getScreenBounds(), "Options target the control area");
-    require(menuAnchor::area(&hidden) == pointer, "A clipped anchor falls back to the pointer");
-    require(menuAnchor::area(nullptr) == pointer, "No anchor opens at the pointer");
+    require(atPointer([&] { return menuAnchor::area(&hidden); }), "A clipped anchor falls back to the pointer");
+    require(atPointer([] { return menuAnchor::area(nullptr); }), "No anchor opens at the pointer");
     window.setVisible(false);
-    require(menuAnchor::find(window, "sends") == nullptr && menuAnchor::area(&control) == pointer,
+    require(menuAnchor::find(window, "sends") == nullptr && atPointer([&] { return menuAnchor::area(&control); }),
             "A hidden window offers no anchor");
     window.removeFromDesktop();
 }

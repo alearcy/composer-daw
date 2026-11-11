@@ -119,14 +119,15 @@ static void checkTapDuringPlayback(const juce::File& directory)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
     };
     require(session.seek(4).wasOk() && session.play().wasOk(), "Start hosted playback");
-    render(40);
+    // F06: under load the published position lags the rendered blocks, so wait for it, bounded.
+    for (int i = 0; i < 200 && session.positionInBeats() <= 4; ++i) render(4);
     const auto before = session.positionInBeats();
     require(session.isPlaying() && before > 4, "Hosted transport advances");
     tapSequence(session, 500, 0.75, 3);
     require(session.isPlaying() && tapNear(session.tempo(), 80) && tapNear(session.positionInBeats(), before, 1e-6),
             "A tap during playback changes the tempo without stopping or jumping the beat");
     // Tracktion rebuilds the graph for the new tempo; the published position resumes a few pumps later.
-    for (int i = 0; i < 8; ++i) render(10);
+    for (int i = 0; i < 200 && session.positionInBeats() <= before; ++i) render(4);
     require(session.isPlaying() && session.positionInBeats() > before, "Playback continues at the tapped tempo");
     session.stop();
     require(session.undo() && tapNear(session.tempo(), 120), "The playback sequence is one undo step");
