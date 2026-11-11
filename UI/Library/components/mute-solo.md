@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::MuteSoloButton (colours::solo, colours::oxblood)
 status: kit
 source: [Source/Arrangement.cpp, Source/Mixer.cpp] (subclasses for sweep gestures)
-tokens: [oxblood, solo, field, text]
+tokens: [oxblood, solo, field, text, controlEdge]
 used-in: [track-header, channel-strip, mixer]
 snapshot: snapshots/shared-controls.png
 ---
@@ -27,3 +27,5 @@ beside the track title when M/S are already shown below.
 
 ## Do / Don't
 - Don't use oxblood or yellow for anything else in a header or strip.
+
+Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).

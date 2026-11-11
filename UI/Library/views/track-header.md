@@ -24,7 +24,7 @@ FX return and master rows. It stays fixed during horizontal scroll.
   automation mode chip, T n, A n, ◆N; record arm, monitor and inline-notes buttons at the left under
   the name on tall rows. Input, Output and FX route slots on wide or large rows.
 - A 9-pixel stereo [level meter](../components/level-meter.md) fixed at the right edge, full height.
-- Selected: `field` with the [selection edge](../components/selection-edge.md); never a colour wash.
+- Selected: `panel` with the [selection edge](../components/selection-edge.md); never a colour wash.
 
 ## Density
 `HeaderDensity`: at 30 pixels and above, controls are 20-pixel targets with 13-px names; below 30,

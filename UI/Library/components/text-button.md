@@ -3,7 +3,7 @@ name: Text button
 kind: component
 kit: composer::style::LookAndFeel::drawButtonBackground / drawButtonText
 status: kit
-tokens: [field, peacock, text, divider, disabled]
+tokens: [field, peacock, text, disabled, controlEdge]
 used-in: [settings, startup, side-drawers, fx-rack, transport-bar, callout]
 snapshot: pending
 ---
@@ -30,3 +30,5 @@ with `peacock` fill (READ while automation read is on).
   needed.
 - Don't use it for an option among a few: that is a [segmented control](segmented-control.md).
 - Don't colour it with a track colour.
+
+Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).

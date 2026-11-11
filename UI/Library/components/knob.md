@@ -3,7 +3,7 @@ name: Knob
 kind: component
 kit: composer::style::LookAndFeel::drawRotarySlider
 status: kit
-tokens: [cap, capDark, accent, panel, field]
+tokens: [cap, capDark, accent, panel, field, controlEdge]
 used-in: [channel-strip, mixer, fx-rack, knob-cell]
 snapshot: pending
 ---
@@ -14,7 +14,7 @@ snapshot: pending
 Rotary values: trim, pan, send level, node parameters, macros.
 
 ## Anatomy
-A `field` disc with a 1-pixel `divider` rim on a short contained cap shadow (`paintKnobBody`), and a
+A `field` disc with a 1-pixel `controlEdge` rim on a short contained cap shadow (`paintKnobBody`), and a
 1.5-pixel `text` pointer from the centre to 38 % of the diameter, swept −144° to +144° (JUCE's
 default rotary range). No value arc: the pointer is the value. Keyboard focus turns the rim `accent`.
 On a node (a `field` surface) the disc takes the darker `panel` through the slider's fill colour.

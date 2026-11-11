@@ -4,7 +4,7 @@ kind: component
 kit: LookAndFeel (TextEditor colours); app AmountField, inline rename editors
 status: mixed
 source: [Source/RackEditor.cpp (AmountField), Source/Arrangement.cpp, Source/PianoRoll.cpp, Source/MarkerList.cpp]
-tokens: [field, text, accent, divider]
+tokens: [field, text, accent, controlEdge]
 used-in: [track-header, track-lanes, fx-rack, settings, transport-bar, channel-strip, command-palette]
 snapshot: pending
 ---
@@ -16,7 +16,7 @@ Typing a name or an exact value: inline renames (tracks, parts, lanes, takes, ra
 counter, typed knob values, node fields, search fields.
 
 ## Anatomy
-A native `juce::TextEditor` with a `field` fill and `divider` edge; focus shows the `accent` edge.
+A native `juce::TextEditor` with a `field` fill and `controlEdge` edge; focus shows the `accent` edge.
 Search fields carry the `search` glyph at the left.
 
 ## Behaviour
@@ -30,3 +30,5 @@ Search fields carry the `search` glyph at the left.
 ## Do / Don't
 - Don't open a dialog to rename.
 - Don't restyle a text field with a track colour.
+
+Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).

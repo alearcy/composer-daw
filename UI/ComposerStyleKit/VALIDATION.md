@@ -1,5 +1,14 @@
 # Validation
 
+## UI10 contrast pass — 2026-11-11 (tokens 1.10.0)
+
+- `peacock` #336A64 (text on it 5.0:1), `disabled` #74847D (3.72:1 on field), new role
+  `controlEdge` = `barLine` (1.8:1 on panel) drawn by `paintControlEdge` on unlit field controls.
+- Selected strips and headers keep `panel` with the selection edge.
+- Lit buttons without a host label colour take `foregroundFor(fill)`.
+- `StyleTests`: contrast floors for peacock, disabled and the edge; an unlit button draws its edge,
+  a lit one does not; a lit accent button writes a dark label. Passed.
+
 ## UI10.3 shared controls — 2026-11-11 (kit 1.5.0, tokens 1.5.0)
 
 - `rtk cmake --build build-style-kit --parallel 8` and `rtk ctest --test-dir build-style-kit --output-on-failure`: 1/1 passed.

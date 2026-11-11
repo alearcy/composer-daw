@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::LookAndFeel::drawComboBox (ComboBox); app ShapeMenuButton and slot-style TextButtons
 status: mixed
 source: [Source/AutomationControls.h, Source/RackEditor.cpp, Source/ChannelStrip.cpp]
-tokens: [field, text, secondary]
+tokens: [field, text, secondary, controlEdge]
 used-in: [tool-row, channel-strip, fx-rack, plugin-window, settings]
 snapshot: pending
 ---
@@ -32,3 +32,5 @@ Open: the menu anchors under the button (see F04 menu anchoring). Disabled: `dis
 
 ## Decision (UI10.3)
 No new class: a menu button is a kit-painted `juce::TextButton` or `juce::ComboBox` whose text follows the value convention above. `ShapeMenuButton` stays the one subclass because it draws the shape glyph. A new menu button needs no new painter.
+
+Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).

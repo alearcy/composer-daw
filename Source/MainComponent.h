@@ -214,6 +214,13 @@ private:
     int racksHeight = 0;
     int lowerPanelHeight() const;
     composer::style::LookAndFeel look;
+    // The kit look becomes the default before any child is built: controls that copy colours when
+    // they are made (a slider's value box) would otherwise keep JUCE's V4 defaults.
+    struct DefaultLook
+    {
+        explicit DefaultLook(composer::style::LookAndFeel& l)
+        { composer::applyComposerLookAndFeel(l); juce::LookAndFeel::setDefaultLookAndFeel(&l); }
+    } defaultLook { look };
     juce::TooltipWindow tooltips { this, 650 };
     Commands commands;
     std::unique_ptr<CommandPalette> commandPalette;

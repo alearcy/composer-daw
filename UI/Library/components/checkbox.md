@@ -3,7 +3,7 @@ name: Checkbox
 kind: component
 kit: composer::style::LookAndFeel::drawToggleButton
 status: kit
-tokens: [field, accent, text, divider]
+tokens: [field, accent, text, controlEdge]
 used-in: [fx-rack, settings]
 snapshot: pending
 ---
@@ -14,7 +14,7 @@ snapshot: pending
 A boolean setting with a visible label ("Skip first note", settings switches).
 
 ## Anatomy
-`juce::ToggleButton`: a small `field` box with a `divider` edge, an `accent` check when on, the label
+`juce::ToggleButton`: a small `field` box with a `controlEdge` edge, an `accent` check when on, the label
 to its right in `text`.
 
 ## Behaviour
@@ -23,3 +23,5 @@ Split), so it can be bound to a key; the tooltip shows the live binding.
 
 ## Do / Don't
 - Don't use a checkbox for a mode with more than two values; use a segmented control.
+
+Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).

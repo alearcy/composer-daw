@@ -13,8 +13,8 @@ namespace composer::style
 namespace colours
 {
 inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canvas { 0xff111c1f },
-    field { 0xff1c2b2e }, text { 0xffe3e8e5 }, secondary { 0xffa4b5ae }, disabled { 0xff61716a },
-    accent { 0xff78b5aa }, peacock { 0xff39736e }, oxblood { 0xff882820 }, danger { 0xffc7847c },
+    field { 0xff1c2b2e }, text { 0xffe3e8e5 }, secondary { 0xffa4b5ae }, disabled { 0xff74847d },
+    accent { 0xff78b5aa }, peacock { 0xff336a64 }, oxblood { 0xff882820 }, danger { 0xffc7847c },
     // Solo is the one warm lamp in the palette: yellow reads as "solo" without competing with the
     // accent (active) or the oxblood used for mute and the recording counterpoint.
     solo { 0xffd8b23c },
@@ -31,6 +31,9 @@ inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canva
     sidechain { 0xffa98bd0 },
     // D59: MIDI pins and cables in a rack graph; audio stays accent, so the two never mix.
     midi { 0xffc08a4e };
+// UI10 contrast pass: an unlit field control (button, slot, combo, field, knob rim) carries a 1 px
+// edge in the bar-line tone, 1.8:1 on panel, so its shape survives on every dark surface.
+inline const juce::Colour controlEdge = barLine;
 // Nine muted hues. Minimum pairwise CIELAB distance is 19.4 so adjacent tracks never merge;
 // every colour keeps a >= 4.9:1 label and stays visible against the canvas.
 inline const std::array<juce::Colour, 9> tracks {{
@@ -264,6 +267,7 @@ public:
     juce::Font getComboBoxFont(juce::ComboBox&) override;
     int getSliderThumbRadius(juce::Slider& s) override { return s.getSliderStyle() == juce::Slider::LinearVertical ? 21 : 14; }
     void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    void drawLabel(juce::Graphics&, juce::Label&) override;
     void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
     void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool, bool) override;
     void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
@@ -495,6 +499,10 @@ enum class ChannelRole { track, fxReturn, bus, master };
 // A track colour's wash over a header or strip: strong enough for controls to read on it. Role
 // accents (FX, bus, master) stay at the quieter 10%.
 inline constexpr float trackWashAlpha = 0.24f;
+// The one selection cue for headers, strips and rows: 1.5 px accent at 80 % inside the bounds.
+void paintSelectionEdge(juce::Graphics&, juce::Rectangle<int>);
+// The unlit field control's own 1 px edge (controlEdge; divider while disabled).
+void paintControlEdge(juce::Graphics&, juce::Rectangle<int>, bool enabled = true);
 void paintChannelBackground(juce::Graphics&, juce::Rectangle<int>, ChannelRole,
                             juce::Colour trackColour, bool selected);
 struct LevelMeterState

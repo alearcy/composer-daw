@@ -274,3 +274,18 @@ plugin editor UIs.
   translucency or shadow); the picker's context line used a raw "·" and showed mojibake, now UTF-8.
   Kit tests 1/1, app ctest 9/9, inspector render checked for the common left edge.
 
+- **Contrast pass (2026-11-11):** a selected strip or header filled with `field`, the fill of its own
+  slots and buttons, so they vanished; selection now keeps `panel` and the accent edge alone marks it
+  (plain list rows keep `field`). Kit tests 1/1, app ctest 9/9, mixer render checked. Then approved by the
+  user on the board's "Fix 5 · Contrast pass" artboard and applied app-wide (tokens 1.10.0):
+  `controlEdge` (= `barLine`, 1.8:1 on panel) on every unlit field control through the kit
+  (`drawButtonBackground`, combo boxes, text fields and value boxes, editable labels, segmented
+  controls, mode chips, checkboxes, knob rims, fader grooves; the arrangement's record-mode and
+  weld/playlist chips); `peacock` #336A64 (text 5.0:1); `disabled` #74847D (3.72:1 on field), which
+  also replaces the ad-hoc 35-40 % alpha fades (mute/solo, route buttons, arm/monitor, rack keys).
+  Found on the way: the arrangement's own header rows also filled the selection with `field` (now
+  panel plus the selection edge); a lit accent button wrote light text at 1.88:1 (labels on lit fills
+  now follow `foregroundFor`); the inspector's offset value box kept JUCE V4 colours because the
+  kit look became the default only after the strip was built (now installed first); "Valori
+  diversi" is "Mixed values". Kit tests 1/1 with new contrast, edge and lit-label checks; app ctest
+  9/9; mixer, track-header, inspector and Monitor FX renders checked.

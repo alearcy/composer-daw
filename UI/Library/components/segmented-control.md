@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::SegmentedControl
 status: mixed
 source: [Source/AutomationControls.cpp (Region | Track), Source/RackEditor.cpp (node modes)]
-tokens: [field, peacock, text, secondary]
+tokens: [field, peacock, text, secondary, controlEdge]
 used-in: [side-drawers, settings, track-lanes, fx-rack]
 snapshot: snapshots/shared-controls.png
 ---
@@ -41,3 +41,5 @@ composer::style::SegmentedControl segments { { "Tracks", "Racks", "Plugins" } };
 segments.onSelect = [this](int i) { commands.invoke(segmentCommands[i]); };
 segments.setSelected(shown); // the host reports the value back
 ```
+
+Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).

@@ -26,18 +26,18 @@ Use the role, never the hex. In `Source/` the roles are `composer::palette::<rol
 | background | background | #101A1C | Window and gaps between strips/regions |
 | panel | surface | #172326 | Panels, headers, strips, drawers, menus' hosts |
 | canvas | canvas | #111C1F | Editing surfaces: timeline, roll grid, rack graph |
-| field | field | #1C2B2E | Controls: buttons, fields, chips, menus, slot rows, selected rows |
+| field | field | #1C2B2E | Controls: buttons, fields, chips, menus, slot rows, selected list rows |
 | text | text | #E3E8E5 | Primary text and glyphs |
 | secondary | secondary | #A4B5AE | Captions, units, inactive values, shortcut hints |
-| disabled | disabled | #61716A | Disabled text and glyphs, unavailable data |
+| disabled | disabled | #74847D | Disabled text and glyphs, unavailable data (3.7:1 on field) |
 | accent | accent | #78B5AA | Active control glyph, focus, selection edge, play lamp, audio pins |
-| peacock | content | #39736E | Filled active control (primary button, lit segment, highlighted menu row), default content |
+| peacock | content | #336A64 | Filled active control (primary button, lit segment, lit chip, highlighted menu row), default content; text on it 5.0:1 |
 | oxblood | selection | #882820 | Selected notes/points fill, mute lamp, FX role accent |
 | danger | danger | #C7847C | Readable error/destructive text, record lamp, Write mode, punch |
 | solo | — (kit) | #D8B23C | Solo lamp only, with a dark label |
-| divider | divider | #2B3B3D | A control's own 1-pixel edge, menu separators. Never a region rule |
+| divider | divider | #2B3B3D | Menu and call-out edges, separators, a disabled control's edge. Never a region rule |
 | grid | grid | #243236 | Beat and subdivision lines |
-| barLine | barLine | #3A4D50 | Bar lines, dashed empty-node edges |
+| barLine | barLine, controlEdge | #3A4D50 | Bar lines, dashed empty-node edges; as `controlEdge` the 1-pixel edge of every unlit field control (1.8:1 on panel) |
 | cap | cap | #CCD3D1 | Fader cap and knob body satin |
 | capLight | — (kit) | #EDF1EF | Cap highlight |
 | capDark | modulation | #8C9994 | Cap shade, modulation cables and arcs, LFO curves |
@@ -148,7 +148,14 @@ drawn only by the kit ([shadows](components/shadows.md)): caps and knobs carry a
 inside their own bounds; black piano keys cast a faint shadow on the white deck; notes and parts lift
 while dragged; the transport bar casts a short falloff into its margin. Never a shadow on menus,
 popups or cards, never a shadow used as a rule. Every linear travel is a `field` groove with a
-`divider` rim, because a bare fill disappears on one of the two dark surfaces.
+`controlEdge` rim, because a bare fill disappears on one of the two dark surfaces.
+
+**Control edge.** `field` is only 1.1:1 against `panel`, so a fill alone never carries a control's
+shape. Every unlit field control (text and slot buttons, mute/solo at rest, combo boxes, text fields
+and editable values, segmented controls, mode chips, checkboxes, knob rims, fader grooves) draws a
+1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`; `divider` while disabled). Lit
+fills (peacock, oxblood mute, solo, accent) carry no edge. Glyph-only buttons (tools, power, arm,
+monitor, tap) stay bare glyphs. This is a control's own edge, never a region rule.
 
 ## Separation
 
@@ -168,14 +175,16 @@ and the 2-pixel pinned-block seam.
 | hover | Glyph or text tone lifts slightly; rows lift to `field`. Never a new border |
 | down | Glyph tone deepens |
 | active / on | Glyph turns `accent` (or its lamp colour); filled controls use `peacock` |
-| selected (row, header, strip) | `field` fill plus the [selection edge](components/selection-edge.md): 1.5-pixel `accent` at 80 % inside the bounds |
+| selected (row, header, strip) | The [selection edge](components/selection-edge.md): 1.5-pixel `accent` at 80 % inside the bounds; headers and strips keep `panel`, text-only rows add `field` |
 | selected (content) | Oxblood fill (notes, points, segments) |
 | focus (keyboard) | A separate focus circle or ring, only for keyboard navigation; never used as selected decoration |
 | disabled | `disabled` colour, still semantically disabled for accessibility |
 | unavailable data | Dash or "unavailable" in `disabled`/`secondary`, never a fake value |
 | destructive | Menu entries starting with Delete, Remove, Clear (and Replace/Write where marked) in `danger` |
 
-Contrast: primary and secondary text at least 4.5:1, active non-text glyphs at least 3:1.
+Contrast (kit-tested): primary and secondary text at least 4.5:1 on every surface, text on
+`peacock` at least 4.5:1, active non-text glyphs at least 3:1, `disabled` at least 3.5:1 on `field`
+(readable but clearly below `secondary`), and the control edge at least 1.8:1 on `panel`.
 
 ## Pointer
 

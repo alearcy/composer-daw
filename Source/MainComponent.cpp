@@ -161,11 +161,10 @@ struct AddTracksPanel final : juce::Component
 MainComponent::MainComponent(const juce::File& settingsDirectory)
     : commands(settingsDirectory.getChildFile("keybindings.xml")), session(settingsDirectory), roll(session), arrangement(session), strip(session)
 {
-    applyComposerLookAndFeel(look);
     setLookAndFeel(&look);
-    // JUCE resolves every font's typeface through the default look and feel: the kit's makes it the system UI font
-    // (SF Pro) everywhere, menus and dialogs included. Drop any typeface resolved before.
-    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    // JUCE resolves every font's typeface through the default look and feel (installed by defaultLook):
+    // the kit's makes it the system UI font (SF Pro) everywhere, menus and dialogs included. Drop any
+    // typeface resolved before.
     juce::Typeface::clearTypefaceCache();
 
     // F05: the macOS system bar (installed once the registry exists), the drawn bar elsewhere.
@@ -2142,6 +2141,7 @@ void MainComponent::RecordModeChip::paintButton(juce::Graphics& g, bool over, bo
     const auto area = getLocalBounds().toFloat();
     g.setColour((over || down) && isEnabled() ? palette::field.brighter(0.08f) : palette::field);
     g.fillRoundedRectangle(area, 2.0f);
+    style::paintControlEdge(g, getLocalBounds(), isEnabled());
     const auto word = takes::name(mode);
     const auto wordColour = !isEnabled() ? palette::disabled : mode == takes::Mode::replace ? palette::danger
                           : mode == takes::Mode::newTake ? palette::accent : palette::secondary;
@@ -2729,7 +2729,7 @@ void MainComponent::updateInspector()
         const auto value = valueFor(notes.front().value, i);
         const bool mixed = std::any_of(notes.begin(), notes.end(), [&](const auto& note) { return valueFor(note.value, i) != value; });
         fields[i].setText(mixed ? juce::String() : juce::String(value, i == 0 || i == 3 ? 0 : 3), false);
-        fields[i].setTextToShowWhenEmpty("Valori diversi", palette::secondary);
+        fields[i].setTextToShowWhenEmpty("Mixed values", palette::secondary);
     }
     duplicateButton.setEnabled(!notes.empty());
     deleteButton.setEnabled(!notes.empty());

@@ -580,12 +580,12 @@ public:
                 const auto box = cell(i, t == 1);
                 g.setColour(on ? style::colours::midi.withAlpha(used ? 0.85f : 0.3f) : palette::canvas);
                 g.fillRect(box);
-                g.setColour(on ? palette::background : palette::secondary.withAlpha(used ? 1.0f : 0.4f));
+                g.setColour(on ? palette::background : (used ? palette::secondary : palette::disabled));
                 g.drawText(t == 0 ? "r" : "t", box, juce::Justification::centred, false);
             }
             if (i == 0 || (i + 1) % 4 == 0)
             {
-                g.setColour(palette::secondary.withAlpha(used ? 1.0f : 0.4f));
+                g.setColour((used ? palette::secondary : palette::disabled));
                 g.drawText(key, area.withHeight(10.0f), juce::Justification::centred, false);
             }
         }

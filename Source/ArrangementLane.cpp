@@ -119,6 +119,7 @@ void ArrangementLane::paint(juce::Graphics& g)
     {
         g.setColour(on ? palette::accent : palette::field);
         g.fillRoundedRectangle(area.toFloat(), 3);
+        if (!on) style::paintControlEdge(g, area);
         return on ? foregroundOn(palette::accent) : palette::secondary;
     };
     const bool welded = session.arrangementWelded();

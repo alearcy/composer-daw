@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::SlotButton, setSidechainOutline
 status: kit
 source: [Source/ChannelStrip.cpp, Source/Mixer.cpp] (callers)
-tokens: [field, peacock, text, disabled, sidechain, accent]
+tokens: [field, peacock, text, disabled, sidechain, accent, controlEdge]
 used-in: [channel-strip, mixer]
 snapshot: snapshots/shared-controls.png
 ---
@@ -30,3 +30,5 @@ Left click opens the plugin editor (or the picker when empty); right click opens
 An empty send "+" keeps the upper send row, disabled, so sends read apart from inserts.
 
 Labels take the text colour the host sets on the button (`textColourOffId`): a bypassed slot sets `disabled`. The kit `LookAndFeel` honours a button's own text colour since UI10.3.
+
+Unlit, it draws the 1-pixel `controlEdge` edge inside its bounds (`paintControlEdge`, `divider` while disabled); lit, the fill stands alone. See the control edge in [foundations](../foundations.md).

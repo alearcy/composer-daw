@@ -113,6 +113,40 @@ int main(int argc, char** argv)
     check(contrast(colours::text, colours::panel) >= 4.5 && contrast(colours::secondary, colours::background) >= 4.5,
           "Primary and secondary labels meet 4.5:1 contrast");
     check(contrast(colours::accent, colours::panel) >= 3, "Active glyphs have sufficient contrast");
+    // UI10 contrast pass: lit chips, disabled labels and the control edge stay readable.
+    check(contrast(colours::text, colours::peacock) >= 4.5, "Text on a lit peacock fill meets 4.5:1");
+    check(contrast(colours::disabled, colours::field) >= 3.5 && contrast(colours::secondary, colours::field) > 1.5 * contrast(colours::disabled, colours::field),
+          "Disabled stays readable on a field and clearly below secondary");
+    check(contrast(colours::controlEdge, colours::panel) >= 1.8 && contrast(colours::controlEdge, colours::field) >= 1.6,
+          "The control edge separates a field control from its surface");
+    {
+        LookAndFeel look;
+        juce::TextButton button("Rack 3"); button.setSize(80, 20); button.setLookAndFeel(&look);
+        const auto edgeLift = [&button] {
+            auto image = juce::Image(juce::Image::ARGB, 80, 20, true);
+            { juce::Graphics g(image); g.fillAll(colours::panel); button.paintEntireComponent(g, false); }
+            const auto rim = juce::jmax(image.getPixelAt(40, 0).getPerceivedBrightness(), image.getPixelAt(40, 1).getPerceivedBrightness());
+            return rim - image.getPixelAt(40, 4).getPerceivedBrightness();
+        };
+        check(edgeLift() > 0.03f, "An unlit field button draws its control edge");
+        button.setToggleState(true, juce::dontSendNotification);
+        check(edgeLift() < 0.01f, "A lit button carries no edge");
+        button.setColour(juce::TextButton::buttonOnColourId, colours::accent);
+        {
+            auto image = juce::Image(juce::Image::ARGB, 80, 20, true);
+            { juce::Graphics g(image); g.fillAll(colours::panel); button.paintEntireComponent(g, false); }
+            int dark = 0, light = 0;
+            for (int y = 4; y < 16; ++y)
+                for (int x = 4; x < 76; ++x)
+                {
+                    const auto b = image.getPixelAt(x, y).getPerceivedBrightness();
+                    if (b < 0.25f) ++dark;
+                    if (b > 0.85f) ++light;
+                }
+            check(dark > 20 && light == 0, "A lit accent button writes its label dark, not light");
+        }
+        button.setLookAndFeel(nullptr);
+    }
     for (const auto c : colours::tracks)
         check(contrast(foregroundFor(c), c) >= 4.5, "Every track colour gets a readable note label");
 
@@ -843,7 +877,7 @@ int main(int argc, char** argv)
             {
                 const auto pixel = image.getPixelAt(x, y);
                 if (pixel == colours::field) ++groove;
-                if (pixel == colours::divider) ++rim;
+                if (pixel == colours::controlEdge) ++rim;
             }
         return groove > 100 && rim > 100;
     };
@@ -851,7 +885,7 @@ int main(int argc, char** argv)
     const auto horizontalOnPanel = travelImage(juce::Slider::LinearHorizontal, colours::panel, 240, 26);
     const auto verticalOnPanel = travelImage(juce::Slider::LinearVertical, colours::panel, 26, 180);
     check(travelReads(horizontalOnBackground) && travelReads(horizontalOnPanel) && travelReads(verticalOnPanel),
-          "Slider travel paints a field groove with a divider rim on every surface");
+          "Slider travel paints a field groove with a control-edge rim on every surface");
     example::Gallery gallery;
     const auto image = gallery.createComponentSnapshot(gallery.getLocalBounds(), true, 1.0f);
     const auto output = juce::File(juce::String::fromUTF8(argv[2])).getChildFile("ComposerStylePreview.png");

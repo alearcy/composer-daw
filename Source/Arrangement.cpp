@@ -95,7 +95,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         void paintButton(juce::Graphics& g, bool over, bool down) override
         {
             getLookAndFeel().drawButtonBackground(g, *this, palette::field, over, down);
-            g.setColour(palette::text.withAlpha(isEnabled() ? 1.0f : 0.4f));
+            g.setColour(isEnabled() ? palette::text : palette::disabled);
             g.setFont(11.0f);
             g.drawText(getButtonText(), getLocalBounds().reduced(4, 0), juce::Justification::centredLeft, true);
         }
@@ -2355,7 +2355,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     || (row.track >= 0 && std::find(owner.session.selectedTrackIdentities().begin(),
                            owner.session.selectedTrackIdentities().end(),
                            owner.session.trackIdentity(row.track)) != owner.session.selectedTrackIdentities().end());
-                g.setColour(selectedRow ? palette::field : palette::surface);
+                // Selection keeps the surface: a field fill would swallow the row's field controls.
+                g.setColour(palette::surface);
                 g.fillRect(x0, y, width0, rowHeight);
                 if (info.colour.getAlpha() > 0)
                 {
@@ -2367,6 +2368,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     g.setColour(palette::accent);
                     g.fillRect(x0, y, 3, rowHeight);
                 }
+                if (selectedRow) style::paintSelectionEdge(g, { x0, y, width0, rowHeight });
                 // Disclosure triangle: collapsed folders hide every member row.
                 juce::Path triangle;
                 // Name line on top, like a track header; the subtitle sits under it, never over it.
@@ -2434,25 +2436,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto identity = owner.session.trackIdentity(track);
             const auto& selected = owner.session.selectedTrackIdentities();
             const bool rowSelected = std::find(selected.begin(), selected.end(), identity) != selected.end();
-            if (rowSelected)
-            {
-                g.setColour(palette::field);
-                g.fillRect(x0, y, width0, rowHeight);
-                g.setColour(palette::accent);
-                g.fillRect(x0, y, 3, rowHeight);
-            }
             // A custom track colour adds only the 4px strip; the header surface stays neutral.
             if (owner.session.trackHasColour(identity))
             {
                 const auto colour = owner.session.trackColour(identity);
                 g.setColour(colour);
                 g.fillRect(x0, y, 4, rowHeight);
-                if (rowSelected)
-                {
-                    g.setColour(palette::accent);
-                    g.fillRect(x0, y, 3, rowHeight);
-                }
             }
+            if (rowSelected) style::paintSelectionEdge(g, { x0, y, width0, rowHeight });
             int nameX = x0 + 6;
             const auto role = owner.session.role(identity);
             auto nameWidth = headerNameWidth(width0 - keybedWidthFor(row.track), rowHeight, role, row.isFolder);
