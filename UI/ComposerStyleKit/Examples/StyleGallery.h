@@ -44,7 +44,24 @@ public:
                 addAndMakeVisible(buttons[j]);
             }
         }
-        setSize(1200, 1210);
+        // UI10: the shared channel and status controls in their states.
+        armOn.setToggleState(true, juce::dontSendNotification);
+        monitorOn.setToggleState(true, juce::dontSendNotification);
+        capture.setToggleState(true, juce::dontSendNotification); capture.setCapturing(true);
+        muteOn.setToggleState(true, juce::dontSendNotification); soloOn.setToggleState(true, juce::dontSendNotification);
+        powerOn.setToggleState(true, juce::dontSendNotification);
+        tapPre.setPreFader(true);
+        slotLoaded.setColour(juce::TextButton::buttonColourId, colours::peacock);
+        slotBypassed.setColour(juce::TextButton::textColourOffId, colours::disabled);
+        browserSegments.setSelected(0);
+        mixerTab.setToggleState(true, juce::dontSendNotification);
+        width.setRange(0, 1, 0.01); width.setValue(1.0, juce::dontSendNotification);
+        for (auto* c : std::initializer_list<juce::Component*> { &armOff, &armOn, &capture, &monitorOff, &monitorOn, &notesOff,
+                                    &muteOff, &muteOn, &soloOn, &powerOn, &powerOff, &tapPre, &tapPost,
+                                    &slotLoaded, &slotBypassed, &slotEmpty, &browserSegments, &editorTab, &mixerTab, &racksTab,
+                                    &modChip, &detach, &width })
+            addAndMakeVisible(*c);
+        setSize(1200, 1290);
     }
     ~Gallery() override { setLookAndFeel(nullptr); }
 
@@ -58,6 +75,22 @@ public:
         for (auto* c : { &rewind, &play, &stop, &record, &loopGlyph })
         { c->setBounds(glyphX, 66, 28, 28); glyphX += 30; }
         settings.setBounds(1120, 66, 28, 28);
+        int x = 20;
+        for (auto* c : std::initializer_list<juce::Component*> { &armOff, &armOn, &capture, &monitorOff, &monitorOn, &notesOff })
+        { c->setBounds(x, 1236, 22, 20); x += 26; }
+        x += 12;
+        for (auto* c : std::initializer_list<juce::Component*> { &muteOff, &muteOn, &soloOn }) { c->setBounds(x, 1236, 22, 20); x += 26; }
+        x += 12;
+        for (auto* c : std::initializer_list<juce::Component*> { &powerOn, &powerOff }) { c->setBounds(x, 1233, 26, 26); x += 28; }
+        for (auto* c : std::initializer_list<juce::Component*> { &tapPre, &tapPost }) { c->setBounds(x, 1235, 22, 22); x += 24; }
+        x += 12;
+        for (auto* c : std::initializer_list<juce::Component*> { &slotLoaded, &slotBypassed, &slotEmpty }) { c->setBounds(x, 1233, 120, 26); x += 124; }
+        x += 12;
+        browserSegments.setBounds(x, 1234, 210, 24); x += 222;
+        modChip.setBounds(x, 1238, 16, 16); x += 22;
+        detach.setBounds(x, 1234, 24, 24); x += 30;
+        width.setBounds(x, 1226, 40, 40);
+        editorTab.setBounds(500, 1268, 60, 20); mixerTab.setBounds(569, 1268, 52, 20); racksTab.setBounds(630, 1268, 72, 20);
         snap.setBounds(190, 68, 84, 24); value.setBounds(348, 68, 64, 24);
         for (size_t i = 0; i < faders.size(); ++i)
         {
@@ -226,12 +259,30 @@ private:
                    "Sample values and lane membership are illustrative: adding, removing, resizing and persisting "
                    "controller lanes is a separate engine/command task.", 20, 1180, 1160, 24,
                    juce::Justification::centredLeft);
+        g.drawText("UI10 shared controls: arm, armed, recording, monitor, monitoring, notes; mute, solo; power, tap; slots; segments, ~, detach, width; panel switch",
+                   20, 1212, 1160, 18, juce::Justification::centredLeft);
+        g.setColour(colours::divider);
+        g.fillRect(editorTab.getRight() + 4, editorTab.getBounds().getCentreY() - 5, 1, 10);
+        g.fillRect(mixerTab.getRight() + 4, mixerTab.getBounds().getCentreY() - 5, 1, 10);
     }
 
     LookAndFeel look;
     ToolButton select { Icon::select, "Select" }, draw { Icon::draw, "Draw" }, erase { Icon::erase, "Erase" }, brush { Icon::paint, "Paint" },
         rewind { Icon::rewind, "Back to start" }, play { Icon::play, "Play" }, stop { Icon::stop, "Stop" },
         record { Icon::record, "Record" }, loopGlyph { Icon::loop, "Loop" }, settings { Icon::settings, "Settings" };
+    TrackStateButton armOff { TrackStateButton::Kind::record }, armOn { TrackStateButton::Kind::record },
+        capture { TrackStateButton::Kind::record }, monitorOff { TrackStateButton::Kind::monitor },
+        monitorOn { TrackStateButton::Kind::monitor }, notesOff { TrackStateButton::Kind::notes };
+    MuteSoloButton muteOff { false }, muteOn { false }, soloOn { true };
+    PowerButton powerOn { "Insert power" }, powerOff { "Bypassed insert power" };
+    TapButton tapPre { "Pre-fader send" }, tapPost { "Post-fader send" };
+    SlotButton slotLoaded { "FX 1: BBC SO Strings" }, slotBypassed { "FX 2: Valhalla Room" }, slotEmpty { "Add audio effect..." };
+    SegmentedControl browserSegments { { "Tracks", "Racks", "Plugins" } };
+    TextToggle editorTab { "EDITOR", colours::secondary, metrics::small }, mixerTab { "MIXER", colours::secondary, metrics::small },
+        racksTab { "FX RACKS", colours::secondary, metrics::small };
+    ModChip modChip;
+    DetachButton detach { "Detach rack" };
+    WidthKnob width;
     juce::ComboBox snap;
     juce::TextEditor value;
     std::array<juce::Slider, 7> faders, pans;

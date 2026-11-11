@@ -1,12 +1,12 @@
 ---
 name: Slot button
 kind: component
-kit: setSidechainOutline (outline only)
-status: app-local
-source: [Source/ChannelStrip.h (ChannelStrip::SlotButton), Source/Mixer.cpp]
+kit: composer::style::SlotButton, setSidechainOutline
+status: kit
+source: [Source/ChannelStrip.cpp, Source/Mixer.cpp] (callers)
 tokens: [field, peacock, text, disabled, sidechain, accent]
 used-in: [channel-strip, mixer]
-snapshot: pending
+snapshot: snapshots/shared-controls.png
 ---
 
 # Slot button
@@ -28,3 +28,5 @@ The instrument slot of a MIDI track is labelled **Plugin**. A loaded plugin may 
 Left click opens the plugin editor (or the picker when empty); right click opens the slot menu
 (`onMenu`). Drag and drop reorders and accepts browser drops (2-pixel `accent` bar where it lands).
 An empty send "+" keeps the upper send row, disabled, so sends read apart from inserts.
+
+Labels take the text colour the host sets on the button (`textColourOffId`): a bypassed slot sets `disabled`. The kit `LookAndFeel` honours a button's own text colour since UI10.3.

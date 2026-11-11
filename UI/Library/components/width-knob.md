@@ -1,12 +1,12 @@
 ---
 name: Width knob
 kind: component
-kit: composer::style::paintWidthKnob; app ChannelStrip::WidthKnob
-status: mixed
-source: [Source/ChannelStrip.h]
+kit: composer::style::WidthKnob (paintWidthKnob); app ChannelStrip::WidthKnob sets range and text
+status: kit
+source: [Source/ChannelStrip.cpp] (range, default, description)
 tokens: [cap, accent, capDark]
 used-in: [channel-strip, mixer]
-snapshot: pending
+snapshot: snapshots/shared-controls.png
 ---
 
 # Width knob

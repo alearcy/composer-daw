@@ -214,46 +214,6 @@ void paintDropEdge(juce::Graphics& g, juce::Rectangle<float> area)
     g.fillPath(dashed);
 }
 
-// Board 9: the "~" chip on a modulated control: solid accent with a dark glyph, so it reads as a button.
-class ModChip final : public juce::Button
-{
-public:
-    ModChip() : Button("~") {}
-    void paintButton(juce::Graphics& g, bool over, bool down) override
-    {
-        g.setColour(down ? palette::accent.darker(0.2f) : over ? palette::accent.brighter(0.15f) : palette::accent);
-        g.fillRoundedRectangle(getLocalBounds().toFloat(), 2.0f);
-        g.setColour(palette::background);
-        g.setFont(style::font(13.0f).boldened());
-        g.drawText("~", getLocalBounds().translated(0, -1), juce::Justification::centred, false);
-    }
-};
-
-// The "open in a window" glyph: a frame with an arrow leaving its top right corner.
-class DetachButton final : public juce::Button
-{
-public:
-    DetachButton() : Button("Detach rack") { setTitle("Detach rack"); }
-    void paintButton(juce::Graphics& g, bool over, bool down) override
-    {
-        const auto area = getLocalBounds().toFloat().reduced(3.0f);
-        g.setColour(down ? palette::accent : over ? palette::text : palette::secondary);
-        juce::Path frame;
-        frame.startNewSubPath(area.getCentreX(), area.getY());
-        frame.lineTo(area.getX(), area.getY());
-        frame.lineTo(area.getX(), area.getBottom());
-        frame.lineTo(area.getRight(), area.getBottom());
-        frame.lineTo(area.getRight(), area.getCentreY());
-        g.strokePath(frame, juce::PathStrokeType(1.4f));
-        juce::Path arrow;
-        arrow.startNewSubPath(area.getCentreX() - 1, area.getCentreY() + 1);
-        arrow.lineTo(area.getRight(), area.getY());
-        arrow.startNewSubPath(area.getRight() - 5, area.getY());
-        arrow.lineTo(area.getRight(), area.getY());
-        arrow.lineTo(area.getRight(), area.getY() + 5);
-        g.strokePath(arrow, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-};
 }
 
 //==============================================================================
@@ -1028,10 +988,10 @@ private:
     void showParamsMenu();
     void applyMapState();
     Graph& graph;
-    ChannelStrip::PowerButton power { "Node power" };
+    style::PowerButton power { "Node power" };
     bool foldedView = false;
     juce::TextButton foldButton;          // ▾ folds an open node, ▸ opens a folded one
-    ModChip modulatedChip; // on a folded node's header: it is modulated
+    style::ModChip modulatedChip; // on a folded node's header: it is modulated
     juce::TextButton params { juce::String::fromUTF8("Params ▾") };
     std::vector<std::unique_ptr<juce::Component>> controls;
     // `normalised` controls are plugin parameters driven 0..1; the others use the node's own units.
@@ -4104,9 +4064,9 @@ public:
     bool windowed;
     juce::String memoryKey;
     Scroller scroller;
-    ChannelStrip::PowerButton power { "Rack power" };
+    style::PowerButton power { "Rack power" };
     juce::Label name;
-    DetachButton detach;
+    style::DetachButton detach { "Detach rack" };
     juce::TextButton more { juce::String::fromUTF8("⋯") };
     bool placed = false;
 };
@@ -4210,7 +4170,7 @@ public:
     }
     RackEditor& editor;
     ProjectSession::Rack rack;
-    ChannelStrip::PowerButton power { "Rack power" };
+    style::PowerButton power { "Rack power" };
 };
 
 // D59.4: the ways to a modulation: a "~" chip beside every modulated control's caption, and on a
@@ -4222,7 +4182,7 @@ void RackEditor::NodeView::buildModulationControls()
         juce::StringArray sources;
         for (const auto& m : graph.mods) if (m.node == node.id && m.parameter == control.key) sources.add(m.sourceName);
         if (sources.isEmpty()) continue;
-        auto owned = std::make_unique<ModChip>();
+        auto owned = std::make_unique<style::ModChip>();
         auto& chip = *owned;
         addAndMakeVisible(chip);
         controls.push_back(std::move(owned));

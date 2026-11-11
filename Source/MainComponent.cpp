@@ -339,6 +339,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     addChildComponent(closeEditorButton);
     closeEditorButton.onClick = [this] { setEditorOpen(false); };
     addChildComponent(editorDivider);
+    editorButton.setTitle("Editor");
     editorButton.setClickingTogglesState(false);
     editorButton.onClick = [this] { commands.invoke(command::toggleEditor); };
     editorDivider.setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
@@ -373,9 +374,9 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     status.setJustificationType(juce::Justification::centredRight);
     help.setFont(juce::Font(juce::FontOptions(13.0f)));
     help.setJustificationType(juce::Justification::topLeft);
-    inspectorTitle.setText("Note selezionate", juce::dontSendNotification);
+    inspectorTitle.setText("Selected notes", juce::dontSendNotification);
     snapLabel.setText("Snap", juce::dontSendNotification);
-    lengthLabel.setText("Durata", juce::dontSendNotification);
+    lengthLabel.setText("Length", juce::dontSendNotification);
     legatoLabel.setText("Overlap (tick)", juce::dontSendNotification);
     addAndMakeVisible(legatoLabel);
     const auto changeSetting = [this](std::function<void(grid::Setting&)> change) { changeGrid(change); };
@@ -384,8 +385,8 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     gridControls::setup(arrangement.gridBox, arrangement.gridFeelBox, changeSetting);
     roll.onGridChanged = [this] { syncGridControls(); };
     syncGridControls();
-    lengthBox.setTitle("Durata delle nuove note");
-    lengthBox.addItemList({ "1/16", "1/8", "1/4", "1/2", "1 battuta" }, 1);
+    lengthBox.setTitle("Length of new notes");
+    lengthBox.addItemList({ "1/16", "1/8", "1/4", "1/2", "1 bar" }, 1);
     lengthBox.setSelectedId(3);
     lengthBox.onChange = [this] { const double values[] { 0.25, 0.5, 1, 2, 4 }; roll.setNoteLength(values[lengthBox.getSelectedItemIndex()]); };
     // Snap and a committed insertion both move the proposal; keep the named readout honest when
@@ -458,7 +459,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     roll.onRegionPointEdit = [this](const juce::ValueTree& track, const juce::String& key, size_t index, juce::Point<int> screen,
                                     const juce::ValueTree& part)
     { arrangement.editAutomationPoint(track, key, index, screen, part); };
-    const juce::String names[] { "Pitch MIDI", "Inizio (quarti, da 1)", "Durata (quarti)", "Velocity" };
+    const juce::String names[] { "MIDI pitch", "Start (beats, from 1)", "Length (beats)", "Velocity" };
     for (size_t i = 0; i < fields.size(); ++i)
     {
         addAndMakeVisible(fieldLabels[i]);
@@ -1894,6 +1895,11 @@ void MainComponent::paint(juce::Graphics& g)
     // No section rules: the menu row, the transport bar and the channel strip are separated by
     // margins and their own surfaces, never by a long thin line.
     if (roll.isVisible()) g.drawVerticalLine(roll.getRight() + 14, static_cast<float>(roll.getY()), static_cast<float>(getHeight() - 36));
+    // UI10: a 1 × 10 divider tick between the panel switch's words: the control's own separator.
+    g.setColour(palette::divider);
+    for (const auto* left : { static_cast<const juce::Component*>(&editorButton), static_cast<const juce::Component*>(&mixerButton) })
+        if (left->isVisible())
+            g.fillRect(left->getRight() + 4, left->getBounds().getCentreY() - 5, 1, 10);
 }
 void MainComponent::paintOverChildren(juce::Graphics& g)
 {
@@ -2041,9 +2047,16 @@ void MainComponent::resized()
     editorDivider.setBounds(seqX, panelTop, centreWidth, 10);
     // Editor and Mixer centred in the status row; messages sit right-aligned at its right end.
     inspectorButton.setBounds(18, getHeight() - 33, 24, 24);
-    editorButton.setBounds(getWidth() / 2 - 102, getHeight() - 33, 100, 24);
-    mixerButton.setBounds(getWidth() / 2 + 2, getHeight() - 33, 100, 24);
-    racksButton.setBounds(mixerButton.getRight() + 4, getHeight() - 33, 100, 24);
+    // UI10: EDITOR | MIXER | FX RACKS, flat text centred as one group; paint() draws the ticks between.
+    {
+        const auto widthOf = [](const juce::Button& b)
+        { return juce::roundToInt(juce::GlyphArrangement::getStringWidth(style::font(style::metrics::small), b.getButtonText())) + 16; };
+        const int y = getHeight() - 33, h = 24, gap = 9; // the status row's line, as BROWSER
+        const int total = widthOf(editorButton) + widthOf(mixerButton) + widthOf(racksButton) + gap * 2;
+        int x = getWidth() / 2 - total / 2;
+        for (auto* b : { static_cast<juce::Button*>(&editorButton), static_cast<juce::Button*>(&mixerButton), static_cast<juce::Button*>(&racksButton) })
+        { b->setBounds(x, y, widthOf(*b), h); x = b->getRight() + gap; }
+    }
     // D94: BROWSER closes the status row at the right, lit while the Browser shows.
     browserButton.setBounds(getWidth() - 18 - 76, getHeight() - 33, 76, 24);
     browserButton.setToggleState(browserVisible, juce::dontSendNotification);
@@ -2686,7 +2699,7 @@ void MainComponent::refresh()
 void MainComponent::updateInspector()
 {
     const auto notes = roll.selectedNotes();
-    selectedCount.setText(notes.empty() ? "Nessuna nota" : juce::String(static_cast<int>(notes.size())) + (notes.size() == 1 ? " nota" : " note"), juce::dontSendNotification);
+    selectedCount.setText(notes.empty() ? "No notes" : juce::String(static_cast<int>(notes.size())) + (notes.size() == 1 ? " note" : " notes"), juce::dontSendNotification);
     const auto valueFor = [](const NoteValue& v, size_t i)
     { return i == 0 ? static_cast<double>(v.pitch) : i == 1 ? v.start + 1 : i == 2 ? v.duration : static_cast<double>(v.velocity); };
     for (size_t i = 0; i < fields.size(); ++i)

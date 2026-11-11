@@ -1,7 +1,6 @@
 #pragma once
 #include "AutomationMenu.h"
 #include "ProjectSession.h"
-#include "TrackStateButton.h"
 #include "ComposerTheme.h"
 #include "AutomationControls.h"
 #include <ComposerStyle.h>
@@ -87,56 +86,16 @@ public:
     // Asks the host to re-run its layout when a rebuild changed the strip's content height.
     std::function<void()> onLayoutChanged;
 
-    // Small power-glyph toggle that replaces the wordy bypass button on insert rows.
-    class PowerButton final : public juce::Button
-    {
-    public:
-        explicit PowerButton(const juce::String& accessibleName);
-        void paintButton(juce::Graphics&, bool over, bool down) override;
-        // Set when the glyph sits inside a control that fills with accent while on (D60 MONITOR).
-        bool onAccentFill = false;
-        // The glyph alone, for surfaces that paint their rows instead of hosting buttons (D60).
-        static void paintGlyph(juce::Graphics&, juce::Rectangle<float> area, bool on, bool enabled, bool over);
-    private:
-        static void strokeGlyph(juce::Graphics&, juce::Rectangle<float> area, juce::Colour);
-    };
-
-    // A send's pre/post-fader switch as a glyph (toggle on = pre-fader): the tap branches above the
-    // fader cap for pre, below it for post. Narrow enough for the mixer's send rows.
-    class TapButton final : public juce::Button
-    {
-    public:
-        explicit TapButton(const juce::String& accessibleName);
-        void paintButton(juce::Graphics&, bool over, bool down) override;
-        void setPreFader(bool pre);
-    };
-
     // The level meter mapped onto the fader's own law, so 0 dB on the cap meets 0 dB on the meter.
     static float faderFraction(juce::Slider& fader, float meterFraction);
     static float faderFractionForDb(juce::Slider& fader, double db)
     { return static_cast<float>(fader.valueToProportionOfLength(db)); }
 
-    // An insert slot opens its editor on a left click; the full menu stays on the right button.
-    class SlotButton final : public juce::TextButton
-    {
-    public:
-        using juce::TextButton::TextButton;
-        // A left click runs the normal button action (open the editor); this adds the menu.
-        std::function<void()> onMenu;
-        void mouseUp(const juce::MouseEvent&) override;
-    };
-
-    // Width knob drawn by the kit as a fan that opens with the stereo image.
-    class WidthKnob : public juce::Slider
+    // The width knob's range, default and accessible text; the kit paints and glides it.
+    class WidthKnob : public style::WidthKnob
     {
     public:
         WidthKnob();
-        void paint(juce::Graphics&) override;
-
-    private:
-        void easeTowardValue();
-        float shown = 1.0f;
-        juce::VBlankAttachment vblank { this, [this] { easeTowardValue(); } };
     };
 
 
@@ -198,11 +157,11 @@ private:
     automationMenu::WithMenu<juce::Slider> panKnob, faderSlider;
     juce::Label chainLatency, pdcWait;
     automationMenu::WithMenu<WidthKnob> widthKnob;
-    MuteSoloButton muteButton { false }, soloButton { true };
+    style::MuteSoloButton muteButton { false }, soloButton { true };
     AutomationModeChip modeChip;
     juce::TextButton monoButton { "MONO" };
     juce::TextButton outputButton { "Output" };
-    TrackStateButton armButton { TrackStateButton::Kind::record }, monitorButton { TrackStateButton::Kind::monitor };
+    style::TrackStateButton armButton { style::TrackStateButton::Kind::record }, monitorButton { style::TrackStateButton::Kind::monitor };
     std::vector<std::unique_ptr<juce::Component>> owned;
     std::vector<Block> blocks;
     std::vector<std::pair<juce::String, int>> headingRows;

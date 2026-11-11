@@ -232,12 +232,12 @@ struct MixerChecks
         require(session.setTrackOutput(session.trackIdentity(4), bus).wasOk(), "Route a track into the bus");
         main.mixer.refresh();
         {
-            auto* tap = find<ChannelStrip::TapButton>(*main.mixer.stripFor(c), "Send to " + fx.name + " placement");
+            auto* tap = find<style::TapButton>(*main.mixer.stripFor(c), "Send to " + fx.name + " placement");
             require(tap != nullptr && !tap->getToggleState(), "A mixer send carries its post-fader glyph");
             tap->onClick();
             require(session.sends(c).front().preFader, "The glyph switches the send to pre-fader");
             main.mixer.refresh();
-            auto* power = find<ChannelStrip::PowerButton>(*main.mixer.stripFor(c), "Send to " + fx.name + " power");
+            auto* power = find<style::PowerButton>(*main.mixer.stripFor(c), "Send to " + fx.name + " power");
             require(power != nullptr && power->getToggleState(), "A mixer send carries its power glyph");
             power->onClick();
             require(!session.sends(c).front().enabled, "The power glyph bypasses the send");

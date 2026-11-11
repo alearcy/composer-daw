@@ -289,7 +289,7 @@ public:
                 };
                 level.setWantsKeyboardFocus(false);
                 sections.addAndMakeVisible(level);
-                auto tapButton = std::make_unique<ChannelStrip::TapButton>("Send to " + bus.name + " placement");
+                auto tapButton = std::make_unique<style::TapButton>("Send to " + bus.name + " placement");
                 auto& tap = *tapButton;
                 tap.setPreFader(send->preFader);
                 tap.onClick = [this, aux]
@@ -324,7 +324,7 @@ public:
             knob->setEnabled(false);
             knob->setWantsKeyboardFocus(false);
             sections.addAndMakeVisible(*knob);
-            auto tapButton = std::make_unique<ChannelStrip::TapButton>("Empty send placement");
+            auto tapButton = std::make_unique<style::TapButton>("Empty send placement");
             tapButton->setEnabled(false);
             sections.addAndMakeVisible(*tapButton);
             auto valueLabel = std::make_unique<juce::Label>();
@@ -678,9 +678,9 @@ public:
 private:
     friend class Mixer;
     // Hold and sweep across strips to apply the same mute or solo state, as in the arrangement.
-    struct SweepButton final : MuteSoloButton
+    struct SweepButton final : style::MuteSoloButton
     {
-        SweepButton(Strip& s, bool solo) : MuteSoloButton(solo), strip(s) {}
+        SweepButton(Strip& s, bool solo) : style::MuteSoloButton(solo), strip(s) {}
         void mouseDown(const juce::MouseEvent& e) override
         {
             if (!e.mods.isLeftButtonDown() || e.mods.isPopupMenu()) return;
@@ -774,9 +774,9 @@ private:
         owned.push_back(std::move(created));
         return b;
     }
-    ChannelStrip::SlotButton& slot(const juce::String& text, bool active, bool muted)
+    style::SlotButton& slot(const juce::String& text, bool active, bool muted)
     {
-        auto created = std::make_unique<ChannelStrip::SlotButton>(text);
+        auto created = std::make_unique<style::SlotButton>(text);
         auto& b = *created;
         b.setTitle(text);
         b.setTooltip(text + ". Click to open, right-click for its menu.");
@@ -789,9 +789,9 @@ private:
         owned.push_back(std::move(created));
         return b;
     }
-    ChannelStrip::PowerButton& power(const juce::String& title, bool on)
+    style::PowerButton& power(const juce::String& title, bool on)
     {
-        auto created = std::make_unique<ChannelStrip::PowerButton>(title);
+        auto created = std::make_unique<style::PowerButton>(title);
         auto& b = *created;
         b.setToggleState(on, juce::dontSendNotification);
         sections.addAndMakeVisible(b);
@@ -826,7 +826,7 @@ private:
     }
     juce::Label faderValue, panValue, trimValue, widthValue;
     SweepButton mute { *this, false }, solo { *this, true };
-    TrackStateButton arm { TrackStateButton::Kind::record }, monitor { TrackStateButton::Kind::monitor };
+    style::TrackStateButton arm { style::TrackStateButton::Kind::record }, monitor { style::TrackStateButton::Kind::monitor };
     juce::TextButton output, macros;
     AutomationModeChip modeChip;
     std::vector<std::unique_ptr<juce::Component>> owned;

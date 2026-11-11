@@ -118,6 +118,86 @@ int main(int argc, char** argv)
     check(unlit.getActiveColour() == colours::accent && hasUnlitGrey,
           "An unlit disabled transport glyph stays grey");
     check(tool.getTitle() == "Select" && !tool.getTooltip().isEmpty(), "Icon-only tool retains accessible name and tooltip");
+
+    // UI10: the shared channel controls. A helper renders one control on the panel surface and
+    // counts the pixels of a colour.
+    LookAndFeel widgetLook;
+    const auto render = [&](juce::Component& c, int w, int h)
+    {
+        c.setSize(w, h);
+        c.setLookAndFeel(&widgetLook);
+        juce::Image image(juce::Image::ARGB, w, h, true);
+        { juce::Graphics g(image); g.fillAll(colours::panel); c.paintEntireComponent(g, true); }
+        c.setLookAndFeel(nullptr);
+        return image;
+    };
+    const auto count = [](const juce::Image& image, juce::Colour colour)
+    {
+        int n = 0;
+        for (int y = 0; y < image.getHeight(); ++y) for (int x = 0; x < image.getWidth(); ++x)
+        {
+            // Antialiased strokes rarely cover a whole pixel: a near match counts.
+            const auto p = image.getPixelAt(x, y);
+            if (std::abs(p.getRed() - colour.getRed()) <= 24 && std::abs(p.getGreen() - colour.getGreen()) <= 24
+                && std::abs(p.getBlue() - colour.getBlue()) <= 24) ++n;
+        }
+        return n;
+    };
+    {
+        // Arm and monitor: the glyph is the lamp. No filled tile, so mute and solo stay the only filled lamps.
+        TrackStateButton arm(TrackStateButton::Kind::record);
+        arm.setToggleState(true, juce::dontSendNotification);
+        const auto armed = render(arm, 22, 20);
+        check(count(armed, colours::danger) > 20 && count(armed, colours::oxblood) == 0
+              && armed.getPixelAt(1, 1) == colours::panel && armed.getPixelAt(20, 18) == colours::panel,
+              "An armed track glyph lights danger without a filled tile");
+        TrackStateButton monitor(TrackStateButton::Kind::monitor);
+        monitor.setToggleState(true, juce::dontSendNotification);
+        const auto monitoring = render(monitor, 22, 20);
+        check(count(monitoring, colours::accent) > 10 && monitoring.getPixelAt(1, 1) == colours::panel,
+              "Monitoring lights the speaker glyph accent without a tile");
+        check(TrackStateButton::glyphColour(TrackStateButton::Kind::record, false, true) == colours::text
+              && TrackStateButton::glyphColour(TrackStateButton::Kind::notes, true, true) == colours::accent,
+              "Unlit track glyphs are text, lit notes and monitor accent");
+        MuteSoloButton mute(false), solo(true);
+        mute.setToggleState(true, juce::dontSendNotification); solo.setToggleState(true, juce::dontSendNotification);
+        check(count(render(mute, 22, 20), colours::oxblood) > 200 && count(render(solo, 22, 20), colours::solo) > 200,
+              "Mute and solo are the filled oxblood and yellow lamps");
+        PowerButton power("Insert power");
+        power.setToggleState(true, juce::dontSendNotification);
+        const auto on = render(power, 26, 26);
+        power.setToggleState(false, juce::dontSendNotification);
+        const auto off = render(power, 26, 26);
+        check(count(on, colours::accent) > 10 && count(off, colours::accent) == 0 && count(off, colours::secondary) > 10,
+              "Power glyph: accent while on, secondary while bypassed");
+        TapButton tap("Send placement");
+        tap.setPreFader(true);
+        check(tap.getToggleState() && tap.getTooltip().startsWith("Pre-fader") && count(render(tap, 22, 22), colours::accent) > 5,
+              "Pre-fader tap lights accent and says so");
+        SegmentedControl segments({ "Tracks", "Racks", "Plugins" });
+        int picked = -1;
+        segments.onSelect = [&picked](int i) { picked = i; };
+        segments.setSelected(1);
+        segments.segment(2).onClick();
+        check(segments.segment(1).getToggleState() && !segments.segment(0).getToggleState() && picked == 2
+              && segments.getSelected() == 1, "Segments light only the selected value and report clicks to the host");
+        check(count(render(segments, 240, 24), colours::peacock) > 500, "The lit segment is peacock");
+        TextToggle editor("EDITOR", colours::secondary, metrics::small);
+        const auto rest = render(editor, 70, 24);
+        editor.setToggleState(true, juce::dontSendNotification);
+        const auto lit = render(editor, 70, 24);
+        // Antialiased accent text blends towards peacock on its edges; a tile would cover ~1600 pixels.
+        check(count(lit, colours::accent) > 5 * juce::jmax(1, count(rest, colours::accent)) && count(lit, colours::peacock) < 100,
+              "A text toggle lights its text accent and never paints a tile");
+        juce::TextButton coloured("Replace");
+        coloured.setColour(juce::TextButton::textColourOffId, colours::danger);
+        check(count(render(coloured, 90, 24), colours::danger) > 5, "A button's own text colour is honoured");
+        int headerWidth = 0, headerHeight = 0, rowWidth = 0, rowHeight = 0;
+        widgetLook.getIdealPopupMenuSectionHeaderSizeWithOptions("Timeline rows", 26, headerWidth, headerHeight, juce::PopupMenu::Options());
+        widgetLook.getIdealPopupMenuItemSize("Timeline rows", false, 26, rowWidth, rowHeight);
+        check(headerHeight == 22 && headerHeight < rowHeight && headerWidth <= rowWidth,
+              "A menu section header is a compact caption row, never taller or wider than an item");
+    }
     // Chrome glyphs: each icon paints inside its target and leaves the border untouched, so no
     // transport or settings control becomes a tile.
     for (const auto icon : { Icon::rewind, Icon::loop, Icon::metronome, Icon::punch, Icon::minus, Icon::fitWidth, Icon::fitHeight, Icon::settings, Icon::play, Icon::stop, Icon::record, Icon::marker, Icon::arrangement, Icon::chain, Icon::chainBroken, Icon::sendPre, Icon::sendPost, Icon::shape, Icon::capture, Icon::search })

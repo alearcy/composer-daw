@@ -19,7 +19,9 @@ macOS the menus are the system menu bar (F05); settings entries live in the app 
 - Rows 26 high, 14-px text; a 16-pixel tick column (stroked check in the row's ink); the live
   shortcut right-aligned in 13-px `secondary`, omitted when unbound; a solid ▸ (4 × 6, `secondary`)
   for a submenu.
-- Separators: a 1-pixel `divider` line in a 9-pixel row. Section headers: 12-px bold `secondary`.
+- Separators: a 1-pixel `divider` line in a 9-pixel row. Section headers: 12-px bold `secondary` in a
+  22-pixel caption row, sized by the kit (never JUCE's default 1.5 × row height and 1.25 × width).
+- Labels with non-ASCII characters (…, ▸, ·) are built with `juce::String::fromUTF8`, or they render as mojibake.
 - Highlighted row: `peacock` fill, 2-pixel corners, `text`.
 - Destructive entries (label starts with Delete, Remove, Clear; or marked: Replace, Write) in
   `danger`; disabled entries `disabled`.

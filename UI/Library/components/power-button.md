@@ -1,12 +1,11 @@
 ---
 name: Power button
 kind: component
-kit: none yet
-status: app-local
-source: [Source/ChannelStrip.h (ChannelStrip::PowerButton)]
+kit: composer::style::PowerButton
+status: kit
 tokens: [accent, secondary, disabled]
 used-in: [channel-strip, mixer, fx-rack, side-drawers, plugin-window]
-snapshot: pending
+snapshot: snapshots/shared-controls.png
 ---
 
 # Power button
@@ -26,4 +25,11 @@ Channel strip column 26; mixer insert 16, mixer send 14.
 A registry command or session edit, one undo step. A node's power button is mappable to a macro.
 
 ## Do / Don't
-- Open issue (UI10.3): lives inside `ChannelStrip` but is used by five surfaces; moves into the kit.
+
+## Code
+```cpp
+composer::style::PowerButton power { "Insert 2 power" };
+power.setToggleState(!bypassed, juce::dontSendNotification);
+// A painted row (Monitor FX) uses the glyph alone:
+composer::style::PowerButton::paintGlyph(g, area, on, available, over);
+```

@@ -1,5 +1,14 @@
 # Validation
 
+## UI10.3 shared controls — 2026-11-11 (kit 1.5.0, tokens 1.5.0)
+
+- `rtk cmake --build build-style-kit --parallel 8` and `rtk ctest --test-dir build-style-kit --output-on-failure`: 1/1 passed.
+- New checks: an armed `TrackStateButton` lights `danger` with no oxblood tile and an untouched corner; monitoring lights the speaker `accent` with no tile; `glyphColour` states; `MuteSoloButton` fills oxblood / yellow; `PowerButton` accent while on and secondary while bypassed; a pre-fader `TapButton` lights accent and says so; `SegmentedControl` lights only the selected value in peacock and reports clicks to the host; `TextToggle` lights its text accent with no tile; the `LookAndFeel` honours a button's own text colour. The token-parity check now reads `../Library/foundations.md` (UI10.1).
+- `Preview/ComposerStylePreview.png` re-rendered at 1200 × 1290 with a new row of the shared controls and inspected; copied to `../Library/snapshots/kit-gallery.png`, the row to `shared-controls.png`.
+- App: `rtk cmake --build build-tracktion-matched --parallel 8` succeeded; `rtk ctest --test-dir build-tracktion-matched -j4`: 9/9 passed.
+
+Not claimed: the running DAW was not launched for this revision; visual and gesture acceptance of the arm/monitor lamps, the status-row switch and the segments in the app remain the user's.
+
 ## Multi-selection note fill — 2026-10-28
 
 Automatic evidence:

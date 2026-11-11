@@ -171,13 +171,13 @@ int main(int argc, char** argv)
             main.setSize(1240, 864);
             PianoRoll* roll = nullptr;
             Arrangement* arrangement = nullptr;
-            juce::TextButton* toggle = nullptr;
+            juce::Button* toggle = nullptr;
             juce::Button* close = nullptr;
             for (auto* child : main.getChildren())
             {
                 if (auto* r = dynamic_cast<PianoRoll*>(child)) roll = r;
                 if (auto* a = dynamic_cast<Arrangement*>(child)) arrangement = a;
-                if (auto* b = dynamic_cast<juce::TextButton*>(child); b && b->getButtonText() == "Editor") toggle = b;
+                if (auto* b = dynamic_cast<juce::Button*>(child); b && b->getTitle() == "Editor") toggle = b;
                 if (auto* b = dynamic_cast<juce::Button*>(child); b && b->getTitle() == "Close MIDI editor") close = b;
             }
             require(roll && arrangement && toggle && !roll->isVisible(), "Editor starts closed with bottom toggle");
@@ -1449,7 +1449,7 @@ int main(int argc, char** argv)
             roll.refresh();
             juce::Component* ruler = nullptr;
             for (auto* child : roll.getChildren())
-                if (child->getTitle().startsWith("Battute")) ruler = child;
+                if (child->getTitle().startsWith("Bars and grid")) ruler = child;
             require(ruler != nullptr, "Piano-roll ruler exists");
             const auto rulerEvent = [&](juce::Point<float> point)
             {

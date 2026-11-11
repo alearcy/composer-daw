@@ -30,7 +30,7 @@ struct PianoRoll::Canvas : juce::Component
     {
         setWantsKeyboardFocus(true);
         setTitle("Piano roll");
-        setDescription("N crea una nota. Tab scorre le note. F6 apre i valori numerici. Frecce spostano la selezione. Canc elimina. Maiuscole estende la selezione.");
+        setDescription("N adds a note. Tab cycles notes. F6 opens the numeric values. Arrows move the selection. Delete removes. Shift extends the selection.");
         setMouseCursor(style::toolCursor(owner.currentToolIcon()));
     }
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
@@ -190,7 +190,7 @@ struct PianoRoll::Canvas : juce::Component
             g.setColour(palette::secondary);
             g.setFont(16.0f);
             auto area = owner.viewport->getViewArea().reduced(24);
-            g.drawFittedText("Scrivi la prima nota\nClic sulla griglia per inserire; trascina per spostare o allungare.",
+            g.drawFittedText("Write the first note\nClick the grid to insert; drag to move or lengthen.",
                              area, juce::Justification::centred, 3);
         }
         if (owner.tool == Tool::cut)
@@ -418,7 +418,7 @@ struct PianoRoll::Ruler : juce::Component
 {
     explicit Ruler(PianoRoll& p) : owner(p)
     {
-        setTitle("Battute e griglia; la misura corrente e scritta a sinistra del righello");
+        setTitle("Bars and grid; the current bar is written left of the ruler");
         setDescription("Click or drag to move the playhead. Drag the part end handle to resize the part. "
                        "In the Loop and Punch rows drag to draw a range, its body to move it and an edge to resize it; "
                        "in the Project row drag the start or end. Alt bypasses the grid; Escape cancels.");
@@ -608,7 +608,7 @@ struct PianoRoll::Velocity : juce::Component
 {
     explicit Velocity(PianoRoll& p) : owner(p)
     {
-        setTitle("Velocity delle note. Trascina un pallino per modificarla; doppio clic per scrivere il valore.");
+        setTitle("Note velocity. Drag a dot to change it; double-click to type the value.");
         addChildComponent(field);
         field.onCommit = [this](int value) { apply(value); };
         field.onClose = [this] { owner.focusEditor(); };
@@ -1986,7 +1986,7 @@ void PianoRoll::selectionChanged()
     // Cmd+A; removing that note hands the handles to another selected note instead of vanishing.
     if (selection.empty()) primaryNote = {};
     else if (!isSelected(primaryNote)) primaryNote = selection.back();
-    canvas->setTitle("Piano roll: " + juce::String(static_cast<int>(selection.size())) + " note selezionate");
+    canvas->setTitle("Piano roll: " + juce::String(static_cast<int>(selection.size())) + " selected notes");
     repaintAll();
     if (onSelectionChanged) onSelectionChanged();
 }
@@ -2536,7 +2536,7 @@ void PianoRoll::commitPartResize()
     partResizeTarget = {};
     const auto result = target.isValid()
         ? session.resizePart(target, length)
-        : juce::Result::fail("Nessuna parte selezionata.");
+        : juce::Result::fail("No part selected.");
     report(result);
     refresh();
 }

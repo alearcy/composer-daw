@@ -1,12 +1,11 @@
 ---
 name: Track state button
 kind: component
-kit: none yet
-status: app-local
-source: [Source/TrackStateButton.h (TrackStateButton)]
+kit: composer::style::TrackStateButton
+status: kit
 tokens: [panel, field, oxblood, accent, text]
 used-in: [track-header, channel-strip, mixer]
-snapshot: pending
+snapshot: snapshots/shared-controls.png
 ---
 
 # Track state button
@@ -17,13 +16,15 @@ Reference images: `Specs/Assets/D19/record-reference.png`, `monitor-reference.pn
 Record arm, MIDI monitor and (D49) inline note editing, identical on every surface.
 
 ## Anatomy
-A rounded 3-pixel tile with a glyph: record ring (dot when armed, square while a take records),
-monitor glyph, three staggered note bars. Armed record fills `oxblood`; monitor and notes fill
-`accent` when on. Off: `panel`, `field` on hover.
+A rounded 3-pixel tile with a glyph: record is a target (outer ring and inner ring; a filled dot
+when armed, a square while a take records), monitor a speaker, notes three staggered bars. Armed
+record fills `oxblood`; monitor and notes fill `accent` with a dark glyph when on. Off: `panel`,
+`field` on hover. In the inspector they sit at the right of the name row.
 
 ## Metrics
 22 × 20 in headers and the channel strip name row.
 
-## Do / Don't
-- Open issue (UI10.2): the filled on-state makes arm and monitor read as lamps, against the rule that
-  only mute and solo are lamps. The board decides glyph-only versus filled.
+## Approved change (UI10, 2026-11-11)
+No filled tile: the glyph is the lamp, as in the transport. Armed turns the target `danger` with a
+filled centre, a recording take squares it, monitor on turns the speaker `accent`. M and S stay the
+only filled lamps. Implemented in UI10.3 (`TrackStateButton::glyphColour` gives the lamp colour for a state).

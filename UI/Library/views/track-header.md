@@ -43,3 +43,11 @@ from 400 px, chips added if room remains), and the kit's `layoutTrackHeader` is 
 columns shift between row heights and widths. UI10.5 moves the layout into the kit as fixed
 right-aligned columns on one baseline with a priority order per row kind; the approved board defines
 the order and priorities.
+
+Approved (2026-11-11): controls on the first line, right to left before the meter: … (22), S, M
+(22 each; MONO on master spans the arm and monitor columns), monitor, arm (22 each, tracks that take
+input), automation mode (58), A n (32), T n (30), ◆N (30), inline notes (22). A column exists for the
+whole list when any visible row uses it. As the header narrows, columns leave for the overflow from
+the end of that order: mode and A n need 300 px, T n 360, ◆N 400, notes 440; the name never falls
+under 72 px. Compact rows (< 30) keep the same column centres with 16-pixel targets; large rows
+(≥ 70) add the route slots on a second line. Folders show M, S and A n only.

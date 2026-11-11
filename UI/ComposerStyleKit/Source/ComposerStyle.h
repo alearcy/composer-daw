@@ -103,6 +103,132 @@ private:
     juce::Colour activeColour { colours::accent };
 };
 
+// UI10: channel and status controls shared by several surfaces. They paint themselves; the host's
+// command registry or session owns their state, actions, shortcuts and undo.
+
+// The power (bypass) glyph: accent while on, secondary while bypassed, disabled while unavailable.
+class PowerButton : public juce::Button
+{
+public:
+    explicit PowerButton(const juce::String& accessibleName);
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+    // Set when the glyph sits inside a control that fills with accent while on (D60 MONITOR).
+    bool onAccentFill = false;
+    // The glyph alone, for surfaces that paint their rows instead of hosting buttons (D60).
+    static void paintGlyph(juce::Graphics&, juce::Rectangle<float> area, bool on, bool available, bool over);
+};
+
+// A send's pre/post-fader switch as the sendPre / sendPost glyph (toggle on = pre-fader, lit accent).
+class TapButton : public juce::Button
+{
+public:
+    explicit TapButton(const juce::String& accessibleName);
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+    void setPreFader(bool pre);
+};
+
+// An instrument, insert or send slot: a left click runs the button's action (open the editor or the
+// picker); the slot's own menu lives on the right button only.
+class SlotButton : public juce::TextButton
+{
+public:
+    using juce::TextButton::TextButton;
+    std::function<void()> onMenu;
+    void mouseUp(const juce::MouseEvent&) override;
+};
+
+// Record arm, MIDI monitor and (D49) inline notes. UI10: the glyph is the lamp, as in the transport:
+// armed turns the target danger with a filled centre, a recording take squares it, monitor and notes
+// turn accent. No filled tile, so mute and solo stay the only filled lamps of a header or strip.
+class TrackStateButton : public juce::TextButton
+{
+public:
+    enum class Kind { record, monitor, notes };
+    explicit TrackStateButton(Kind);
+    Kind kind() const { return iconKind; }
+    // A recording take squares the armed target.
+    void setCapturing(bool);
+    bool isCapturing() const { return capturing; }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+    // The glyph's colour for a state, so hosts and tests read the same lamp.
+    static juce::Colour glyphColour(Kind, bool on, bool enabled);
+private:
+    Kind iconKind;
+    bool capturing = false;
+};
+
+// Mute and solo, the only filled lamps everywhere: mute oxblood, solo yellow with a dark label.
+class MuteSoloButton : public juce::TextButton
+{
+public:
+    explicit MuteSoloButton(bool isSolo);
+    static juce::Colour onColour(bool forSolo) { return forSolo ? colours::solo : colours::oxblood; }
+    bool isSolo() const { return solo; }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    bool solo;
+};
+
+// Board 9: the "~" chip on a modulated control: solid accent with a dark glyph, so it reads as a button.
+class ModChip : public juce::Button
+{
+public:
+    ModChip() : juce::Button("~") {}
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+};
+
+// Opens a panel in its own window: a frame with an arrow leaving its top right corner.
+class DetachButton : public juce::Button
+{
+public:
+    explicit DetachButton(const juce::String& accessibleName);
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+};
+
+// A flat text toggle for the status row (BROWSER, the lower-panel switch): no tile, only the text
+// colour changes: the rest colour, text on hover, accent while on.
+class TextToggle : public juce::Button
+{
+public:
+    TextToggle(const juce::String& text, juce::Colour rest, float fontHeight);
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    juce::Colour restColour;
+    float height;
+};
+
+// Two to four exclusive choices on one recessed field well: the lit segment is peacock, the others
+// secondary text. The host maps a click (onSelect) to its command or session edit and reports the
+// value back with setSelected; segments stay real TextButtons for titles, tooltips and focus.
+class SegmentedControl : public juce::Component
+{
+public:
+    explicit SegmentedControl(const juce::StringArray& labels);
+    std::function<void(int)> onSelect;
+    void setSelected(int index);
+    int getSelected() const { return selected; }
+    int size() const { return static_cast<int>(segments.size()); }
+    juce::TextButton& segment(int index) { return *segments[static_cast<size_t>(index)]; }
+    void paint(juce::Graphics&) override;
+    void resized() override;
+private:
+    std::vector<std::unique_ptr<juce::TextButton>> segments;
+    int selected = -1;
+};
+
+// The stereo width knob: paintWidthKnob's fan, gliding to a new value instead of jumping. The host
+// sets the range, default and accessible text.
+class WidthKnob : public juce::Slider
+{
+public:
+    WidthKnob();
+    void paint(juce::Graphics&) override;
+private:
+    void easeTowardValue();
+    float shown = 1.0f;
+    juce::VBlankAttachment vblank { this, [this] { easeTowardValue(); } };
+};
+
 class LookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -139,6 +265,10 @@ public:
     void drawPopupMenuSectionHeader(juce::Graphics&, const juce::Rectangle<int>& area, const juce::String& name) override;
     void getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator, int standardMenuItemHeight,
                                    int& idealWidth, int& idealHeight) override;
+    // A section header is a 22-pixel caption row, not JUCE's 1.5 × item height and 1.25 × width.
+    void getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String& text, int standardMenuItemHeight,
+                                                       int& idealWidth, int& idealHeight,
+                                                       const juce::PopupMenu::Options&) override;
     juce::Font getPopupMenuFont() override;
     int getPopupMenuBorderSize() override;
 };

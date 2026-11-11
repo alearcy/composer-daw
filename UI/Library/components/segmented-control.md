@@ -1,12 +1,12 @@
 ---
 name: Segmented control
 kind: component
-kit: none yet
-status: app-local
-source: [Source/Browser.cpp, Source/StartupChooser.h (StartupModeChoice), Source/AutomationControls.cpp, Source/RackEditor.cpp]
+kit: composer::style::SegmentedControl
+status: mixed
+source: [Source/AutomationControls.cpp (Region | Track), Source/RackEditor.cpp (node modes)]
 tokens: [field, peacock, text, secondary]
 used-in: [side-drawers, settings, track-lanes, fx-rack]
-snapshot: pending
+snapshot: snapshots/shared-controls.png
 ---
 
 # Segmented control
@@ -31,4 +31,13 @@ Each segment is a registry command or a session edit with undo, as its owner def
 
 ## Do / Don't
 - Don't use more than four segments; use a [menu button](menu-button.md).
-- Open issue (UI10.3): four implementations today; becomes one kit `SegmentedControl`.
+
+## Adoption
+The Browser segments and Settings › Startup use the kit control since UI10.3 (Startup used to light `field` instead of peacock). The automation lane's Region | Track pair and the rack node mode rows still lay out their own TextButtons, painted by the same kit LookAndFeel colours; they move with their surfaces.
+
+## Code
+```cpp
+composer::style::SegmentedControl segments { { "Tracks", "Racks", "Plugins" } };
+segments.onSelect = [this](int i) { commands.invoke(segmentCommands[i]); };
+segments.setSelected(shown); // the host reports the value back
+```

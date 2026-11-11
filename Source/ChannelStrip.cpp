@@ -46,83 +46,6 @@ const std::optional<ProjectSession::SendInfo> findSend(const std::vector<Project
 }
 
 //==============================================================================
-ChannelStrip::PowerButton::PowerButton(const juce::String& accessibleName) : juce::Button(accessibleName)
-{
-    setTitle(accessibleName);
-    setTooltip(accessibleName);
-    setDescription(accessibleName);
-    setWantsKeyboardFocus(false);
-    setMouseClickGrabsKeyboardFocus(false);
-}
-
-void ChannelStrip::PowerButton::paintButton(juce::Graphics& g, bool over, bool down)
-{
-    const auto area = getLocalBounds().toFloat();
-    if (over || down)
-    {
-        g.setColour(palette::field.withAlpha(down ? 0.9f : 0.6f));
-        g.fillRoundedRectangle(area.reduced(1.0f), 3);
-    }
-    // Accent on accent would vanish: inside a lit control the on glyph takes the text colour.
-    if (onAccentFill && getToggleState() && isEnabled()) strokeGlyph(g, area, palette::text);
-    else paintGlyph(g, area, getToggleState(), isEnabled(), over);
-}
-
-void ChannelStrip::PowerButton::paintGlyph(juce::Graphics& g, juce::Rectangle<float> area, bool enabled, bool active, bool over)
-{
-    const auto colour = !active ? palette::disabled
-                      : enabled ? (over ? palette::accent.brighter(0.25f) : palette::accent)
-                                : palette::secondary;
-    strokeGlyph(g, area, colour);
-}
-
-void ChannelStrip::PowerButton::strokeGlyph(juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour)
-{
-    // A small button (the mixer's 16 px) keeps a readable ring: the inset shrinks with the size.
-    const auto side = juce::jmin(area.getWidth(), area.getHeight());
-    const auto radius = side * 0.5f - juce::jmin(7.0f, side * 0.22f);
-    const auto centre = area.getCentre();
-    g.setColour(colour);
-    // Power glyph: an arc with a gap at the top plus the vertical bar through it.
-    // JUCE measures a centred arc from "12 o'clock" clockwise, so the gap sits at the top.
-    const auto gap = 0.5f;
-    juce::Path arc;
-    arc.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, gap,
-                      juce::MathConstants<float>::twoPi - gap, true);
-    g.strokePath(arc, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    // The bar runs from above the ring through the gap and stops at the centre, like the ⏻ mark.
-    g.drawLine(centre.x, centre.y - radius - juce::jmin(3.5f, radius * 0.6f), centre.x, centre.y + radius * 0.2f, 1.5f);
-}
-
-ChannelStrip::TapButton::TapButton(const juce::String& accessibleName) : juce::Button(accessibleName)
-{
-    setTitle(accessibleName);
-    setWantsKeyboardFocus(false);
-    setMouseClickGrabsKeyboardFocus(false);
-    setPreFader(false);
-}
-
-void ChannelStrip::TapButton::setPreFader(bool pre)
-{
-    setToggleState(pre, juce::dontSendNotification);
-    setTooltip(pre ? "Pre-fader send: click for post-fader" : "Post-fader send: click for pre-fader");
-    setDescription(getTooltip());
-}
-
-void ChannelStrip::TapButton::paintButton(juce::Graphics& g, bool over, bool down)
-{
-    const auto area = getLocalBounds().toFloat();
-    if (over || down)
-    {
-        g.setColour(palette::field.withAlpha(down ? 0.9f : 0.6f));
-        g.fillRoundedRectangle(area.reduced(1.0f), 3);
-    }
-    // Pre is the exception, so it lights; post (the default) stays quiet.
-    const auto side = juce::jmin(16.0f, juce::jmin(area.getWidth(), area.getHeight()) - 2.0f);
-    style::drawIcon(g, getToggleState() ? style::Icon::sendPre : style::Icon::sendPost, area.withSizeKeepingCentre(side, side),
-                    !isEnabled() ? palette::disabled : getToggleState() ? palette::accent : palette::secondary);
-}
-
 float ChannelStrip::faderFraction(juce::Slider& fader, float meterFraction)
 {
     // MeterBallistics fractions are linear over -60..+6 dB; silence stays at the bottom.
@@ -130,18 +53,7 @@ float ChannelStrip::faderFraction(juce::Slider& fader, float meterFraction)
 }
 
 //==============================================================================
-void ChannelStrip::SlotButton::mouseUp(const juce::MouseEvent& e)
-{
-    // Left click is the everyday action; the option menu lives on the right button only.
-    if (e.mods.isPopupMenu())
-    {
-        if (onMenu) onMenu();
-        return;
-    }
-    juce::TextButton::mouseUp(e);
-}
-
-ChannelStrip::WidthKnob::WidthKnob() : juce::Slider(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox)
+ChannelStrip::WidthKnob::WidthKnob()
 {
     setRange(ProjectSession::minimumWidth, ProjectSession::maximumWidth, 0.01);
     setDoubleClickReturnValue(true, 1.0);
@@ -149,22 +61,6 @@ ChannelStrip::WidthKnob::WidthKnob() : juce::Slider(juce::Slider::RotaryHorizont
     setDescription("Mid/side width for the selected channel: 0% mono, 100% unchanged stereo. "
                    "Double-click resets to 100%. Drag is one undo step.");
     setTooltip(getDescription());
-}
-
-void ChannelStrip::WidthKnob::paint(juce::Graphics& g)
-{
-    // Off screen (snapshots, tests) there are no frames to glide on, so the face shows the value itself.
-    const auto face = isShowing() ? shown : static_cast<float>(getValue());
-    style::paintWidthKnob(g, getLocalBounds().toFloat(), face, isEnabled(), isMouseOverOrDragging(), hasKeyboardFocus(true));
-}
-
-void ChannelStrip::WidthKnob::easeTowardValue()
-{
-    // The fan glides to a new value (reset, another track, undo) instead of jumping.
-    const auto target = static_cast<float>(getValue());
-    if (shown == target) return;
-    shown = std::abs(target - shown) < 0.004f ? target : shown + (target - shown) * 0.35f;
-    repaint();
 }
 
 void ChannelStrip::showAutomationMenu(const juce::String& key, juce::Component& anchor)
@@ -722,7 +618,7 @@ void ChannelStrip::rebuild()
     if (hybrid)
     {
         const auto instrumentName = session.instrumentName(target);
-        auto instrumentSlot = std::make_unique<SlotButton>(
+        auto instrumentSlot = std::make_unique<style::SlotButton>(
             "FX 1: " + (instrumentName == "None" ? juce::String("Choose instrument...") : instrumentName));
         auto& instrument = *instrumentSlot;
         instrument.setTitle(instrument.getButtonText());
@@ -743,7 +639,7 @@ void ChannelStrip::rebuild()
         // FX 1 is an insert, so it carries the same power glyph as every other slot.
         const bool bypassed = session.instrumentBypassed(target);
         styleSlot(instrument, loaded && !bypassed, bypassed);
-        auto power = std::make_unique<PowerButton>("FX 1 instrument power");
+        auto power = std::make_unique<style::PowerButton>("FX 1 instrument power");
         auto& toggle = *power;
         toggle.setToggleState(loaded && !bypassed, juce::dontSendNotification);
         toggle.setEnabled(loaded);
@@ -764,7 +660,7 @@ void ChannelStrip::rebuild()
     {
         const int slot = i;
         const bool bypassed = session.effectBypassed(slot, target);
-        auto openButton = std::make_unique<SlotButton>("FX " + juce::String(firstEffectSlot + i) + ": " + effectNames[i]);
+        auto openButton = std::make_unique<style::SlotButton>("FX " + juce::String(firstEffectSlot + i) + ": " + effectNames[i]);
         auto& open = *openButton;
         open.setTitle(open.getButtonText());
         open.setDescription("Open this insert's editor. Right-click for bypass, order, insert and remove");
@@ -776,7 +672,7 @@ void ChannelStrip::rebuild()
         addAndMakeVisible(open);
         owned.push_back(std::move(openButton));
         styleSlot(open, !bypassed, bypassed);
-        auto power = std::make_unique<PowerButton>("Insert " + juce::String(firstEffectSlot + i) + " power");
+        auto power = std::make_unique<style::PowerButton>("Insert " + juce::String(firstEffectSlot + i) + " power");
         auto& toggle = *power;
         toggle.setToggleState(!bypassed, juce::dontSendNotification);
         toggle.onClick = [this, slot]
@@ -838,7 +734,7 @@ void ChannelStrip::rebuild()
                                       });
                 level.onAutomationMenu = [this, aux, knob = &level]
                 { showAutomationMenu(session.sendAutomationKey(target, aux), *knob); };
-                auto placement = std::make_unique<TapButton>("Send to " + bus.name + " placement");
+                auto placement = std::make_unique<style::TapButton>("Send to " + bus.name + " placement");
                 auto& choose = *placement;
                 choose.setPreFader(send->preFader);
                 choose.onClick = [this, aux]
@@ -869,7 +765,7 @@ void ChannelStrip::rebuild()
                     if (onResult) onResult(session.setSend(target, aux, current->enabled, knob->getValue(), current->preFader));
                 };
                 // A send can be bypassed like an insert, so it ends in the same power glyph.
-                auto power = std::make_unique<PowerButton>("Send to " + bus.name + " power");
+                auto power = std::make_unique<style::PowerButton>("Send to " + bus.name + " power");
                 auto& toggle = *power;
                 toggle.setToggleState(send->enabled, juce::dontSendNotification);
                 toggle.onClick = [this, aux]

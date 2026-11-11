@@ -285,28 +285,16 @@ public:
     StartupModeChoice(Mode current, std::function<void(Mode)> changed) : onChange(std::move(changed))
     {
         setTitle("Startup");
-        for (int i = 0; i < 3; ++i)
-        {
-            auto& button = segments[i];
-            button.setConnectedEdges((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 2 ? juce::Button::ConnectedOnRight : 0));
-            button.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-            button.setColour(juce::TextButton::buttonOnColourId, palette::field);
-            button.onClick = [this, i] { select(modes[i]); if (onChange) onChange(modes[i]); };
-            addAndMakeVisible(button);
-        }
+        segments.onSelect = [this](int i) { select(modes[i]); if (onChange) onChange(modes[i]); };
+        addAndMakeVisible(segments);
         select(current);
     }
     void select(Mode mode)
     {
-        for (int i = 0; i < 3; ++i) segments[i].setToggleState(modes[i] == mode, juce::dontSendNotification);
+        for (int i = 0; i < 3; ++i) if (modes[i] == mode) segments.setSelected(i);
     }
-    void resized() override
-    {
-        auto area = getLocalBounds();
-        const int each = area.getWidth() / 3;
-        for (int i = 0; i < 3; ++i) segments[i].setBounds(i < 2 ? area.removeFromLeft(each) : area);
-    }
-    juce::TextButton segments[3] { juce::TextButton("Show chooser"), juce::TextButton("Reopen last"), juce::TextButton("Start empty") };
+    void resized() override { segments.setBounds(getLocalBounds()); }
+    style::SegmentedControl segments { { "Show chooser", "Reopen last", "Start empty" } };
 
 private:
     static constexpr Mode modes[3] { Mode::chooser, Mode::reopenLast, Mode::empty };

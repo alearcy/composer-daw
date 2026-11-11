@@ -34,7 +34,7 @@ private:
     ProjectSession& session;
     PresetList trackList, rackList;
     PluginList plugins_;
-    juce::TextButton segmentButtons[3] { juce::TextButton("Tracks"), juce::TextButton("Racks"), juce::TextButton("Plugins") };
+    style::SegmentedControl segments { { "Tracks", "Racks", "Plugins" } };
     style::ToolButton closeButton { style::Icon::close, "Close browser" };
     // The left edge drags the width; it sits over the lists, so they keep the panel's full width.
     struct Grip final : juce::Component

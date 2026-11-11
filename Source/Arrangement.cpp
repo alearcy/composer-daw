@@ -1,8 +1,8 @@
 #include "Arrangement.h"
+#include "ColourPicker.h"
 #include "GridControls.h"
 #include "MenuAnchor.h"
 #include "Playhead.h"
-#include "TrackStateButton.h"
 #include "NotePreview.h"
 #include "InlineNotes.h"
 #include "VelocityEntry.h"
@@ -102,9 +102,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     };
     struct Controls : juce::Component
     {
-        struct StateButton : MuteSoloButton
+        struct StateButton : style::MuteSoloButton
         {
-            StateButton(Controls& c, bool s) : MuteSoloButton(s), controls(c), solo(s)
+            StateButton(Controls& c, bool s) : style::MuteSoloButton(s), controls(c), solo(s)
             {
                 onClick = [this] { controls.timeline.toggleState(controls.target, solo); };
             }
@@ -493,8 +493,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         juce::TextButton macrosToggle, automationToggle, takesToggle;
         AutomationModeChip modeChip;
         StateButton mute {*this, false}, solo {*this, true};
-        TrackStateButton arm { TrackStateButton::Kind::record }, monitor { TrackStateButton::Kind::monitor },
-            notes { TrackStateButton::Kind::notes };
+        style::TrackStateButton arm { style::TrackStateButton::Kind::record }, monitor { style::TrackStateButton::Kind::monitor },
+            notes { style::TrackStateButton::Kind::notes };
         juce::TextButton more {"..."};
         RouteButton input {"In"}, output {"Out"}, fx {"FX 1"};
         juce::TextButton mono {"MONO"};
@@ -5673,41 +5673,13 @@ struct Arrangement::ColourDialogWindow : juce::DialogWindow
     void closeButtonPressed() override { owner.cancelColour(); }
     Arrangement& owner;
 };
-struct Arrangement::ColourChooser : juce::Component
-{
-    ColourChooser(Arrangement& a, const juce::String& what, juce::Colour initial)
-        : owner(a),
-          selector(juce::ColourSelector::showColourAtTop | juce::ColourSelector::editableColour
-                 | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace)
-    {
-        selector.setCurrentColour(initial, juce::dontSendNotification);
-        addAndMakeVisible(selector);
-        addAndMakeVisible(okButton);
-        addAndMakeVisible(cancelButton);
-        selector.setTitle(what + " colour picker. Preview here; OK applies one undoable change, Cancel or Escape discards it.");
-        okButton.setTitle("Apply " + what.toLowerCase() + " colour");
-        cancelButton.setTitle("Cancel " + what.toLowerCase() + " colour change");
-        okButton.onClick = [this] { owner.confirmColour(selector.getCurrentColour()); };
-        cancelButton.onClick = [this] { owner.cancelColour(); };
-    }
-    void resized() override
-    {
-        auto area = getLocalBounds().reduced(8);
-        selector.setBounds(area.removeFromTop(area.getHeight() - 40));
-        auto buttons = area.reduced(0, 4);
-        cancelButton.setBounds(buttons.removeFromRight(86));
-        buttons.removeFromRight(8);
-        okButton.setBounds(buttons.removeFromRight(86));
-    }
-    Arrangement& owner;
-    juce::ColourSelector selector;
-    juce::TextButton okButton { "OK" }, cancelButton { "Cancel" };
-};
 void Arrangement::chooseColour(const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> applyColour)
 {
     if (colourDialog) return;
     timeline->cancel();
-    auto* chooser = new ColourChooser(*this, what, initial);
+    auto* chooser = new ColourPicker(what, initial);
+    chooser->onApply = [this](juce::Colour colour) { confirmColour(colour); };
+    chooser->onCancel = [this] { cancelColour(); };
     auto* window = new ColourDialogWindow(*this, what + " Colour", palette::background);
     window->setUsingNativeTitleBar(true);
     window->setResizable(true, false);

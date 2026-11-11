@@ -293,7 +293,7 @@ struct ChannelStripChecks
     require(stripChild<juce::TextButton>(main.strip, "FX 1: Choose instrument...") != nullptr,
         "FX 1 is offered as the instrument slot");
     {
-        auto* emptyPower = stripChild<ChannelStrip::PowerButton>(main.strip, "FX 1 instrument power");
+        auto* emptyPower = stripChild<style::PowerButton>(main.strip, "FX 1 instrument power");
         require(emptyPower != nullptr && !emptyPower->isEnabled() && !emptyPower->getToggleState(),
             "The empty instrument slot shows a disabled power glyph");
     }
@@ -301,7 +301,7 @@ struct ChannelStripChecks
     main.refresh();
     {
         auto* instrumentSlot = stripChild<juce::TextButton>(main.strip, "FX 1: D25 test instrument");
-        auto* instrumentPower = stripChild<ChannelStrip::PowerButton>(main.strip, "FX 1 instrument power");
+        auto* instrumentPower = stripChild<style::PowerButton>(main.strip, "FX 1 instrument power");
         require(instrumentSlot != nullptr && instrumentPower != nullptr, "FX 1 shows the loaded instrument");
         require(instrumentPower->isEnabled() && instrumentPower->getToggleState()
             && instrumentSlot->getRight() <= instrumentPower->getX(),
@@ -309,7 +309,7 @@ struct ChannelStripChecks
         main.toggleInstrumentBypass();
         require(main.session.instrumentBypassed(main.session.trackIdentity(0)), "The glyph bypasses the instrument");
         main.refresh();
-        auto* bypassedPower = stripChild<ChannelStrip::PowerButton>(main.strip, "FX 1 instrument power");
+        auto* bypassedPower = stripChild<style::PowerButton>(main.strip, "FX 1 instrument power");
         require(bypassedPower != nullptr && !bypassedPower->getToggleState(), "The bypassed instrument dims its glyph");
         main.toggleInstrumentBypass();
         require(!main.session.instrumentBypassed(main.session.trackIdentity(0)), "The glyph restores the instrument");
@@ -319,7 +319,7 @@ struct ChannelStripChecks
     require(nameField != nullptr && nameField->getMinimumHorizontalScale() >= 1.0f,
         "A long channel name truncates with an ellipsis instead of shrinking");
     // Arm and monitor share the name line, with no descriptive caption of their own.
-    auto* armOnNameLine = stripChild<TrackStateButton>(main.strip, "Arm");
+    auto* armOnNameLine = stripChild<style::TrackStateButton>(main.strip, "Arm");
     require(armOnNameLine != nullptr && nameField->getY() == armOnNameLine->getY(),
         "Record and monitor sit on the channel-name line");
     require(main.strip.controlCount() > 10, "The strip renders real controls, not only headings");
@@ -391,29 +391,29 @@ struct ChannelStripChecks
     require(main.session.trackSoloed(uiBus), "Solo writes the Tracktion channel state");
 
     // ---- Record arm is one shared state with the track header ---------------------------
-    require(stripChild<TrackStateButton>(main.strip, "Arm") != nullptr
-        && stripChild<TrackStateButton>(main.strip, "Monitor") != nullptr,
+    require(stripChild<style::TrackStateButton>(main.strip, "Arm") != nullptr
+        && stripChild<style::TrackStateButton>(main.strip, "Monitor") != nullptr,
         "The strip uses the same record/monitor icons as the track header");
     main.session.selectTrack(0);
     main.refresh();
-    auto* stripArm = stripChild<TrackStateButton>(main.strip, "Arm");
+    auto* stripArm = stripChild<style::TrackStateButton>(main.strip, "Arm");
     require(stripArm != nullptr && !stripArm->getToggleState()
         && main.session.armedTrackIdentity() != main.session.trackIdentity(0), "The track starts unarmed");
     stripArm->onClick();
     require(main.session.armedTrackIdentity() == main.session.trackIdentity(0), "Strip Arm arms the recorded channel");
     main.refresh();
-    stripArm = stripChild<TrackStateButton>(main.strip, "Arm");
+    stripArm = stripChild<style::TrackStateButton>(main.strip, "Arm");
     require(stripArm != nullptr && stripArm->getToggleState(), "Strip Arm lights up once armed");
     // The other direction: arming from the track header must show in the strip.
     const auto uiHybrid = main.session.trackIdentity(0);
     main.arrangement.onTrackCommand(command::trackArm, uiHybrid);
     require(main.session.armedTrackIdentity() == juce::ValueTree(), "The track header disarms the channel");
     main.refresh();
-    stripArm = stripChild<TrackStateButton>(main.strip, "Arm");
+    stripArm = stripChild<style::TrackStateButton>(main.strip, "Arm");
     require(stripArm != nullptr && !stripArm->getToggleState(), "The strip follows a header disarm");
     main.arrangement.onTrackCommand(command::trackArm, uiHybrid);
     main.refresh();
-    stripArm = stripChild<TrackStateButton>(main.strip, "Arm");
+    stripArm = stripChild<style::TrackStateButton>(main.strip, "Arm");
     require(main.session.armedTrackIdentity() == uiHybrid && stripArm != nullptr && stripArm->getToggleState(),
         "Arming from the track header lights the strip control");
 
@@ -513,11 +513,11 @@ struct ChannelStripChecks
     const auto sendRow = [&main]()
     {
         return std::make_tuple(
-            stripChild<ChannelStrip::TapButton>(main.strip, "Send to FX 1 placement"),
+            stripChild<style::TapButton>(main.strip, "Send to FX 1 placement"),
             stripChild<juce::TextButton>(main.strip, "FX 1"),
             stripChild<juce::Slider>(main.strip, "Send level to FX 1"),
             stripChild<juce::Label>(main.strip, "Send level to FX 1 in dB"),
-            stripChild<ChannelStrip::PowerButton>(main.strip, "Send to FX 1 power"));
+            stripChild<style::PowerButton>(main.strip, "Send to FX 1 power"));
     };
     main.session.selectTrack(0);
     require(main.session.addFxTrack().wasOk(), "Create an FX return for the send checks");

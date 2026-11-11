@@ -1,6 +1,6 @@
 # UI10 — Component library, kit consolidation and layout fixes
 
-Status: approved 2026-11-11 (interview and approval the same day). UI10.1 done 2026-11-11; next: UI10.2 board.
+Status: approved 2026-11-11 (interview and approval the same day). UI10.1, UI10.2 and UI10.3 done 2026-11-11; next: UI10.4 channel strip.
 
 ## Goal
 
@@ -82,10 +82,12 @@ share them. Anything used by a single surface stays app-local and is documented 
 
 The inspector channel strip and the mixer strip become one ordered section model built from the same
 kit components, so they cannot drift. Top to bottom, in signal order as on the mixer strip:
-Input · Trim · Inserts · Sends · Automation mode · Pan / Width · Mute / Solo (Mono on master) ·
-Fader and meter · Output · Name. Track-level concerns that are not part of the signal path — Timing
+Input · Trim · Inserts · Sends · Automation mode · Pan / Width · Fader and meter · Mute / Solo
+(Mono on master) · Output · Name. Track-level concerns that are not part of the signal path — Timing
 (offset, chain latency, PDC wait), Monitoring and Record (arm, monitor, record mode, lanes) — gather
-in one block, at the top or the bottom of the inspector; the board shows both and the user picks.
+in one TRACK block at the top of the inspector (variant A, approved 2026-11-11); on the mixer the
+Record section becomes TRACK at the top of its sections. Width is drawn with the kit fan
+(`paintWidthKnob`) in both strips.
 The mixer's Sections toggles keep governing which mixer sections show; the inspector shows them all.
 
 ### Mixer Sections stays open
@@ -104,6 +106,23 @@ lowest-priority controls leave for the overflow menu as a group, never overlap a
 neighbours by odd amounts. Tiers follow the D18 heights (compact, normal, large); the board fixes the
 exact column order and priorities for track, folder, bus, FX and master rows.
 
+### Plugin picker opens directly (added 2026-11-11)
+
+No menu lists plugins. A click on an empty slot — insert ("Add audio effect…"), instrument ("Choose
+instrument…"), "New FX send…", a Monitor FX slot, an empty rack node — or Replace… opens the existing
+`PluginPicker` call-out beside that slot at once, with no intermediate menu and no second pop-up.
+The picker shows, under a focused search field and a Maker | Category segment: a "New rack" row
+(always first; does what today's New rack command does), FAVOURITES, RECENT (last eight loaded), then
+every installed plugin of every format (VST3, AU, CLAP once D09 lands) grouped by maker, makers
+foldable. It reuses the Browser's Plugins list (D94), so favourites, folding and search match.
+Typing gives one flat ranked list (favourites first), the first row selected; Return or double-click
+loads into the slot as one undo step, Escape closes. The right-click menu of a slot stays short
+(Replace…, Bypass, Open editor, Remove) and lists no plugins. Approved on the board ("Fix 4"),
+2026-11-11. Formats (decided 2026-11-11): one row per plugin, every installed format in its caption,
+the preferred first; Return, double-click and drag load the preferred format, the row's context menu
+offers "Load as <other format>". One new setting, Settings › Plugins › Preferred format (AU | VST3,
+AU by default on macOS), shared with the Browser.
+
 ## Delivery
 
 One task, delivered and approved in order:
@@ -118,6 +137,7 @@ One task, delivered and approved in order:
 4. **UI10.4 Channel strip** — shared section model for inspector and mixer strip.
 5. **UI10.5 Track header** — kit header layout adopted by every row kind.
 6. **UI10.6 Sections menu** — stays open while toggling.
+7. **UI10.7 Plugin picker** — opens directly beside the slot; no plugin lists in menus.
 
 ## Acceptance
 
@@ -151,4 +171,54 @@ plugin editor UIs.
   menu button, segmented control, chip, knob cell, list row, caption and colour picker each have
   several app implementations; power, tap and slot buttons live inside `ChannelStrip`;
   `layoutTrackHeader` is unused by the app.
+- **UI10.2 board drawn (2026-11-11), awaiting approval:** Claude Design canvas
+  [UI10 Component Library](https://claude.ai/artifact/6RnHn2NuooPMSTYongnQqW). Eight artboards:
+  Foundations; Buttons, chips and fields; Faders, knobs, meters, readouts; Menus, lists, callout;
+  Notes, selection, rails, shadows; Fix 1 channel strip (variant A track block on top, recommended,
+  and variant B at the bottom); Fix 2 track header (today vs proposed at 320 and 220 px, column
+  priority table); Fix 3 Sections menu staying open. Open decisions: channel-strip variant A or B;
+  arm/monitor as filled tiles (today) or glyph lamps (proposed); header column priorities.
+- **Channel strip approved (2026-11-11):** variant A, with two user changes applied to the board:
+  Mute / Solo move under the fader (and its readout), above Output, in both strips; Width is drawn as
+  the kit fan of rays with two wavefronts, as the app paints it today. Still open on the board:
+  arm/monitor look, header column priorities.
+- **Board corrected against the running app (2026-11-11)** after the user's screenshots: knobs are a
+  pointer on a field disc (no arc); width is the kit fan; fader + meter carry the dB scale
+  (6 … −48) between them, L / R under the inspector meter; counters are seven-segment; toggle chips
+  (A n, T n, 1 BAR, READ, chain) light peacock; lower-panel tabs sit centred in the status row; new
+  artboard "Chrome and roll as built" records the transport, tool row, global band, status row and a
+  roll excerpt. Library files corrected to match (knob, chip, tabs, fader, level meter, track state
+  button, window).
+- **UI10.2 approved (2026-11-11).** Board: [UI10 Component Library](https://claude.ai/artifact/6RnHn2NuooPMSTYongnQqW). Approved as drawn:
+  channel strip variant A (with Mute / Solo under the fader and the width fan); the mixer Record
+  section becomes TRACK at the top; arm and monitor become glyph lamps (danger target, accent
+  speaker, no filled tile; M and S stay the only filled lamps); track-header columns on the first
+  line, right to left … · S · M · monitor · arm · automation mode · A n · T n · ◆N · inline notes,
+  list-wide columns, dropped whole into the overflow from the end of that order as the header narrows
+  (mode and A n from 300 px, T n from 360, ◆N from 400, notes from 440), compact rows keeping the same
+  column centres; Sections menu stays open while toggling; the lower-panel tabs become flat text
+  EDITOR · MIXER · FX RACKS in the status row (10-px uppercase, secondary off, accent shown, 1 × 10
+  divider between items, 20-px hit targets), as BROWSER. Italian legacy labels ("Normale", "Note
+  selezionate") are renamed in English in UI10.3.
+- **UI10.3 done (2026-11-11).** Moved into the kit (`UI/ComposerStyleKit`, 1.5.0): `PowerButton`, `TapButton`,
+  `SlotButton`, `TrackStateButton` (now glyph lamps: armed target danger, monitor/notes accent, no
+  filled tile), `MuteSoloButton`, `ModChip`, `DetachButton`, `WidthKnob` (the app keeps only its range
+  and text), plus new `TextToggle` and `SegmentedControl`. The app's private copies in
+  `ChannelStrip.h`, `TrackStateButton.h` (deleted) and `RackEditor.cpp` are gone; every surface uses
+  the kit classes. The status row's lower-panel switch is flat text EDITOR · MIXER · FX RACKS with
+  divider ticks, BROWSER the same `TextToggle`. Browser and Settings › Startup use the kit segments
+  (Startup now lights peacock). The kit `LookAndFeel` honours a button's own text colour, so the
+  inspector's record-mode word and bypassed slot labels show the colours the app already set. The
+  colour picker content is `Source/ColourPicker.h` (JUCE's `ColourSelector` is in juce_gui_extra,
+  which the kit does not link). English labels replace the legacy Italian ones in the roll inspector,
+  the tool row (Length, Straight / Triplet / Dotted, 1 bar) and the roll's accessible text.
+  Decisions: menu buttons stay kit-painted TextButtons/ComboBoxes with the "▾" convention (no new
+  class); the knob cell and section headings move with UI10.4's shared section model, list rows with
+  UI10.7's shared plugin list. Proof: kit tests 1/1 (new widget checks), app build and ctest 9/9;
+  gallery and `UI/Library/snapshots/` refreshed. Not verified: the running app (visual and gestures);
+  status/undo messages in `ProjectSession.cpp` and a few dialogs are still Italian.
+- **Menu margins (2026-11-11, after the user's app check):** section headers had JUCE's default size
+  (1.5 × the 26-pixel row and 1.25 × the width), which padded every sectioned menu; the kit now sizes
+  them as 22-pixel caption rows (kit test). Six command names with "…" rendered as mojibake and are
+  now UTF-8. Kit tests 1/1, app ctest 9/9. User GUI check of UI10.3: approved except these margins.
 

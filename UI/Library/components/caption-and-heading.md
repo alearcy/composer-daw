@@ -18,4 +18,7 @@ snapshot: pending
 - **Readout**: a value with its unit in `secondary` small text ("Latency: 128 smp / 2.90 ms").
 - **Page heading**: 16 px `text`.
 
-Open issue (UI10.3): each surface builds its own captions and headings; one kit helper.
+Open issue (UI10.4): each surface builds its own captions and headings; one kit helper.
+
+## Plan
+Section headings and captions become one kit helper with UI10.4's shared strip sections.

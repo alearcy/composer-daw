@@ -461,7 +461,7 @@ struct ChromeChecks
         roll.refresh();
         juce::Component* ruler = nullptr;
         for (auto* child : roll.getChildren())
-            if (child->getTitle().startsWith("Battute")) ruler = child;
+            if (child->getTitle().startsWith("Bars and grid")) ruler = child;
         require(ruler != nullptr, "Editor part resize ruler");
         juce::String status;
         roll.onStatus = [&status](juce::String text) { status = text; };

@@ -29,5 +29,6 @@ Open: the menu anchors under the button (see F04 menu anchoring). Disabled: `dis
 ## Do / Don't
 - Do use it beyond four choices; up to four exclusive choices are a [segmented control](segmented-control.md).
 - Don't truncate the value; the button or its column grows.
-- Open issue (UI10.3): ComboBox, `ShapeMenuButton` and hand-made "▾" TextButtons are three
-  implementations of one component; consolidate into one kit `MenuButton`.
+
+## Decision (UI10.3)
+No new class: a menu button is a kit-painted `juce::TextButton` or `juce::ComboBox` whose text follows the value convention above. `ShapeMenuButton` stays the one subclass because it draws the shape glyph. A new menu button needs no new painter.

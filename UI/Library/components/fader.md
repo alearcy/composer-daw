@@ -14,9 +14,13 @@ snapshot: pending (kit test already renders slider-travel.png)
 Level and other linear values with a physical feel; the character element of the UI.
 
 ## Anatomy
-A recessed travel slot (`field` groove with a `divider` rim, readable on `background` and `panel`),
-a vector satin cap with a central index line and a short contained shadow. A host-set thumb colour
+A recessed 6-pixel travel slot (`field` groove with a `divider` rim, readable on `background` and
+`panel`), a vector satin cap (vertical gradient `capLight` → `capDark`) with a central index line in
+`background` at 65 % and a short contained shadow; keyboard focus adds an `accent` edge. A host-set thumb colour
 tints the satin (routing channels use their role colour).
+
+## Scale
+Always paired with the [level meter](level-meter.md) scale: 6, 0, −6, −12, −24, −36, −48 between fader and meter.
 
 ## Metrics
 Vertical cap 22 × 40 (thumb radius 21); horizontal thumb radius 14. Channel strip fader at least 208

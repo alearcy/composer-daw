@@ -1,12 +1,12 @@
 ---
 name: Mute and solo
 kind: component
-kit: none yet (colours::solo is in the kit)
-status: app-local
-source: [Source/TrackStateButton.h (MuteSoloButton), Source/Arrangement.cpp, Source/Mixer.cpp]
+kit: composer::style::MuteSoloButton (colours::solo, colours::oxblood)
+status: kit
+source: [Source/Arrangement.cpp, Source/Mixer.cpp] (subclasses for sweep gestures)
 tokens: [oxblood, solo, field, text]
 used-in: [track-header, channel-strip, mixer]
-snapshot: pending
+snapshot: snapshots/shared-controls.png
 ---
 
 # Mute and solo

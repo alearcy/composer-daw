@@ -25,3 +25,10 @@ One commit is one undo step.
 
 ## Do / Don't
 - Don't open a separate window for a single-object edit.
+
+## Plugin picker (approved UI10.7, 2026-11-11)
+The one way to choose a plugin. It opens directly beside the slot that asked (no menu step, no second
+pop-up): focused search, Maker | Category segment, a "New rack" row first, FAVOURITES, RECENT, then
+every plugin grouped by maker (the Browser's Plugins list). One row per plugin, its installed formats
+in the caption with the preferred one first (Settings › Plugins › Preferred format, AU by default on
+macOS); the row's context menu loads another format. No menu ever lists plugins.

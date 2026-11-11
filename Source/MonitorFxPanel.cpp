@@ -96,7 +96,7 @@ void MonitorFxPanel::paint(juce::Graphics& g)
         const auto name = slot.description.name + (slot.error.isNotEmpty() ? " (missing)" : "");
         g.drawText(name, r.withTrimmedLeft(10).withTrimmedRight(34), juce::Justification::centredLeft, true);
         // The track inserts' power glyph: accent while on, secondary while bypassed.
-        ChannelStrip::PowerButton::paintGlyph(g, chip(r).toFloat(), !slot.bypassed, row.pair.available, false);
+        style::PowerButton::paintGlyph(g, chip(r).toFloat(), !slot.bypassed, row.pair.available, false);
     }
     if (dragging && dropIndex >= 0 && dragPair)
         for (const auto& row : rows)

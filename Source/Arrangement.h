@@ -168,7 +168,6 @@ private:
     void takeLaneHeaderAction(const juce::ValueTree& track, int take, bool rename) const;
     juce::TextEditor* nameField() const;
     struct Timeline;
-    struct ColourChooser;
     struct ColourDialogWindow;
     // D66: part-menu actions of the Takes submenu (the take index is added to the per-take ones).
     static constexpr int takeActionLanes = 1000, takeActionFlatten = 1001, takeActionWhole = 1100,

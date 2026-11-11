@@ -90,21 +90,21 @@ Code. Omit a section only when it would be empty.
 | [tool-button](components/tool-button.md) | Borderless glyph button, tool and transport lamps | kit |
 | [text-button](components/text-button.md) | Flat field button, primary (peacock) variant | kit |
 | [checkbox](components/checkbox.md) | Toggle with label | kit |
-| [menu-button](components/menu-button.md) | Combo box and "Name: value ▾" prefixed menu button | mixed |
-| [segmented-control](components/segmented-control.md) | Row of 2–4 exclusive segments | app-local |
+| [menu-button](components/menu-button.md) | Combo box and "Name: value ▾" prefixed menu button | kit |
+| [segmented-control](components/segmented-control.md) | Row of 2–4 exclusive segments | mixed |
 | [text-field](components/text-field.md) | Native text field, inline rename, typed value | mixed |
 | [fader](components/fader.md) | Linear slider with satin cap and recessed travel | kit |
 | [knob](components/knob.md) | Rotary control | kit |
 | [knob-cell](components/knob-cell.md) | Knob with caption and value on two lines | app-local |
-| [width-knob](components/width-knob.md) | Stereo width fan | mixed |
-| [mute-solo](components/mute-solo.md) | The two lamps: mute oxblood, solo yellow | app-local |
-| [track-state-button](components/track-state-button.md) | Record arm, monitor, inline notes | app-local |
-| [power-button](components/power-button.md) | Bypass / on-off glyph | app-local |
-| [slot-button](components/slot-button.md) | Insert, instrument and send slot | app-local |
-| [tap-button](components/tap-button.md) | Send pre/post-fader glyph | app-local |
-| [chip](components/chip.md) | Small toggle chips: A n, T n, ◆N, LIST, READ, ~ | app-local |
+| [width-knob](components/width-knob.md) | Stereo width fan | kit |
+| [mute-solo](components/mute-solo.md) | The two lamps: mute oxblood, solo yellow | kit |
+| [track-state-button](components/track-state-button.md) | Record arm, monitor, inline notes | kit |
+| [power-button](components/power-button.md) | Bypass / on-off glyph | kit |
+| [slot-button](components/slot-button.md) | Insert, instrument and send slot | kit |
+| [tap-button](components/tap-button.md) | Send pre/post-fader glyph | kit |
+| [chip](components/chip.md) | Small toggle chips: A n, T n, ◆N, LIST, READ, ~ | kit |
 | [automation-mode-chip](components/automation-mode-chip.md) | Read / Touch / Latch / Write chip | mixed |
-| [detach-button](components/detach-button.md) | Open-in-window glyph | app-local |
+| [detach-button](components/detach-button.md) | Open-in-window glyph | kit |
 | [menus](components/menus.md) | Context, pop-up and menu-bar menus | kit |
 | [list-row](components/list-row.md) | Rows in browser, playlist, pickers, chooser | app-local |
 | [callout](components/callout.md) | Anchored editing pop-over | app-local |

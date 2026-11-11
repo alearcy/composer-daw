@@ -27,7 +27,12 @@ output, and the name box tinted by the track or role colour. A macro column (72 
 ◂ to close) can open right of a strip.
 
 ## Rules
+- Spacing (approved 2026-11-11): the strip has 8 px top, 5 px side and 6 px bottom padding; its
+  sections (TRACK, Input, Trim, Inserts, Sends, Automation, Pan / Width, Fader, M/S, Output + name)
+  are groups 12 px apart with 3 px between rows inside a group. Never rules between them.
 - A strip's colour tints only its name box, never its background; selection uses the
   [selection edge](../components/selection-edge.md).
 - Fader caps of routing channels take their role colour.
-- The Sections menu stays open while toggling (UI10.6); each toggle is a registry command.
+- The Sections menu stays open while toggling (UI10.6, approved); each toggle is a registry command.
+- Approved (UI10.4): the Record section becomes TRACK at the top of the strip, and Mute / Solo move
+  under the fader readout, above the output.

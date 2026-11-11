@@ -199,7 +199,8 @@ private:
         int startY = 0;
     };
     EditorDivider editorDivider;
-    juce::TextButton editorButton { "Editor" };
+    // UI10: the lower-panel switch is flat text in the status row, divided by short divider ticks.
+    style::TextToggle editorButton { "EDITOR", palette::secondary, style::metrics::small };
     style::ToolButton closeEditorButton { style::Icon::close, "Close MIDI editor" };
     // D91: the editor's fits, lit while pressing again would return to the previous view.
     style::ToolButton rollFitWidthButton { style::Icon::fitWidth, "Fit piano roll width" },
@@ -229,9 +230,10 @@ private:
     juce::Viewport inspectorViewport;
     ChannelStrip strip;
     Mixer mixer { session };
-    juce::TextButton mixerButton { "Mixer" }, mixerSectionsButton { "Sections" };
+    style::TextToggle mixerButton { "MIXER", palette::secondary, style::metrics::small };
+    juce::TextButton mixerSectionsButton { "Sections" };
     RackEditor rackEditor { session };
-    juce::TextButton racksButton { "FX Racks" };
+    style::TextToggle racksButton { "FX RACKS", palette::secondary, style::metrics::small };
     // D53: the playlist docked right of the arrangement; view state, not saved.
     PlaylistPanel playlistPanel { session };
     bool playlistVisible = false;
@@ -241,27 +243,14 @@ private:
     // D94: the Browser, the dock's third occupant; view state, not saved (its width and segment are per user).
     Browser browser { session };
     bool browserVisible = false;
-    // The status row's right end. Like the channel strip toggle it changes the caption's colour only:
-    // text at rest, accent while the Browser shows (the kit's text buttons ignore their "on" text colour).
-    struct BrowserToggle final : juce::Button
-    {
-        BrowserToggle() : juce::Button("BROWSER") {}
-        void paintButton(juce::Graphics& g, bool over, bool down) override
-        {
-            auto c = getToggleState() ? palette::accent : palette::text;
-            if (over || down) c = c.brighter(0.12f);
-            g.setFont(style::font(style::metrics::body));
-            g.setColour(c);
-            g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centred, false);
-            if (hasKeyboardFocus(false)) { g.setColour(palette::text); g.drawRect(getLocalBounds(), 1); }
-        }
-    } browserButton;
+    // The status row's right end: flat text, accent while the Browser shows (UI10, as the panel switch).
+    style::TextToggle browserButton { "BROWSER", palette::text, style::metrics::small };
     PresetSaver trackSaver;
     juce::ScopedMessageBox instrumentQuestion;
     void updateMonitorFx();
     bool inspectorVisible = true;
     juce::Label subtitle, selectedCount, inspectorTitle, status, help, snapLabel, lengthLabel, legatoLabel;
-    juce::TextButton duplicateButton { "Duplica" }, deleteButton { "Elimina" },
+    juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" },
         legatoButton { "Legato" };
     // D47: the legato overlap in ticks, an application setting.
     juce::TextEditor legatoField;
@@ -314,7 +303,7 @@ private:
     // D60: opens the Monitor FX panel; lit while Monitor is on.
     juce::TextButton monitorFxButton { "MONITOR FX" };
     // D60: Monitor on/off beside MONITOR, the track inserts' power glyph (lit = on).
-    ChannelStrip::PowerButton monitorBypassButton { "Monitor on/off" };
+    style::PowerButton monitorBypassButton { "Monitor on/off" };
     int tapFlashTicks = 0;
     int captureTicks = 0;
     void updateCaptureButton();

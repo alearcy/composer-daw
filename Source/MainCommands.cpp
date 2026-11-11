@@ -96,7 +96,7 @@ void MainComponent::initialiseCommands()
     // D42 tempo track: the edits act on the tempo row; insertion and collapsing work from anywhere.
     add(command::insertTempoPoint, "Insert tempo point at playhead", "Tempo", "Add a tempo point at the playhead with the tempo there", {},
         [this] { arrangement.performCommand(command::insertTempoPoint); arrangement.focusTempo(); }, editable);
-    add(command::editTempoPoint, "Edit tempo point value…", "Tempo", "Type the BPM of the selected tempo point; Enter commits, Escape cancels", {},
+    add(command::editTempoPoint, juce::String::fromUTF8("Edit tempo point value…"), "Tempo", "Type the BPM of the selected tempo point; Enter commits, Escape cancels", {},
         arrange(command::editTempoPoint), [this] { return commandContext() == CommandContext::tempo && arrangement.tempoHasSelection(); });
     add(command::tempoPointRamp, "Tempo point: ramp to next", "Tempo", "Toggle the selected tempo points between a linear ramp to the next point and a step", {},
         arrange(command::tempoPointRamp), [this] { return commandContext() == CommandContext::tempo && arrangement.tempoHasSelection(); });
@@ -110,7 +110,7 @@ void MainComponent::initialiseCommands()
         [this] { locateMarker(marker::previous(session.markers(), session.positionInBeats()), "No marker before the playhead"); }, editable);
     add(command::nextMarker, "Go to next marker", "Markers", "Move the playhead to the next marker on any marker track", {},
         [this] { locateMarker(marker::next(session.markers(), session.positionInBeats()), "No marker after the playhead"); }, editable);
-    add(command::goToMarker, "Go to marker…", "Markers", "Type a marker id or part of its name to move the playhead there", {},
+    add(command::goToMarker, juce::String::fromUTF8("Go to marker…"), "Markers", "Type a marker id or part of its name to move the playhead there", {},
         [this] { showGoToMarker(); }, editable);
     for (int n = 1; n <= 9; ++n)
         add(command::goToMarker1 + n - 1, "Go to marker " + juce::String(n), "Markers", "Move the playhead to the marker with id " + juce::String(n), {},
@@ -285,7 +285,7 @@ void MainComponent::initialiseCommands()
     { const auto* entry = commands.find(id); const auto binding = commands.shortcut(id); return entry ? entry->name + (binding.isEmpty() ? juce::String() : juce::String::fromUTF8(" · ") + binding) : juce::String(); };
     // D28: controller lanes. The lane is view state of the part; the data is real MIDI in the clip.
     const auto hasLane = [this, hasPart] { return hasPart() && roll.controllerLaneType() >= 0; };
-    add(command::addControllerLane, "Add controller lane…", "View", "Show a MIDI controller below the notes; lanes stack above velocity", {},
+    add(command::addControllerLane, juce::String::fromUTF8("Add controller lane…"), "View", "Show a MIDI controller below the notes; lanes stack above velocity", {},
         [this] { showControllerLaneMenu(); }, hasPart);
     add(command::removeControllerLane, "Remove controller lane", "View", "Remove the focused controller lane from this part; its data stays in the part", {},
         [this] { showResult(session.removeControllerLane(session.selectedPart(), roll.controllerLaneType())); refresh(); }, hasLane);
@@ -304,7 +304,7 @@ void MainComponent::initialiseCommands()
         [this] { roll.renameControllerLane(); }, hasLane);
     // D43: the document's meter. The command and the ruler context menu are the same menu, so the
     // meter is reachable from Commands search, from an assigned keystroke and from the bar itself.
-    add(command::insertTimeSignature, "Time signature…", "Edit", "Set the meter of the bar under the playhead, or remove the change there", {},
+    add(command::insertTimeSignature, juce::String::fromUTF8("Time signature…"), "Edit", "Set the meter of the bar under the playhead, or remove the change there", {},
         [this] { arrangement.showMeterMenuAtPlayhead(); }, editable);
     // D44: timeline rows are document view state; the last row on cannot be turned off.
     const int rowCommands[] { command::toggleRulerBars, command::toggleRulerTimecode, command::toggleRulerTime, command::toggleRulerSamples };
@@ -315,7 +315,7 @@ void MainComponent::initialiseCommands()
             juce::String("Show or hide the ") + timecode::name(format) + " row in both rulers", {},
             [this, format] { if (showResult(session.toggleRulerRow(format))) { refresh(); roll.resized(); } }, editable);
     }
-    add(command::timecodeSettings, "Timecode settings…", "View", "Choose the frame rate and the timecode at project start", {},
+    add(command::timecodeSettings, juce::String::fromUTF8("Timecode settings…"), "View", "Choose the frame rate and the timecode at project start", {},
         [this] { showTimecodeSettings(); }, editable);
     // D31: chase is an application setting, not musical state: it never dirties the document.
     add(command::chaseMidiState, "Chase MIDI state on locate", "Transport", "Restore controllers, pitch bend, channel pressure and aftertouch from the parts before the play position", {},
@@ -986,7 +986,7 @@ void MainComponent::initialiseCommands()
     add(command::legato, "Legato", "Piano Roll", "Extend each selected note to the next attack of its part plus the overlap ticks; same pitches never overlap", {},
         [this] { roll.legato(session.legatoOverlapTicks()); },
         [this, hasPart] { return hasPart() && (editorOpen || commandContext() == CommandContext::inlineNotes) && !roll.selectedNotes().empty(); });
-    add(command::editVelocity, "Edit velocity value…", "Piano Roll", "Type the velocity of the selected notes (1–127) over the dot; Enter applies, Escape cancels", {},
+    add(command::editVelocity, juce::String::fromUTF8("Edit velocity value…"), "Piano Roll", "Type the velocity of the selected notes (1–127) over the dot; Enter applies, Escape cancels", {},
         [this]
         {
             if (commandContext() == CommandContext::inlineNotes) { if (!arrangement.editVelocity()) showStatus("Show the inline velocity lane to type a velocity", true); }

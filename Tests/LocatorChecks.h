@@ -203,7 +203,7 @@ struct LocatorChecks
         juce::Viewport* viewport = nullptr;
         for (auto* child : roll.getChildren())
         {
-            if (child->getTitle().startsWith("Battute")) ruler = child;
+            if (child->getTitle().startsWith("Bars and grid")) ruler = child;
             if (auto* v = dynamic_cast<juce::Viewport*>(child)) viewport = v;
         }
         require(ruler != nullptr && roll.rulerHeight() == roll.locatorTop() + locator::bandHeight, "The roll ruler closes with the band");

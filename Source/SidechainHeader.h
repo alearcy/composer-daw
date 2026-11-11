@@ -135,7 +135,7 @@ private:
     ProjectSession& session;
     juce::ValueTree plugin;
     std::function<void()> onChange;
-    ChannelStrip::PowerButton power { "Sidechain power" };
+    style::PowerButton power { "Sidechain power" };
     juce::TextButton selector;
 };
 }

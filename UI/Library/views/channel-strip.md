@@ -25,8 +25,8 @@ Section headings are 11-px uppercase `secondary`; sections are separated by spac
   only. MIDI tracks label the first slot **Plugin**. M/S appear once.
 - Every section stays reachable by scrolling; a hidden drawer gives its width back.
 
-## UI10.4 target (pending board)
-Same order and components as the [mixer strip](mixer.md), top to bottom: Input, Trim, Inserts,
-Sends, Automation mode, Pan / Width, Mute / Solo, Fader and meter, Output, Name. Timing, Monitoring
-and Record gather in one track block at the top or the bottom (the board decides). One shared
-section model builds both strips.
+## UI10.4 target (approved 2026-11-11, board "Fix 1")
+Name as the title, then a TRACK block (arm, monitor, record mode, offset, chain latency / PDC wait,
+lanes), then the signal chain in the [mixer strip](mixer.md)'s order: Input, Trim, Inserts, Sends,
+Automation mode, Pan / Width, Fader and meter with its readout, Mute / Solo, Output. Width is the
+[width knob](../components/width-knob.md) fan. One shared section model builds both strips.

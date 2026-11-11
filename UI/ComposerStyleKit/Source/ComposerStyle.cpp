@@ -329,6 +329,245 @@ void ToolButton::paintButton(juce::Graphics& g, bool over, bool down)
     }
 }
 
+namespace
+{
+// A quiet hover/press wash for glyph-only buttons; at rest they paint no tile at all.
+void paintGlyphHover(juce::Graphics& g, juce::Rectangle<float> area, bool over, bool down)
+{
+    if (!over && !down) return;
+    g.setColour(colours::field.withAlpha(down ? 0.9f : 0.6f));
+    g.fillRoundedRectangle(area.reduced(1.0f), 3);
+}
+void strokePowerGlyph(juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour)
+{
+    // A small button (the mixer's 16 px) keeps a readable ring: the inset shrinks with the size.
+    const auto side = juce::jmin(area.getWidth(), area.getHeight());
+    const auto radius = side * 0.5f - juce::jmin(7.0f, side * 0.22f);
+    const auto centre = area.getCentre();
+    g.setColour(colour);
+    // An arc with a gap at the top plus the bar through it; JUCE measures arcs from 12 o'clock.
+    const auto gap = 0.5f;
+    juce::Path arc;
+    arc.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, gap, juce::MathConstants<float>::twoPi - gap, true);
+    g.strokePath(arc, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.drawLine(centre.x, centre.y - radius - juce::jmin(3.5f, radius * 0.6f), centre.x, centre.y + radius * 0.2f, 1.5f);
+}
+}
+
+PowerButton::PowerButton(const juce::String& accessibleName) : juce::Button(accessibleName)
+{
+    setTitle(accessibleName); setTooltip(accessibleName); setDescription(accessibleName);
+    setWantsKeyboardFocus(false); setMouseClickGrabsKeyboardFocus(false);
+}
+void PowerButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const auto area = getLocalBounds().toFloat();
+    paintGlyphHover(g, area, over, down);
+    // Accent on accent would vanish: inside a lit control the on glyph takes the text colour.
+    if (onAccentFill && getToggleState() && isEnabled()) strokePowerGlyph(g, area, colours::text);
+    else paintGlyph(g, area, getToggleState(), isEnabled(), over);
+}
+void PowerButton::paintGlyph(juce::Graphics& g, juce::Rectangle<float> area, bool on, bool available, bool over)
+{
+    strokePowerGlyph(g, area, !available ? colours::disabled
+                              : on ? (over ? colours::accent.brighter(0.25f) : colours::accent) : colours::secondary);
+}
+
+TapButton::TapButton(const juce::String& accessibleName) : juce::Button(accessibleName)
+{
+    setTitle(accessibleName);
+    setWantsKeyboardFocus(false); setMouseClickGrabsKeyboardFocus(false);
+    setPreFader(false);
+}
+void TapButton::setPreFader(bool pre)
+{
+    setToggleState(pre, juce::dontSendNotification);
+    setTooltip(pre ? "Pre-fader send: click for post-fader" : "Post-fader send: click for pre-fader");
+    setDescription(getTooltip());
+}
+void TapButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const auto area = getLocalBounds().toFloat();
+    paintGlyphHover(g, area, over, down);
+    // Pre is the exception, so it lights; post (the default) stays quiet.
+    const auto side = juce::jmin(16.0f, juce::jmin(area.getWidth(), area.getHeight()) - 2.0f);
+    drawIcon(g, getToggleState() ? Icon::sendPre : Icon::sendPost, area.withSizeKeepingCentre(side, side),
+             !isEnabled() ? colours::disabled : getToggleState() ? colours::accent : colours::secondary);
+}
+
+void SlotButton::mouseUp(const juce::MouseEvent& e)
+{
+    // Left click is the everyday action; the option menu lives on the right button only.
+    if (e.mods.isPopupMenu()) { if (onMenu) onMenu(); return; }
+    juce::TextButton::mouseUp(e);
+}
+
+TrackStateButton::TrackStateButton(Kind k) : iconKind(k) {}
+void TrackStateButton::setCapturing(bool value)
+{
+    if (capturing == value) return;
+    capturing = value;
+    repaint();
+}
+juce::Colour TrackStateButton::glyphColour(Kind k, bool on, bool enabled)
+{
+    const auto c = !on ? colours::text : k == Kind::record ? colours::danger : colours::accent;
+    return enabled ? c : c.withAlpha(0.35f);
+}
+void TrackStateButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const auto rect = getLocalBounds().toFloat().reduced(1);
+    paintGlyphHover(g, getLocalBounds().toFloat(), over, down);
+    const bool on = getToggleState() || (iconKind == Kind::record && capturing);
+    const auto ink = glyphColour(iconKind, on, isEnabled());
+    g.setColour(ink);
+    const auto cx = rect.getCentreX(), cy = rect.getCentreY();
+    if (iconKind == Kind::record)
+    {
+        g.drawEllipse(cx - 7, cy - 7, 14, 14, 1);
+        if (capturing) g.fillRect(cx - 4, cy - 4, 8.0f, 8.0f);
+        else if (getToggleState()) g.fillEllipse(cx - 4, cy - 4, 8, 8);
+        else g.drawEllipse(cx - 3, cy - 3, 6, 6, 1);
+    }
+    else if (iconKind == Kind::notes)
+    {
+        // Three staggered note bars: a miniature piano roll.
+        g.fillRect(cx - 7, cy + 2, 6.0f, 2.0f);
+        g.fillRect(cx - 2, cy - 2, 5.0f, 2.0f);
+        g.fillRect(cx + 2, cy - 6, 5.0f, 2.0f);
+    }
+    else
+    {
+        juce::Path speaker;
+        speaker.startNewSubPath(cx - 7, cy - 3); speaker.lineTo(cx - 4, cy - 3);
+        speaker.lineTo(cx, cy - 6); speaker.lineTo(cx, cy + 6);
+        speaker.lineTo(cx - 4, cy + 3); speaker.lineTo(cx - 7, cy + 3); speaker.closeSubPath();
+        g.fillPath(speaker);
+        if (getToggleState())
+        {
+            juce::Path wave;
+            wave.startNewSubPath(cx + 3, cy - 5); wave.quadraticTo(cx + 8, cy, cx + 3, cy + 5);
+            g.strokePath(wave, juce::PathStrokeType(1.5f));
+        }
+        else g.drawLine(cx + 3, cy - 4, cx + 7, cy + 4, 1.5f);
+    }
+    if (hasKeyboardFocus(true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
+}
+
+MuteSoloButton::MuteSoloButton(bool isSolo) : solo(isSolo)
+{
+    juce::TextButton::setButtonText(solo ? "S" : "M");
+    setClickingTogglesState(true);
+    setColour(juce::TextButton::buttonOnColourId, onColour(solo));
+    setTooltip(solo ? "Solo this channel" : "Mute this channel");
+}
+void MuteSoloButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    getLookAndFeel().drawButtonBackground(g, *this, colours::field, over, down);
+    g.setColour(getToggleState() ? foregroundFor(onColour(solo)) : colours::text.withAlpha(isEnabled() ? 1.0f : 0.4f));
+    g.setFont(font(metrics::small));
+    g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+    if (hasKeyboardFocus(true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
+}
+
+void ModChip::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    g.setColour(down ? colours::accent.darker(0.2f) : over ? colours::accent.brighter(0.15f) : colours::accent);
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), 2.0f);
+    g.setColour(colours::background);
+    g.setFont(font(13.0f).boldened());
+    g.drawText("~", getLocalBounds().translated(0, -1), juce::Justification::centred, false);
+}
+
+DetachButton::DetachButton(const juce::String& accessibleName) : juce::Button(accessibleName) { setTitle(accessibleName); }
+void DetachButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const auto area = getLocalBounds().toFloat().reduced(3.0f);
+    g.setColour(down ? colours::accent : over ? colours::text : colours::secondary);
+    juce::Path frame;
+    frame.startNewSubPath(area.getCentreX(), area.getY());
+    frame.lineTo(area.getX(), area.getY());
+    frame.lineTo(area.getX(), area.getBottom());
+    frame.lineTo(area.getRight(), area.getBottom());
+    frame.lineTo(area.getRight(), area.getCentreY());
+    g.strokePath(frame, juce::PathStrokeType(1.4f));
+    juce::Path arrow;
+    arrow.startNewSubPath(area.getCentreX() - 1, area.getCentreY() + 1);
+    arrow.lineTo(area.getRight(), area.getY());
+    arrow.startNewSubPath(area.getRight() - 5, area.getY());
+    arrow.lineTo(area.getRight(), area.getY());
+    arrow.lineTo(area.getRight(), area.getY() + 5);
+    g.strokePath(arrow, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+TextToggle::TextToggle(const juce::String& text, juce::Colour rest, float fontHeight)
+    : juce::Button(text), restColour(rest), height(fontHeight)
+{
+    setTitle(text);
+}
+void TextToggle::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const auto c = !isEnabled() ? colours::disabled : getToggleState() ? colours::accent
+                 : (over || down) ? colours::text : restColour;
+    g.setFont(font(height));
+    g.setColour(c);
+    g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+    if (hasKeyboardFocus(false)) { g.setColour(colours::accent); g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 2.0f, 1.0f); }
+}
+
+SegmentedControl::SegmentedControl(const juce::StringArray& labels)
+{
+    const int count = labels.size();
+    for (int i = 0; i < count; ++i)
+    {
+        auto button = std::make_unique<juce::TextButton>(labels[i]);
+        button->setTitle(labels[i]);
+        button->setClickingTogglesState(false);
+        button->setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        button->setColour(juce::TextButton::buttonOnColourId, colours::peacock);
+        button->setColour(juce::TextButton::textColourOffId, colours::secondary);
+        button->setColour(juce::TextButton::textColourOnId, foregroundFor(colours::peacock));
+        button->setConnectedEdges((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < count - 1 ? juce::Button::ConnectedOnRight : 0));
+        button->onClick = [this, i] { if (onSelect) onSelect(i); };
+        addAndMakeVisible(*button);
+        segments.push_back(std::move(button));
+    }
+}
+void SegmentedControl::setSelected(int index)
+{
+    selected = index;
+    for (int i = 0; i < size(); ++i) segments[static_cast<size_t>(i)]->setToggleState(i == index, juce::dontSendNotification);
+}
+void SegmentedControl::paint(juce::Graphics& g)
+{
+    g.setColour(colours::field);
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), 2.0f);
+}
+void SegmentedControl::resized()
+{
+    auto area = getLocalBounds().reduced(1);
+    if (segments.empty()) return;
+    const int each = area.getWidth() / size();
+    for (int i = 0; i < size(); ++i)
+        segments[static_cast<size_t>(i)]->setBounds(i < size() - 1 ? area.removeFromLeft(each) : area);
+}
+
+WidthKnob::WidthKnob() : juce::Slider(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox) {}
+void WidthKnob::paint(juce::Graphics& g)
+{
+    // Off screen (snapshots, tests) there are no frames to glide on, so the face shows the value itself.
+    const auto face = isShowing() ? shown : static_cast<float>(getValue());
+    paintWidthKnob(g, getLocalBounds().toFloat(), face, isEnabled(), isMouseOverOrDragging(), hasKeyboardFocus(true));
+}
+void WidthKnob::easeTowardValue()
+{
+    // The fan glides to a new value (reset, another track, undo) instead of jumping.
+    const auto target = static_cast<float>(getValue());
+    if (shown == target) return;
+    shown = std::abs(target - shown) < 0.004f ? target : shown + (target - shown) * 0.35f;
+    repaint();
+}
+
 LookAndFeel::LookAndFeel()
 {
     setColourScheme({ colours::background, colours::field, colours::panel, colours::divider,
@@ -404,7 +643,11 @@ void LookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, b
     // A control hosted inside the button (D60's MONITOR glyph) keeps the caption clear of it.
     auto r = b.getLocalBounds();
     for (auto* child : b.getChildren()) if (child->isVisible()) r.setRight(juce::jmin(r.getRight(), child->getX()));
-    g.setFont(font()); g.setColour(b.isEnabled() ? colours::text : colours::disabled);
+    // A host colour set on the button itself wins (a bypassed slot's disabled label, a mode's word,
+    // an unlit segment's secondary); otherwise the label is text.
+    const auto id = b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId;
+    const auto ink = !b.isEnabled() ? colours::disabled : b.isColourSpecified(id) ? b.findColour(id) : colours::text;
+    g.setFont(font()); g.setColour(ink);
     g.drawFittedText(b.getButtonText(), r.reduced(4, 0), juce::Justification::centred, 1);
 }
 void LookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& b, bool over, bool)
@@ -584,7 +827,7 @@ void LookAndFeel::drawMenuBarItem(juce::Graphics& g, int width, int height, int,
 }
 namespace
 {
-constexpr int menuRow = 26, menuSeparator = 9, menuPad = 6, menuTick = 16, menuArrow = 12;
+constexpr int menuRow = 26, menuHeader = 22, menuSeparator = 9, menuPad = 6, menuTick = 16, menuArrow = 12;
 }
 bool isDestructiveMenuLabel(const juce::String& text)
 {
@@ -607,6 +850,12 @@ void LookAndFeel::getIdealPopupMenuItemSize(const juce::String& text, bool isSep
 {
     idealHeight = isSeparator ? menuSeparator : menuRow;
     idealWidth = isSeparator ? 50 : juce::GlyphArrangement::getStringWidthInt(getPopupMenuFont(), text) + menuPad + menuTick + menuArrow + 10;
+}
+void LookAndFeel::getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String& text, int, int& idealWidth, int& idealHeight,
+                                                                 const juce::PopupMenu::Options&)
+{
+    idealHeight = menuHeader;
+    idealWidth = juce::GlyphArrangement::getStringWidthInt(font(12.0f).boldened(), text) + menuPad * 2;
 }
 void LookAndFeel::drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
                                     bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
@@ -662,7 +911,7 @@ void LookAndFeel::drawPopupMenuSectionHeader(juce::Graphics& g, const juce::Rect
 {
     g.setFont(font(12.0f).boldened());
     g.setColour(colours::secondary);
-    g.drawFittedText(name, area.withTrimmedLeft(menuPad).withTrimmedBottom(2), juce::Justification::bottomLeft, 1);
+    g.drawFittedText(name, area.withTrimmedLeft(menuPad).withTrimmedBottom(3), juce::Justification::bottomLeft, 1);
 }
 void LookAndFeel::drawTabButton(juce::TabBarButton& b, juce::Graphics& g, bool over, bool down)
 {

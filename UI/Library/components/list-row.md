@@ -33,5 +33,8 @@ Arrow keys move the selection, Return opens, type-to-search where a search field
 sources show a 2-pixel `accent` bar where they would land.
 
 ## Do / Don't
-- Open issue (UI10.3): seven list implementations with different heights and selection cues;
+- Open issue (UI10.7): seven list implementations with different heights and selection cues;
   consolidate the row painter into the kit.
+
+## Plan
+The row painter is consolidated with UI10.7, where the plugin picker and the Browser share one plugin list.

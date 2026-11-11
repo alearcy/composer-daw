@@ -27,5 +27,8 @@ the parameter's units; a macro mapping several parameters reads as a percentage.
 
 ## Do / Don't
 - Don't put the caption beside the knob or the value beside the caption.
-- Open issue (UI10.3): channel strip and mixer show pan/width/trim as knob + value only; four
+- Open issue (UI10.4): channel strip and mixer show pan/width/trim as knob + value only; four
   implementations become one kit `KnobCell`.
+
+## Plan
+The shared cell moves into the kit with the one channel-strip section model of UI10.4, where the inspector and the mixer first share it; rack and macro cells adopt it afterwards.

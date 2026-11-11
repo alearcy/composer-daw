@@ -23,8 +23,8 @@ inline void setup(juce::ComboBox& snap, juce::ComboBox& feel, std::function<void
             if (id >= 3) s.value = grid::values[id - 3];
         });
     };
-    feel.setTitle("Suddivisione della griglia");
-    feel.addItemList({ "Normale", "Terzina", "Puntata" }, 1);
+    feel.setTitle("Grid feel");
+    feel.addItemList({ "Straight", "Triplet", "Dotted" }, 1);
     feel.onChange = [&feel, change]
     {
         const auto value = static_cast<grid::Feel>(feel.getSelectedItemIndex());

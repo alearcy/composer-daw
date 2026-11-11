@@ -1,9 +1,9 @@
 ---
 name: Colour picker
 kind: component
-kit: none yet
+kit: none (JUCE ColourSelector lives in juce_gui_extra, which the kit does not link)
 status: app-local
-source: [Source/Arrangement.cpp (Arrangement::ColourChooser)]
+source: [Source/ColourPicker.h] (hosted by Arrangement::chooseColour for every surface)
 tokens: [panel, field, text]
 used-in: [track-header, arrangement, track-lanes, fx-rack, mixer]
 snapshot: pending
@@ -21,4 +21,5 @@ offers "Use track colour" (or the owner's default) to clear its own colour.
 
 ## Do / Don't
 - Never a fixed swatch list or a second picker.
-- Open issue (UI10.3): lives inside `Arrangement.cpp` but serves five surfaces; moves to the kit.
+
+Since UI10.3 the picker content is its own component, `composer::ColourPicker` (`onApply`, `onCancel`), in `Source/ColourPicker.h`; `Arrangement::chooseColour` hosts it in one dialog window for every surface.
