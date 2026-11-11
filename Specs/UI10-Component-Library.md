@@ -268,4 +268,9 @@ plugin editor UIs.
   check (merged formats and preferred format, the setting switching it, New rack first and run by
   Return, search selection and load, RECENT, category grouping). Not verified: the open picker in the
   running app, its anchoring beside each slot, real AU/VST3 duplicates.
+- **After the user's app check (2026-11-11):** inspector labels lost JUCE's default inner border, so
+  captions, readouts and names align with the headings and controls; call-outs (the plugin picker,
+  mapping editors) are a solid panel with the divider edge (kit `drawCallOutBoxBackground`, no
+  translucency or shadow); the picker's context line used a raw "·" and showed mojibake, now UTF-8.
+  Kit tests 1/1, app ctest 9/9, inspector render checked for the common left edge.
 

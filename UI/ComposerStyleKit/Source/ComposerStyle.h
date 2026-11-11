@@ -294,6 +294,9 @@ public:
                                                        int& idealWidth, int& idealHeight,
                                                        const juce::PopupMenu::Options&) override;
     juce::Font getPopupMenuFont() override;
+    // UI10.7: a call-out (the plugin picker, mapping editors) is a solid panel with the divider edge:
+    // no translucency and no shadow, like every kit surface.
+    void drawCallOutBoxBackground(juce::CallOutBox&, juce::Graphics&, const juce::Path&, juce::Image&) override;
     int getPopupMenuBorderSize() override;
 };
 // A menu entry that deletes, removes or clears something (its label starts with Delete, Remove or Clear):

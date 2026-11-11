@@ -1455,7 +1455,7 @@ void MainComponent::showEffectPicker(int at, juce::Component* clicked)
     if (!target.isValid()) return;
     juce::Component::SafePointer<MainComponent> safe(this);
     auto picker = std::make_unique<PluginPicker>(session, "Add audio effect", session.effects(), "Audio effects",
-        session.trackName(target) + (at < 0 ? juce::String(" · after the last insert") : " · before insert " + juce::String(at + 1)), "Load",
+        session.trackName(target) + (at < 0 ? juce::String::fromUTF8(" \xc2\xb7 after the last insert") : juce::String::fromUTF8(" \xc2\xb7 before insert ") + juce::String(at + 1)), "Load",
         [safe, target, at](const juce::PluginDescription& plugin)
         {
             if (!safe) return;

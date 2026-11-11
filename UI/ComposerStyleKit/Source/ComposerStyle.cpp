@@ -877,6 +877,13 @@ bool isDestructiveMenuLabel(const juce::String& text)
     return false;
 }
 juce::Font LookAndFeel::getPopupMenuFont() { return font(14.0f); }
+void LookAndFeel::drawCallOutBoxBackground(juce::CallOutBox&, juce::Graphics& g, const juce::Path& path, juce::Image&)
+{
+    g.setColour(colours::panel);
+    g.fillPath(path);
+    g.setColour(colours::divider);
+    g.strokePath(path, juce::PathStrokeType(1.0f));
+}
 int LookAndFeel::getPopupMenuBorderSize() { return 4; }
 void LookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, int height)
 {

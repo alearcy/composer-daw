@@ -21,3 +21,6 @@ snapshot: pending
 
 ## Kit (UI10.4)
 Section headings are painted by `paintSectionHeading` (the channel strip uses it). Captions stay `juce::Label`s in `secondary` small text; the channel strip's caption column is 62 pixels.
+
+## Alignment
+Captions, readouts and names are `juce::Label`s with a zero border (`setBorderSize({})`), so their text starts on the same left edge as the section headings and the controls; JUCE's default label border would indent them by a few pixels.

@@ -395,6 +395,8 @@ void ChannelStrip::pushRow(std::initializer_list<Column> columns, int height, in
     for (const auto& column : columns)
     {
         if (column.component == nullptr || index >= block.columns.size()) continue;
+        // UI10: a label's default inner border would push its text right of the headings and fields.
+        if (auto* label = dynamic_cast<juce::Label*>(column.component)) label->setBorderSize({});
         addAndMakeVisible(*column.component);
         block.columns[index++] = column;
     }
@@ -433,6 +435,7 @@ void ChannelStrip::layoutContent()
             const auto& fader = block.columns[0];
             const auto& value = block.columns[1];
             if (fader.component != nullptr) fader.component->setBounds(gutter, y, faderWidth, height);
+            if (auto* label = dynamic_cast<juce::Label*>(value.component)) label->setBorderSize({});
             if (value.component != nullptr) value.component->setBounds(gutter, y + height + 2, faderWidth, 16);
             // The meter spans exactly the fader's travel (inside the cap's inset), so one scale reads both.
             const int inset = getLookAndFeel().getSliderThumbRadius(faderSlider);
