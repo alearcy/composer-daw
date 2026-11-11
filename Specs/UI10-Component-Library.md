@@ -289,3 +289,6 @@ plugin editor UIs.
   kit look became the default only after the strip was built (now installed first); "Valori
   diversi" is "Mixed values". Kit tests 1/1 with new contrast, edge and lit-label checks; app ctest
   9/9; mixer, track-header, inspector and Monitor FX renders checked.
+- **Lighter field (2026-11-11):** approved on "Fix 5b · Lighter field": `field` #1F2F32, 1.16:1 on
+  panel (1.10 before), the lightest value that keeps danger (4.65) and disabled (3.53) above their
+  floors; edge on field 1.56, its kit floor now 1.5. Tokens 1.11.0.

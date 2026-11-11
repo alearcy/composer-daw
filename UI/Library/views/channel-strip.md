@@ -14,13 +14,14 @@ snapshot: snapshots/channel-strip.png
 The selected channel's full strip in the left drawer (`inspectorWidth` 208), one scrolling column.
 
 ## Anatomy (top to bottom, since UI10.4)
-Name row with arm and monitor; TRACK (record mode "Global (Merge) ▾" for MIDI tracks, the offset
-field with − / +, Chain and PDC wait readouts, Lanes); then the signal chain: INPUT (MIDI and audio
+Name row with arm and monitor; TRACK (record mode "Global (Merge) ▾" for MIDI tracks, the "Delay"
+caption with the track offset field and − / +, Chain and PDC wait readouts, Lanes); then the signal chain: INPUT (MIDI and audio
 source), TRIM, INSERTS (the Plugin slot for MIDI tracks, inserts with power and latency rows, "Add
 audio effect…"), SENDS (tap glyph, name, level knob, dB readout, power), AUTOMATION (the mode chip,
 full width), PAN / WIDTH, the fader with its dB scale and stereo meter and the dB readout, Mute /
 Solo (Mono on master), OUTPUT. Section headings are drawn by `paintSectionHeading`; sections are
-separated by spacing only; captions use a 62-pixel column.
+separated by spacing only; captions use a 62-pixel column. Insert and send rows keep 4 pixels
+between them, so stacked slots never touch.
 
 ## Rules
 - Neutral surface: no stripe, no colour wash; the [selection edge](../components/selection-edge.md)

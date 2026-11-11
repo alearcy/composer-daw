@@ -26,10 +26,10 @@ Use the role, never the hex. In `Source/` the roles are `composer::palette::<rol
 | background | background | #101A1C | Window and gaps between strips/regions |
 | panel | surface | #172326 | Panels, headers, strips, drawers, menus' hosts |
 | canvas | canvas | #111C1F | Editing surfaces: timeline, roll grid, rack graph |
-| field | field | #1C2B2E | Controls: buttons, fields, chips, menus, slot rows, selected list rows |
+| field | field | #1F2F32 | Controls: buttons, fields, chips, menus, slot rows, selected list rows (1.16:1 on panel, the lightest that keeps danger and disabled text above their floors) |
 | text | text | #E3E8E5 | Primary text and glyphs |
 | secondary | secondary | #A4B5AE | Captions, units, inactive values, shortcut hints |
-| disabled | disabled | #74847D | Disabled text and glyphs, unavailable data (3.7:1 on field) |
+| disabled | disabled | #74847D | Disabled text and glyphs, unavailable data (3.5:1 on field) |
 | accent | accent | #78B5AA | Active control glyph, focus, selection edge, play lamp, audio pins |
 | peacock | content | #336A64 | Filled active control (primary button, lit segment, lit chip, highlighted menu row), default content; text on it 5.0:1 |
 | oxblood | selection | #882820 | Selected notes/points fill, mute lamp, FX role accent |

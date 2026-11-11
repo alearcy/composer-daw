@@ -1,5 +1,11 @@
 # Validation
 
+## UI10 lighter field — 2026-11-11 (tokens 1.11.0)
+
+- `field` #1F2F32 (1.16:1 on panel; text 11.2, secondary 6.5, danger 4.65, disabled 3.53 on it).
+  Approved on the board's "Fix 5b" artboard. The edge-on-field floor is 1.5 (1.56 measured);
+  a new check keeps danger and secondary at 4.5:1 on field.
+
 ## UI10 contrast pass — 2026-11-11 (tokens 1.10.0)
 
 - `peacock` #336A64 (text on it 5.0:1), `disabled` #74847D (3.72:1 on field), new role

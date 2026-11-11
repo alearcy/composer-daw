@@ -115,9 +115,11 @@ int main(int argc, char** argv)
     check(contrast(colours::accent, colours::panel) >= 3, "Active glyphs have sufficient contrast");
     // UI10 contrast pass: lit chips, disabled labels and the control edge stay readable.
     check(contrast(colours::text, colours::peacock) >= 4.5, "Text on a lit peacock fill meets 4.5:1");
+    check(contrast(colours::danger, colours::field) >= 4.5 && contrast(colours::secondary, colours::field) >= 4.5,
+          "Danger and secondary text stay readable on a field");
     check(contrast(colours::disabled, colours::field) >= 3.5 && contrast(colours::secondary, colours::field) > 1.5 * contrast(colours::disabled, colours::field),
           "Disabled stays readable on a field and clearly below secondary");
-    check(contrast(colours::controlEdge, colours::panel) >= 1.8 && contrast(colours::controlEdge, colours::field) >= 1.6,
+    check(contrast(colours::controlEdge, colours::panel) >= 1.8 && contrast(colours::controlEdge, colours::field) >= 1.5,
           "The control edge separates a field control from its surface");
     {
         LookAndFeel look;

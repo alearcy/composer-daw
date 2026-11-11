@@ -204,7 +204,7 @@ ChannelStrip::ChannelStrip(ProjectSession& s) : session(s)
     }
 
     timeOffset.setSliderStyle(juce::Slider::IncDecButtons);
-    timeOffset.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 132, 24);
+    timeOffset.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 72, 24);
     timeOffset.setRange(-1000, 1000, 0.01);
     timeOffset.setTextValueSuffix(" ms");
     timeOffset.setTitle("Track time offset");
@@ -574,7 +574,8 @@ void ChannelStrip::rebuild()
     };
     timeOffset.setValue(session.trackTimeOffsetMs(target), juce::dontSendNotification);
     timeOffset.setEnabled(!session.isRecording());
-    pushControl(timeOffset, 24, 4);
+    // The track delay carries its caption like Record and Lanes, so the field never reads as bare numbers.
+    pushRow({ { caption("Delay"), captionColumn }, { &timeOffset, 0 } }, 24, 4);
     chainLatency.setText("Chain: " + (latency.sampleRate > 0 ? text(latency.chainSamples) : juce::String("Unavailable")), juce::dontSendNotification);
     pdcWait.setText("PDC wait: " + (latency.pdcWaitSamples >= 0 && latency.sampleRate > 0 ? text(latency.pdcWaitSamples) : juce::String("No playback graph")), juce::dontSendNotification);
     pdcWait.setTooltip("Largest actual balancing delay across this channel's output paths. Downstream plugin processing is separate.");
@@ -691,7 +692,8 @@ void ChannelStrip::rebuild()
         };
         addAndMakeVisible(toggle);
         owned.push_back(std::move(power));
-        pushRow({ { &instrument, 0 }, { &toggle, powerColumn } }, 26, 0);
+        // UI10: insert rows keep the same 4 px of air as the send rows below.
+        pushRow({ { &instrument, 0 }, { &toggle, powerColumn } }, 26, 4);
         if (loaded) pushPluginLatency(-1);
     }
     const auto effectNames = session.effectNames(target);
@@ -723,7 +725,7 @@ void ChannelStrip::rebuild()
         };
         addAndMakeVisible(toggle);
         owned.push_back(std::move(power));
-        pushRow({ { &open, 0 }, { &toggle, powerColumn } }, 26, 0);
+        pushRow({ { &open, 0 }, { &toggle, powerColumn } }, 26, 4);
         pushPluginLatency(slot);
     }
     auto& addEffect = addButton("Add audio effect...", "Load a VST3 or Audio Unit effect after the instrument",

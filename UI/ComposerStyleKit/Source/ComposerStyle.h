@@ -13,7 +13,7 @@ namespace composer::style
 namespace colours
 {
 inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canvas { 0xff111c1f },
-    field { 0xff1c2b2e }, text { 0xffe3e8e5 }, secondary { 0xffa4b5ae }, disabled { 0xff74847d },
+    field { 0xff1f2f32 }, text { 0xffe3e8e5 }, secondary { 0xffa4b5ae }, disabled { 0xff74847d },
     accent { 0xff78b5aa }, peacock { 0xff336a64 }, oxblood { 0xff882820 }, danger { 0xffc7847c },
     // Solo is the one warm lamp in the palette: yellow reads as "solo" without competing with the
     // accent (active) or the oxblood used for mute and the recording counterpoint.
