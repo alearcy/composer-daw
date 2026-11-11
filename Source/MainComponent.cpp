@@ -2320,15 +2320,15 @@ juce::PopupMenu MainComponent::mixerSectionsMenu() const
         { command::mixerSectionTrim, ProjectSession::mixerTrim }, { command::mixerSectionInserts, ProjectSession::mixerInserts },
         { command::mixerSectionSends, ProjectSession::mixerSends }, { command::mixerSectionRecord, ProjectSession::mixerRecord },
         { command::mixerSectionOutput, ProjectSession::mixerOutput } };
+    // UI10.6: each row toggles its section and the menu stays open, so several sections change in one visit.
+    auto* self = const_cast<MainComponent*>(this);
     for (const auto& [id, section] : rows)
         if (const auto* entry = commands.find(id))
         {
-            juce::PopupMenu::Item item(entry->name);
-            item.itemID = id;
-            item.shortcutKeyDescription = commands.shortcut(id);
-            item.isEnabled = commands.enabled(id);
-            item.isTicked = (session.mixerSections() & section) != 0;
-            menu.addItem(std::move(item));
+            juce::Component::SafePointer<MainComponent> safe(self);
+            menu.addCustomItem(id, std::make_unique<style::ToggleMenuItem>(entry->name, commands.shortcut(id),
+                [safe, section = section] { return safe != nullptr && (safe->session.mixerSections() & section) != 0; },
+                [safe, id = id] { if (safe) safe->commands.invoke(id); }, commands.enabled(id)), nullptr, entry->name);
         }
     return menu;
 }

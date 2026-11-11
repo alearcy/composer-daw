@@ -33,4 +33,5 @@ on master) and ◆, output, and the name box tinted by the track or role colour 
 - A strip's colour tints only its name box, never its background; selection uses the
   [selection edge](../components/selection-edge.md).
 - Fader caps of routing channels take their role colour.
-- The Sections menu stays open while toggling (UI10.6, approved); each toggle is a registry command.
+- The Sections menu stays open while toggling (`ToggleMenuItem` rows, UI10.6): click, Return or
+  Space toggles a section and the strips relayout at once; each toggle is a registry command.

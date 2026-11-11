@@ -1,6 +1,6 @@
 # UI10 — Component library, kit consolidation and layout fixes
 
-Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.5 done 2026-11-11; next: UI10.6 Sections menu.
+Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.6 done 2026-11-11; next: UI10.7 plugin picker.
 
 ## Goal
 
@@ -247,4 +247,10 @@ plugin editor UIs.
   alignment at every height, kinds, narrow/wide drops, MONO span, nested rows), app ctest 9/9, real
   render `UI/Library/snapshots/track-header.png` (columns aligned from Piano to the master). Not
   verified: the running app and gestures.
+- **UI10.6 done (2026-11-11).** Kit `ToggleMenuItem` (a `PopupMenu::CustomComponent` that is not
+  triggered automatically): click, Return or Space toggles and the row repaints its tick, the menu
+  stays open; Escape, a click outside or the Sections button close it. The mixer's Sections menu is
+  built from it, each row still the registry command with its live shortcut. Proof: kit tests 1/1
+  (no automatic trigger, Return/Space toggle, disabled row inert), app ctest 9/9. Not verified: the
+  open menu in the running app.
 

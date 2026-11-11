@@ -522,6 +522,38 @@ void TextToggle::paintButton(juce::Graphics& g, bool over, bool down)
     if (hasKeyboardFocus(false)) { g.setColour(colours::accent); g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 2.0f, 1.0f); }
 }
 
+ToggleMenuItem::ToggleMenuItem(const juce::String& t, const juce::String& key, std::function<bool()> isTicked,
+                               std::function<void()> onToggle, bool enabled)
+    : juce::PopupMenu::CustomComponent(false), text(t), shortcut(key), ticked(std::move(isTicked)), action(std::move(onToggle)), active(enabled)
+{
+    setTitle(t);
+}
+void ToggleMenuItem::getIdealSize(int& idealWidth, int& idealHeight)
+{
+    getLookAndFeel().getIdealPopupMenuItemSize(text, false, 26, idealWidth, idealHeight);
+    if (shortcut.isNotEmpty()) idealWidth += juce::GlyphArrangement::getStringWidthInt(font(metrics::body), shortcut) + 16;
+}
+void ToggleMenuItem::paint(juce::Graphics& g)
+{
+    getLookAndFeel().drawPopupMenuItem(g, getLocalBounds(), false, active, isItemHighlighted(), ticked && ticked(), false,
+                                       text, shortcut, nullptr, nullptr);
+}
+void ToggleMenuItem::toggle()
+{
+    if (!active) return;
+    if (action) action();
+    repaint();
+}
+void ToggleMenuItem::mouseUp(const juce::MouseEvent& e)
+{
+    if (getLocalBounds().contains(e.getPosition())) toggle();
+}
+bool ToggleMenuItem::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey) { toggle(); return true; }
+    return false;
+}
+
 SegmentedControl::SegmentedControl(const juce::StringArray& labels)
 {
     const int count = labels.size();

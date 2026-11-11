@@ -240,6 +240,16 @@ int main(int argc, char** argv)
         }
         check(count(heading, colours::secondary) > 5 && !ruled,
               "A section heading is secondary text with no rule");
+        bool sends = false; int toggles = 0;
+        ToggleMenuItem sendsRow("Mixer: show sends", {}, [&sends] { return sends; }, [&] { sends = !sends; ++toggles; });
+        check(!sendsRow.isTriggeredAutomatically(), "A toggle row never closes its menu by itself");
+        sendsRow.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        sendsRow.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+        sendsRow.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        check(sends && toggles == 3, "Return and Space toggle the row in place, as often as pressed");
+        ToggleMenuItem unavailable("Mixer: show trim", {}, [] { return false; }, [&] { ++toggles; }, false);
+        unavailable.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        check(toggles == 3, "A disabled toggle row does nothing");
         int headerWidth = 0, headerHeight = 0, rowWidth = 0, rowHeight = 0;
         widgetLook.getIdealPopupMenuSectionHeaderSizeWithOptions("Timeline rows", 26, headerWidth, headerHeight, juce::PopupMenu::Options());
         widgetLook.getIdealPopupMenuItemSize("Timeline rows", false, 26, rowWidth, rowHeight);

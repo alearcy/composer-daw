@@ -30,7 +30,8 @@ macOS the menus are the system menu bar (F05); settings entries live in the app 
 Every menu is a projection of the command registry: same name, enablement and live shortcut. Menus
 anchor to their invoking control (F04). Keep them short and relevant; command search covers the
 rest. A menu that toggles several items in one visit (mixer Sections) stays open until Escape,
-a click outside or its button (UI10.6).
+a click outside or its button: its rows are kit `ToggleMenuItem`s, painted as every menu row
+(UI10.6).
 
 ## Do / Don't
 - Don't add a second action list or a menu entry with private behaviour.

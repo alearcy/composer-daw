@@ -220,6 +220,26 @@ private:
     int selected = -1;
 };
 
+// UI10.6: a menu row that toggles without closing its menu, so several toggles take one visit.
+// Click, Return or Space calls onToggle; the tick reads isTicked on every paint. Escape, a click
+// outside or the menu's own button close the menu as usual. It is painted as every kit menu row.
+class ToggleMenuItem : public juce::PopupMenu::CustomComponent
+{
+public:
+    ToggleMenuItem(const juce::String& text, const juce::String& shortcut, std::function<bool()> isTicked,
+                   std::function<void()> onToggle, bool enabled = true);
+    void getIdealSize(int& idealWidth, int& idealHeight) override;
+    void paint(juce::Graphics&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    bool keyPressed(const juce::KeyPress&) override;
+private:
+    void toggle();
+    juce::String text, shortcut;
+    std::function<bool()> ticked;
+    std::function<void()> action;
+    bool active;
+};
+
 // The stereo width knob: paintWidthKnob's fan, gliding to a new value instead of jumping. The host
 // sets the range, default and accessible text.
 class WidthKnob : public juce::Slider
