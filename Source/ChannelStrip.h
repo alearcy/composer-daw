@@ -68,6 +68,7 @@ public:
     int controlCount() const;
 
     std::function<void()> onInputMenu, onInstrumentMenu, onSendsMenu, onOutputMenu;
+    std::function<void()> onInstrumentPick; // UI10.7: an empty instrument slot opens the picker
     std::function<void()> onNewSend; // create an FX return with an effect and send into it
     std::function<void(int)> onEffectMenu;      // -1: add an insert; otherwise that slot
     std::function<void(int)> onEffectOpen;      // left click on an insert slot: open its editor

@@ -666,6 +666,7 @@ void ChannelStrip::rebuild()
         instrument.onClick = [this, loaded]
         {
             if (onEffectOpen && loaded) onEffectOpen(-1);
+            else if (onInstrumentPick) onInstrumentPick();
             else if (onInstrumentMenu) onInstrumentMenu();
         };
         makePointerOnly(instrument);

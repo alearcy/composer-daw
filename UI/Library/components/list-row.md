@@ -33,8 +33,6 @@ Arrow keys move the selection, Return opens, type-to-search where a search field
 sources show a 2-pixel `accent` bar where they would land.
 
 ## Do / Don't
-- Open issue (UI10.7): seven list implementations with different heights and selection cues;
-  consolidate the row painter into the kit.
 
-## Plan
-The row painter is consolidated with UI10.7, where the plugin picker and the Browser share one plugin list.
+## UI10.7
+The Browser's Plugins segment and the plugin picker are one component, `PluginList`: 22-pixel rows, the accent selection edge, field hover, maker or category rows with ▾/▸ and counts, an optional leading action row (accent +), one row per plugin with its formats in the caption. The other lists (presets, playlist, chooser, command palette, settings sidebar) keep their own painters with the same heights and cues; a new list reuses `PluginList`'s pattern or one of them, never a new look.

@@ -213,31 +213,14 @@ bool MonitorFxPanel::keyPressed(const juce::KeyPress& key, juce::Component*)
 }
 void MonitorFxPanel::showAddMenu(const MonitorFx::Pair& pair, int beforeSlot)
 {
+    // UI10.7: the picker opens at once; no menu lists plugins.
     const auto available = session.effects();
-    juce::PopupMenu menu;
-    menu.setLookAndFeel(&getLookAndFeel());
-    menu.addSectionHeader("Monitor FX " + session.monitorFx().pairName(pair));
-    if (!available.isEmpty()) menu.addItem(2, "Search effects...");
-    for (int i = 0; i < available.size(); ++i) menu.addItem(10 + i, available[i].name);
-    if (available.isEmpty()) menu.addItem(1, "Discover plugins...");
+    if (available.isEmpty()) { if (onCommand) onCommand(command::discoverPlugins); return; }
     juce::Component::SafePointer<MonitorFxPanel> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(),
-        [safe, pair, available, beforeSlot](int id)
-        {
-            if (!safe || !id) return;
-            if (id == 1) { if (safe->onCommand) safe->onCommand(command::discoverPlugins); return; }
-            if (id == 2)
-            {
-                PluginPicker::launch(std::make_unique<PluginPicker>("Monitor FX " + safe->session.monitorFx().pairName(pair), available,
-                    "Audio effects", "Monitoring only: never rendered", "Add",
-                    [safe, pair, beforeSlot](const juce::PluginDescription& plugin)
-                    { if (safe) safe->addPlugin(pair, plugin, beforeSlot); }),
-                    PluginPicker::atPointer());
-                return;
-            }
-            if (juce::isPositiveAndBelow(id - 10, available.size()))
-                safe->addPlugin(pair, available[id - 10], beforeSlot);
-        });
+    PluginPicker::launch(std::make_unique<PluginPicker>(session, "Monitor FX " + session.monitorFx().pairName(pair), available,
+        "Audio effects", "Monitoring only: never rendered", "Add",
+        [safe, pair, beforeSlot](const juce::PluginDescription& plugin) { if (safe) safe->addPlugin(pair, plugin, beforeSlot); }),
+        PluginPicker::atPointer());
 }
 void MonitorFxPanel::showSlotMenu(const MonitorFx::Pair& pair, int slot)
 {

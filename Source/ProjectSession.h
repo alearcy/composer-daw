@@ -957,6 +957,12 @@ public:
     void setBrowserView(BrowserView);
     juce::StringArray favouritePlugins() const; // PluginDescription::createIdentifierString()
     void setFavouritePlugin(const juce::PluginDescription&, bool favourite);
+    // UI10.7 (per-user): the last eight plugins loaded from a picker, newest first, and the format a
+    // plugin installed in several formats loads by default ("AudioUnit" or "VST3").
+    juce::StringArray recentPlugins() const;
+    void noteRecentPlugin(const juce::PluginDescription&);
+    juce::String preferredPluginFormat() const;
+    void setPreferredPluginFormat(const juce::String& format);
 
     // Input trim is a channel gain stage before the instrument and the inserts, not the fader.
     // The stage is created on the first non-default value and persists with the track.

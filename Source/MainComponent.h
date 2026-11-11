@@ -129,6 +129,9 @@ private:
     // control of that kind when it is on screen, otherwise at the pointer.
     juce::PopupMenu::Options menuOptions(juce::Component* clicked, std::initializer_list<juce::String> kinds);
     void showInstrumentMenu(juce::Component* clicked = nullptr);
+    // UI10.7: the plugin picker, opened beside the slot that asked.
+    void showInstrumentPicker(juce::Component* clicked = nullptr);
+    void showEffectPicker(int at = -1, juce::Component* clicked = nullptr);
     // D59.3a: a new instrument rack in the Plugin slot, or the slot's instrument wrapped in one.
     void putInstrumentRack(bool wrap);
     // D94: the Browser in the right dock (exclusive with the Playlist and Monitor FX), shown on a segment;

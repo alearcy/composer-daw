@@ -323,10 +323,70 @@ static void runUi(const juce::File& directory)
     RackEditorChecks::snapshot(main.browser, "BrowserPlugins");
 }
 
+// UI10.7: the picker's list: one row per plugin, the preferred format first, a leading action,
+// recent plugins, category grouping and a selected first match while searching.
+static void runPicker(const juce::File& directory)
+{
+    ProjectSession session(directory.getChildFile("PickerSession"));
+    const auto make = [](const juce::String& name, const juce::String& maker, const juce::String& format, const juce::String& category)
+    {
+        juce::PluginDescription d;
+        d.name = name; d.manufacturerName = maker; d.pluginFormatName = format; d.category = category;
+        d.fileOrIdentifier = maker + "/" + name + "." + format; d.uniqueId = (name + format).hashCode(); d.isInstrument = false;
+        return d;
+    };
+    const juce::Array<juce::PluginDescription> plugins {
+        make("Valhalla Room", "Valhalla DSP", "AudioUnit", "Effect"), make("Valhalla Room", "Valhalla DSP", "VST3", "Fx|Reverb"),
+        make("Pro-Q 3", "FabFilter", "VST3", "Fx|EQ"), make("Pro-R 2", "FabFilter", "VST3", "Fx|Reverb") };
+    session.setPreferredPluginFormat("VST3");
+    PluginList list(session);
+    list.setSize(380, 500);
+    list.setShowRecent(true);
+    list.setSource(plugins);
+    const auto rowsNamed = [&list](const juce::String& name)
+    {
+        std::vector<PluginList::Row> found;
+        for (const auto& row : list.rows()) if (row.kind == PluginList::Row::Kind::plugin && row.name == name) found.push_back(row);
+        return found;
+    };
+    auto room = rowsNamed("Valhalla Room");
+    require(room.size() == 1 && room.front().formats.size() == 2 && room.front().plugin.pluginFormatName == "VST3"
+            && list.captionFor(room.front()) == juce::String::fromUTF8("VST3 · AU"),
+            "UI10.7: a plugin in two formats is one row, the preferred format loads and leads the caption");
+    session.setPreferredPluginFormat("AudioUnit");
+    list.rescan();
+    room = rowsNamed("Valhalla Room");
+    require(room.size() == 1 && room.front().plugin.pluginFormatName == "AudioUnit", "UI10.7: the preferred format setting switches the row");
+    int actions = 0;
+    list.setLeadingAction("New rack", "an empty FX rack in this slot", [&actions] { ++actions; });
+    require(list.rows().front().kind == PluginList::Row::Kind::action && list.rows().front().name == "New rack",
+            "UI10.7: New rack is the first row");
+    list.selectRow(0);
+    require(list.activateSelected() && actions == 1, "UI10.7: Return on New rack runs it");
+    juce::PluginDescription loaded;
+    list.onInsert = [&loaded](const juce::PluginDescription& plugin) { loaded = plugin; };
+    list.setSearch("pro-r");
+    require(list.listedPlugins() == 1 && list.activateSelected() && loaded.name == "Pro-R 2",
+            "UI10.7: typing selects the best match and Return loads it");
+    list.setSearch({});
+    bool recentShown = false;
+    for (size_t i = 0; i < list.rows().size(); ++i)
+        if (list.rows()[i].kind == PluginList::Row::Kind::heading && list.rows()[i].name == "RECENT")
+            recentShown = i + 1 < list.rows().size() && list.rows()[i + 1].name == "Pro-R 2";
+    require(recentShown, "UI10.7: the loaded plugin is listed under RECENT");
+    list.setGrouping(PluginList::Grouping::category);
+    juce::StringArray groups;
+    for (const auto& row : list.rows()) if (row.kind == PluginList::Row::Kind::maker) groups.add(row.name);
+    require(groups == juce::StringArray { "EQ", "Reverb" } || groups == juce::StringArray { "EQ", "Other", "Reverb" },
+            "UI10.7: Category grouping uses the plugins' own categories");
+    std::cout << "UI10.7 plugin picker list PASS\n";
+}
+
 static void run(const juce::File& directory)
 {
     runPresets(directory);
     runUi(directory);
+    runPicker(directory);
 }
 };
 }

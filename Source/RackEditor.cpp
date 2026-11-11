@@ -4580,7 +4580,7 @@ void RackEditor::choosePlugin(const juce::String& rackID, const juce::String& no
     const auto note = target->missing ? juce::String::fromUTF8("Keeps position and cables · ") + target->name + juce::String::fromUTF8("'s state is dropped · one undo step")
                                       : juce::String::fromUTF8("Takes the Empty node's place and cables · one undo step");
     juce::Component::SafePointer<RackEditor> safe(this);
-    picker = PluginPicker::launch(std::make_unique<PluginPicker>(title, plugins, kind, note, target->missing ? "Replace" : "Choose",
+    picker = PluginPicker::launch(std::make_unique<PluginPicker>(session, title, plugins, kind, note, target->missing ? "Replace" : "Choose",
         [safe, rackID, nodeID](const juce::PluginDescription& plugin)
         { if (safe != nullptr) safe->changed(safe->session.replaceRackNode(rackID, nodeID, plugin)); }), screenArea);
 }
@@ -5183,17 +5183,12 @@ void RackEditor::showAddNodeMenu(juce::Point<float> position)
     auto plugins = session.effects();
     const int effectCount = plugins.size();
     if (instrumentRack) plugins.addArray(session.instruments());
-    juce::PopupMenu menu, pluginMenu;
-    pluginMenu.addItem(4, "Search plugins...", !plugins.isEmpty());
-    if (instrumentRack && plugins.size() > effectCount) pluginMenu.addSectionHeader("Instruments");
-    for (int i = effectCount; i < plugins.size(); ++i) pluginMenu.addItem(100 + i, plugins[i].name);
-    if (instrumentRack) pluginMenu.addSectionHeader("Effects");
-    for (int i = 0; i < effectCount; ++i) pluginMenu.addItem(100 + i, plugins[i].name);
-    if (plugins.isEmpty()) pluginMenu.addItem(2, instrumentRack ? "No plugins discovered" : "No audio effects discovered", false);
-    pluginMenu.addSeparator();
-    pluginMenu.addItem(3, "Discover plugins...");
+    juce::ignoreUnused(effectCount);
+    juce::PopupMenu menu;
     menu.addSectionHeader("Add node");
-    menu.addSubMenu("Plugin", pluginMenu);
+    // UI10.7: no menu lists plugins; "Plugin…" opens the picker.
+    menu.addItem(4, "Plugin...", !plugins.isEmpty());
+    if (plugins.isEmpty()) menu.addItem(3, "Discover plugins...");
     static const char* types[] { rackNode::gainType, rackNode::msEncodeType, rackNode::msDecodeType, rackNode::crossoverType, rackNode::mixType,
                                  rackNode::keySplitType, rackNode::velocitySplitType, rackNode::velocityCurveType, rackNode::midiFilterType,
                                  rackNode::transposeType, rackNode::channelType, rackNode::midiMergeType,
@@ -5221,7 +5216,7 @@ void RackEditor::showAddNodeMenu(juce::Point<float> position)
             if (choice == 3) { if (safe->onDiscoverPlugins) safe->onDiscoverPlugins(); return; }
             if (choice == 4)
             {
-                safe->picker = PluginPicker::launch(std::make_unique<PluginPicker>("Add a plugin", plugins, "Plugins",
+                safe->picker = PluginPicker::launch(std::make_unique<PluginPicker>(safe->session, "Add a plugin", plugins, "Plugins",
                     juce::String::fromUTF8("Adds a node to the rack · one undo step"), "Add",
                     [safe, rack, position](const juce::PluginDescription& plugin)
                     { if (safe != nullptr) safe->changed(safe->session.addRackPlugin(rack, plugin, position)); }),

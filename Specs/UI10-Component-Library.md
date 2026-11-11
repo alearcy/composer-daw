@@ -1,6 +1,6 @@
 # UI10 — Component library, kit consolidation and layout fixes
 
-Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.6 done 2026-11-11; next: UI10.7 plugin picker.
+Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.7 implemented 2026-11-11; the user's final visual test of the app is pending.
 
 ## Goal
 
@@ -253,4 +253,19 @@ plugin editor UIs.
   built from it, each row still the registry command with its live shortcut. Proof: kit tests 1/1
   (no automatic trigger, Return/Space toggle, disabled row inert), app ctest 9/9. Not verified: the
   open menu in the running app.
+- **UI10.7 done (2026-11-11).** `PluginPicker` now hosts the Browser's `PluginList` (one component):
+  focused search, Maker | Category segment, an optional leading row ("New rack" for inserts, "New
+  instrument rack" for an empty instrument slot), FAVOURITES, RECENT (last eight, per user), then
+  instruments/effects grouped by maker or category; one row per plugin with every installed format in
+  the caption, the preferred one first, the row's context menu loading another. Typing selects the
+  best match (favourites first, then names starting with the query); Return or double-click loads,
+  Escape in an empty search closes. No menu lists plugins any more: empty instrument slots, "Add
+  audio effect…" and the mixer "+", New FX send… and Monitor FX add open the picker directly beside
+  the slot (or at the pointer); slot menus keep short entries (Load audio effect…, Insert effect
+  before/after…, Choose/Replace instrument…, the rack's Plugin…). New per-user settings: recent
+  plugins and Settings › Plugins › Preferred format (AU | VST3, AU by default on macOS). The Browser
+  shows the merged rows too. Proof: app ctest 9/9 including the new `UI10.7 plugin picker list`
+  check (merged formats and preferred format, the setting switching it, New rack first and run by
+  Return, search selection and load, RECENT, category grouping). Not verified: the open picker in the
+  running app, its anchoring beside each slot, real AU/VST3 duplicates.
 

@@ -223,7 +223,7 @@ public:
             const bool loaded = instrument != "None";
             auto& slot = this->slot(loaded ? instrument : juce::String("Instrument..."),
                                     loaded && !session.instrumentBypassed(track), session.instrumentBypassed(track));
-            slot.onClick = [this, loaded] { if (loaded) ask(mixer.onEffectOpen, -1); else ask(mixer.onInstrumentMenu); };
+            slot.onClick = [this, loaded] { if (loaded) ask(mixer.onEffectOpen, -1); else if (mixer.onInstrumentPick) ask(mixer.onInstrumentPick); else ask(mixer.onInstrumentMenu); };
             slot.onMenu = [this] { ask(mixer.onInstrumentMenu); };
             menuAnchor::mark(slot, "instrument");
             auto& toggle = power("FX 1 instrument power", loaded && !session.instrumentBypassed(track));

@@ -1,4 +1,5 @@
 #include "PluginList.h"
+#include <map>
 
 namespace composer
 {
@@ -61,8 +62,25 @@ public:
                 g.setColour(palette::accent.withAlpha(0.8f));
                 g.drawRect(area.toFloat().reduced(0.75f), 1.5f);
             }
-            auto text = area.withTrimmedLeft(row.kind == Row::Kind::maker || searching ? indent : row.group == "favourites" ? 22 : 30)
+            auto text = area.withTrimmedLeft(row.kind == Row::Kind::maker || row.kind == Row::Kind::action || searching ? indent
+                                             : row.group == "favourites" || row.group == "recent" ? 22 : 30)
                             .withTrimmedRight(indent);
+            if (row.kind == Row::Kind::action)
+            {
+                // "New rack": an accent plus, the label, and what it does as the caption.
+                const auto plus = text.removeFromLeft(starWidth).toFloat().withSizeKeepingCentre(10, 10);
+                g.setColour(palette::accent);
+                g.drawLine(plus.getCentreX(), plus.getY(), plus.getCentreX(), plus.getBottom(), 1.5f);
+                g.drawLine(plus.getX(), plus.getCentreY(), plus.getRight(), plus.getCentreY(), 1.5f);
+                g.setFont(style::font(10.0f));
+                g.setColour(palette::secondary);
+                const int captionWidth = juce::roundToInt(juce::TextLayout::getStringWidth(style::font(10.0f), browser.actionCaption)) + 6;
+                g.drawText(browser.actionCaption, text.removeFromRight(captionWidth), juce::Justification::centredRight, false);
+                g.setColour(palette::text);
+                g.setFont(style::font(12.0f));
+                g.drawText(row.name, text, juce::Justification::centredLeft, true);
+                continue;
+            }
             if (row.kind == Row::Kind::maker)
             {
                 g.setColour(palette::secondary);
@@ -83,7 +101,7 @@ public:
                 g.setFont(style::font(11.0f));
                 g.drawText(row.favourite ? juce::String::fromUTF8("★") : juce::String::fromUTF8("☆"), star, juce::Justification::centredLeft, false);
             }
-            const auto caption = searching ? makerOf(row.plugin) + juce::String::fromUTF8(" · ") + formatName(row.plugin) : formatName(row.plugin);
+            const auto caption = browser.captionFor(row);
             g.setFont(style::font(10.0f));
             g.setColour(palette::secondary);
             const int captionWidth = juce::roundToInt(juce::TextLayout::getStringWidth(style::font(10.0f), caption)) + 6;
@@ -111,6 +129,25 @@ public:
         const auto& row = browser.list[static_cast<size_t>(index)];
         if (row.kind == Row::Kind::heading) return;
         browser.selectRow(index);
+        // UI10.7: another installed format of the plugin loads from the row's context menu.
+        if (event.mods.isPopupMenu() && row.kind == Row::Kind::plugin && row.formats.size() > 1)
+        {
+            juce::PopupMenu menu;
+            menu.setLookAndFeel(&getLookAndFeel());
+            for (size_t i = 1; i < row.formats.size(); ++i)
+                menu.addItem(static_cast<int>(i), "Load as " + formatName(row.formats[i]));
+            juce::Component::SafePointer<List> safe(this);
+            const auto formats = row.formats;
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(),
+                [safe, formats](int id)
+                {
+                    if (!safe || !juce::isPositiveAndBelow(id, static_cast<int>(formats.size()))) return;
+                    safe->browser.session.noteRecentPlugin(formats[static_cast<size_t>(id)]);
+                    if (safe->browser.onInsert) safe->browser.onInsert(formats[static_cast<size_t>(id)]);
+                });
+            return;
+        }
+        if (row.kind == Row::Kind::action) return;
         if (row.kind == Row::Kind::maker)
         {
             const auto key = row.group + "/" + row.name;
@@ -120,7 +157,7 @@ public:
             return;
         }
         const bool searching = browser.search.getText().trim().isNotEmpty();
-        const int starLeft = searching ? indent : row.group == "favourites" ? 22 : 30;
+        const int starLeft = searching ? indent : row.group == "favourites" || row.group == "recent" ? 22 : 30;
         if (event.x >= starLeft && event.x < starLeft + starWidth) browser.toggleFavourite(index);
     }
     void mouseDrag(const juce::MouseEvent& event) override
@@ -138,7 +175,8 @@ public:
     void mouseDoubleClick(const juce::MouseEvent& event) override
     {
         const int index = browser.rowAt(event.getPosition());
-        if (index >= 0 && browser.list[static_cast<size_t>(index)].kind == Row::Kind::plugin) browser.insertRow(index);
+        if (index >= 0 && browser.list[static_cast<size_t>(index)].kind != Row::Kind::heading
+            && browser.list[static_cast<size_t>(index)].kind != Row::Kind::maker) browser.insertRow(index);
     }
     bool keyPressed(const juce::KeyPress& key) override
     {
@@ -177,7 +215,14 @@ PluginList::PluginList(ProjectSession& owner) : session(owner)
     search.setTextToShowWhenEmpty("Name or maker", palette::secondary);
     search.setIndents(22, 4);
     search.onTextChange = [this] { rebuildRows(); };
-    search.onEscapeKey = [this] { search.clear(); rebuildRows(); };
+    search.onEscapeKey = [this]
+    {
+        if (search.getText().isEmpty() && onEscape) { onEscape(); return; }
+        search.clear();
+        rebuildRows();
+    };
+    // Return in the search loads the selected (while searching, the first) row.
+    search.onReturnKey = [this] { activateSelected(); };
     addAndMakeVisible(search);
     rescanButton.setTitle("Rescan plugins");
     rescanButton.onClick = [this] { if (onRescan) onRescan(); };
@@ -216,59 +261,151 @@ void PluginList::setSearch(const juce::String& text)
     rebuildRows();
 }
 
+juce::String PluginList::categoryOf(const juce::PluginDescription& plugin)
+{
+    // VST3 reports "Fx|Reverb", Audio Units "Effect": the first word that is not the kind names it.
+    for (auto token : juce::StringArray::fromTokens(plugin.category, "|", {}))
+    {
+        token = token.trim();
+        if (token.isNotEmpty() && !token.equalsIgnoreCase("Fx") && !token.equalsIgnoreCase("Instrument")
+            && !token.equalsIgnoreCase("Effect") && !token.equalsIgnoreCase("Synth")) return token;
+    }
+    return "Other";
+}
+
+juce::String PluginList::captionFor(const Row& row) const
+{
+    juce::StringArray formats;
+    for (const auto& format : row.formats) formats.addIfNotAlreadyThere(formatName(format));
+    if (formats.isEmpty()) formats.add(formatName(row.plugin));
+    const auto dot = juce::String::fromUTF8(" · ");
+    const bool searching = search.getText().trim().isNotEmpty();
+    const bool makerShown = !searching && groupBy == Grouping::maker && row.group != "favourites" && row.group != "recent";
+    return (makerShown ? juce::String() : makerOf(row.plugin) + dot) + formats.joinIntoString(dot);
+}
+
+void PluginList::setSource(const juce::Array<juce::PluginDescription>& plugins) { source = plugins; rebuildRows(); }
+void PluginList::setGrouping(Grouping grouping) { groupBy = grouping; rebuildRows(); }
+void PluginList::setShowRecent(bool shown) { showRecent = shown; rebuildRows(); }
+void PluginList::setLeadingAction(const juce::String& label, const juce::String& caption, std::function<void()> action)
+{
+    actionLabel = label; actionCaption = caption; leadingAction = std::move(action);
+    rebuildRows();
+}
+
+int PluginList::listedPlugins() const
+{
+    return static_cast<int>(std::count_if(list.begin(), list.end(), [](const Row& r) { return r.kind == Row::Kind::plugin; }));
+}
+
+bool PluginList::activateSelected()
+{
+    if (!juce::isPositiveAndBelow(selected, static_cast<int>(list.size()))) return false;
+    const auto kind = list[static_cast<size_t>(selected)].kind;
+    if (kind != Row::Kind::plugin && kind != Row::Kind::action) return false;
+    insertRow(selected);
+    return true;
+}
+
 void PluginList::rebuildRows()
 {
     const auto previous = juce::isPositiveAndBelow(selected, static_cast<int>(list.size())) ? list[static_cast<size_t>(selected)] : Row {};
     list.clear();
-    auto instruments = session.instruments(), effects = session.effects();
-    installed = instruments.size() + effects.size();
+    juce::Array<juce::PluginDescription> everything;
+    if (source) everything = *source;
+    else { everything = session.instruments(); everything.addArray(session.effects()); }
+    installed = everything.size();
     const auto favourites = session.favouritePlugins();
+    const auto recent = showRecent ? session.recentPlugins() : juce::StringArray();
+    const auto preferred = session.preferredPluginFormat();
     const auto query = search.getText().trim();
-    const auto byName = [](const juce::PluginDescription& a, const juce::PluginDescription& b)
+    const auto keyOf = [this](const juce::PluginDescription& p) { return groupBy == Grouping::maker ? makerOf(p) : categoryOf(p); };
+
+    // One entry per plugin: its formats merged, the preferred one first (the row loads it).
+    struct Entry { juce::PluginDescription plugin; std::vector<juce::PluginDescription> formats; };
+    std::vector<Entry> all;
+    std::map<juce::String, size_t> byIdentity;
+    for (const auto& plugin : everything)
     {
-        const int maker = makerOf(a).compareIgnoreCase(makerOf(b));
-        if (maker != 0) return maker < 0;
-        const int name = a.name.compareIgnoreCase(b.name);
-        return name != 0 ? name < 0 : a.pluginFormatName < b.pluginFormatName;
+        const auto identity = (makerOf(plugin) + "|" + plugin.name + "|" + (plugin.isInstrument ? "i" : "e")).toLowerCase();
+        const auto found = byIdentity.find(identity);
+        if (found == byIdentity.end()) { byIdentity[identity] = all.size(); all.push_back({ plugin, { plugin } }); continue; }
+        auto& entry = all[found->second];
+        entry.formats.push_back(plugin);
+        if (plugin.pluginFormatName == preferred) entry.plugin = plugin;
+    }
+    for (auto& entry : all)
+        std::stable_sort(entry.formats.begin(), entry.formats.end(), [&entry](const auto& a, const auto& b)
+        { return a.createIdentifierString() == entry.plugin.createIdentifierString() && b.createIdentifierString() != entry.plugin.createIdentifierString(); });
+    const auto isFavourite = [&](const Entry& e)
+    { return std::any_of(e.formats.begin(), e.formats.end(), [&](const auto& f) { return favourites.contains(f.createIdentifierString()); }); };
+    const auto rowOf = [&](const Entry& e, const juce::String& group)
+    {
+        Row row { Row::Kind::plugin, e.plugin.name, group, e.plugin, isFavourite(e) };
+        row.formats = e.formats;
+        return row;
     };
-    std::vector<juce::PluginDescription> all;
-    for (const auto& plugin : instruments) all.push_back(plugin);
-    for (const auto& plugin : effects) all.push_back(plugin);
-    std::sort(all.begin(), all.end(), byName);
-    const auto isFavourite = [&](const juce::PluginDescription& plugin) { return favourites.contains(plugin.createIdentifierString()); };
+    const auto byName = [](const Entry& a, const Entry& b) { return a.plugin.name.compareIgnoreCase(b.plugin.name) < 0; };
+    const bool actionMatches = leadingAction && (query.isEmpty() || actionLabel.containsIgnoreCase(query));
+    if (actionMatches) list.push_back({ Row::Kind::action, actionLabel, "action" });
     if (query.isNotEmpty())
     {
-        // Flat, by name, each with its maker and format.
-        std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.name.compareIgnoreCase(b.name) < 0; });
-        for (const auto& plugin : all)
-            if (plugin.name.containsIgnoreCase(query) || makerOf(plugin).containsIgnoreCase(query))
-                list.push_back({ Row::Kind::plugin, plugin.name, "search", plugin, isFavourite(plugin) });
+        // Flat: favourites first, then names starting with the query, then the other matches.
+        std::vector<Entry> matches;
+        for (const auto& e : all)
+            if (e.plugin.name.containsIgnoreCase(query) || makerOf(e.plugin).containsIgnoreCase(query) || categoryOf(e.plugin).containsIgnoreCase(query))
+                matches.push_back(e);
+        std::stable_sort(matches.begin(), matches.end(), [&](const Entry& a, const Entry& b)
+        {
+            const auto rank = [&](const Entry& e) { return (isFavourite(e) ? 0 : 2) + (e.plugin.name.startsWithIgnoreCase(query) ? 0 : 1); };
+            return rank(a) != rank(b) ? rank(a) < rank(b) : a.plugin.name.compareIgnoreCase(b.plugin.name) < 0;
+        });
+        for (const auto& e : matches) list.push_back(rowOf(e, "search"));
     }
     else
     {
-        std::vector<juce::PluginDescription> favoured;
-        for (const auto& plugin : all) if (isFavourite(plugin)) favoured.push_back(plugin);
+        std::vector<Entry> favoured;
+        for (const auto& e : all) if (isFavourite(e)) favoured.push_back(e);
         if (!favoured.empty())
         {
             list.push_back({ Row::Kind::heading, "FAVOURITES" });
-            std::sort(favoured.begin(), favoured.end(), [](const auto& a, const auto& b) { return a.name.compareIgnoreCase(b.name) < 0; });
-            for (const auto& plugin : favoured) list.push_back({ Row::Kind::plugin, plugin.name, "favourites", plugin, true });
+            std::sort(favoured.begin(), favoured.end(), byName);
+            for (const auto& e : favoured) list.push_back(rowOf(e, "favourites"));
+        }
+        if (!recent.isEmpty())
+        {
+            std::vector<Entry> lately;
+            for (const auto& id : recent)
+                for (const auto& e : all)
+                    if (std::any_of(e.formats.begin(), e.formats.end(), [&id](const auto& f) { return f.createIdentifierString() == id; })
+                        && std::none_of(lately.begin(), lately.end(), [&e](const Entry& l) { return l.plugin.createIdentifierString() == e.plugin.createIdentifierString(); }))
+                        lately.push_back(e);
+            if (!lately.empty())
+            {
+                list.push_back({ Row::Kind::heading, "RECENT" });
+                for (const auto& e : lately) list.push_back(rowOf(e, "recent"));
+            }
         }
         for (const bool instrument : { true, false })
         {
             const juce::String group = instrument ? "instruments" : "effects";
-            std::vector<juce::PluginDescription> kind;
-            for (const auto& plugin : all) if (plugin.isInstrument == instrument) kind.push_back(plugin);
+            std::vector<Entry> kind;
+            for (const auto& e : all) if (e.plugin.isInstrument == instrument) kind.push_back(e);
             if (kind.empty()) continue;
+            std::sort(kind.begin(), kind.end(), [&](const Entry& a, const Entry& b)
+            {
+                const int k = keyOf(a.plugin).compareIgnoreCase(keyOf(b.plugin));
+                return k != 0 ? k < 0 : a.plugin.name.compareIgnoreCase(b.plugin.name) < 0;
+            });
             list.push_back({ Row::Kind::heading, instrument ? "INSTRUMENTS" : "EFFECTS" });
             for (size_t i = 0; i < kind.size();)
             {
-                const auto maker = makerOf(kind[i]);
+                const auto key = keyOf(kind[i].plugin);
                 size_t end = i;
-                while (end < kind.size() && makerOf(kind[end]) == maker) ++end;
-                list.push_back({ Row::Kind::maker, maker, group, {}, false, static_cast<int>(end - i) });
-                if (!foldedMakers.count(group + "/" + maker))
-                    for (size_t j = i; j < end; ++j) list.push_back({ Row::Kind::plugin, kind[j].name, group, kind[j], isFavourite(kind[j]) });
+                while (end < kind.size() && keyOf(kind[end].plugin) == key) ++end;
+                list.push_back({ Row::Kind::maker, key, group, {}, false, static_cast<int>(end - i) });
+                if (!foldedMakers.count(group + "/" + key))
+                    for (size_t j = i; j < end; ++j) list.push_back(rowOf(kind[j], group));
                 i = end;
             }
         }
@@ -280,6 +417,10 @@ void PluginList::rebuildRows()
         if (row.kind == previous.kind && row.name == previous.name && row.group == previous.group
             && row.plugin.createIdentifierString() == previous.plugin.createIdentifierString()) selected = i;
     }
+    // Typing selects the best match, so Return loads it.
+    if (query.isNotEmpty() && (selected < 0 || list[static_cast<size_t>(selected)].kind != Row::Kind::plugin))
+        for (int i = 0; i < static_cast<int>(list.size()); ++i)
+            if (list[static_cast<size_t>(i)].kind == Row::Kind::plugin) { selected = i; break; }
     resized();
     if (body) body->repaint();
     repaint();
@@ -310,8 +451,16 @@ void PluginList::selectRow(int index)
 void PluginList::insertRow(int index)
 {
     if (!juce::isPositiveAndBelow(index, static_cast<int>(list.size()))) return;
-    const auto& row = list[static_cast<size_t>(index)];
-    if (row.kind == Row::Kind::plugin && onInsert) onInsert(row.plugin);
+    const auto row = list[static_cast<size_t>(index)];
+    if (row.kind == Row::Kind::action)
+    {
+        if (leadingAction) leadingAction();
+        if (onAction) onAction();
+        return;
+    }
+    if (row.kind != Row::Kind::plugin) return;
+    session.noteRecentPlugin(row.plugin);
+    if (onInsert) onInsert(row.plugin);
 }
 
 void PluginList::toggleFavourite(int index)
@@ -319,7 +468,9 @@ void PluginList::toggleFavourite(int index)
     if (!juce::isPositiveAndBelow(index, static_cast<int>(list.size()))) return;
     const auto row = list[static_cast<size_t>(index)];
     if (row.kind != Row::Kind::plugin) return;
-    session.setFavouritePlugin(row.plugin, !row.favourite);
+    // A favourite covers the plugin in every format it is installed in.
+    if (row.favourite) for (const auto& format : row.formats) session.setFavouritePlugin(format, false);
+    else session.setFavouritePlugin(row.plugin, true);
     rebuildRows();
 }
 

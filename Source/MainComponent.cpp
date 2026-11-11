@@ -261,7 +261,13 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     strip.onOutputMenu = [this] { showBusOutputMenu(menuAnchor::clicked()); };
     strip.onSendsMenu = [this] { showSendsMenu(menuAnchor::clicked()); };
     strip.onNewSend = [this] { showNewFxSendMenu(menuAnchor::clicked()); };
-    strip.onEffectMenu = [this](int slot) { showEffectMenu(slot, menuAnchor::clicked()); };
+    strip.onEffectMenu = [this](int slot)
+    {
+        // UI10.7: "Add audio effect…" and the mixer's "+" open the picker at once; a slot keeps its menu.
+        if (slot < 0) showEffectPicker(-1, menuAnchor::clicked());
+        else showEffectMenu(slot, menuAnchor::clicked());
+    };
+    strip.onInstrumentPick = [this] { showInstrumentPicker(menuAnchor::clicked()); };
     strip.onEffectBypass = [this](int slot) { toggleEffectBypass(slot); };
     strip.onEffectOpen = [this](int slot) { openEffectEditor(slot); };
     strip.onInstrumentBypass = [this] { toggleInstrumentBypass(); };
@@ -273,6 +279,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     addChildComponent(mixer);
     mixer.onInputMenu = strip.onInputMenu;
     mixer.onInstrumentMenu = strip.onInstrumentMenu;
+    mixer.onInstrumentPick = strip.onInstrumentPick;
     mixer.onOutputMenu = strip.onOutputMenu;
     mixer.onSendsMenu = strip.onSendsMenu;
     mixer.onEffectMenu = strip.onEffectMenu;
@@ -913,14 +920,40 @@ void MainComponent::showSettings(int category)
             return rows;
         } });
     categories.push_back({ "Plugins", {
+        Setting { "Preferred format", "AU or VST3 for plugins installed in both", "preferred format au vst3 audio unit plugin picker" },
         Setting { "Scanned plugins", "VST3 and Audio Unit", "plugins scan rescan discover vst3 au audio unit" },
         Setting { "Declared latency", "Shown per plugin", "latency plugin" } },
         [safe]() -> std::unique_ptr<juce::Component>
         {
             if (!safe) return nullptr;
-            std::unique_ptr<juce::Component> list = safe->session.createPluginSettings();
-            if (list) list->setLookAndFeel(&safe->look);
-            return list;
+            // UI10.7: the preferred format row above the scanned list.
+            struct PluginsPage final : juce::Component
+            {
+                SettingsRows rows;
+                std::unique_ptr<juce::Component> list;
+                void resized() override
+                {
+                    rows.setBounds(getLocalBounds().removeFromTop(52));
+                    if (list) list->setBounds(getLocalBounds().withTrimmedTop(60));
+                }
+            };
+            auto page = std::make_unique<PluginsPage>();
+            auto format = std::make_unique<style::SegmentedControl>(juce::StringArray { "AU", "VST3" });
+            auto* raw = format.get();
+            raw->setTitle("Preferred plugin format");
+            raw->setSelected(safe->session.preferredPluginFormat() == "VST3" ? 1 : 0);
+            raw->onSelect = [safe, raw](int i)
+            {
+                if (!safe) return;
+                safe->session.setPreferredPluginFormat(i == 1 ? "VST3" : "AudioUnit");
+                raw->setSelected(i);
+                safe->browser.rescan();
+            };
+            page->rows.add("Preferred format", std::move(format), "A plugin installed in both formats loads this one; its row's menu loads the other");
+            page->addAndMakeVisible(page->rows);
+            page->list = safe->session.createPluginSettings();
+            if (page->list) { page->list->setLookAndFeel(&safe->look); page->addAndMakeVisible(*page->list); }
+            return page;
         } });
     categories.push_back({ "Editing", {
         Setting { "Legato overlap", "ticks, 960 per quarter", "legato overlap ticks" } },
@@ -1404,35 +1437,58 @@ void MainComponent::showSendsMenu(juce::Component* clicked)
 }
 void MainComponent::showNewFxSendMenu(juce::Component* clicked)
 {
+    // UI10.7: the picker opens beside the button; no menu lists plugins.
     const auto target = session.selectedTrackIdentity();
     if (!target.isValid() || session.isRecording()) return;
     const auto available = session.effects();
-    juce::PopupMenu menu;
-    menu.setLookAndFeel(&look);
-    menu.addSectionHeader(session.trackName(target) + " — New FX send");
-    menu.addSectionHeader("The effect is loaded on a new FX return and this channel sends into it");
-    juce::PopupMenu plugins;
-    if (!available.isEmpty()) plugins.addItem(2, "Search effects...");
-    for (int i = 0; i < available.size(); ++i) plugins.addItem(10 + i, available[i].name);
-    if (available.isEmpty()) plugins.addItem(1, "Discover plugins...");
-    menu.addSubMenu("Choose the send effect", plugins);
+    if (available.isEmpty()) { commands.invoke(command::discoverPlugins); return; }
     juce::Component::SafePointer<MainComponent> safe(this);
-    menu.showMenuAsync(menuOptions(clicked, { "newSend", "sends" }),
-        [safe, target, available](int id)
+    PluginPicker::launch(std::make_unique<PluginPicker>(session, "New FX send", available, "Audio effects",
+        "Loaded on a new FX return that " + session.trackName(target) + " sends into", "Create",
+        [safe](const juce::PluginDescription& plugin) { if (safe) safe->createSendWithEffect(plugin); }),
+        PluginPicker::beside(clicked));
+}
+void MainComponent::showEffectPicker(int at, juce::Component* clicked)
+{
+    // UI10.7: an insert's picker, with "New rack" as its first row.
+    const auto target = session.selectedTrackIdentity();
+    if (!target.isValid()) return;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    auto picker = std::make_unique<PluginPicker>(session, "Add audio effect", session.effects(), "Audio effects",
+        session.trackName(target) + (at < 0 ? juce::String(" · after the last insert") : " · before insert " + juce::String(at + 1)), "Load",
+        [safe, target, at](const juce::PluginDescription& plugin)
         {
-            if (!safe || !id) return;
-            if (id == 1) { safe->commands.invoke(command::discoverPlugins); return; }
-            if (id == 2)
-            {
-                PluginPicker::launch(std::make_unique<PluginPicker>("New FX send", available, "Audio effects",
-                    "Loaded on a new FX return that this channel sends into", "Create",
-                    [safe](const juce::PluginDescription& plugin) { if (safe) safe->createSendWithEffect(plugin); }),
-                    PluginPicker::atPointer());
-                return;
-            }
-            if (juce::isPositiveAndBelow(id - 10, static_cast<int>(available.size())))
-                safe->createSendWithEffect(available[static_cast<size_t>(id - 10)]);
+            if (!safe) return;
+            safe->showResult(safe->session.loadEffect(plugin, target, at));
+            safe->refresh();
         });
+    picker->setLeadingAction("New rack", "an empty FX rack in this slot", [safe] { if (safe) safe->commands.invoke(command::newRack); });
+    PluginPicker::launch(std::move(picker), PluginPicker::beside(clicked));
+}
+void MainComponent::showInstrumentPicker(juce::Component* clicked)
+{
+    // UI10.7: the instrument slot's picker, with "New instrument rack" as its first row.
+    const auto selectedTrack = session.selectedTrackIdentity();
+    if (!selectedTrack.isValid() || session.isLoadingInstrument()) return;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto selectTarget = [safe, selectedTrack]
+    {
+        if (!safe) return false;
+        for (int i = 0; i < safe->session.trackNames().size(); ++i)
+            if (safe->session.trackIdentity(i) == selectedTrack) { safe->session.selectTrack(i); return true; }
+        return false;
+    };
+    auto picker = std::make_unique<PluginPicker>(session, "Choose instrument", session.instruments(), "Instruments",
+        "FX 1 (VI) of " + session.trackName(selectedTrack), "Load",
+        [safe, selectTarget](const juce::PluginDescription& plugin)
+        {
+            if (!safe || !selectTarget()) return;
+            safe->showResult(safe->session.loadInstrument(plugin));
+            safe->refresh();
+        });
+    if (session.instrumentName() == "None")
+        picker->setLeadingAction("New instrument rack", "a rack in FX 1", [safe, selectTarget] { if (safe && selectTarget()) safe->putInstrumentRack(false); });
+    PluginPicker::launch(std::move(picker), PluginPicker::beside(clicked));
 }
 bool MainComponent::createSendWithEffect(const juce::PluginDescription& description)
 {
@@ -1481,30 +1537,13 @@ void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
         menu.addItem(32, "Move earlier", focusSlot > 0);
         menu.addItem(33, "Move later", focusSlot + 1 < loaded.size());
         menu.addItem(34, "Remove insert");
-        // Inserting between two existing inserts: before or after the slot the row belongs to.
-        juce::PopupMenu before, after;
-        before.addItem(4, "Search effects...", !available.isEmpty());
-        after.addItem(5, "Search effects...", !available.isEmpty());
-        for (int i = 0; i < available.size(); ++i)
-        {
-            before.addItem(200 + i, available[i].name);
-            after.addItem(300 + i, available[i].name);
-        }
-        if (available.isEmpty())
-        {
-            before.addItem(2, "No audio effects discovered", false);
-            after.addItem(2, "No audio effects discovered", false);
-        }
-        menu.addSubMenu("Insert effect before this slot", before);
-        menu.addSubMenu("Insert effect after this slot", after);
+        // Inserting between two existing inserts: before or after the slot (UI10.7: the picker, no lists).
+        menu.addItem(4, "Insert effect before this slot...", !available.isEmpty());
+        menu.addItem(5, "Insert effect after this slot...", !available.isEmpty());
         menu.addSeparator();
     }
-    juce::PopupMenu add;
-    if (!available.isEmpty()) add.addItem(3, "Search effects...");
-    for (int i = 0; i < available.size(); ++i) add.addItem(100 + i, available[i].name);
-    if (available.isEmpty()) add.addItem(2, "No audio effects discovered", false);
-    else add.addItem(1, "Discover plugins...");
-    menu.addSubMenu("Load audio effect", add);
+    if (available.isEmpty()) menu.addItem(1, "Discover plugins...");
+    else menu.addItem(3, "Load audio effect...");
     // D59: a rack is an insert too; it opens in the FX Racks tab.
     menu.addItem(9000, "New rack");
     for (int i = 0; i < loaded.size(); ++i)
@@ -1528,14 +1567,7 @@ void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
             {
                 // Load at the end, before this slot or after it, like the lists below.
                 const int at = id == 3 ? -1 : id == 4 ? focusSlot : focusSlot + 1 < loaded.size() ? focusSlot + 1 : -1;
-                PluginPicker::launch(std::make_unique<PluginPicker>("Load audio effect", available, "Audio effects",
-                    "Inserted on " + safe->session.trackName(target), "Load",
-                    [safe, target, at](const juce::PluginDescription& plugin)
-                    {
-                        if (!safe) return;
-                        safe->showResult(safe->session.loadEffect(plugin, target, at));
-                        safe->refresh();
-                    }), PluginPicker::atPointer());
+                safe->showEffectPicker(at, nullptr);
                 return;
             }
             if (id >= 100 && id < 100 + available.size())
@@ -1727,10 +1759,9 @@ void MainComponent::showInstrumentMenu(juce::Component* clicked)
     addAction(5, command::wrapInstrumentRack, "Wrap in rack", !empty && !rack && !session.isLoadingInstrument());
     if (rack) menu.addSectionHeader("An instrument chosen below joins the rack");
     menu.addSeparator();
+    // UI10.7: no menu lists plugins; the picker chooses.
     if (list.isEmpty()) menu.addSectionHeader("No instruments scanned");
-    else menu.addItem(6, "Search instruments...", !session.isLoadingInstrument());
-    for (int i = 0; i < list.size(); ++i)
-        menu.addItem(i + 10, list[i].name + " (" + list[i].pluginFormatName + ")", !session.isLoadingInstrument());
+    else menu.addItem(6, empty ? "Choose instrument..." : "Replace instrument...", !session.isLoadingInstrument());
     juce::Component::SafePointer<MainComponent> safe(this);
     const auto selectedTrack = session.selectedTrackIdentity();
     menu.showMenuAsync(menuOptions(clicked, { "instrument" }),
@@ -1744,18 +1775,7 @@ void MainComponent::showInstrumentMenu(juce::Component* clicked)
                     if (safe->session.trackIdentity(i) == selectedTrack) { safe->session.selectTrack(i); return true; }
                 return false;
             };
-            if (id == 6)
-            {
-                PluginPicker::launch(std::make_unique<PluginPicker>("Choose instrument", list, "Instruments",
-                    "Loaded in FX 1 (VI) of " + safe->session.trackName(selectedTrack), "Load",
-                    [safe, selectTarget](const juce::PluginDescription& plugin)
-                    {
-                        if (!safe || !selectTarget()) return;
-                        safe->showResult(safe->session.loadInstrument(plugin));
-                        safe->refresh();
-                    }), PluginPicker::atPointer());
-                return;
-            }
+            if (id == 6) { safe->showInstrumentPicker(nullptr); return; }
             if (!selectTarget()) return;
             if (id == 2) safe->openEffectEditor(-1);
             else if (id == 3) safe->showResult(safe->session.removeInstrument());

@@ -2484,6 +2484,38 @@ juce::StringArray ProjectSession::favouritePlugins() const
     return juce::StringArray::fromLines(engine->getPropertyStorage().getPropertiesFile().getValue("browserFavourites"));
 }
 
+juce::StringArray ProjectSession::recentPlugins() const
+{
+    return juce::StringArray::fromLines(engine->getPropertyStorage().getPropertiesFile().getValue("pluginRecent"));
+}
+
+void ProjectSession::noteRecentPlugin(const juce::PluginDescription& plugin)
+{
+    auto list = recentPlugins();
+    const auto id = plugin.createIdentifierString();
+    list.removeString(id);
+    list.insert(0, id);
+    list.removeEmptyStrings();
+    while (list.size() > 8) list.remove(list.size() - 1);
+    engine->getPropertyStorage().getPropertiesFile().setValue("pluginRecent", list.joinIntoString("\n"));
+}
+
+juce::String ProjectSession::preferredPluginFormat() const
+{
+   #if JUCE_MAC
+    const juce::String fallback = "AudioUnit";
+   #else
+    const juce::String fallback = "VST3";
+   #endif
+    const auto value = engine->getPropertyStorage().getPropertiesFile().getValue("pluginPreferredFormat", fallback);
+    return value == "VST3" || value == "AudioUnit" ? value : fallback;
+}
+
+void ProjectSession::setPreferredPluginFormat(const juce::String& format)
+{
+    engine->getPropertyStorage().getPropertiesFile().setValue("pluginPreferredFormat", format == "VST3" ? "VST3" : "AudioUnit");
+}
+
 void ProjectSession::setFavouritePlugin(const juce::PluginDescription& plugin, bool favourite)
 {
     auto list = favouritePlugins();
