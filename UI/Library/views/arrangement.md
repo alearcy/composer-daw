@@ -6,7 +6,7 @@ status: mixed
 source: [Source/Arrangement.cpp, Source/ArrangementLane.cpp, Source/MarkerLanes.cpp, Source/TempoLane.h]
 components: [note, range-overlay, shadows, chip, colour-picker, scroll-zoom-bars]
 views: [track-header, timeline-rulers, track-lanes, tool-row]
-snapshot: pending
+snapshot: snapshots/arrangement.png
 ---
 
 # Arrangement

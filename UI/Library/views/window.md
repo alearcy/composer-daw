@@ -5,7 +5,7 @@ kit: composer::style::layoutWorkspace, WorkspaceRects
 status: mixed
 source: [Source/MainComponent.cpp]
 components: [transport-bar, tool-row, tabs, chip, menus]
-snapshot: pending (reference Specs/Assets/D66/chrome-1240.png)
+snapshot: snapshots/window.png
 ---
 
 # Window

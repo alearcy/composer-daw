@@ -5,7 +5,7 @@ kit: composer::style::paintSegmentDisplay, segmentsFor
 status: kit
 tokens: [text, danger]
 used-in: [transport-bar]
-snapshot: pending
+snapshot: snapshots/transport-bar.png
 ---
 
 # Segment display

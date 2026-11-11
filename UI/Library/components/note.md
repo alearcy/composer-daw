@@ -5,7 +5,7 @@ kit: composer::style::paintNote, NoteState
 status: kit
 tokens: [oxblood, danger, text]
 used-in: [piano-roll, arrangement]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Note

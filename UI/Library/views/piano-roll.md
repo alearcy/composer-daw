@@ -6,7 +6,7 @@ status: mixed
 source: [Source/PianoRoll.cpp, Source/PianoRoll.h]
 components: [note, range-overlay, shadows, scroll-zoom-bars]
 views: [timeline-rulers, controller-lanes, articulation-band, tool-row]
-snapshot: pending
+snapshot: snapshots/piano-roll.png
 ---
 
 # Piano roll

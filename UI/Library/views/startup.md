@@ -5,7 +5,7 @@ status: app-local
 source: [Source/StartupChooser.h, Source/MainComponent.cpp (StartupLoadingView)]
 components: [list-row, text-button]
 kit: composer::style::paintStartupBackdrop, paintStartupPanel
-snapshot: pending
+snapshot: snapshots/startup-chooser.png
 ---
 
 # Startup (D97, D98)

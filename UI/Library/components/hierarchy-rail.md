@@ -5,7 +5,7 @@ kit: composer::style::paintGroupRail
 status: kit
 tokens: [accent]
 used-in: [track-header]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Hierarchy rail

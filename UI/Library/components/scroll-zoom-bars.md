@@ -5,7 +5,7 @@ kit: composer::style::LookAndFeel::drawScrollbar; app ZoomScrollBars (Source/Zoo
 status: mixed
 tokens: [field, secondary, text]
 used-in: [arrangement, piano-roll, mixer]
-snapshot: pending
+snapshot: snapshots/window.png
 ---
 
 # Scroll and zoom bars

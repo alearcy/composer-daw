@@ -5,7 +5,7 @@ kit: composer::style::LookAndFeel::drawRotarySlider
 status: kit
 tokens: [cap, capDark, accent, panel, field, controlEdge]
 used-in: [channel-strip, mixer, fx-rack, knob-cell]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Knob

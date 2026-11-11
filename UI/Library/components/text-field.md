@@ -6,7 +6,7 @@ status: mixed
 source: [Source/RackEditor.cpp (AmountField), Source/Arrangement.cpp, Source/PianoRoll.cpp, Source/MarkerList.cpp]
 tokens: [field, text, accent, controlEdge]
 used-in: [track-header, track-lanes, fx-rack, settings, transport-bar, channel-strip, command-palette]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Text field

@@ -5,7 +5,7 @@ kit: composer::style::ToolButton
 status: kit
 tokens: [text, accent, danger, disabled]
 used-in: [tool-row, transport-bar, window]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Tool button

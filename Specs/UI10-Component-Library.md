@@ -1,6 +1,6 @@
 # UI10 — Component library, kit consolidation and layout fixes
 
-Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.7 implemented 2026-11-11; the user's final visual test of the app is pending.
+Status: approved 2026-11-11 (interview and approval the same day). UI10.1–UI10.7 implemented 2026-11-11. Done 2026-11-12: the user's final visual test of the app passed ("prova finale visiva nell'app conclusa con successo") and the library snapshots are complete.
 
 ## Goal
 
@@ -333,3 +333,15 @@ plugin editor UIs.
   decision); recessed stays for fader grooves and segment tracks. The automation mode word is 11 px
   (was 8-10). COUNT / 1 BAR, TAP and MONITOR FX lit in `accent`, unlike READ and the other lit
   chips; they now light in `peacock`, as approved for lit chips. Kit 1/1, app 9/9, renders checked.
+- **Closing (2026-11-12):** the user ran the final visual test in the app and confirmed it. Every component and
+  view file now names a snapshot rendered from the real components (39 were `pending`): the kit gallery, slider
+  travel and context menu from the kit tests; the window, transport, tool row, rulers, arrangement, piano roll,
+  command palette, settings, startup, drawers, FX rack, lanes and node renders from the app's checks
+  (`--render-commands`, `--d63-lanes`, `COMPOSER_NODE_SNAPSHOTS`); and four from the new render-only
+  `Tests/LibrarySnapshotChecks.h` (`ProjectSessionTests --library-snapshots <folder>`): plugin picker call-out,
+  colour picker, range overlay, plugin window sidechain header. Several files share one image (eleven point at
+  `kit-gallery.png`); timeline rulers, arrangement and piano roll are crops of `window.png`. The standalone
+  `D61-Lanes` render was rejected because it paints without the kit look; `track-lanes.png` is the main window's
+  arrangement instead. `UI/ComposerStyleKit/VALIDATION.md` marks its two `UI/DESIGN.md` mentions as historical.
+  Kit ctest 1/1, app ctest 10/10. Not verified by the agent: the snapshots were inspected in part, not all 26 new
+  images; the plugin window is shown by its header only, since a plugin's own editor cannot be rendered headless.

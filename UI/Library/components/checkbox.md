@@ -5,7 +5,7 @@ kit: composer::style::LookAndFeel::drawToggleButton
 status: kit
 tokens: [field, accent, text, controlEdge]
 used-in: [fx-rack, settings]
-snapshot: pending
+snapshot: snapshots/settings.png
 ---
 
 # Checkbox

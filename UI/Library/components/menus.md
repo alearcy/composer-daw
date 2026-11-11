@@ -5,7 +5,7 @@ kit: composer::style::LookAndFeel (drawPopupMenu*, drawMenuBar*), isDestructiveM
 status: kit
 tokens: [field, divider, peacock, text, secondary, danger, disabled]
 used-in: [every surface]
-snapshot: pending (reference Specs/Assets/D66/context-menu.png)
+snapshot: snapshots/menus.png
 ---
 
 # Menus

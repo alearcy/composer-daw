@@ -5,7 +5,7 @@ kit: composer::style::paintTransportBar, ToolButton, paintSegmentDisplay, paintP
 status: mixed
 source: [Source/MainComponent.cpp]
 components: [tool-button, segment-display, text-button, chip, performance-readout, menu-button]
-snapshot: pending (reference Specs/Assets/D65/chrome-transport-capture-ready.png)
+snapshot: snapshots/transport-bar.png
 ---
 
 # Transport bar

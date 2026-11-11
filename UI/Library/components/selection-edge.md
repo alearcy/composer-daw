@@ -5,7 +5,7 @@ kit: composer::style::paintChannelBackground (selected), shared edge in rows
 status: kit
 tokens: [panel, field, accent]
 used-in: [track-header, mixer, channel-strip, list-row, fx-rack, settings]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Selection edge

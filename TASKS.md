@@ -16,8 +16,7 @@ A spec in `Specs/` that this list does not link is done.
 
 **5 Automation.** Done.
 
-**UI pass** — before the next feature
-- [UI10 — Component library, kit consolidation and layout fixes](Specs/UI10-Component-Library.md) — library, board, kit, channel strip, track header, Sections menu
+**UI pass.** Done.
 
 **6 Recording and takes**
 - D67 — Automatic monitoring on arm or select
@@ -58,7 +57,6 @@ A spec in `Specs/` that this list does not link is done.
 - E06 — Probe: notation scope
 - D86 — Score / notation view
 - E03 — Probe: out-of-process plugin hosting
-- [D88 — Plugin quarantine and sandboxing](Specs/D88-Plugin-Sandboxing.md) — in-process quarantine implemented 2026-11-12; GUI check by hand still open. Isolated hosting excluded
 - [D09 — CLAP instruments](Specs/D09-CLAP-Instruments.md) — deferred until a hosting adapter exists
 
 **Nice to have** — not in the first release

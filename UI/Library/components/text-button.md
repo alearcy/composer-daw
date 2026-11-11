@@ -5,7 +5,7 @@ kit: composer::style::LookAndFeel::drawButtonBackground / drawButtonText
 status: kit
 tokens: [field, peacock, text, disabled, controlEdge]
 used-in: [settings, startup, side-drawers, fx-rack, transport-bar, callout]
-snapshot: pending
+snapshot: snapshots/settings.png
 ---
 
 # Text button

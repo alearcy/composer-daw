@@ -6,7 +6,7 @@ status: mixed
 source: [Source/ChannelStrip.cpp (pushHeading, caption), Source/RackEditor.cpp, Source/SettingsPanel.h]
 tokens: [text, secondary]
 used-in: [channel-strip, fx-rack, settings, side-drawers, startup]
-snapshot: pending
+snapshot: snapshots/channel-strip.png
 ---
 
 # Caption and heading

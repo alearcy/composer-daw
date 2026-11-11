@@ -6,7 +6,7 @@ status: app-local
 source: [Source/ColourPicker.h] (hosted by Arrangement::chooseColour for every surface)
 tokens: [panel, field, text]
 used-in: [track-header, arrangement, track-lanes, fx-rack, mixer]
-snapshot: pending
+snapshot: snapshots/colour-picker.png
 ---
 
 # Colour picker

@@ -5,7 +5,7 @@ kit: composer::style::paintLevelMeter, LevelMeterState
 status: kit
 tokens: [field, divider, accent, danger, secondary]
 used-in: [track-header, channel-strip, mixer]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Level meter

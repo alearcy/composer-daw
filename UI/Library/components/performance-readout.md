@@ -5,7 +5,7 @@ kit: composer::style::paintPerformance
 status: kit
 tokens: [secondary, disabled]
 used-in: [transport-bar]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Performance readout

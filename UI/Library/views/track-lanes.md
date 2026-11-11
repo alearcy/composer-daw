@@ -5,7 +5,7 @@ kit: colours::automationHeader/automationLane/automationOutside, roll::laneGutte
 status: app-local
 source: [Source/AutomationLane.cpp, Source/AutomationControls.h, Source/Arrangement.cpp, Source/PinnedMacros.h]
 components: [segmented-control, chip, knob-cell, text-field, range-overlay, colour-picker, menus]
-snapshot: pending (reference Specs/Assets/D66/arrangement-takes.png)
+snapshot: snapshots/track-lanes.png
 ---
 
 # Track lanes

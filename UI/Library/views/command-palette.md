@@ -4,7 +4,7 @@ kind: view
 status: app-local
 source: [Source/Commands.h (CommandPalette)]
 components: [text-field, list-row]
-snapshot: pending
+snapshot: snapshots/command-palette.png
 ---
 
 # Command palette

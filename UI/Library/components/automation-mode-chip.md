@@ -5,7 +5,7 @@ kit: composer::style::paintAutomationModeChip; app AutomationModeChip (Source/Au
 status: mixed
 tokens: [field, secondary, accent, danger, disabled, controlEdge]
 used-in: [track-header, mixer, channel-strip]
-snapshot: pending
+snapshot: snapshots/automation-mode-chip.png
 ---
 
 # Automation mode chip

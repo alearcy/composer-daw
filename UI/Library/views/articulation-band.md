@@ -3,7 +3,7 @@ name: Articulation band
 kind: view
 status: app-local
 source: [Source/PianoRollArticulations.h]
-snapshot: pending (Specs/Assets/D63/)
+snapshot: snapshots/articulation-band.png
 ---
 
 # Articulation band (D63)

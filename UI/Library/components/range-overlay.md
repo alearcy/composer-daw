@@ -5,7 +5,7 @@ kit: composer::style::paintRangeOverlay
 status: kit
 tokens: [accent]
 used-in: [arrangement, piano-roll, mixer, track-lanes, fx-rack]
-snapshot: pending
+snapshot: snapshots/range-overlay.png
 ---
 
 # Range overlay

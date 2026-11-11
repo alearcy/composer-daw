@@ -4,7 +4,7 @@ kind: view
 status: app-local
 source: [Source/ProjectSession.cpp (HeaderedEditor), Source/SidechainHeader.h]
 components: [power-button, menu-button]
-snapshot: pending
+snapshot: snapshots/plugin-window-header.png
 ---
 
 # Plugin window

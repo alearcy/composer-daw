@@ -6,7 +6,7 @@ status: app-local
 source: [Source/RackEditor.cpp (MappingEditor, ModulationEditor), Source/PluginPicker.h, Source/AutomationControls.h (AutomationPicker, AutomationPointEditor)]
 tokens: [panel, field, text, secondary, peacock]
 used-in: [fx-rack, track-lanes, mixer, channel-strip]
-snapshot: pending
+snapshot: snapshots/callout-plugin-picker.png
 ---
 
 # Callout

@@ -7,6 +7,7 @@
 #include "SettingsPanel.h"
 #include "HostedInstrumentChecks.h"
 #include "QuarantineChecks.h"
+#include "LibrarySnapshotChecks.h"
 namespace composer { struct StartupStorageChecks { static juce::PropertiesFile& properties(ProjectSession& s) { return s.engine->getPropertyStorage().getPropertiesFile(); } }; }
 #include <iostream>
 #include <limits>
@@ -81,6 +82,12 @@ int main(int argc, char** argv)
         .getChildFile("ComposerSessionTests-" + juce::Uuid().toString());
     try
     {
+        if (argc > 2 && juce::String(argv[1]) == "--library-snapshots")
+        {
+            composer::LibrarySnapshotChecks::run(directory, juce::File(argv[2]));
+            directory.deleteRecursively();
+            return 0;
+        }
         if (argc > 1 && juce::String(argv[1]) == "--quarantine")
         {
             composer::checkQuarantine(directory);

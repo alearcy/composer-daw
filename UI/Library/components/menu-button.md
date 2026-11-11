@@ -6,7 +6,7 @@ status: mixed
 source: [Source/AutomationControls.h, Source/RackEditor.cpp, Source/ChannelStrip.cpp]
 tokens: [field, text, secondary, controlEdge]
 used-in: [tool-row, channel-strip, fx-rack, plugin-window, settings]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Menu button

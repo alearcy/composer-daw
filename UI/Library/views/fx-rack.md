@@ -4,7 +4,7 @@ kind: view
 status: app-local
 source: [Source/RackEditor.cpp, Source/RackEditor.h, Source/PinnedMacros.h]
 components: [power-button, knob, knob-cell, fader, segmented-control, menu-button, text-field, chip, detach-button, list-row, callout, range-overlay, checkbox, colour-picker]
-snapshot: pending
+snapshot: snapshots/fx-rack.png
 ---
 
 # FX rack (D59)

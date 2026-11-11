@@ -4,7 +4,7 @@ kind: view
 kit: paintRollRuler, rollGridLevels
 status: mixed
 source: [Source/TimelineRows.h, Source/LocatorBand.h, Source/Arrangement.cpp, Source/PianoRoll.cpp]
-snapshot: pending
+snapshot: snapshots/timeline-rulers.png
 ---
 
 # Timeline rulers

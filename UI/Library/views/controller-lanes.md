@@ -4,7 +4,7 @@ kind: view
 kit: layoutLaneStack, layoutLaneHeader, paintLaneHeader, paintVelocityLane, paintControllerLane, controllerLanePosition, controllerName, isSwitchController
 status: mixed
 source: [Source/PianoRoll.cpp (Velocity, Controller, RegionLane, LaneHeaders)]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Controller lanes

@@ -5,7 +5,7 @@ kit: ToolButton, Icon
 status: mixed
 source: [Source/MainComponent.cpp]
 components: [tool-button, menu-button, scroll-zoom-bars]
-snapshot: pending
+snapshot: snapshots/tool-row.png
 ---
 
 # Tool row

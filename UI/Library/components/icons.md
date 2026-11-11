@@ -5,7 +5,7 @@ kit: composer::style::Icon, drawIcon, toolCursor, toolCursorImage
 status: kit
 tokens: [text, accent, secondary, disabled]
 used-in: [tool-row, transport-bar, track-header, mixer, fx-rack, side-drawers, scroll-zoom-bars]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Icons

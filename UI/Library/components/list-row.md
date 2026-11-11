@@ -6,7 +6,7 @@ status: app-local
 source: [Source/Browser.cpp, Source/PluginList.cpp, Source/PresetList.cpp, Source/PlaylistPanel.cpp, Source/PluginPicker.h, Source/StartupChooser.h, Source/Commands.h (CommandPalette), Source/SettingsPanel.h]
 tokens: [panel, field, accent, peacock, text, secondary, disabled]
 used-in: [side-drawers, startup, command-palette, settings, callout]
-snapshot: pending
+snapshot: snapshots/list-row.png
 ---
 
 # List row

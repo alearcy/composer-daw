@@ -32,6 +32,7 @@ public:
 private:
     friend struct CommandChecks;
     friend struct QuarantineUIChecks;
+    friend struct LibrarySnapshotChecks;
     friend struct AutomationLaneChecks;
     friend struct RackEditorChecks;
     friend struct RackPresetChecks;

@@ -5,7 +5,7 @@ kit: composer::style::LookAndFeel::drawLinearSlider
 status: kit
 tokens: [cap, capLight, capDark, field, controlEdge]
 used-in: [channel-strip, mixer, fx-rack]
-snapshot: pending (kit test already renders slider-travel.png)
+snapshot: snapshots/slider-travel.png
 ---
 
 # Fader

@@ -1,5 +1,8 @@
 # Validation
 
+A dated log. Entries before 2026-11-11 name `UI/DESIGN.md` and the Impeccable sidecar, both retired by UI10: the UI
+authority is `UI/Library/` (start at its `README.md`).
+
 ## UI10 Fix 7 soft depth — 2026-11-11
 
 - `paintControlBody` / `controlBody` / `paintRecessedCues` (`ControlDepth::raised | recessed`):
@@ -59,7 +62,7 @@ Automatic evidence:
   muted and keeps every note state pixel-distinct; the app-side checks sample both handle ends and the
   left/right resize cursors.
 - No token or palette value changed. The Impeccable sidecar's note-state description now names the
-  two-ended handle and the insertion ghost; `UI/DESIGN.md` is the matching contract.
+  two-ended handle and the insertion ghost; `UI/DESIGN.md` was the matching contract (retired 2026-11-11 by UI10; the authority is now `UI/Library/`).
 
 Not claimed: native gestures, VoiceOver or listening; the composer's GUI acceptance stays separate.
 
@@ -188,7 +191,7 @@ Automatic evidence
 - Debug library, native preview app and test executable built successfully with AppleClang 21 and the DAW's existing `.dependencies/tracktion_engine/modules/juce` checkout.
 - `rtk ctest --test-dir build-style-kit --output-on-failure`: 1/1 passed. Checks cover fixed control columns and exact 16-pixel nesting, extreme/narrow bounds, real part-to-preview coordinate mapping and viewport clipping, invalid timing input, foreground contrast, borderless active-tool pixels, accessible tool names/tooltips, portable/native token parity, Impeccable schema-2 token parity and native PNG rendering.
 - A separate CMake consumer outside the repository imported the kit with `add_subdirectory`, linked `Composer::Style`, built and executed successfully. Its check confirms the child-name inset and invariant control positions. Imported preview/test targets stayed disabled by default. macOS parent-language setup is checked explicitly and documented.
-- `tokens.json`, `../DESIGN.md` and the Impeccable sidecar agree with compiled palette/metrics. Native painting was rendered to `Preview/ComposerStylePreview.png`, inspected, and a meter/scale spacing issue corrected and confirmed. That first render was 1200 × 720; the current artifact is the taller 1.1.0 render above.
+- `tokens.json`, `../DESIGN.md` and the Impeccable sidecar (both retired 2026-11-11 by UI10; `UI/Library/foundations.md` now restates the tokens) agreed with compiled palette/metrics. Native painting was rendered to `Preview/ComposerStylePreview.png`, inspected, and a meter/scale spacing issue corrected and confirmed. That first render was 1200 × 720; the current artifact is the taller 1.1.0 render above.
 
 ## Separate evidence (both deliveries)
 

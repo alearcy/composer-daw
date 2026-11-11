@@ -5,7 +5,7 @@ kit: composer::style::paintLiftShadow, paintRegionShadow; slider LookAndFeel
 status: kit
 tokens: [background]
 used-in: [piano-roll, arrangement, transport-bar, fader, knob]
-snapshot: pending
+snapshot: snapshots/kit-gallery.png
 ---
 
 # Shadows

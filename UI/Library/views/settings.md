@@ -4,7 +4,7 @@ kind: view
 status: app-local
 source: [Source/SettingsPanel.h, Source/AudioSettingsPanel.h, Source/StartupChooser.h (StartupModeChoice)]
 components: [list-row, text-field, segmented-control, menu-button, checkbox, caption-and-heading]
-snapshot: pending
+snapshot: snapshots/settings.png
 ---
 
 # Settings (D96)

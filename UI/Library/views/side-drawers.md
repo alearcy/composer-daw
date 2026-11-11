@@ -4,7 +4,7 @@ kind: view
 status: app-local
 source: [Source/Browser.cpp, Source/PlaylistPanel.cpp, Source/MonitorFxPanel.cpp, Source/PluginList.cpp, Source/PresetList.cpp]
 components: [list-row, segmented-control, text-field, power-button, chip]
-snapshot: pending
+snapshot: snapshots/side-drawers.png
 ---
 
 # Side drawers

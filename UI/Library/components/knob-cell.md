@@ -6,7 +6,7 @@ status: app-local
 source: [Source/PinnedMacros.h (Cell), Source/RackEditor.cpp (MacroCell, node knobs), Source/ChannelStrip.cpp, Source/Mixer.cpp]
 tokens: [text, secondary]
 used-in: [fx-rack, track-lanes, mixer, channel-strip]
-snapshot: pending
+snapshot: snapshots/knob-cell.png
 ---
 
 # Knob cell
