@@ -7,6 +7,7 @@
 #include "MonitorFxPanel.h"
 #include "Browser.h"
 #include "StartupChooser.h"
+#include "QuarantineViews.h"
 
 namespace composer
 {
@@ -30,6 +31,7 @@ public:
 
 private:
     friend struct CommandChecks;
+    friend struct QuarantineUIChecks;
     friend struct AutomationLaneChecks;
     friend struct RackEditorChecks;
     friend struct RackPresetChecks;
@@ -104,6 +106,14 @@ private:
     void saveDocument(bool saveAs, std::function<void(bool)> completion = {});
     void openDocument();
     void documentOpened();
+    // D88: the quarantine commands and the notice a project with quarantined plugins opens with.
+    void focusPlugin(const juce::String& pluginIdentifier, bool anyTrack = false);
+    juce::String quarantineTarget(bool quarantined) const;
+    void quarantineFocusedPlugin();
+    void retryQuarantinedPlugin();
+    void releaseQuarantinedPlugin();
+    void showQuarantineNotice();
+    void addQuarantineItems(juce::PopupMenu&, const juce::String& pluginIdentifier, int firstItemID);
     void newDocument();
     // D98: the chooser, opening a document through the D97 loading screen, and the recent list's menu.
     void showStartupChooser(const juce::File& crashed);
@@ -333,6 +343,12 @@ private:
     std::shared_ptr<tracktion::EditLoader::Handle> loadHandle;
     std::unique_ptr<StartupChooser> chooserView; // D98
     juce::String lastLoadStatus;
+    // D88: the plugin the quarantine commands act on: the slot whose menu was opened last on this track,
+    // the rack node whose menu was opened, or the Settings list's selection (no track).
+    struct PluginFocus { juce::String plugin; juce::ValueTree track; bool anyTrack = false; };
+    PluginFocus pluginFocus;
+    std::unique_ptr<QuarantineNotice> quarantineNotice;
+    juce::Component::SafePointer<QuarantineList> quarantineList;
     int statusTicks = 0;
     bool awaitingDecision = false;
 };

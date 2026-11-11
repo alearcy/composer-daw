@@ -118,6 +118,10 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             // D65 Capture MIDI: a back chevron and a record dot; neither the full Record dot nor the Loop cycle.
             p.startNewSubPath(7.5f, 4); p.lineTo(2.5f, 10); p.lineTo(7.5f, 16);
             solid.addEllipse(8.5f, 5, 10, 10); break;
+        case Icon::warning:
+            // D88: a triangle with its mark: a quarantined plugin.
+            p.addTriangle(10, 2.5f, 18.5f, 17.5f, 1.5f, 17.5f);
+            p.startNewSubPath(10, 8); p.lineTo(10, 12.5f); p.startNewSubPath(10, 14.9f); p.lineTo(10, 15.1f); break;
         case Icon::search:
             // A magnifying glass: command search.
             p.addEllipse(3, 3, 10, 10); p.startNewSubPath(11.6f, 11.6f); p.lineTo(17, 17); break;
@@ -909,7 +913,15 @@ void LookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& b, const
     }
     if (static_cast<bool>(b.getProperties()["composerSidechain"]))
     { g.setColour(colours::sidechain); g.drawRoundedRectangle(b.getLocalBounds().toFloat().reduced(1.0f), 2, 1.5f); }
+    if (static_cast<bool>(b.getProperties()["composerQuarantine"]))
+    { g.setColour(colours::danger); g.drawRoundedRectangle(controlBody(b.getLocalBounds(), ControlDepth::raised).toFloat().reduced(0.75f), 2, 1.5f); }
     if (showsFocusRing(b)) { g.setColour(colours::accent); g.drawRect(b.getLocalBounds(), 1); }
+}
+void setQuarantineMark(juce::Button& b, bool on)
+{
+    if (static_cast<bool>(b.getProperties()["composerQuarantine"]) == on) return;
+    b.getProperties().set("composerQuarantine", on);
+    b.repaint();
 }
 void setSidechainOutline(juce::Button& b, bool on)
 {
@@ -929,7 +941,21 @@ void LookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, b
     const auto id = b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId;
     const auto ink = !b.isEnabled() ? colours::disabled : b.isColourSpecified(id) ? b.findColour(id)
                    : b.getToggleState() ? foregroundFor(b.findColour(juce::TextButton::buttonOnColourId)) : colours::text;
-    g.setFont(font()); g.setColour(ink);
+    g.setFont(font());
+    if (static_cast<bool>(b.getProperties()["composerQuarantine"]))
+    {
+        // D88: glyph and label read as one centred group, both in danger.
+        const int side = juce::jlimit(8, 12, r.getHeight() - 6), gap = 4;
+        const auto area = r.reduced(4, 0);
+        const int label = juce::jmin(area.getWidth() - side - gap, juce::roundToInt(juce::GlyphArrangement::getStringWidth(font(), b.getButtonText())) + 1);
+        auto group = area.withSizeKeepingCentre(side + gap + juce::jmax(0, label), area.getHeight());
+        drawIcon(g, Icon::warning, group.removeFromLeft(side).withSizeKeepingCentre(side, side).toFloat(), colours::danger);
+        group.removeFromLeft(gap);
+        g.setColour(colours::danger);
+        g.drawFittedText(b.getButtonText(), group, juce::Justification::centredLeft, 1, 1.0f);
+        return;
+    }
+    g.setColour(ink);
     g.drawFittedText(b.getButtonText(), r.reduced(4, 0), juce::Justification::centred, 1);
 }
 void LookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& b, bool over, bool)

@@ -136,7 +136,7 @@ juce::StringArray feelLabels(const std::vector<std::pair<int, int>>& steps, cons
 juce::String kindOf(const Node& node)
 {
     if (isEnd(node)) return "rack";
-    if (node.plugin) return node.missing ? "missing" : "plugin";
+    if (node.plugin) return node.quarantined ? "quarantined" : node.missing ? "missing" : "plugin";
     if (node.type == rackNode::emptyType) return node.caption.isNotEmpty() ? node.caption : juce::String("empty");
     if (node.type == rackNode::midiMergeType) return "routing";
     if (rackNode::isMidiType(node.type)) return "MIDI FX";
@@ -3052,8 +3052,10 @@ void RackEditor::NodeView::paint(juce::Graphics& g)
     }
     else
     {
-        g.setColour(node.missing ? palette::danger : palette::divider);
-        g.drawRoundedRectangle(area.reduced(0.5f), 2.0f, 1.0f);
+        // D88: a quarantined plugin carries the slot's 1.5 px danger outline.
+        g.setColour(node.missing || node.quarantined ? palette::danger : palette::divider);
+        if (node.quarantined) g.drawRoundedRectangle(area.reduced(0.75f), 2.0f, 1.5f);
+        else g.drawRoundedRectangle(area.reduced(0.5f), 2.0f, 1.0f);
     }
     if (selected)
     {
@@ -3064,7 +3066,7 @@ void RackEditor::NodeView::paint(juce::Graphics& g)
     if (foldedView)
     {
         // One line: power, name (and the "~" chip), ▸; the pins sit on the edges, unlabelled.
-        g.setColour(node.bypassed ? palette::secondary : palette::text);
+        g.setColour(node.quarantined ? palette::danger : node.bypassed ? palette::secondary : palette::text);
         g.setFont(style::font(12.0f).boldened());
         const int right = modulatedChip.isVisible() ? modulatedChip.getX() - 4 : getWidth() - 22;
         g.drawText(node.name, 24, 3, right - 24, 16, juce::Justification::centredLeft, true);
@@ -3073,11 +3075,11 @@ void RackEditor::NodeView::paint(juce::Graphics& g)
     // The kind on the right takes the room its text needs ("FX · modulator"), the name the rest.
     const auto kind = kindOf(node);
     const int kindWidth = std::max(56, juce::roundToInt(juce::TextLayout::getStringWidth(style::font(10.0f), kind)) + 4);
-    g.setColour(node.bypassed ? palette::secondary : palette::text);
+    g.setColour(node.quarantined ? palette::danger : node.bypassed ? palette::secondary : palette::text);
     g.setFont(style::font(12.0f).boldened());
     g.drawText(node.name, 24, 3, getWidth() - kindWidth - 46, 16, juce::Justification::centredLeft, true);
     g.setFont(style::font(10.0f));
-    g.setColour(node.missing ? palette::danger : palette::secondary);
+    g.setColour(node.missing || node.quarantined ? palette::danger : palette::secondary);
     if (!params.isVisible()) g.drawText(kind, getWidth() - kindWidth - 24, 3, kindWidth, 16, juce::Justification::centredRight, true);
     // Pin labels stay inside their own column, clear of the body, so they never overlap a control.
     constexpr int labelWidth = 56;
@@ -3113,12 +3115,14 @@ void RackEditor::NodeView::paint(juce::Graphics& g)
     {
         // The plugin's format as a large centred badge: VST3 or AU at a glance.
         const auto badge = juce::Rectangle<float>(54, 26).withCentre({ area.getCentreX(), (pinTop + pluginBody) / 2.0f + 2.0f });
-        g.setColour(node.missing ? palette::danger.withAlpha(0.18f) : palette::canvas);
+        g.setColour(node.quarantined ? palette::danger.withAlpha(0.18f) : palette::canvas);
         g.fillRoundedRectangle(badge, 2.0f);
-        g.setColour(node.missing ? palette::danger : palette::secondary);
+        g.setColour(node.quarantined ? palette::danger : palette::secondary);
         g.drawRoundedRectangle(badge, 2.0f, 1.0f);
         g.setFont(style::font(14.0f).boldened());
-        g.drawText(node.missing ? "?" : formatBadge(node.format), badge, juce::Justification::centred, false);
+        // D88: the warning glyph takes the format's place; the node's tooltip gives the reason.
+        if (node.quarantined) style::drawIcon(g, style::Icon::warning, badge.withSizeKeepingCentre(16.0f, 16.0f), palette::danger);
+        else g.drawText(formatBadge(node.format), badge, juce::Justification::centred, false);
     }
     if (node.type == rackNode::gainType && !sliders.empty())
     {
@@ -3219,7 +3223,27 @@ void RackEditor::NodeView::showMenu()
         return key;
     };
     menu.addItem(1, node.bypassed ? "Enable node" : "Bypass node");
-    menu.addItem(2, "Open plugin window", node.plugin && !node.missing);
+    menu.addItem(2, "Open plugin window", node.plugin && !node.missing && !node.quarantined);
+    // D88: the quarantine commands act on this node's plugin.
+    if (node.plugin && !node.missing)
+    {
+        if (graph.editor.onPluginFocused) graph.editor.onPluginFocused(node.pluginIdentifier);
+        const auto add = [&](int itemID, int commandID, const juce::String& text)
+        {
+            juce::PopupMenu::Item item(text);
+            item.itemID = itemID;
+            item.shortcutKeyDescription = binding(commandID);
+            menu.addItem(std::move(item));
+        };
+        if (node.quarantined)
+        {
+            add(10, command::pluginRetryQuarantined, "Retry quarantined plugin");
+            add(11, command::pluginReleaseQuarantined, "Release plugin from quarantine");
+            add(12, command::showQuarantinedPlugins, juce::String::fromUTF8("Show quarantined plugins…"));
+        }
+        else add(13, command::pluginQuarantine, "Quarantine plugin");
+        menu.addSeparator();
+    }
     if (node.missing || node.type == rackNode::emptyType)
     {
         juce::PopupMenu::Item replace(node.missing ? juce::String::fromUTF8("Replace…") : juce::String::fromUTF8("Choose a plugin…"));
@@ -3246,6 +3270,9 @@ void RackEditor::NodeView::showMenu()
             else if (choice == 3) safe->deleteSelection();
             else if (choice == 4) safe->duplicateSelection();
             else if (choice == 5) safe->choosePlugin(rack, id, self != nullptr ? self->getScreenBounds() : safe->getScreenBounds());
+            else if (choice >= 10 && choice <= 13 && safe->invokeCommand)
+                safe->invokeCommand(choice == 10 ? command::pluginRetryQuarantined : choice == 11 ? command::pluginReleaseQuarantined
+                                  : choice == 12 ? command::showQuarantinedPlugins : command::pluginQuarantine);
         });
 }
 

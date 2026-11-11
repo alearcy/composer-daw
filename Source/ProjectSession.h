@@ -124,6 +124,29 @@ public:
     juce::Result showInstrumentEditor();
     juce::String instrumentName(const juce::ValueTree& target = {}) const;
     juce::String pluginWarnings() const;
+    // D88: quarantine. A quarantined plugin is loaded in no project on this computer until released;
+    // its slots keep their state, an effect passes audio through and an instrument is silent.
+    struct QuarantinedPlugin { juce::String id, name, format, reason; juce::Time since; };
+    struct QuarantinedSlot { juce::String plugin, place, reason; };
+    std::vector<QuarantinedPlugin> quarantinedPlugins() const;
+    std::vector<QuarantinedSlot> quarantinedSlots() const; // in the open project
+    juce::String quarantineReason(const juce::String& pluginIdentifier) const; // empty when not quarantined
+    // The hosted plugin of an insert slot or of the Plugin slot; empty for a rack or an empty slot.
+    juce::String effectPluginIdentifier(int slot, const juce::ValueTree&) const;
+    juce::String instrumentPluginIdentifier(const juce::ValueTree&) const;
+    juce::String pluginDisplayName(const juce::String& pluginIdentifier) const;
+    // The reason an insert slot (-1: the Plugin slot) is quarantined, or empty; and the sentence a
+    // quarantined slot shows as its tooltip and instead of an editor.
+    juce::String slotQuarantine(int slot, const juce::ValueTree&) const;
+    static juce::String quarantineMessage(const juce::String& plugin, const juce::String& reason);
+    juce::Result quarantinePlugin(const juce::String& pluginIdentifier);
+    // Retry loads the plugin once under the load guard and releases it only if it loads.
+    juce::Result retryQuarantinedPlugin(const juce::String& pluginIdentifier);
+    juce::Result releaseQuarantinedPlugin(const juce::String& pluginIdentifier);
+    // Judges every plugin load started so far; a plugin that created no instance is quarantined.
+    void settlePluginLoads();
+    // A plugin was quarantined by a failed load: its name and reason, for the status row.
+    std::function<void(const juce::String&)> onPluginQuarantined;
     bool isLoadingInstrument() const { return pendingInstrument != nullptr; }
     juce::String instrumentLoadStatus() const { return loadStatus; }
     std::vector<juce::MidiDeviceInfo> midiInputs() const;
@@ -603,6 +626,8 @@ public:
         juce::String id, name, type;
         juce::Point<float> position; // 0..1 inside the rack's graph
         bool bypassed = false, plugin = false, missing = false;
+        bool quarantined = false;      // D88
+        juce::String pluginIdentifier; // D88: of a hosted plugin
         juce::String format; // "VST3" or "AudioUnit" for hosted plugins
         std::vector<RackPin> inputs, outputs;
         juce::StringArray exposed; // D59.2: plugin parameters shown as knobs on the node
@@ -1539,6 +1564,7 @@ private:
     void restoreDocumentViewState();
     void setActiveTrack(const juce::ValueTree&);
     static juce::Result validate(const NoteValue&, double clipLength);
+    std::shared_ptr<class PluginQuarantine> quarantine; // D88: before the engine, whose behaviour points at it
     std::unique_ptr<tracktion::Engine> engine;
     std::unique_ptr<tracktion::Edit> edit;
     std::unique_ptr<MonitorFx> monitor;

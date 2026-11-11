@@ -67,10 +67,13 @@ juce::Colour foregroundFor(juce::Colour opaqueBackground);
 
 enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
     rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
-    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search };
+    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 // D58: a slot button outlined in `colours::sidechain` while its plugin hears a sidechain.
 void setSidechainOutline(juce::Button&, bool);
+// D88: a slot button whose plugin is quarantined: a 1.5-pixel `colours::danger` outline, the warning
+// glyph before its label and the label in danger. The host leaves the body `field`.
+void setQuarantineMark(juce::Button&, bool);
 // A global-band lane header: recessed surface, the lane's glyph and an uppercase caption starting
 // at `textX`. The host paints its own controls (chevron, values) over it.
 void paintGlobalHeader(juce::Graphics&, juce::Rectangle<int>, Icon, const juce::String& caption);

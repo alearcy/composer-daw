@@ -14,3 +14,11 @@ Plugins, Editing, Automation, Keyboard shortcuts, Startup); the selected one a `
 selection edge; a match count in 10-px `secondary` while searching. On `background`, the page under a
 16-px heading, or "Results for …" grouped by 11-px `secondary` category names. Rows: a 160-pixel
 `secondary` label, the control, an optional 11-px caption under it. Spacing, never rules.
+
+## Plugins › Quarantined plugins (D88)
+Between Preferred format and the scanned list: the 160-pixel `secondary` label with an 11-px caption,
+11-px uppercase column captions (Plugin, Format, Reason, Since), 26-pixel [list rows](../components/list-row.md)
+(five visible, then the list scrolls; the selected row `field` with the selection edge), then **Retry**
+and **Release** [text buttons](../components/text-button.md), disabled with nothing selected, and an
+11-px caption. Empty: "No plugin is quarantined." in `disabled`. The selected row is the target of
+the Retry and Release commands the buttons run. Snapshot: `snapshots/quarantine-list.png`.

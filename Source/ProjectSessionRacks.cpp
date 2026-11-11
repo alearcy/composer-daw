@@ -167,6 +167,8 @@ ProjectSession::RackNode describe(te::RackType& rack, int index)
     auto* external = dynamic_cast<te::ExternalPlugin*>(plugin);
     node.plugin = external != nullptr;
     node.missing = external != nullptr && external->isMissing();
+    node.quarantined = external != nullptr && external->isDisabled();
+    if (external != nullptr) node.pluginIdentifier = external->getIdentifierString();
     juce::StringArray ins, outs;
     plugin->getChannelNames(&ins, &outs);
     const bool native = rackNode::isNativeType(node.type);
@@ -196,7 +198,7 @@ ProjectSession::RackNode describe(te::RackType& rack, int index)
         node.outputs.push_back({ "MIDI", true, 0, 1 });
     // D59.5: a missing plugin reports no channels; it keeps a stereo pin each way (MIDI in for an
     // instrument), so its cables stay drawn and keep their place for a Replace.
-    if (node.missing && ins.isEmpty() && outs.isEmpty())
+    if ((node.missing || node.quarantined) && ins.isEmpty() && outs.isEmpty())
     {
         if (external->desc.isInstrument && node.inputs.empty()) node.inputs.push_back({ "MIDI", true, 0, 1 });
         node.inputs.push_back({ "In", false, 1, 2 });

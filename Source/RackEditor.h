@@ -50,6 +50,8 @@ public:
     void randomiseArticulationColours();
     std::function<void(const juce::String&, juce::Colour, std::function<void(juce::Colour)>)> onChooseColour;
     std::function<bool(int)> invokeCommand;
+    // D88: a plugin node's menu was opened: its plugin is what the quarantine commands act on.
+    std::function<void(const juce::String& pluginIdentifier)> onPluginFocused;
     bool canAddNode() const { return focused.isNotEmpty(); }
     // `normalised` < 0 places the node at the centre of the focused graph's visible area.
     void showAddNodeMenu(juce::Point<float> normalised = { -1.0f, -1.0f });

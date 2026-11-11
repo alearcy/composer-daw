@@ -319,6 +319,14 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     rackEditor.onPresetSaved = [this] { browser.rackPresets().rescan(); };
     rackEditor.onInstrumentDropped = [this](const juce::ValueTree& track, const juce::PluginDescription& plugin) { dropInstrument(track, plugin); };
     rackEditor.invokeCommand = [this](int id) { return commands.invoke(id); };
+    rackEditor.onPluginFocused = [this](const juce::String& plugin) { focusPlugin(plugin); };
+    // D88: a failed load quarantined a plugin while the project was open: the status row says so.
+    session.onPluginQuarantined = [this](const juce::String& text)
+    {
+        showStatus(text, true);
+        refresh();
+        if (quarantineList) quarantineList->refresh();
+    };
     rackEditor.shortcutFor = [this](int id) { return commands.shortcut(id); };
     // A detached rack window owns its keys (Delete, Duplicate in the racks context) and passes the rest on.
     rackEditor.onWindowKey = [this](const juce::KeyPress& key) { return dispatchCommandKey(key, commandContext()); };
@@ -923,6 +931,7 @@ void MainComponent::showSettings(int category)
         } });
     categories.push_back({ "Plugins", {
         Setting { "Preferred format", "AU or VST3 for plugins installed in both", "preferred format au vst3 audio unit plugin picker" },
+        Setting { "Quarantined plugins", "Retry or release", "quarantine quarantined crash failed broken sandbox retry release" },
         Setting { "Scanned plugins", "VST3 and Audio Unit", "plugins scan rescan discover vst3 au audio unit" },
         Setting { "Declared latency", "Shown per plugin", "latency plugin" } },
         [safe]() -> std::unique_ptr<juce::Component>
@@ -932,11 +941,15 @@ void MainComponent::showSettings(int category)
             struct PluginsPage final : juce::Component
             {
                 SettingsRows rows;
+                std::unique_ptr<QuarantineList> quarantine; // D88
                 std::unique_ptr<juce::Component> list;
                 void resized() override
                 {
-                    rows.setBounds(getLocalBounds().removeFromTop(52));
-                    if (list) list->setBounds(getLocalBounds().withTrimmedTop(60));
+                    auto area = getLocalBounds();
+                    rows.setBounds(area.removeFromTop(52));
+                    area.removeFromTop(8);
+                    if (quarantine) { quarantine->setBounds(area.removeFromTop(quarantine->preferredHeight())); area.removeFromTop(12); }
+                    if (list) list->setBounds(area);
                 }
             };
             auto page = std::make_unique<PluginsPage>();
@@ -953,6 +966,17 @@ void MainComponent::showSettings(int category)
             };
             page->rows.add("Preferred format", std::move(format), "A plugin installed in both formats loads this one; its row's menu loads the other");
             page->addAndMakeVisible(page->rows);
+            // D88: the quarantine list; its selection is what Retry and Release act on.
+            QuarantineList::Actions actions;
+            actions.read = [safe] { return safe ? safe->session.quarantinedPlugins() : std::vector<ProjectSession::QuarantinedPlugin>(); };
+            actions.select = [safe](const juce::String& plugin) { if (safe) safe->focusPlugin(plugin, true); };
+            actions.retry = [safe] { if (safe) safe->commands.invoke(command::pluginRetryQuarantined); };
+            actions.release = [safe] { if (safe) safe->commands.invoke(command::pluginReleaseQuarantined); };
+            actions.shortcut = [safe](bool retry)
+            { return safe ? safe->commands.shortcut(retry ? command::pluginRetryQuarantined : command::pluginReleaseQuarantined) : juce::String(); };
+            page->quarantine = std::make_unique<QuarantineList>(std::move(actions));
+            page->addAndMakeVisible(*page->quarantine);
+            safe->quarantineList = page->quarantine.get();
             page->list = safe->session.createPluginSettings();
             if (page->list) { page->list->setLookAndFeel(&safe->look); page->addAndMakeVisible(*page->list); }
             return page;
@@ -1533,9 +1557,14 @@ void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
     // A strip row opens its own slot's actions directly: editor, bypass, order and removal.
     if (hasFocusSlot)
     {
-        menu.addSectionHeader(loaded[focusSlot] + (session.effectBypassed(focusSlot, target) ? " — bypassed" : " — active"));
-        menu.addItem(30, "Open editor");
-        menu.addItem(31, session.effectBypassed(focusSlot, target) ? "Enable insert" : "Bypass insert");
+        // D88: the quarantine commands act on this slot's plugin; a quarantined one has no editor or bypass.
+        const auto plugin = session.effectPluginIdentifier(focusSlot, target);
+        const bool held = session.quarantineReason(plugin).isNotEmpty();
+        focusPlugin(plugin);
+        menu.addSectionHeader(loaded[focusSlot] + (held ? " — quarantined" : session.effectBypassed(focusSlot, target) ? " — bypassed" : " — active"));
+        addQuarantineItems(menu, plugin, 40);
+        menu.addItem(30, "Open editor", !held);
+        menu.addItem(31, session.effectBypassed(focusSlot, target) ? "Enable insert" : "Bypass insert", !held);
         menu.addItem(32, "Move earlier", focusSlot > 0);
         menu.addItem(33, "Move later", focusSlot + 1 < loaded.size());
         menu.addItem(34, "Remove insert");
@@ -1591,6 +1620,12 @@ void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
                 safe->refresh();
                 return;
             }
+            if (id >= 40 && id <= 43)
+            {
+                safe->commands.invoke(id == 40 ? command::pluginRetryQuarantined : id == 41 ? command::pluginReleaseQuarantined
+                                    : id == 42 ? command::showQuarantinedPlugins : command::pluginQuarantine);
+                return;
+            }
             if (id >= 30 && id <= 34)
             {
                 if (id == 30) safe->openEffectEditor(focusSlot);
@@ -1610,6 +1645,89 @@ void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
                 safe->refresh();
             }
         });
+}
+// D88 ---------------------------------------------------------------------------------------------
+void MainComponent::focusPlugin(const juce::String& pluginIdentifier, bool anyTrack)
+{
+    pluginFocus = { pluginIdentifier, session.selectedTrackIdentity(), anyTrack };
+}
+juce::String MainComponent::quarantineTarget(bool quarantined) const
+{
+    const auto fits = [&](const juce::String& plugin)
+    { return plugin.isNotEmpty() && session.quarantineReason(plugin).isNotEmpty() == quarantined; };
+    const auto track = session.selectedTrackIdentity();
+    if ((pluginFocus.anyTrack || pluginFocus.track == track) && fits(pluginFocus.plugin)) return pluginFocus.plugin;
+    if (!track.isValid()) return {};
+    if (const auto plugin = session.instrumentPluginIdentifier(track); fits(plugin)) return plugin;
+    if (quarantined)
+        for (int slot = 0; slot < session.effectNames(track).size(); ++slot)
+            if (const auto plugin = session.effectPluginIdentifier(slot, track); fits(plugin)) return plugin;
+    return {};
+}
+void MainComponent::addQuarantineItems(juce::PopupMenu& menu, const juce::String& pluginIdentifier, int firstItemID)
+{
+    if (pluginIdentifier.isEmpty()) return;
+    const auto add = [&](int offset, int commandID, const juce::String& text)
+    {
+        juce::PopupMenu::Item item(text);
+        item.itemID = firstItemID + offset;
+        item.shortcutKeyDescription = commands.shortcut(commandID);
+        menu.addItem(std::move(item));
+    };
+    if (session.quarantineReason(pluginIdentifier).isNotEmpty())
+    {
+        add(0, command::pluginRetryQuarantined, "Retry quarantined plugin");
+        add(1, command::pluginReleaseQuarantined, "Release plugin from quarantine");
+        add(2, command::showQuarantinedPlugins, juce::String::fromUTF8("Show quarantined plugins…"));
+        menu.addSeparator();
+    }
+    else add(3, command::pluginQuarantine, "Quarantine plugin");
+}
+void MainComponent::quarantineFocusedPlugin()
+{
+    const auto plugin = quarantineTarget(false);
+    const auto name = session.pluginDisplayName(plugin);
+    if (showResult(session.quarantinePlugin(plugin))) showStatus(name + " is quarantined. Its slots keep their settings.");
+    refresh();
+    if (quarantineList) quarantineList->refresh();
+}
+void MainComponent::retryQuarantinedPlugin()
+{
+    const auto plugin = quarantineTarget(true);
+    const auto name = session.pluginDisplayName(plugin);
+    if (showResult(session.retryQuarantinedPlugin(plugin))) showStatus(name + " loaded and is released from quarantine.");
+    refresh();
+    if (quarantineList) quarantineList->refresh();
+}
+void MainComponent::releaseQuarantinedPlugin()
+{
+    const auto plugin = quarantineTarget(true);
+    const auto name = session.pluginDisplayName(plugin);
+    if (showResult(session.releaseQuarantinedPlugin(plugin))) showStatus(name + " is released from quarantine.");
+    refresh();
+    if (quarantineList) quarantineList->refresh();
+}
+void MainComponent::showQuarantineNotice()
+{
+    quarantineNotice.reset();
+    session.settlePluginLoads();
+    auto slots = session.quarantinedSlots();
+    if (slots.empty()) return;
+    const auto count = static_cast<int>(slots.size());
+    juce::Component::SafePointer<MainComponent> safe(this);
+    // Closed on the next message: a button of the notice is still inside its own click.
+    const auto close = [safe]
+    {
+        juce::MessageManager::callAsync([safe] { if (safe) { safe->quarantineNotice.reset(); safe->focusEditor(); } });
+    };
+    quarantineNotice = std::make_unique<QuarantineNotice>(std::move(slots),
+        [safe] { if (safe) safe->commands.invoke(command::showQuarantinedPlugins); }, close);
+    addAndMakeVisible(*quarantineNotice);
+    quarantineNotice->setBounds(getLocalBounds());
+    quarantineNotice->toFront(true);
+    // After the open's own focus move: Return and Escape belong to the notice while it shows.
+    juce::MessageManager::callAsync([safe] { if (safe && safe->quarantineNotice && safe->quarantineNotice->isShowing()) safe->quarantineNotice->grabKeyboardFocus(); });
+    showStatus(juce::String(count) + (count == 1 ? " slot holds a quarantined plugin in this project." : " slots hold quarantined plugins in this project."), true);
 }
 void MainComponent::openEffectEditor(int slot)
 {
@@ -1753,8 +1871,13 @@ void MainComponent::showInstrumentMenu(juce::Component* clicked)
     };
     const auto selected = session.selectedTrackIdentity();
     const bool rack = session.instrumentRack(selected).isNotEmpty(), empty = session.instrumentName() == "None";
+    // D88: the quarantine commands act on the Plugin slot's plugin.
+    const auto hosted = session.instrumentPluginIdentifier(selected);
+    const bool held = session.quarantineReason(hosted).isNotEmpty();
+    focusPlugin(hosted);
+    addQuarantineItems(menu, hosted, 40);
     addAction(1, command::discoverPlugins, "Discover plugins...", true);
-    addAction(2, command::instrumentEditor, rack ? "Open instrument rack" : "Open instrument editor", !empty);
+    addAction(2, command::instrumentEditor, rack ? "Open instrument rack" : "Open instrument editor", !empty && !held);
     addAction(3, command::removeInstrument, rack ? "Remove instrument rack" : "Remove instrument", !empty);
     // D59.3a: an instrument rack in the slot; with one there, an instrument chosen below joins it.
     addAction(4, command::newInstrumentRack, "New instrument rack", empty && !session.isLoadingInstrument());
@@ -1771,6 +1894,12 @@ void MainComponent::showInstrumentMenu(juce::Component* clicked)
         {
             if (!safe || id == 0) return;
             if (id == 1) { safe->showPluginSettings(); return; }
+            if (id >= 40 && id <= 43)
+            {
+                safe->commands.invoke(id == 40 ? command::pluginRetryQuarantined : id == 41 ? command::pluginReleaseQuarantined
+                                    : id == 42 ? command::showQuarantinedPlugins : command::pluginQuarantine);
+                return;
+            }
             const auto selectTarget = [safe, selectedTrack]
             {
                 for (int i = 0; i < safe->session.trackNames().size(); ++i)
@@ -1938,6 +2067,7 @@ void MainComponent::resized()
 {
     if (commandPalette) commandPalette->setBounds(getLocalBounds());
     if (chooserView) chooserView->setBounds(getLocalBounds());
+    if (quarantineNotice) quarantineNotice->setBounds(getLocalBounds());
     if (loadingView) { loadingView->setBounds(getLocalBounds()); loadingView->toFront(false); }
     // One chrome order for every surface: menu row, transport bar, then the editing area.
     const int pad = style::metrics::workspacePadding;
@@ -2898,6 +3028,7 @@ void MainComponent::documentOpened()
     if (notice.isNotEmpty()) status.add(notice);
     if (session.pluginWarnings().isNotEmpty()) status.add(session.pluginWarnings());
     showStatus(status.isEmpty() ? "Composition reopened." : status.joinIntoString("\n"), !status.isEmpty());
+    showQuarantineNotice();
     // An opened document starts in its editor, with no control selected.
     focusEditor();
 }

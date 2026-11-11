@@ -24,6 +24,10 @@ MIDI `midi`, sidechain `sidechain`, modulation hollow (`field` fill, `capDark` r
 2-pixel horizontal-tangent curves in the pin colour (selected 3 px `text`); mod cables dashed
 `capDark`. While playing, brightened dots travel active cables. Third-party plugin nodes show a large
 centred format badge (VST3, AU) and their bus names. Empty nodes: dashed `barLine` edge.
+Quarantined plugin nodes (D88): the slot's 1.5-pixel `danger` outline, name and kind tag
+("quarantined") in `danger`, the warning glyph in a `danger`-tinted badge in the format's place; pins
+and cables stay as saved. The glyph sits in the badge, not before the name as on the board, because
+the power glyph already leads the name. The node menu carries the same quarantine commands as a slot.
 
 ## Node row grammar (board 9)
 Mode row (segments up to four, a prefixed menu beyond), the display, one knob row of

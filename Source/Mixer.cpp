@@ -221,13 +221,18 @@ public:
         {
             const auto instrument = session.instrumentName(track);
             const bool loaded = instrument != "None";
+            // D88: a quarantined plugin keeps a field body under the danger mark; its power is unavailable.
+            const auto quarantine = session.slotQuarantine(-1, track);
+            const bool held = quarantine.isNotEmpty();
             auto& slot = this->slot(loaded ? instrument : juce::String("Instrument..."),
-                                    loaded && !session.instrumentBypassed(track), session.instrumentBypassed(track));
+                                    loaded && !session.instrumentBypassed(track) && !held, session.instrumentBypassed(track) && !held);
+            style::setQuarantineMark(slot, held);
+            if (held) slot.setTooltip(ProjectSession::quarantineMessage(instrument, quarantine));
             slot.onClick = [this, loaded] { if (loaded) ask(mixer.onEffectOpen, -1); else if (mixer.onInstrumentPick) ask(mixer.onInstrumentPick); else ask(mixer.onInstrumentMenu); };
             slot.onMenu = [this] { ask(mixer.onInstrumentMenu); };
             menuAnchor::mark(slot, "instrument");
-            auto& toggle = power("FX 1 instrument power", loaded && !session.instrumentBypassed(track));
-            toggle.setEnabled(loaded);
+            auto& toggle = power("FX 1 instrument power", loaded && !session.instrumentBypassed(track) && !held);
+            toggle.setEnabled(loaded && !held);
             toggle.onClick = [this] { ask(mixer.onInstrumentBypass); };
             insertRows.push_back({ &slot, &toggle });
         }
@@ -235,7 +240,11 @@ public:
         for (int i = 0; i < effects.size(); ++i)
         {
             const bool bypassed = session.effectBypassed(i, track);
-            auto& slot = this->slot(effects[i], !bypassed, bypassed);
+            const auto quarantine = session.slotQuarantine(i, track);
+            const bool held = quarantine.isNotEmpty();
+            auto& slot = this->slot(effects[i], !bypassed && !held, bypassed && !held);
+            style::setQuarantineMark(slot, held);
+            if (held) slot.setTooltip(ProjectSession::quarantineMessage(effects[i], quarantine));
             // D58: an insert that hears a sidechain is outlined and names its sources.
             if (const auto heard = session.effectSidechainSources(i, track); !heard.isEmpty())
             {
@@ -245,7 +254,8 @@ public:
             slot.onClick = [this, i] { ask(mixer.onEffectOpen, i); };
             slot.onMenu = [this, i] { ask(mixer.onEffectMenu, i); };
             menuAnchor::mark(slot, "effect:" + juce::String(i));
-            auto& toggle = power("Insert " + juce::String(i + 1) + " power", !bypassed);
+            auto& toggle = power("Insert " + juce::String(i + 1) + " power", !bypassed && !held);
+            toggle.setEnabled(!held);
             toggle.onClick = [this, i] { ask(mixer.onEffectBypass, i); };
             insertRows.push_back({ &slot, &toggle });
         }
@@ -391,10 +401,10 @@ public:
     juce::String contentSignature() const
     {
         juce::String signature = session.trackName(track) + "|" + session.instrumentName(track)
-            + (session.instrumentBypassed(track) ? "b" : "") + "|" + session.midiInputID(track) + "|" + session.audioInputName(track);
+            + (session.instrumentBypassed(track) ? "b" : "") + "|q" + session.slotQuarantine(-1, track) + "|" + session.midiInputID(track) + "|" + session.audioInputName(track);
         const auto effects = session.effectNames(track);
         for (int i = 0; i < effects.size(); ++i)
-            signature += "|fx" + effects[i] + (session.effectBypassed(i, track) ? "b" : "")
+            signature += "|fx" + effects[i] + (session.effectBypassed(i, track) ? "b" : "") + "|q" + session.slotQuarantine(i, track)
                        + "|sc" + session.effectSidechainSources(i, track).joinIntoString(",");
         for (const auto& bus : session.fxBuses()) signature += "|bus" + juce::String(bus.bus) + bus.name;
         for (const auto& send : session.sends(track))

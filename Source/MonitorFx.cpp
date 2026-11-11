@@ -166,6 +166,8 @@ void MonitorFx::instantiate(Slot& slot)
 {
     if (slot.instance != nullptr || preparedRate <= 0 || preparedBlock <= 0) return;
     juce::String error;
+    // D88: a quarantined plugin is loaded nowhere, the monitor chain included.
+    if (engine.getEngineBehaviour().isPluginDisabled(te::createIdentifierString(slot.description))) { slot.error = "Quarantined"; return; }
     auto created = engine.getPluginManager().createPluginInstance(slot.description, preparedRate, preparedBlock, error);
     if (created == nullptr) { slot.error = error.isEmpty() ? "Plugin unavailable" : error; return; }
     created->enableAllBuses();

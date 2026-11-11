@@ -1,5 +1,15 @@
 # Provare la GUI
 
+## Quarantena dei plugin (D88, stadio A)
+
+1. Tasto destro su uno slot insert con un plugin caricato › **Quarantine plugin**: lo slot diventa grigio con contorno e triangolo rossi e nome in rosso, il power è spento e non cliccabile, l'audio passa come se l'effetto non ci fosse. Sullo slot dello strumento (FX 1) la traccia tace. Stesso aspetto sulla strip del mixer e, per un plugin dentro un rack, sul nodo.
+2. Il tooltip dello slot e il clic sinistro dicono il motivo; nessuna finestra del plugin si apre.
+3. Salvare, chiudere e riaprire il progetto: compare il pannello "N plugins are quarantined" con plugin, posizione e motivo. Invio o Continue lo chiude; "Show quarantined plugins…" apre Settings › Plugins.
+4. Settings › Plugins › Quarantined plugins: selezionare la riga, **Release**: lo slot torna caricato con preset e parametri di prima. **Retry** fa lo stesso solo se il plugin si carica davvero.
+5. La quarantena vale per tutti i progetti: un altro progetto che usa lo stesso plugin lo apre in quarantena finché non viene rilasciato.
+6. Commands (lente): cercare "quarantine" mostra i quattro comandi; in Settings › Keyboard shortcuts si può assegnare un tasto e il menu dello slot lo mostra.
+7. Da provare con un plugin che fallisce davvero, se disponibile: un plugin installato che non si carica finisce in quarantena da solo ("Failed to load") e la riga di stato lo dice; un plugin non più installato resta "(missing)".
+
 ## Richieste 10–16 del 2026-11-11 (D99)
 
 1. **Count-in**: chip COUNT dopo il metronomo; scegliere 1 bar. Rec: si sente solo il click per una battuta, poi parte la registrazione dal playhead. Con "Also on Play" anche Play conta (non con il loop attivo). Stop durante il count-in lascia il playhead al punto di partenza.

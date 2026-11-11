@@ -12,6 +12,7 @@
 #include <ComposerStyle.h>
 #include "AudioInputPermission.h"
 #include "PluginWindow.h"
+#include "PluginQuarantine.h"
 #include <array>
 #include <map>
 #include <cmath>
@@ -140,6 +141,17 @@ struct EditorBehaviour : te::EngineBehaviour
     // VST/AU scans run in App.cpp's --PluginScan child: a plugin that crashes or tears down off the
     // message thread (Magic7 VST3) takes down the child, not the composer's session.
     bool canScanPluginsOutOfProcess() override { return true; }
+    // D88: a quarantined plugin is Tracktion's disabled plugin (no instance, state kept, its graph
+    // node passes its input on); every other load goes through the load guard.
+    PluginQuarantine* quarantine = nullptr;
+    bool isPluginDisabled(const juce::String& id) override { return quarantine != nullptr && quarantine->contains(id); }
+    bool shouldLoadPlugin(te::ExternalPlugin& plugin) override
+    {
+        if (!te::EngineBehaviour::shouldLoadPlugin(plugin)) return false;
+        if (quarantine != nullptr && !quarantine->contains(plugin.getIdentifierString())) quarantine->willLoad(plugin);
+        return true;
+    }
+    void doAdditionalInitialisation(te::ExternalPlugin& plugin) override { if (quarantine != nullptr) quarantine->didCreate(plugin); }
     // D58: a muted source keeps feeding its sidechains; every other send stays silent while muted.
     bool shouldProcessAuxSendWhenTrackIsMuted(te::AuxSendPlugin& send) override { return sidechain::tagged(send.state); }
     // D28: controller segments ramp (and bend) in every sequence Tracktion builds to play or export a clip.
@@ -712,6 +724,14 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
     : engine(std::make_unique<te::Engine>(std::make_unique<EditorStorage>(settingsDirectory), std::make_unique<EditorUI>(),
                                          std::make_unique<EditorBehaviour>()))
 {
+    // D88: in place before any Edit exists. A marker left by the last launch has just quarantined the
+    // plugin it names, so the session that was loading may be reopened (D97).
+    quarantine = std::make_shared<PluginQuarantine>(engine->getPropertyStorage().getPropertiesFile(),
+        engine->getPropertyStorage().getAppCacheFolder().getChildFile("PluginLoadGuard"));
+    static_cast<EditorBehaviour&>(engine->getEngineBehaviour()).quarantine = quarantine.get();
+    quarantine->onFailure = [this](const PluginQuarantine::Entry& entry)
+    { if (onPluginQuarantined) onPluginQuarantined(entry.name + " is quarantined: " + entry.reason.toLowerCase() + ". Its slots keep their settings."); };
+    if (quarantine->adoptedAtLaunch()) markStartupLoad({});
     morphFollower.startTimerHz(20);
     // The click level is an application setting kept by the engine's property storage, so a new
     // session starts where the composer left it.
@@ -1993,6 +2013,7 @@ juce::Result ProjectSession::showInstrumentEditor()
     if (selectedTrack() != nullptr && instrumentRackOf(*selectedTrack()) != nullptr)
         return juce::Result::fail("An instrument rack is edited in the FX Racks tab.");
     auto* p = instrument(selectedTrack());
+    if (p && p->isDisabled()) return juce::Result::fail(quarantineMessage(p->getName(), quarantine->reason(p->getIdentifierString())));
     if (!p || !p->getAudioPluginInstance()) return juce::Result::fail("Instrument unavailable. Scan plugins and load or replace the instrument.");
     p->showWindowExplicitly();
     return juce::Result::ok();
@@ -3662,6 +3683,8 @@ juce::Result ProjectSession::showEffectEditor(int slot, const juce::ValueTree& i
     auto* plugin = plugins[static_cast<size_t>(slot)];
     if (dynamic_cast<te::RackInstance*>(plugin) != nullptr) return juce::Result::fail("A rack is edited in the FX Racks tab.");
     auto* external = dynamic_cast<te::ExternalPlugin*>(plugin);
+    if (external != nullptr && external->isDisabled())
+        return juce::Result::fail(quarantineMessage(external->getName(), quarantine->reason(external->getIdentifierString())));
     if (external == nullptr || !external->getAudioPluginInstance()) return juce::Result::fail("Effect unavailable. Scan plugins and load it again.");
     plugin->showWindowExplicitly();
     return juce::Result::ok();

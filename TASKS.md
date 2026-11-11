@@ -58,7 +58,7 @@ A spec in `Specs/` that this list does not link is done.
 - E06 — Probe: notation scope
 - D86 — Score / notation view
 - E03 — Probe: out-of-process plugin hosting
-- D88 — Plugin sandboxing
+- [D88 — Plugin quarantine and sandboxing](Specs/D88-Plugin-Sandboxing.md) — in-process quarantine implemented 2026-11-12; GUI check by hand still open. Isolated hosting excluded
 - [D09 — CLAP instruments](Specs/D09-CLAP-Instruments.md) — deferred until a hosting adapter exists
 
 **Nice to have** — not in the first release

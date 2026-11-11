@@ -887,6 +887,20 @@ void MainComponent::initialiseCommands()
     add(command::rackReplaceMissing, juce::String::fromUTF8("FX Racks: Replace missing plugin…"), "Mixer",
         "Choose an installed plugin to take the selected missing plugin's place and cables", {},
         [this] { rackEditor.replaceMissing(); }, [this] { return (rackEditor.isVisible() || rackEditor.hasWindows()) && rackEditor.canReplaceMissing(); });
+    // D88: quarantine. The target is the slot or rack node whose menu was opened last, the Settings
+    // list's selection, else the selected track's Plugin slot or its first quarantined insert.
+    add(command::pluginQuarantine, "Plugins: Quarantine plugin", "Mixer",
+        "Stop loading the focused slot's plugin in every project on this computer; its slots keep their settings", {},
+        [this] { quarantineFocusedPlugin(); }, [this] { return quarantineTarget(false).isNotEmpty(); });
+    add(command::pluginRetryQuarantined, "Plugins: Retry quarantined plugin", "Mixer",
+        "Load the quarantined plugin once under the load guard; it is released only if it loads", {},
+        [this] { retryQuarantinedPlugin(); }, [this] { return quarantineTarget(true).isNotEmpty(); });
+    add(command::pluginReleaseQuarantined, "Plugins: Release plugin from quarantine", "Mixer",
+        "Trust the quarantined plugin again without a test and reload its slots", {},
+        [this] { releaseQuarantinedPlugin(); }, [this] { return quarantineTarget(true).isNotEmpty(); });
+    add(command::showQuarantinedPlugins, juce::String::fromUTF8("Plugins: Show quarantined plugins…"), "Mixer",
+        "Open Settings on the list of plugins this computer refuses to load", {},
+        [this] { showSettings(settingsPlugins); });
     // D59.3a: the instrument rack in the Plugin slot.
     add(command::newInstrumentRack, "FX Racks: New instrument rack", "Instrument",
         "Put an empty instrument rack in the selected track's Plugin slot: MIDI nodes and several instruments in one graph", {},

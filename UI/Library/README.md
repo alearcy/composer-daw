@@ -145,6 +145,7 @@ Code. Omit a section only when it would be empty.
 | [settings](views/settings.md) | Settings window |
 | [startup](views/startup.md) | Session chooser and loading screen |
 | [command-palette](views/command-palette.md) | Commands search |
+| [quarantine-notice](views/quarantine-notice.md) | Quarantined plugins on project open (D88) |
 
 ## Product context
 

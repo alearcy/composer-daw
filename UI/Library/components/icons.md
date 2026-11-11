@@ -17,7 +17,8 @@ One vector glyph set for every glyph-only control. Glyphs carry no fill tile, bo
 `enum class Icon`: select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play,
 stop, record, rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker,
 arrangement, chain, chainBroken, sendPre, sendPost, panelLeft, scissors, conductor, shape, capture,
-search. `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
+search, warning (D88: a triangle with its mark, drawn in `danger` for a quarantined plugin).
+`drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
 
 ## Metrics
 16-pixel glyph inside a 28-pixel target (`toolTarget`) for tools and transport; 14-pixel glyphs in

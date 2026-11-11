@@ -679,11 +679,16 @@ void ChannelStrip::rebuild()
         owned.push_back(std::move(instrumentSlot));
         // FX 1 is an insert, so it carries the same power glyph as every other slot.
         const bool bypassed = session.instrumentBypassed(target);
-        styleSlot(instrument, loaded && !bypassed, bypassed);
+        // D88: a quarantined plugin keeps a field body under the danger mark; its power is unavailable.
+        const auto instrumentQuarantine = session.slotQuarantine(-1, target);
+        const bool instrumentHeld = instrumentQuarantine.isNotEmpty();
+        styleSlot(instrument, loaded && !bypassed && !instrumentHeld, bypassed && !instrumentHeld);
+        style::setQuarantineMark(instrument, instrumentHeld);
+        if (instrumentHeld) instrument.setTooltip(ProjectSession::quarantineMessage(instrumentName, instrumentQuarantine));
         auto power = std::make_unique<style::PowerButton>("FX 1 instrument power");
         auto& toggle = *power;
-        toggle.setToggleState(loaded && !bypassed, juce::dontSendNotification);
-        toggle.setEnabled(loaded);
+        toggle.setToggleState(loaded && !bypassed && !instrumentHeld, juce::dontSendNotification);
+        toggle.setEnabled(loaded && !instrumentHeld);
         toggle.onClick = [this]
         {
             const juce::ScopedValueSetter<bool> guard(inControlCallback, true);
@@ -713,10 +718,15 @@ void ChannelStrip::rebuild()
         menuAnchor::mark(open, "effect:" + juce::String(slot));
         addAndMakeVisible(open);
         owned.push_back(std::move(openButton));
-        styleSlot(open, !bypassed, bypassed);
+        const auto quarantine = session.slotQuarantine(slot, target);
+        const bool held = quarantine.isNotEmpty();
+        styleSlot(open, !bypassed && !held, bypassed && !held);
+        style::setQuarantineMark(open, held);
+        if (held) open.setTooltip(ProjectSession::quarantineMessage(effectNames[i], quarantine));
         auto power = std::make_unique<style::PowerButton>("Insert " + juce::String(firstEffectSlot + i) + " power");
         auto& toggle = *power;
-        toggle.setToggleState(!bypassed, juce::dontSendNotification);
+        toggle.setToggleState(!bypassed && !held, juce::dontSendNotification);
+        toggle.setEnabled(!held);
         toggle.onClick = [this, slot]
         {
             const juce::ScopedValueSetter<bool> guard(inControlCallback, true);
@@ -926,7 +936,7 @@ juce::String ChannelStrip::modelSignature() const
     if (!identity.isValid()) return "none";
     juce::String signature = session.trackName(identity) + "|" + juce::String(static_cast<int>(session.role(identity)))
         + "|" + session.instrumentName(identity) + "|" + session.audioOutputName(identity)
-        + "|ib" + juce::String(session.instrumentBypassed(identity) ? "1" : "0")
+        + "|ib" + juce::String(session.instrumentBypassed(identity) ? "1" : "0") + "|iq" + session.slotQuarantine(-1, identity)
         + "|" + session.midiInputID(identity) + "|" + session.audioInputID(identity) + session.audioInputName(identity)
         + "|arm" + juce::String(session.armedTrackIdentity() == identity ? "1" : "0")
         + "|mon" + juce::String(session.monitoring(identity) ? "1" : "0")
@@ -935,7 +945,7 @@ juce::String ChannelStrip::modelSignature() const
     const auto effects = session.effectNames(identity);
     for (const auto& name : effects) signature += "|fx:" + name;
     for (int slot = 0; slot < effects.size(); ++slot)
-        signature += session.effectBypassed(slot, identity) ? "|byp" : "|on";
+        signature += (session.effectBypassed(slot, identity) ? "|byp" : "|on") + session.slotQuarantine(slot, identity);
     for (const auto& send : session.sends(identity))
         signature += "|send:" + sendSignature(send) + "," + juce::String(send.levelDb, 1)
             + (send.enabled ? "1" : "0") + (send.preFader ? "p" : "o");
