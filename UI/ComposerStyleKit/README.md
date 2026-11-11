@@ -7,7 +7,7 @@ Importable C++/JUCE rendering kit for the Composer DAW dark direction developed 
 - `Source/ComposerStyle.h/.cpp`: semantic colours, muted track palette, exact layout metrics, vector icons (tools, transport and settings), tool-glyph mouse cursors, borderless glyph buttons (Select/Draw/Paint/Erase and back-to-start/play/stop/record/loop), a drawn transport bar, a flat in-window menu bar in the custom LookAndFeel, tactile faders and pan knobs, track/folder/note/channel/meter painters.
 - Piano-roll pack in the same files: semitone keybed, tiered grid and ruler, playhead, six note states, velocity lane, user-addable MIDI controller lanes with continuous/switch shapes, lane headers and lane-stack geometry.
 - `tokens.json`: portable palette and metrics, checked against compiled C++.
-- The design contract lives one level up, in `../DESIGN.md`; the kit is not a second copy of it.
+- The UI library lives one level up, in `../Library/`; the kit is not a second copy of it.
 - `INTEGRATION.md`: project-specific JUCE/Tracktion/command integration.
 - `Examples/Preview.cpp`: isolated native component gallery; no audio engine.
 - `Tests/StyleTests.cpp`: layout, roll geometry and grid tiering, lane stacking, note-state and lane rendering, preview mapping, colour contrast, token parity, chrome glyph/transport-bar/menu-bar rendering and native PNG render checks.

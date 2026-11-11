@@ -1,0 +1,22 @@
+---
+name: Scroll and zoom bars
+kind: component
+kit: composer::style::LookAndFeel::drawScrollbar; app ZoomScrollBars (Source/ZoomScrollBars.h)
+status: mixed
+tokens: [field, secondary, text]
+used-in: [arrangement, piano-roll, mixer]
+snapshot: pending
+---
+
+# Scroll and zoom bars
+
+## Purpose
+Always-visible scroll bars on editing surfaces, carrying their zoom buttons.
+
+## Anatomy
+Horizontal bar ending with `minus`/`plus` horizontal zoom glyphs at its right; vertical bar with
+vertical `minus`/`plus` stacked at its bottom; the corner between them stays empty.
+
+## Behaviour
+⌘-wheel zooms horizontally and ⌘⇧-wheel vertically at the pointer. Fit-to-width and fit-to-height
+live as glyph buttons in the [tool row](../views/tool-row.md), never zoom in a toolbar.

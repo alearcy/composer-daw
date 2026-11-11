@@ -1,0 +1,30 @@
+---
+name: Slot button
+kind: component
+kit: setSidechainOutline (outline only)
+status: app-local
+source: [Source/ChannelStrip.h (ChannelStrip::SlotButton), Source/Mixer.cpp]
+tokens: [field, peacock, text, disabled, sidechain, accent]
+used-in: [channel-strip, mixer]
+snapshot: pending
+---
+
+# Slot button
+
+## Purpose
+One instrument, insert or send slot: shows what is loaded and opens it.
+
+## Anatomy
+A full-width row: `field` when empty, `peacock` when loaded (label `foregroundFor`), `disabled`
+label when bypassed. A [power button](power-button.md) at its right end. A plugin hearing a
+sidechain adds a 1.5-pixel `sidechain` outline (`setSidechainOutline`), tooltip naming the sources.
+The instrument slot of a MIDI track is labelled **Plugin**. A loaded plugin may add a `secondary`
+"Latency: n smp / x ms" row under it (inspector only).
+
+## Metrics
+26 high in the channel strip, 20 in mixer strips.
+
+## Behaviour
+Left click opens the plugin editor (or the picker when empty); right click opens the slot menu
+(`onMenu`). Drag and drop reorders and accepts browser drops (2-pixel `accent` bar where it lands).
+An empty send "+" keeps the upper send row, disabled, so sends read apart from inserts.

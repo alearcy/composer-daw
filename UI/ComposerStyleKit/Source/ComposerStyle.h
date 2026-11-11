@@ -107,7 +107,7 @@ class LookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
     LookAndFeel();
-    // The system UI typeface (SF Pro on macOS) for every default sans font, regular and bold, as UI/DESIGN.md's system
+    // The system UI typeface (SF Pro on macOS) for every default sans font, regular and bold, as UI/Library/foundations.md's system
     // sans asks; JUCE's own default would be Lucida Grande.
     juce::Typeface::Ptr getTypefaceForFont(const juce::Font&) override;
     juce::Font getTextButtonFont(juce::TextButton&, int) override;

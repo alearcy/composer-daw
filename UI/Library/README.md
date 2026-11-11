@@ -1,0 +1,152 @@
+---
+name: Composer DAW UI Library
+kind: index
+version: 1.0.0
+updated: 2026-11-11
+---
+
+# Composer DAW UI Library
+
+The single UI authority for Composer DAW: a native macOS (Windows later) DAW for film, neo-classical
+and orchestral composers, written in C++ with JUCE and Tracktion Engine. This library replaced
+`UI/DESIGN.md` and `PRODUCT.md` on 2026-11-11 ([UI10](../../Specs/UI10-Component-Library.md)).
+
+It is written for any reader, human or AI model, with no tool-specific syntax. If you are an AI model
+building or changing UI in this repository, read this file, then `foundations.md`, then only the
+component and view files your change touches.
+
+## Authority, in order
+
+1. `UI/ComposerStyleKit/Source/ComposerStyle.h/.cpp` — the C++ that actually paints. Constants and
+   painters there win over any prose.
+2. `UI/ComposerStyleKit/tokens.json` — machine-readable copy of colours and metrics, checked against
+   the C++ by the kit tests.
+3. This library — what each component and view is, when to use it, its states and rules.
+   `foundations.md` restates the token values; the kit tests check that it does so correctly.
+4. `Specs/` — the history of why each decision was made. A spec may describe something later
+   superseded; the library holds the current rule.
+
+Images in `UI/ComposerStyleKit/References/` and `UI/Mockups/` are illustrative only.
+
+## Layout
+
+- `foundations.md` — colour roles, typography, metrics, depth, separation, states, accessibility,
+  pointer, commands. Read it first, always.
+- `components/` — reusable building blocks (buttons, knobs, faders, chips, menus, meters, notes …).
+- `views/` — composed surfaces (window, transport, track header, channel strip, mixer strip, piano
+  roll, rack, drawers, settings …). A view lists the components it is made of.
+- `snapshots/` — PNGs rendered from the real components by the kit gallery (filled in by UI10.3).
+
+## File template
+
+Every component and view file starts with YAML frontmatter:
+
+```yaml
+---
+name: Knob                       # display name
+kind: component                  # component | view
+kit: composer::style::LookAndFeel::drawRotarySlider   # C++ symbol(s)
+status: kit                      # kit | app-local | mixed | deprecated
+source: [Source/ChannelStrip.cpp] # where the app builds it today, if app-local or mixed
+tokens: [cap, capDark, field]    # colour roles from foundations.md
+used-in: [channel-strip, mixer-strip, rack-node]
+snapshot: pending                # snapshots/<name>.png once rendered
+---
+```
+
+Status meanings: **kit** — lives in ComposerStyleKit, reuse it as is. **app-local** — built in
+`Source/`, documented here; if a second surface needs it, move it into the kit first (do not copy
+it). **mixed** — the kit paints it, the app wraps behaviour around it. **deprecated** — do not use
+in new work.
+
+Then these sections, in this order: Purpose · Anatomy · Metrics · States · Behaviour · Do / Don't ·
+Code. Omit a section only when it would be empty.
+
+## Rules for every UI change
+
+1. Reuse a library component before drawing anything. If none fits, extend one, or add a new one to
+   the kit and document it here in the same change. Never paint a one-off control.
+2. Colours only through roles (`composer::palette` in `Source/ComposerTheme.h`, or
+   `composer::style::colours` inside the kit). Never a literal colour in `Source/`.
+3. Sizes only through `composer::style::metrics` / `roll` constants or values stated in the component
+   file. A new recurring size becomes a token.
+4. Never separate regions with a rule (see foundations, Separation).
+5. Every user action goes through the shared command registry: Actions / keyboard shortcuts,
+   Commands search, user-assignable keystroke, live shortcut in menus and tooltips, context-aware
+   enablement. A glyph or button never owns an action of its own.
+6. Before implementing a new or changed surface, prepare a mockup (Claude Design when working with
+   Claude, a written proposal with Codex or other models) and get the user's approval; link it from
+   the task spec; compare a real-component snapshot with it before claiming visual acceptance.
+7. Update the component or view file in the same change as the code. A file that disagrees with the
+   C++ is a bug.
+
+## Index
+
+### Components
+
+| File | What | Status |
+| --- | --- | --- |
+| [icons](components/icons.md) | Vector glyph set and tool cursors | kit |
+| [tool-button](components/tool-button.md) | Borderless glyph button, tool and transport lamps | kit |
+| [text-button](components/text-button.md) | Flat field button, primary (peacock) variant | kit |
+| [checkbox](components/checkbox.md) | Toggle with label | kit |
+| [menu-button](components/menu-button.md) | Combo box and "Name: value ▾" prefixed menu button | mixed |
+| [segmented-control](components/segmented-control.md) | Row of 2–4 exclusive segments | app-local |
+| [text-field](components/text-field.md) | Native text field, inline rename, typed value | mixed |
+| [fader](components/fader.md) | Linear slider with satin cap and recessed travel | kit |
+| [knob](components/knob.md) | Rotary control | kit |
+| [knob-cell](components/knob-cell.md) | Knob with caption and value on two lines | app-local |
+| [width-knob](components/width-knob.md) | Stereo width fan | mixed |
+| [mute-solo](components/mute-solo.md) | The two lamps: mute oxblood, solo yellow | app-local |
+| [track-state-button](components/track-state-button.md) | Record arm, monitor, inline notes | app-local |
+| [power-button](components/power-button.md) | Bypass / on-off glyph | app-local |
+| [slot-button](components/slot-button.md) | Insert, instrument and send slot | app-local |
+| [tap-button](components/tap-button.md) | Send pre/post-fader glyph | app-local |
+| [chip](components/chip.md) | Small toggle chips: A n, T n, ◆N, LIST, READ, ~ | app-local |
+| [automation-mode-chip](components/automation-mode-chip.md) | Read / Touch / Latch / Write chip | mixed |
+| [detach-button](components/detach-button.md) | Open-in-window glyph | app-local |
+| [menus](components/menus.md) | Context, pop-up and menu-bar menus | kit |
+| [list-row](components/list-row.md) | Rows in browser, playlist, pickers, chooser | app-local |
+| [callout](components/callout.md) | Anchored editing pop-over | app-local |
+| [colour-picker](components/colour-picker.md) | The one colour chooser | app-local |
+| [scroll-zoom-bars](components/scroll-zoom-bars.md) | Scroll bars with zoom buttons | mixed |
+| [tabs](components/tabs.md) | Tab buttons | kit |
+| [level-meter](components/level-meter.md) | Peak / hold / clip meter | kit |
+| [segment-display](components/segment-display.md) | Seven-segment counter | kit |
+| [performance-readout](components/performance-readout.md) | CPU / Disk | kit |
+| [note](components/note.md) | MIDI note, seven states | kit |
+| [range-overlay](components/range-overlay.md) | Marquee and range selection | kit |
+| [selection-edge](components/selection-edge.md) | The one selected-row/strip cue | kit |
+| [shadows](components/shadows.md) | Lift and region shadows | kit |
+| [hierarchy-rail](components/hierarchy-rail.md) | Folder rails in the header gutter | kit |
+| [caption-and-heading](components/caption-and-heading.md) | Section heading, caption, readout text | app-local |
+
+### Views
+
+| File | What |
+| --- | --- |
+| [window](views/window.md) | Window grid, chrome rows, drawers, lower panel, status row |
+| [transport-bar](views/transport-bar.md) | Global transport |
+| [tool-row](views/tool-row.md) | Editing tools, snap, fit buttons |
+| [track-header](views/track-header.md) | Track, folder, bus, FX and master rows |
+| [arrangement](views/arrangement.md) | Timeline, parts, folders, pinned and global bands |
+| [timeline-rulers](views/timeline-rulers.md) | Timeline rows and locator band |
+| [track-lanes](views/track-lanes.md) | Automation, take and macro lanes under a track |
+| [piano-roll](views/piano-roll.md) | Keybed, grid, notes, part column |
+| [controller-lanes](views/controller-lanes.md) | Velocity, CC and region lanes |
+| [articulation-band](views/articulation-band.md) | Articulation directions in the roll |
+| [channel-strip](views/channel-strip.md) | Inspector channel strip |
+| [mixer](views/mixer.md) | Mixer bank and strips |
+| [fx-rack](views/fx-rack.md) | FX Racks tab: boxes, nodes, cables, macros, modulators |
+| [plugin-window](views/plugin-window.md) | Plugin editor host and sidechain bar |
+| [side-drawers](views/side-drawers.md) | Browser, Playlist, Monitor FX |
+| [settings](views/settings.md) | Settings window |
+| [startup](views/startup.md) | Session chooser and loading screen |
+| [command-palette](views/command-palette.md) | Commands search |
+
+## Product context
+
+Composer DAW serves composers of film, neo-classical and orchestral music: MIDI writing, arrangement,
+chords and a convenient piano roll come first, audio after. External instruments and effects
+(VST3, AU, later CLAP); no built-in plugins for now. Not aimed at trap, hip-hop, DJ or lo-fi work.
+The tone is a calm, dense, professional workstation, not a consumer app.

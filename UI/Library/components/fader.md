@@ -1,0 +1,35 @@
+---
+name: Fader
+kind: component
+kit: composer::style::LookAndFeel::drawLinearSlider
+status: kit
+tokens: [cap, capLight, capDark, field, divider]
+used-in: [channel-strip, mixer, fx-rack]
+snapshot: pending (kit test already renders slider-travel.png)
+---
+
+# Fader
+
+## Purpose
+Level and other linear values with a physical feel; the character element of the UI.
+
+## Anatomy
+A recessed travel slot (`field` groove with a `divider` rim, readable on `background` and `panel`),
+a vector satin cap with a central index line and a short contained shadow. A host-set thumb colour
+tints the satin (routing channels use their role colour).
+
+## Metrics
+Vertical cap 22 × 40 (thumb radius 21); horizontal thumb radius 14. Channel strip fader at least 208
+high, mixer at least 210; mixer fader column 38 wide with a 14-pixel meter beside it.
+
+## States
+Dragging: cap follows; disabled: cap dims. Modulated: a 2-pixel `capDark` bar with a `text` dot at
+the live value under the fader. Mapped to a macro: an accent bar under it.
+
+## Behaviour
+Standard JUCE `Slider` semantics. Double-click and Option-click reset to the default (0 dB). The
+application owns the gain law, automation and history; one drag is one undo step
+(`beginChannelGesture` / `endChannelGesture`).
+
+## Do / Don't
+- Don't draw a fader by hand; use a `juce::Slider` with the kit `LookAndFeel`.

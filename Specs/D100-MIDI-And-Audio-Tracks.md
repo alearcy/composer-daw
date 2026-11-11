@@ -64,7 +64,7 @@ converting a track's kind; automatic monitoring (D67).
 
 The two headers, the FX Racks tab of an audio track, the empty-space context menu, the `Tracks` menu and the
 Add Multiple Tracks type list need a mockup prepared in Claude Design
-and approved before implementation, per `UI/DESIGN.md`.
+and approved before implementation, per `UI/Library/`.
 
 Mockup, approved as drawn by the user on 2026-11-11 (including Cmd+click as a single click): https://claude.ai/artifact/MwMLU7JLs3d2ukmhKGMRqK — boards 1 (track
 headers), 2 (empty-space gestures and context menu), 3 (FX Racks per kind), 4 (Tracks menu and Add Multiple

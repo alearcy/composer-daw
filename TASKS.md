@@ -16,6 +16,9 @@ A spec in `Specs/` that this list does not link is done.
 
 **5 Automation.** Done.
 
+**UI pass** — before the next feature
+- [UI10 — Component library, kit consolidation and layout fixes](Specs/UI10-Component-Library.md) — library, board, kit, channel strip, track header, Sections menu
+
 **6 Recording and takes**
 - D67 — Automatic monitoring on arm or select
 
@@ -81,8 +84,8 @@ separate evidence.
 
 Priority confirmed 2026-10-24: make MIDI reliable first. Tracks are hybrid (MIDI and audio on the same
 track); host external VST3, AU and CLAP instruments with configurable audio output. Audio editing comes
-last. Complete one task and stop before starting the next. Design authority is
-[UI/DESIGN.md](UI/DESIGN.md).
+last. Complete one task and stop before starting the next. UI authority is
+[UI/Library](UI/Library/README.md).
 
 ## Where evidence lives
 

@@ -1,0 +1,208 @@
+---
+name: Foundations
+kind: foundations
+kit: composer::style::colours, composer::style::metrics, composer::style::roll
+tokens-file: UI/ComposerStyleKit/tokens.json
+---
+
+# Foundations
+
+The look is called **Composer Dark**: minimal, calm and dense, with physical fader affordances giving
+it character. Near-black surfaces with a slight green undertone, soft-white text, one restrained
+peacock accent for active controls, oxblood as the counterpoint. Large areas stay quiet. No heavy
+bevels, glossy panels, decorative cards, neon, gradients for decoration or stock JUCE looks. It is a
+native desktop workstation, not a web page: no CSS, no HTML implementation, no web fonts.
+
+All sizes are JUCE logical pixels (the platform scales them). Values below are checked against the
+C++ by the kit tests; if they disagree, the C++ wins and this file must be fixed.
+
+## Colour roles
+
+Use the role, never the hex. In `Source/` the roles are `composer::palette::<role>`
+(`Source/ComposerTheme.h`); inside the kit they are `composer::style::colours::<name>`.
+
+| Kit name | App role | Hex | Use |
+| --- | --- | --- | --- |
+| background | background | #101A1C | Window and gaps between strips/regions |
+| panel | surface | #172326 | Panels, headers, strips, drawers, menus' hosts |
+| canvas | canvas | #111C1F | Editing surfaces: timeline, roll grid, rack graph |
+| field | field | #1C2B2E | Controls: buttons, fields, chips, menus, slot rows, selected rows |
+| text | text | #E3E8E5 | Primary text and glyphs |
+| secondary | secondary | #A4B5AE | Captions, units, inactive values, shortcut hints |
+| disabled | disabled | #61716A | Disabled text and glyphs, unavailable data |
+| accent | accent | #78B5AA | Active control glyph, focus, selection edge, play lamp, audio pins |
+| peacock | content | #39736E | Filled active control (primary button, lit segment, highlighted menu row), default content |
+| oxblood | selection | #882820 | Selected notes/points fill, mute lamp, FX role accent |
+| danger | danger | #C7847C | Readable error/destructive text, record lamp, Write mode, punch |
+| solo | — (kit) | #D8B23C | Solo lamp only, with a dark label |
+| divider | divider | #2B3B3D | A control's own 1-pixel edge, menu separators. Never a region rule |
+| grid | grid | #243236 | Beat and subdivision lines |
+| barLine | barLine | #3A4D50 | Bar lines, dashed empty-node edges |
+| cap | cap | #CCD3D1 | Fader cap and knob body satin |
+| capLight | — (kit) | #EDF1EF | Cap highlight |
+| capDark | modulation | #8C9994 | Cap shade, modulation cables and arcs, LFO curves |
+| globalHeader | globalHeader | #131E21 | Global band (tempo, markers, arrangement) headers |
+| globalLane | globalLane | #14221F | Global band lanes |
+| automationHeader | — (kit) | #070D0F | Recessed lane headers under a track (automation, takes, CC) |
+| automationLane | — (kit) | #0C1416 | Recessed lane bands |
+| automationOutside | — (kit) | #070D0F | Region lane outside every part |
+| sidechain | sidechain | #A98BD0 | Sidechain outlines, pins and cables only |
+| midi | midi | #C08A4E | MIDI pins and cables, velocity bars in nodes, range bands |
+
+`roleColour(role)` in `ComposerTheme.h` gives routing channels their accent: FX oxblood, bus peacock,
+master accent, tracks secondary. Role accents tint only a name box, a fader cap and cables, at 10 %
+when used as a wash.
+
+### Track colours
+
+Nine muted hues (`colours::tracks`), minimum pairwise CIELAB distance 19.4, each with at least a
+4.9:1 label: Peacock #2E7D6E, Ochre #A8703A, Slate blue #4A6BA8, Lavender #8B6FA8, Sage #5E8F62,
+Oxblood #A83C2C, Steel blue #6E9AB8, Brass #8F8A34, Dusty rose #B06A7C. Users may also choose any
+colour through the [colour picker](components/colour-picker.md) — never a fixed swatch list.
+
+A track colour appears on: the 4-pixel stripe at the left of its arrangement header, its parts,
+unselected notes, velocity bars, controller curves, folder previews, the mixer name box tint. It
+never washes a track header, channel strip or mixer strip background. A child without a colour
+shows its nearest coloured folder's.
+
+### Lamps and state colour
+
+- Mute and solo are the only lamps of headers and strips: mute oxblood, solo yellow with a dark label.
+- The transport owns the two global lamps: play accent green, record danger red, painted as the
+  glyph's own colour while running or recording. A lit lamp stays lit while its button is disabled.
+- Every other active glyph is accent (tools, loop, punch, metronome, fit buttons). Never turn a lamp
+  into a filled tile, border or underline.
+- Selected notes and points take the oxblood selection fill; arrangement parts keep their colour and
+  add an outline/handles. The interface accent never follows the selected track's hue.
+- Label colour on any fill comes from `foregroundFor(fill)` (`foregroundOn` in the app): relative
+  luminance picks dark or light. Never hard-code white on a track colour.
+
+## Typography
+
+System sans (SF Pro on macOS, its 700 weight for bold), resolved by the kit `LookAndFeel`; no
+surface may fall back to Lucida Grande or ship a web font. `composer::style::font(size)`.
+
+| Token | Size | Use |
+| --- | --- | --- |
+| heading | 16 | Window and page headings |
+| body | 13 | Default control and row text, track names (full density) |
+| small | 11 | Captions, compact names, lane names, ruler row labels |
+| — | 10 | Chip words, knob values, column captions, footers |
+| — | 9 | Locator band labels, tiny captions |
+| — | 14 | Menu rows, startup lists |
+
+Numbers that the composer reads (dB, ms, samples, beats) always carry their unit and stay readable
+beside the control; nothing is truncated — a node or column grows instead, and an ellipsised name has
+a full tooltip.
+
+## Metrics
+
+Window and chrome (`composer::style::metrics`):
+
+| Token | Value |
+| --- | --- |
+| body / small / heading (font) | 13 / 11 / 16 |
+| toolTarget | 28 |
+| controlHeight | 24 |
+| nesting | 16 |
+| stripe | 3 |
+| channelWidth | 92 |
+| channelGap | 1 |
+| minimumHeaderWidth | 160 |
+| folderHeight | 24 |
+| transportHeight | 40 |
+| menuBarHeight | 28 |
+| inspectorWidth | 208 |
+| statusHeight | 24 |
+| tabHeight | 28 |
+| workspacePadding | 12 |
+| minimumWindowWidth | 1024 |
+| minimumWindowHeight | 640 |
+| railWidth | 2 |
+
+Piano roll (`composer::style::roll`):
+
+| Token | Value |
+| --- | --- |
+| keybedWidth | 56 |
+| rulerHeight | 24 |
+| pitchRowDefault / Minimum / Maximum | 12 / 6 / 24 |
+| noteRadius | 2 |
+| handleWidth | 3 |
+| playheadWidth | 1 |
+| velocityLaneHeight | 72 |
+| controllerLaneHeight | 64 |
+| laneMinimumHeight / laneMaximumHeight | 40 / 240 |
+| laneGutterHeight | 4 |
+| laneHeaderButton | 14 |
+| velocityBarWidth | 3 |
+| minimumGridPixels | 7 |
+
+Corners: 2 pixels on ordinary controls (`rounded.control`). Track heights follow the D18 presets
+(Micro 24 … Jumbo 320).
+
+## Depth
+
+Depth belongs to the satin fader caps, knob bodies and recessed travel slots, plus soft shadows
+drawn only by the kit ([shadows](components/shadows.md)): caps and knobs carry a short shadow kept
+inside their own bounds; black piano keys cast a faint shadow on the white deck; notes and parts lift
+while dragged; the transport bar casts a short falloff into its margin. Never a shadow on menus,
+popups or cards, never a shadow used as a rule. Every linear travel is a `field` groove with a
+`divider` rim, because a bare fill disappears on one of the two dark surfaces.
+
+## Separation
+
+**Never separate regions with a rule.** No long thin line between chrome rows, panels, the channel
+strip and the arrangement, or between rolled surfaces. Surfaces already differ: use margins and
+background roles, plus at most a region shadow inside the spacing. A line is allowed only as a
+control's own edge (field or meter outline, fader travel slot, meter ticks, fader index), a menu
+separator, and a bounded hierarchy guide inside a track header. Sections inside a panel are grouped
+with spacing, never section rules. Two seams are deliberate exceptions: the 2-pixel global-band seam
+and the 2-pixel pinned-block seam.
+
+## States
+
+| State | Rendering |
+| --- | --- |
+| normal | Role colours as specified per component |
+| hover | Glyph or text tone lifts slightly; rows lift to `field`. Never a new border |
+| down | Glyph tone deepens |
+| active / on | Glyph turns `accent` (or its lamp colour); filled controls use `peacock` |
+| selected (row, header, strip) | `field` fill plus the [selection edge](components/selection-edge.md): 1.5-pixel `accent` at 80 % inside the bounds |
+| selected (content) | Oxblood fill (notes, points, segments) |
+| focus (keyboard) | A separate focus circle or ring, only for keyboard navigation; never used as selected decoration |
+| disabled | `disabled` colour, still semantically disabled for accessibility |
+| unavailable data | Dash or "unavailable" in `disabled`/`secondary`, never a fake value |
+| destructive | Menu entries starting with Delete, Remove, Clear (and Replace/Write where marked) in `danger` |
+
+Contrast: primary and secondary text at least 4.5:1, active non-text glyphs at least 3:1.
+
+## Pointer
+
+The armed tool is the cursor over editing surfaces (pencil, brush, eraser from `toolCursor`), drawn
+with a dark halo; Select keeps the platform arrow. Resize edges, the ruler hand and text fields keep
+their own cursors.
+
+## Interaction conventions
+
+- A level control returns to its documented default on double-click and on Option-click.
+- Alt bypasses snap on every drag; Escape cancels a drag or staged preview.
+- A completed gesture is one undo step; view state (fold, visibility, sizes, scroll) never creates an
+  undo step and never dirties the document unless stated.
+- Context menus are short projections of the command registry; command search covers discovery.
+  Never hide frequent editing behind deep menu trees.
+- Native text fields keep native editing (selection, clipboard, IME).
+- OS window chrome, native file dialogs and plugin-owned editors are never restyled.
+
+## Commands
+
+Every user action is a command in the shared registry (`Source/Commands.*`, `MainCommands.cpp`):
+listed in Actions / keyboard shortcuts and in Commands search, with a user-assignable keystroke,
+context-aware enablement, and the live binding shown in menus and tooltips (omitted when unbound).
+A button, glyph, chip or menu row invokes a command; it never carries private behaviour.
+
+## Accessibility
+
+Every control has an accessible title and description; glyph-only controls name themselves in their
+title and tooltip. Labels are available independently of colour. Keyboard focus order follows the
+visual order; Tab walks inline-renamable names in row order.

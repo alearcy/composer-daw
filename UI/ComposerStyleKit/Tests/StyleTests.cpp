@@ -641,11 +641,42 @@ int main(int argc, char** argv)
             check(juce::Colour::fromString("ff" + (*tracks)[(int) i]["colour"].toString().substring(1)) == colours::tracks[i], "Track palette matches C++");
 
     const auto uiDirectory = file.getParentDirectory().getParentDirectory();
-    const auto design = uiDirectory.getChildFile("DESIGN.md").loadFileAsString();
-    check(design.startsWith("---\n") && design.contains("nesting: \"16px\"") && design.contains("keybedWidth: \"56px\"")
-          && design.contains("minimumGridPixels: \"7px\""), "Design contract is token-bearing, including the roll");
+    // UI10: the library's foundations restate every palette colour and metric; they must match the C++.
+    const auto foundations = uiDirectory.getChildFile("Library/foundations.md").loadFileAsString();
+    check(foundations.startsWith("---\n"), "Library foundations exist with frontmatter");
     for (const auto& [name, c] : palette)
-        check(design.containsIgnoreCase("#" + c.toDisplayString(false)), "Design palette matches C++");
+        check(foundations.containsIgnoreCase("| " + juce::String(name) + " |")
+              && foundations.containsIgnoreCase("#" + c.toDisplayString(false)), "Library palette matches C++");
+    for (const auto& c : colours::tracks)
+        check(foundations.containsIgnoreCase("#" + c.toDisplayString(false)), "Library track palette matches C++");
+    const auto metricRow = [&foundations](const juce::String& name, int value)
+    {
+        for (const auto& line : juce::StringArray::fromLines(foundations))
+            if (line.startsWith("| " + name + " |"))
+                return line.fromFirstOccurrenceOf(name + " |", false, false).trim().upToFirstOccurrenceOf(" ", false, false)
+                       == juce::String(value);
+        return false;
+    };
+    for (const auto& [name, value] : std::array<std::pair<const char*, int>, 17> {{
+        { "toolTarget", metrics::toolTarget }, { "controlHeight", metrics::controlHeight }, { "nesting", metrics::nesting },
+        { "stripe", metrics::stripe }, { "channelWidth", metrics::channelWidth }, { "channelGap", metrics::channelGap },
+        { "minimumHeaderWidth", metrics::minimumHeaderWidth }, { "folderHeight", metrics::folderHeight },
+        { "transportHeight", metrics::transportHeight }, { "menuBarHeight", metrics::menuBarHeight },
+        { "inspectorWidth", metrics::inspectorWidth }, { "statusHeight", metrics::statusHeight },
+        { "tabHeight", metrics::tabHeight }, { "workspacePadding", metrics::workspacePadding },
+        { "minimumWindowWidth", metrics::minimumWindowWidth }, { "minimumWindowHeight", metrics::minimumWindowHeight },
+        { "railWidth", metrics::railWidth }
+    }})
+        check(metricRow(name, value), "Library metrics match C++");
+    for (const auto& [name, value] : std::array<std::pair<const char*, int>, 10> {{
+        { "keybedWidth", roll::keybedWidth }, { "rulerHeight", roll::rulerHeight }, { "noteRadius", roll::noteRadius },
+        { "handleWidth", roll::handleWidth }, { "playheadWidth", roll::playheadWidth },
+        { "velocityLaneHeight", roll::velocityLaneHeight }, { "controllerLaneHeight", roll::controllerLaneHeight },
+        { "laneGutterHeight", roll::laneGutterHeight }, { "laneHeaderButton", roll::laneHeaderButton },
+        { "velocityBarWidth", roll::velocityBarWidth }
+    }})
+        check(metricRow(name, value), "Library roll metrics match C++");
+    check(metricRow("minimumGridPixels", roll::minimumGridPixels), "Library grid density matches C++");
 
     // A linear slider's travel is a control edge, and it must read on both chrome surfaces: on the
     // window background and inside a panel. A single fill alone disappears on one of the two.

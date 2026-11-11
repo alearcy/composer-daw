@@ -1,0 +1,39 @@
+---
+name: Icons
+kind: component
+kit: composer::style::Icon, drawIcon, toolCursor, toolCursorImage
+status: kit
+tokens: [text, accent, secondary, disabled]
+used-in: [tool-row, transport-bar, track-header, mixer, fx-rack, side-drawers, scroll-zoom-bars]
+snapshot: pending
+---
+
+# Icons
+
+## Purpose
+One vector glyph set for every glyph-only control. Glyphs carry no fill tile, border or label.
+
+## Anatomy
+`enum class Icon`: select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play,
+stop, record, rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker,
+arrangement, chain, chainBroken, sendPre, sendPost, panelLeft, scissors, conductor, shape, capture,
+search. `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
+
+## Metrics
+16-pixel glyph inside a 28-pixel target (`toolTarget`) for tools and transport; 14-pixel glyphs in
+lane headers (`laneHeaderButton`). Cursors are 26-pixel artwork with a dark halo.
+
+## States
+Colour is the only state: `text` normal, a lifted tone on hover, `accent` (or lamp colour) active,
+`disabled` disabled.
+
+## Behaviour
+`toolCursor(icon)` returns the cached cursor for draw, paint and erase; select returns the platform
+arrow. `toolCursorImage` gives the same artwork for documentation.
+
+## Do / Don't
+- Do add a new glyph to the kit enum and `drawIcon`, with a test, when a surface needs one.
+- Don't draw a glyph inline in an app component (today `DetachButton`, `PowerButton`, `TapButton`
+  and `TrackStateButton` still do; UI10.3 moves them into the set).
+- Don't use emoji or text characters as glyphs, except the documented ▾ ▸ ✕ ~ ◆ marks in chips and
+  menus.
