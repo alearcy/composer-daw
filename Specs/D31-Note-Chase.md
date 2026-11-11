@@ -2,8 +2,9 @@
 
 ## Status
 
-Implemented 2026-10-27. Composer acceptance 2026-10-27: "funziona". Automated evidence below;
-listening, GUI gesture sweep, hardware timing, VoiceOver and Release still open.
+DONE 2026-11-11, closed by the composer. Implemented 2026-10-27. Composer acceptance 2026-10-27: "funziona".
+Automated evidence below; listening, GUI gesture sweep, hardware timing, VoiceOver and Release were not run
+before closing.
 Registered at the composer's request: chase must restore the whole MIDI state, not only a note that is
 sounding when playback starts in the middle of it.
 
@@ -40,7 +41,7 @@ sounding when playback starts in the middle of it.
 ## Model and threads
 
 - **Snapshots are built on the message thread** from the existing `te::MidiClip` sequences (`MidiList` controller events and notes). No parallel controller model and no audio-thread access to `ValueTree` or clips.
-- Snapshots are rebuilt at every locate the composer initiates (Play, seek, scrub) and when the setting or document changes. Building must not touch the undo history or the document's modified state.
+- Snapshots are rebuilt at every locate the composer initiates (Play, seek) and when the setting or document changes. A snapshot does not depend on the position, so a ruler scrub does not rebuild it on every move: the press goes through seek and Play republishes before the first block. Building must not touch the undo history or the document's modified state.
 - Publication to the audio thread uses a fixed `Slot` per track: an atomic current pointer plus an audio-thread hazard pointer, with retired snapshots freed on the message thread only after no hazard refers to them. No allocation, lock or file access on the audio thread; the node emits into the preallocated MIDI buffer.
 - The registry lock is only taken while publishing, clearing or sweeping on the message thread, and
   while a graph is built (a slot is requested when the node is constructed). `process()` takes no
@@ -63,12 +64,22 @@ sounding when playback starts in the middle of it.
   Tracktion's own 0.0001 clip chase, so an instrument receives state before the note that needs it.
 - `ProjectSession`: `midiChaseEnabled()` / `setMidiChaseEnabled()` (application setting
   `chaseMidiStateOnLocate`, default on, stored in the session properties file) and
-  `refreshMidiChase()`, called from Play, seek, scrub, record start, new/open/import and the setting
+  `refreshMidiChase()`, called from Play, seek, record start, new/open/import and the setting
   change. Toggling it never dirties the document.
 - Command `chaseMidiState` ("Chase MIDI state on locate", category Transport, no default keystroke)
   with the ticked Edit-menu row, the Actions list and Commands search, showing the live shortcut.
 - `MidiControllerEvent` stores every 7-bit value scaled by 128 and playback sends `value >> 7`; the
   snapshot scales controller, channel pressure and aftertouch values back down on read.
+
+## Revision (2026-11-11)
+
+- A stopped transport reports an empty edit range, read as time 0, so the node's at-zero trigger used
+  to resolve the whole snapshot on every audio block while stopped. It now fires once on arriving at
+  zero; starting playback is a playhead jump and still chases.
+- `scrub()` no longer calls `refreshMidiChase()` while stopped (see Model and threads).
+- `acquire()` reports a publish that landed between its two loads apart from an empty slot. A locate
+  that meets one stays pending and resolves on the next block, at that block's start, instead of
+  being lost.
 
 ## Validation
 
