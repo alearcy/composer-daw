@@ -81,7 +81,7 @@ inline std::vector<double> lines(const std::vector<meter::Change>& changes, int 
 
 inline juce::String name(int value, Feel feel)
 {
-    if (value == bar) return "Battuta";
+    if (value == bar) return "Bar";
     return "1/" + juce::String(value) + (feel == Feel::triplet ? "T" : feel == Feel::dotted ? "." : "");
 }
 }

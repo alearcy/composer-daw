@@ -35,7 +35,9 @@ Images in `UI/ComposerStyleKit/References/` and `UI/Mockups/` are illustrative o
 - `components/` — reusable building blocks (buttons, knobs, faders, chips, menus, meters, notes …).
 - `views/` — composed surfaces (window, transport, track header, channel strip, mixer strip, piano
   roll, rack, drawers, settings …). A view lists the components it is made of.
-- `snapshots/` — PNGs rendered from the real components by the kit gallery (filled in by UI10.3).
+- `snapshots/` — PNGs rendered from the real components (kit gallery and the app's
+  `--render-commands` renders). A file whose `snapshot` is `pending` has no image yet; its prose and
+  the kit C++ are the reference.
 
 ## File template
 

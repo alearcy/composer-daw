@@ -9,8 +9,8 @@ namespace composer::gridControls
 // Ids: 1 Free, 2 Auto, then grid::values from Bar to 1/64.
 inline void setup(juce::ComboBox& snap, juce::ComboBox& feel, std::function<void(std::function<void(grid::Setting&)>)> change)
 {
-    snap.setTitle("Griglia di snap");
-    snap.addItem("Libero", 1);
+    snap.setTitle("Snap grid");
+    snap.addItem("Off", 1);
     snap.addItem("Auto", 2);
     for (int i = 0; i < static_cast<int>(std::size(grid::values)); ++i)
         snap.addItem(grid::name(grid::values[i], grid::Feel::straight), i + 3);

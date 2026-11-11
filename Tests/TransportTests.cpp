@@ -283,7 +283,7 @@ static void checkKeybedAudition(const juce::File& directory)
     roll.refresh();
     juce::Component* keys = nullptr;
     for (auto* child : roll.getChildren())
-        if (child->getTitle() == "Altezze MIDI") keys = child;
+        if (child->getTitle() == "MIDI pitches") keys = child;
     require(keys != nullptr, "Keybed column exists for the audition");
     const juce::Rectangle<int> keyArea(0, -(127 - 72) * 18, keys->getWidth(), 128 * 18);
     const auto keyOf = [&keyArea](int pitch) { return composer::style::keybedKeyBounds(keyArea, pitch, 0, 127, 18); };

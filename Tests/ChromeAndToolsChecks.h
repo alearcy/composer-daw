@@ -385,7 +385,7 @@ struct ChromeChecks
                 "Durata defines the inserted note's length");
         roll.setGrid({ grid::Mode::free });
         require(std::abs(roll.proposedNoteLength() - 2.0) < 1.0e-9,
-                "A Libero grid leaves the proposal untouched");
+                "An Off grid leaves the proposal untouched");
 
         // Both edges resize the selected note; the opposite edge never moves.
         roll.setGrid({ grid::Mode::fixed, 16 });

@@ -27,8 +27,8 @@ public:
         try { window = std::make_unique<Window>(); }
         catch (const std::exception& error)
         {
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Avvio non riuscito",
-                error.what(), "Chiudi", nullptr, juce::ModalCallbackFunction::create([](int) { juce::JUCEApplication::quit(); }));
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Startup failed",
+                error.what(), "Close", nullptr, juce::ModalCallbackFunction::create([](int) { juce::JUCEApplication::quit(); }));
         }
     }
     void shutdown() override { window.reset(); }

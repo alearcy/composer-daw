@@ -1367,7 +1367,7 @@ int main(int argc, char** argv)
             juce::Component* canvas = nullptr;
             for (auto* child : roll.getChildren())
             {
-                if (child->getTitle() == "Altezze MIDI") keys = child;
+                if (child->getTitle() == "MIDI pitches") keys = child;
                 if (auto* viewport = dynamic_cast<juce::Viewport*>(child)) canvas = viewport->getViewedComponent();
             }
             require(keys != nullptr && canvas != nullptr, "Keybed and note area exist for the audition");

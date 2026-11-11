@@ -368,7 +368,7 @@ struct PianoRoll::Keyboard : juce::Component
 {
     explicit Keyboard(PianoRoll& p) : owner(p)
     {
-        setTitle("Altezze MIDI");
+        setTitle("MIDI pitches");
         setDescription("Click a key to hear it on the selected track. Louder on the left, softer on the right.");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }

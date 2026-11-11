@@ -45,7 +45,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
           markers(a.session, a.session.viewZoom().arrangementPixelsPerBeat),
           blocks(a.session, a.session.viewZoom().arrangementPixelsPerBeat), scale(a.session.viewZoom().arrangementPixelsPerBeat), owner(a)
     {
-        setTitle("Arrangiamento MIDI");
+        setTitle("MIDI arrangement");
         setWantsKeyboardFocus(true);
         startTimerHz(25);
         setDescription("Select, Draw, Paint and Erase tools. Draw creates one part per click; Paint continues the run of parts while dragging; Erase removes every part the pointer crosses in one undoable step. Drag a track lower edge to resize; Escape cancels. Track Height presets and Increase/Decrease Track Height commands are keyboard-accessible via Commands and Keyboard. Click or drag the ruler to move the playhead. Playback stops before seeking. Double-click a track name to edit inline; Enter commits, Escape cancels, Tab/Shift-Tab edits the next/previous track. Double-click empty track-column space to add a track. Shift-click headers to select a range; Delete removes selected tracks. Click a part for Copy, Rename Part, Open in Piano Roll, Duplicate and Delete shortcuts shown in its context menu. Rename Part edits the part name over its label; Enter commits, Escape cancels. Paste inserts on the selected track at the playhead.");
@@ -4258,8 +4258,8 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
     // D49: the Durata seed for inline Draw and Paint, the same values as the editor's.
     addChildComponent(noteLengthBox);
     noteLengthBox.setTitle("Inline note length");
-    noteLengthBox.setTooltip("Length of new inline notes (Durata, shared with the MIDI editor)");
-    noteLengthBox.addItemList({ "1/16", "1/8", "1/4", "1/2", "1 battuta" }, 1);
+    noteLengthBox.setTooltip("Length of new inline notes (shared with the MIDI editor)");
+    noteLengthBox.addItemList({ "1/16", "1/8", "1/4", "1/2", "1 bar" }, 1);
     noteLengthBox.setSelectedId(3, juce::dontSendNotification);
     noteLengthBox.onChange = [this]
     {
@@ -5721,7 +5721,7 @@ void Arrangement::refresh()
     timeline->blocks.refresh();
     displayed = session.parts();
     const auto names = session.trackNames();
-    timeline->setTitle(names.isEmpty() ? "No tracks yet. Add a track or import MIDI." : "Arrangiamento MIDI");
+    timeline->setTitle(names.isEmpty() ? "No tracks yet. Add a track or import MIDI." : "MIDI arrangement");
     double end = 32;
     for (const auto& part : displayed)
         end = std::max(end, part.start + part.length + 16);

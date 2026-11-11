@@ -416,7 +416,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     addAndMakeVisible(legatoButton);
     addAndMakeVisible(legatoField);
     legatoButton.onClick = [this] { commands.invoke(command::legato); };
-    legatoField.setTitle("Sovrapposizione legato (tick)");
+    legatoField.setTitle("Legato overlap (ticks)");
     legatoField.setTooltip("Legato overlap in ticks (960 per quarter), 0-960");
     legatoField.setInputRestrictions(3, "0123456789");
     legatoField.setText(juce::String(session.legatoOverlapTicks()), juce::dontSendNotification);
@@ -475,7 +475,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
         fields[i].setTitle(names[i]);
         fields[i].setInputRestrictions(14, "0123456789.-");
         fields[i].setFont(juce::Font(juce::FontOptions(15.0f)));
-        fields[i].setDescription("Invio applica il valore alla selezione. Escape ripristina il valore.");
+        fields[i].setDescription("Return applies the value to the selection. Escape restores it.");
         fields[i].addKeyListener(this);
     }
     for (auto* component : std::initializer_list<juce::Component*> { &positionFormatButton, &positionField,
@@ -2741,7 +2741,7 @@ void MainComponent::applyField(size_t index)
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
     if (parsed.ec != std::errc() || parsed.ptr != text.data() + text.size() || !std::isfinite(value)
         || ((index == 0 || index == 3) && (value != std::floor(value) || value < 0 || value > 127)))
-    { showStatus("Inserisci un valore numerico valido e premi Invio.", true); return; }
+    { showStatus("Enter a valid number and press Return.", true); return; }
     auto notes = roll.selectedNotes();
     for (auto& note : notes)
     {
@@ -2750,7 +2750,7 @@ void MainComponent::applyField(size_t index)
         else if (index == 2) note.value.duration = value;
         else note.value.velocity = static_cast<int>(value);
     }
-    if (showResult(session.editNotes(notes))) { refresh(); showStatus("Valore applicato alla selezione."); }
+    if (showResult(session.editNotes(notes))) { refresh(); showStatus("Value applied to the selection."); }
 }
 bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component* source)
 {
@@ -2827,9 +2827,9 @@ void MainComponent::confirmDiscard(std::function<void()> continuation)
     awaitingDecision = true;
     juce::Component::SafePointer<MainComponent> safe(this);
     messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Salvare le modifiche?")
-        .withMessage("La composizione contiene modifiche non salvate.").withAssociatedComponent(this)
-        .withButton("Salva", 1).withButton("Non salvare", 2).withButton("Annulla", 0),
+        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Save changes?")
+        .withMessage("The composition has unsaved changes.").withAssociatedComponent(this)
+        .withButton("Save", 1).withButton("Don't Save", 2).withButton("Cancel", 0),
         [safe, continuation = std::move(continuation)](int result)
         {
             if (!safe) return;
@@ -2849,7 +2849,7 @@ void MainComponent::newDocument()
         {
             safe->roll.resetProposedNoteLength();
             safe->refresh();
-            safe->showStatus("Nuova composizione vuota.");
+            safe->showStatus("New empty composition.");
         }
     });
 }
@@ -2867,7 +2867,7 @@ void MainComponent::closeDocument()
 void MainComponent::openDocument()
 {
     juce::Component::SafePointer<MainComponent> safe(this);
-    chooser = std::make_unique<juce::FileChooser>("Apri composizione", session.file(), "*.composer", true, false, this);
+    chooser = std::make_unique<juce::FileChooser>("Open composition", session.file(), "*.composer", true, false, this);
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe](const juce::FileChooser& chosen)
         {
@@ -3093,14 +3093,14 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
     if (!saveAs && session.file() != juce::File())
     {
         const bool saved = showResult(session.save(session.file()));
-        if (saved) { refresh(); showStatus("Composizione salvata."); }
+        if (saved) { refresh(); showStatus("Composition saved."); }
         if (completion) completion(saved);
         return;
     }
     juce::Component::SafePointer<MainComponent> safe(this);
     auto initial = session.file() == juce::File()
         ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Senza titolo.composer") : session.file();
-    chooser = std::make_unique<juce::FileChooser>("Salva composizione", initial, "*.composer", true, false, this);
+    chooser = std::make_unique<juce::FileChooser>("Save composition", initial, "*.composer", true, false, this);
     chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                         | juce::FileBrowserComponent::warnAboutOverwriting,
         [safe, completion](const juce::FileChooser& chosen)
@@ -3115,14 +3115,14 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
                 safe->session.setDocumentViewState(safe->editorOpen, safe->editorHeight);
                 safe->session.setDocumentRacksHeight(safe->racksHeight);
                 const bool saved = safe->showResult(safe->session.save(file));
-                if (saved) { safe->refresh(); safe->showStatus("Composizione salvata."); }
+                if (saved) { safe->refresh(); safe->showStatus("Composition saved."); }
                 if (completion) completion(saved);
             };
             if (file != original && file.existsAsFile())
                 safe->messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                    .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Sostituire il documento?")
-                    .withMessage(file.getFileName() + " esiste gia.").withAssociatedComponent(safe.getComponent())
-                    .withButton("Sostituisci", 1).withButton("Annulla", 0),
+                    .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Replace the document?")
+                    .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
+                    .withButton("Replace", 1).withButton("Cancel", 0),
                     [save, completion](int result)
                     { if (result != 0) save(); else if (completion) completion(false); });
             else save();
@@ -3132,8 +3132,8 @@ void MainComponent::midiDocument(bool exporting)
 {
     roll.cancelGesture();
     juce::Component::SafePointer<MainComponent> safe(this);
-    auto initial = exporting ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Arrangiamento.mid") : juce::File();
-    chooser = std::make_unique<juce::FileChooser>(exporting ? "Esporta arrangiamento MIDI" : "Importa MIDI come nuovo progetto", initial,
+    auto initial = exporting ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Arrangement.mid") : juce::File();
+    chooser = std::make_unique<juce::FileChooser>(exporting ? "Export MIDI arrangement" : "Import MIDI as a new project", initial,
                                                "*.mid;*.midi", true, false, this);
     const auto flags = juce::FileBrowserComponent::canSelectFiles | (exporting
         ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
@@ -3152,15 +3152,15 @@ void MainComponent::midiDocument(bool exporting)
             {
                 if (!exporting) safe->roll.resetProposedNoteLength();
                 safe->refresh();
-                safe->showStatus(exporting ? "Arrangiamento MIDI esportato." : "MIDI importato come nuovo progetto. Salva in formato .composer.");
+                safe->showStatus(exporting ? "MIDI arrangement exported." : "MIDI imported as a new project. Save it as a .composer document.");
             }
         };
         if (!exporting) safe->confirmDiscard(perform);
         else if (file != original && file.existsAsFile())
             safe->messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Sostituire il MIDI?")
-                .withMessage(file.getFileName() + " esiste gia.").withAssociatedComponent(safe.getComponent())
-                .withButton("Sostituisci", 1).withButton("Annulla", 0),
+                .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Replace the MIDI file?")
+                .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
+                .withButton("Replace", 1).withButton("Cancel", 0),
                 [perform](int result) { if (result == 1) perform(); });
         else perform();
     });

@@ -456,7 +456,7 @@ struct TakesChecks
         silenced.value.start = 5;
         require(s.editNotes({ silenced }).wasOk() && pitches(part) == std::vector<int> { 60, 76, 79, 62 } && !s.notePlays(silenced.identity)
                     && takes::comp(part.state) == sections, "D66 moving a take note out of its section silences it, still in the take");
-        require(history.getUndoDescription() == "Modifica note", "D66 a take edit keeps its usual step name");
+        require(history.getUndoDescription() == "Edit notes", "D66 a take edit keeps its usual step name");
         require(s.undo() && pitches(part) == std::vector<int> { 60, 76, 79, 65, 62 } && s.editedTake() == 0, "D66 one undo step restores it");
         // A no-op edit leaves no undo step.
         const auto description = history.getUndoDescription();

@@ -559,7 +559,7 @@ void ProjectSession::applyRecordMode(te::AudioTrack& track, takes::Mode mode, co
     };
     const auto newPart = [&]() -> te::MidiClip*
     {
-        auto made = te::insertMIDIClip(track, "Parte " + juce::String(static_cast<int>(parts().size()) + 1),
+        auto made = te::insertMIDIClip(track, "Part " + juce::String(static_cast<int>(parts().size()) + 1),
             edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(from), te::BeatPosition::fromBeats(to) }));
         return made.get();
     };

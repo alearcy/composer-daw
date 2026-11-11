@@ -2237,7 +2237,7 @@ std::vector<ProjectSession::PluginPlace> ProjectSession::activePlugins(const juc
 }
 juce::Result ProjectSession::setLegatoOverlapTicks(int ticks)
 {
-    if (ticks < 0 || ticks > 960) return juce::Result::fail("Sovrapposizione legato: da 0 a 960 tick.");
+    if (ticks < 0 || ticks > 960) return juce::Result::fail("Legato overlap: 0 to 960 ticks.");
     auto& properties = engine->getPropertyStorage().getPropertiesFile();
     properties.setValue("legatoOverlapTicks", ticks);
     properties.saveIfNeeded();
@@ -2716,7 +2716,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     options.numAudioTracks = starterPianoPart ? 1 : 0;
     auto candidate = te::Edit::createEdit(std::move(options));
     if (!candidate)
-        return juce::Result::fail("Impossibile creare la composizione.");
+        return juce::Result::fail("Could not create the composition.");
     candidate->tempoSequence.getTempo(0)->setBpm(120);
     te::MidiClip::Ptr midi;
     if (starterPianoPart)
@@ -2724,10 +2724,10 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
         candidate->ensureNumberOfAudioTracks(1);
         auto* track = channelTracks(*candidate)[0];
         track->setName("Piano");
-        midi = te::insertMIDIClip(*track, "Parte MIDI", candidate->tempoSequence.toTime(
+        midi = te::insertMIDIClip(*track, "MIDI part", candidate->tempoSequence.toTime(
             te::BeatRange { te::BeatPosition::fromBeats(0), te::BeatPosition::fromBeats(16) }));
         if (!midi)
-            return juce::Result::fail("Impossibile creare la parte MIDI.");
+            return juce::Result::fail("Could not create the MIDI part.");
     }
     candidate->state.setProperty("composerSchemaVersion", 3, nullptr);
     // Track construction during Undo must not lazily create the scene tree through the undo manager.
@@ -2975,7 +2975,7 @@ juce::Result ProjectSession::moveParts(const std::vector<juce::ValueTree>& ident
         const auto track = tracks.indexOf(dynamic_cast<te::AudioTrack*>(part->getTrack())) + trackOffset;
         const auto start = partStartInBeats(*part) + beatOffset;
         if (track < 0 || track >= tracks.size() || !validPartRange(*edit, start, clipBeats(*part)))
-            return juce::Result::fail("Traccia o inizio della parte non validi.");
+            return juce::Result::fail("Invalid track or part start.");
         if (!trackRole::acceptsClips(trackRole::read(tracks[track]->state)))
             return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
         moves.push_back({ part, track, start });
@@ -2989,13 +2989,13 @@ juce::Result ProjectSession::moveParts(const std::vector<juce::ValueTree>& ident
         articulationMoves.push_back(std::move(p));
     }
     if (auto result = directions::preflight(*edit, articulationMoves); result.failed()) return result;
-    edit->getUndoManager().beginNewTransaction("Sposta parti MIDI");
+    edit->getUndoManager().beginNewTransaction("Move MIDI parts");
     for (const auto& move : moves)
     {
         const auto range = edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(move.start),
             te::BeatPosition::fromBeats(move.start + clipBeats(*move.part)) });
         if (move.part->getTrack() != tracks[move.track] && !move.part->moveTo(*tracks[move.track]))
-            return juce::Result::fail("Impossibile spostare la parte.");
+            return juce::Result::fail("Could not move the part.");
         move.part->setPosition({ range, move.part->getPosition().offset });
     }
     if (clip) setActiveTrack(clip->getTrack()->state);
@@ -4683,13 +4683,13 @@ juce::Result ProjectSession::addPart(int trackIndex, double start, double length
 {
     const auto tracks = channelTracks(*edit);
     if (trackIndex < 0 || trackIndex >= tracks.size() || !validPartRange(*edit, start, length))
-        return juce::Result::fail("Traccia, inizio o durata della parte non validi.");
+        return juce::Result::fail("Invalid track, part start or length.");
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
-    edit->getUndoManager().beginNewTransaction("Nuova parte MIDI");
-    auto added = te::insertMIDIClip(*tracks[trackIndex], "Parte " + juce::String(static_cast<int>(parts().size()) + 1),
+    edit->getUndoManager().beginNewTransaction("New MIDI part");
+    auto added = te::insertMIDIClip(*tracks[trackIndex], "Part " + juce::String(static_cast<int>(parts().size()) + 1),
         edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(start + length) }));
-    if (!added) return juce::Result::fail("Impossibile creare la parte.");
+    if (!added) return juce::Result::fail("Could not create the part.");
     clip = added;
     setActiveTrack(clip->getTrack()->state);
     modified = true;
@@ -4703,19 +4703,19 @@ juce::Result ProjectSession::addParts(const std::vector<PartSpec>& specs)
     for (const auto& spec : specs)
     {
         if (spec.track < 0 || spec.track >= tracks.size() || !validPartRange(*edit, spec.start, spec.length))
-            return juce::Result::fail("Traccia, inizio o durata della parte non validi.");
+            return juce::Result::fail("Invalid track, part start or length.");
         if (!trackRole::acceptsClips(trackRole::read(tracks[spec.track]->state)))
             return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
     }
-    edit->getUndoManager().beginNewTransaction("Nuove parti MIDI");
+    edit->getUndoManager().beginNewTransaction("New MIDI parts");
     const auto count = static_cast<int>(parts().size());
     int index = 0;
     for (const auto& spec : specs)
     {
-        auto added = te::insertMIDIClip(*tracks[spec.track], "Parte " + juce::String(count + ++index),
+        auto added = te::insertMIDIClip(*tracks[spec.track], "Part " + juce::String(count + ++index),
             edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(spec.start),
                                                       te::BeatPosition::fromBeats(spec.start + spec.length) }));
-        if (!added) return juce::Result::fail("Impossibile creare la parte.");
+        if (!added) return juce::Result::fail("Could not create the part.");
         clip = added;
         setActiveTrack(clip->getTrack()->state);
     }
@@ -4727,7 +4727,7 @@ juce::Result ProjectSession::movePart(const juce::ValueTree& identity, int track
     auto* target = findPart(identity);
     const auto tracks = channelTracks(*edit);
     if (!target || trackIndex < 0 || trackIndex >= tracks.size() || !validPartRange(*edit, start, clipBeats(*target)))
-        return juce::Result::fail("Traccia o inizio della parte non validi.");
+        return juce::Result::fail("Invalid track or part start.");
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
     const auto range = edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start),
@@ -4736,9 +4736,9 @@ juce::Result ProjectSession::movePart(const juce::ValueTree& identity, int track
     auto articulationMove = directions::describe(*target);
     articulationMove.start = start; articulationMove.end = start + clipBeats(*target); articulationMove.track = tracks[trackIndex]->state;
     if (auto result = directions::preflight(*edit, { articulationMove }); result.failed()) return result;
-    edit->getUndoManager().beginNewTransaction("Sposta parte MIDI");
+    edit->getUndoManager().beginNewTransaction("Move MIDI part");
     if (target->getTrack() != tracks[trackIndex] && !target->moveTo(*tracks[trackIndex]))
-        return juce::Result::fail("Impossibile spostare la parte.");
+        return juce::Result::fail("Could not move the part.");
     target->setPosition({ range, target->getPosition().offset });
     if (target == clip.get()) setActiveTrack(tracks[trackIndex]->state);
     modified = true;
@@ -4750,14 +4750,14 @@ juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double 
     if (!target) return juce::Result::fail("Part no longer exists.");
     const auto start = edit->tempoSequence.toBeats(target->getPosition().time.getStart()).inBeats();
     if (!validPartRange(*edit, start, length))
-        return juce::Result::fail("Lunghezza della parte non valida.");
+        return juce::Result::fail("Invalid part length.");
     const auto current = clipBeats(*target);
     if (std::abs(current - length) < 1.0e-6) return juce::Result::ok();
     // The part may grow at will, but shortening must never cut a note: leave the composer to move
     // or delete the tail first instead of silently truncating music.
     for (auto* note : target->getSequence().getNotes())
         if (note->getStartBeat().inBeats() + note->getLengthBeats().inBeats() > length + 1.0e-6)
-            return juce::Result::fail("La parte contiene note oltre la nuova fine.");
+            return juce::Result::fail("The part has notes beyond the new end.");
     const auto loopRange = loopRangeInBeats();
     const auto loopCoversPart = loopEnabled
         && std::abs(loopRange.startBeats - start) < 1.0e-6
@@ -4769,7 +4769,7 @@ juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double 
         articulationResize.changes = directions::shifted(articulationResize.changes, 0, true,
             std::max(0.0, start - articulationOrigin), start + length - articulationOrigin);
     if (auto result = directions::preflight(*edit, { articulationResize }); result.failed()) return result;
-    edit->getUndoManager().beginNewTransaction("Ridimensiona parte MIDI");
+    edit->getUndoManager().beginNewTransaction("Resize MIDI part");
     const auto range = edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start),
         te::BeatPosition::fromBeats(start + length) });
     target->setPosition({ range, target->getPosition().offset });
@@ -4821,21 +4821,21 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
 juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
 {
     auto* source = findPart(identity);
-    if (!source) return juce::Result::fail("Parte assente.");
+    if (!source) return juce::Result::fail("Part not found.");
     const auto start = edit->tempoSequence.toBeats(source->getPosition().time.getEnd()).inBeats();
     const auto length = clipBeats(*source);
-    if (!validPartRange(*edit, start, length)) return juce::Result::fail("La copia supera il limite del progetto.");
+    if (!validPartRange(*edit, start, length)) return juce::Result::fail("The copy exceeds the project limit.");
     auto articulationCopy = directions::describe(*source);
     articulationCopy.identity = {}; articulationCopy.start = start; articulationCopy.end = start + length;
     if (auto result = directions::preflight(*edit, { articulationCopy }); result.failed()) return result;
-    edit->getUndoManager().beginNewTransaction("Duplica parte MIDI");
+    edit->getUndoManager().beginNewTransaction("Duplicate MIDI part");
     const auto copied = te::ClipCopy::fromClip(*source).withNewItemID(*edit);
     auto independent = copied.getState().createCopy();
     independent.removeProperty(te::IDs::linkID, nullptr);
     independent.removeProperty(te::IDs::groupID, nullptr);
     auto* added = dynamic_cast<te::MidiClip*>(te::insertClipCopy(*source->getClipTrack(), te::ClipCopy::fromClipboardState(independent, copied.wasInLauncher())));
-    if (!added) return juce::Result::fail("Impossibile duplicare la parte.");
-    added->setName(source->getName() + " copia");
+    if (!added) return juce::Result::fail("Could not duplicate the part.");
+    added->setName(source->getName() + " copy");
     added->setPosition({ edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(start + length) }), added->getPosition().offset });
     directions::write(added->state, articulationCopy.changes, &edit->getUndoManager(), true);
     clip = added;
@@ -4847,7 +4847,7 @@ juce::Result ProjectSession::deletePart(const juce::ValueTree& identity)
 {
     auto* target = findPart(identity);
     if (!target) return juce::Result::fail("Part no longer exists.");
-    edit->getUndoManager().beginNewTransaction("Elimina parte MIDI");
+    edit->getUndoManager().beginNewTransaction("Delete MIDI part");
     target->removeFromParent();
     restoreSelection();
     modified = true;
@@ -4868,7 +4868,7 @@ juce::Result ProjectSession::deleteParts(const std::vector<juce::ValueTree>& ide
     }
     if (targets.empty()) return juce::Result::ok();
     // One transaction per erase stroke: a single undo brings the whole stroke back.
-    edit->getUndoManager().beginNewTransaction("Elimina parti MIDI");
+    edit->getUndoManager().beginNewTransaction("Delete MIDI parts");
     for (auto* target : targets) target->removeFromParent();
     restoreSelection();
     modified = true;
@@ -5219,7 +5219,7 @@ std::optional<int> ProjectSession::inheritedControllerValue (const juce::ValueTr
 juce::Result ProjectSession::validateNoteFields(const NoteValue& value)
 {
     if (!std::isfinite(value.start) || !std::isfinite(value.duration) || value.duration <= 0)
-        return juce::Result::fail("La nota deve avere durata positiva e rimanere nella parte.");
+        return juce::Result::fail("A note needs a positive length and must stay inside the part.");
     if (value.pitch < 0 || value.pitch > 127 || value.velocity < 1 || value.velocity > 127)
         return juce::Result::fail("Pitch: 0-127. Velocity: 1-127.");
     return juce::Result::ok();
@@ -5277,7 +5277,7 @@ juce::Result ProjectSession::validate(const NoteValue& value, double clipLength)
     constexpr double rounding = 1.0e-9;
     if (!std::isfinite(value.start) || !std::isfinite(value.duration) || value.start < 0
         || value.start >= clipLength || value.duration <= 0 || value.duration > clipLength - value.start + rounding)
-        return juce::Result::fail("La nota deve avere durata positiva e rimanere nella parte.");
+        return juce::Result::fail("A note needs a positive length and must stay inside the part.");
     if (value.pitch < 0 || value.pitch > 127 || value.velocity < 1 || value.velocity > 127)
         return juce::Result::fail("Pitch: 0-127. Velocity: 1-127.");
     return juce::Result::ok();
@@ -5307,7 +5307,7 @@ juce::Result ProjectSession::addNotes(const std::vector<NoteValue>& values, std:
         maximumEnd = std::max(maximumEnd, value.start + toLocal + value.duration);
     }
     const auto growth = planPartGrowth(*clip, minimumStart, maximumEnd);
-    if (!growth) return juce::Result::fail("Le note non possono iniziare prima dell'inizio del progetto.");
+    if (!growth) return juce::Result::fail("Notes cannot start before the project start.");
     if (growth->grow)
     {
         auto p = directions::describe(*clip);
@@ -5315,7 +5315,7 @@ juce::Result ProjectSession::addNotes(const std::vector<NoteValue>& values, std:
         p.changes = directions::shifted(p.changes, growth->shift, false, 0, 0);
         if (auto result = directions::preflight(*edit, { p }); result.failed()) return result;
     }
-    focus.begin("Inserisci note");
+    focus.begin("Insert notes");
     if (growth->grow)
         applyNoteDrivenPartGrowth(*clip, growth->start, growth->length, growth->shift, history);
     added.clear();
@@ -5348,7 +5348,7 @@ juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes)
         for (auto* part : selected)
             if ((note = part->getSequence().getNoteFor(change.identity)) != nullptr) { owner = part; break; }
         if (!note || !unique.insert(note).second)
-            return juce::Result::fail("Nota non presente o ripetuta nella selezione.");
+            return juce::Result::fail("A note is missing or repeated in the selection.");
         auto local = change.value;
         local.start += origin - partStartInBeats(*owner);
         byPart[owner].push_back({ note, local });
@@ -5370,7 +5370,7 @@ juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes)
             maximumEnd = std::max(maximumEnd, value.start + value.duration);
         }
         const auto growth = planPartGrowth(*part, minimumStart, maximumEnd);
-        if (!growth) return juce::Result::fail("Le note non possono iniziare prima dell'inizio del progetto.");
+        if (!growth) return juce::Result::fail("Notes cannot start before the project start.");
         growths[part] = *growth;
         grow |= growth->grow;
     }
@@ -5387,7 +5387,7 @@ juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes)
         }
     if (!articulationGrowth.empty())
         if (auto result = directions::preflight(*edit, articulationGrowth); result.failed()) return result;
-    focus.begin("Modifica note");
+    focus.begin("Edit notes");
     for (auto& [part, targets] : byPart)
     {
         const auto& growth = growths[part];
@@ -5420,12 +5420,12 @@ juce::Result ProjectSession::deleteNotes(const std::vector<juce::ValueTree>& ide
         for (auto* part : selected)
             if ((note = part->getSequence().getNoteFor(identity)) != nullptr) { owner = part; break; }
         if (!note || !unique.insert(note).second)
-            return juce::Result::fail("Nota non presente o ripetuta nella selezione.");
+            return juce::Result::fail("A note is missing or repeated in the selection.");
         targets.emplace_back(owner, note);
     }
     if (targets.empty())
         return juce::Result::ok();
-    focus.begin("Elimina note");
+    focus.begin("Delete notes");
     for (auto [part, note] : targets)
         part->getSequence().removeNote(*note, &history);
     modified = true;
@@ -5466,7 +5466,7 @@ juce::Result ProjectSession::splitNotes(const std::vector<juce::ValueTree>& iden
         te::MidiNote* note = nullptr;
         for (auto* part : selected)
             if ((note = part->getSequence().getNoteFor(identity)) != nullptr) { owner = part; break; }
-        if (!note) return juce::Result::fail("Nota non presente.");
+        if (!note) return juce::Result::fail("Note not found.");
         const auto shift = origin - partStartInBeats(*owner);
         const auto start = note->getStartBeat().inBeats();
         std::vector<double> local;
@@ -5475,7 +5475,7 @@ juce::Result ProjectSession::splitNotes(const std::vector<juce::ValueTree>& iden
             jobs.push_back({ owner, note, std::move(cuts) });
     }
     if (jobs.empty()) return juce::Result::ok();
-    focus.begin("Taglia note");
+    focus.begin("Split notes");
     for (const auto& job : jobs)
     {
         const auto start = job.note->getStartBeat().inBeats();
@@ -5536,7 +5536,7 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
         articulationPieces.push_back(directions::slice(original, from, original.end, edit->tempoSequence));
     }
     if (auto result = directions::preflight(*edit, articulationPieces); result.failed()) return result;
-    history.beginNewTransaction("Taglia parti MIDI");
+    history.beginNewTransaction("Split MIDI parts");
     for (const auto& job : jobs)
     {
         auto* track = job.part->getClipTrack();
@@ -5544,7 +5544,7 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
         for (const auto cut : job.cuts)
         {
             auto* right = dynamic_cast<te::MidiClip*>(track->splitClip(*pieces.back(), edit->tempoSequence.toTime(te::BeatPosition::fromBeats(cut))));
-            if (!right) return juce::Result::fail("Impossibile tagliare la parte.");
+            if (!right) return juce::Result::fail("Could not split the part.");
             pieces.push_back(right);
         }
         // Tracktion copies the whole sequence into every piece: keep each piece's own notes and
@@ -5694,7 +5694,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     juce::TemporaryFile temporary(file);
     if (!te::EditFileOperations(*edit).writeToFile(temporary.getFile(), false)
         || !temporary.overwriteTargetFileWithTemporary())
-        return juce::Result::fail("Salvataggio non riuscito. Il documento precedente resta disponibile.");
+        return juce::Result::fail("Save failed. The previous document is still available.");
     edit->editFileRetriever = [file] { return file; };
     documentFile = file;
     rememberDocument(file);
@@ -5710,11 +5710,11 @@ juce::Result ProjectSession::open(const juce::File& file)
 {
     endTrackStateGesture();
     if (!file.existsAsFile() || file.getSize() > 64 * 1024 * 1024)
-        return juce::Result::fail("Documento assente o superiore al limite di 64 MB.");
+        return juce::Result::fail("Document missing or larger than the 64 MB limit.");
     auto xml = juce::XmlDocument::parse(file);
     if (!xml || !xml->hasTagName("EDIT")
         || !juce::isPositiveAndNotGreaterThan(xml->getIntAttribute("composerSchemaVersion"), 3))
-        return juce::Result::fail("Formato non riconosciuto. Apri un documento Composer versione 1, 2 o 3.");
+        return juce::Result::fail("Unrecognised format. Open a Composer document, version 1, 2 or 3.");
     auto state = juce::ValueTree::fromXml(*xml);
     if (auto result = articulation::validate(state, state); result.failed()) return result;
     if (auto result = directions::validateTree(state); result.failed()) return result;
@@ -5734,7 +5734,7 @@ juce::Result ProjectSession::open(const juce::File& file)
     options.editFileRetriever = [file] { return file; };
     auto candidate = te::Edit::createEdit(std::move(options));
     if (!candidate)
-        return juce::Result::fail("Impossibile leggere il documento.");
+        return juce::Result::fail("Could not read the document.");
     te::MidiClip::Ptr midi;
     for (auto* track : channelTracks(*candidate))
         for (auto* item : track->getClips())
@@ -5754,7 +5754,7 @@ juce::Result ProjectSession::open(const juce::File& file)
             const auto length = clipBeats(*found);
             const auto start = candidate->tempoSequence.toBeats(found->getPosition().time.getStart()).inBeats();
             if (!std::isfinite(start) || start < 0 || !std::isfinite(length) || length <= 0 || start + length > 1000000)
-                return juce::Result::fail("Posizione o lunghezza della parte non valida.");
+                return juce::Result::fail("Invalid part position or length.");
             for (auto* note : found->getSequence().getNotes())
                 if (auto result = validate({ note->getStartBeat().inBeats(), note->getLengthBeats().inBeats(),
                                             note->getNoteNumber(), note->getVelocity() }, length); result.failed())
@@ -5839,15 +5839,15 @@ juce::Result ProjectSession::open(const juce::File& file)
 juce::Result ProjectSession::importMidi(const juce::File& file)
 {
     if (!file.existsAsFile() || file.getSize() > 64 * 1024 * 1024)
-        return juce::Result::fail("File MIDI assente o superiore a 64 MB.");
+        return juce::Result::fail("MIDI file missing or larger than 64 MB.");
     juce::FileInputStream input(file);
     juce::MidiFile midi;
     int type = 0;
     if (!input.openedOk() || !midi.readFrom(input, false, &type) || type == 2 || midi.getTimeFormat() <= 0)
-        return juce::Result::fail("Importa MIDI formato 0 o 1 con tempo in PPQ; SMPTE e formato 2 non sono supportati.");
+        return juce::Result::fail("Import MIDI format 0 or 1 with PPQ timing; SMPTE and format 2 are not supported.");
     const double ppq = midi.getTimeFormat();
     auto candidate = te::createEmptyEdit(*engine, {});
-    if (!candidate) return juce::Result::fail("Impossibile creare il progetto MIDI.");
+    if (!candidate) return juce::Result::fail("Could not create the MIDI project.");
     candidate->tempoSequence.getTempo(0)->setBpm(120);
     candidate->tempoSequence.getTempo(0)->setCurve(1.0f);
     juce::MidiMessageSequence tempos;
@@ -5857,7 +5857,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
         const auto& message = tempos.getEventPointer(i)->message;
         const double bpm = 60.0 / message.getTempoSecondsPerQuarterNote();
         if (!std::isfinite(bpm) || bpm < te::TempoSetting::minBPM || bpm > te::TempoSetting::maxBPM)
-            return juce::Result::fail("Tempo MIDI fuori dall'intervallo supportato: 20-300 BPM.");
+            return juce::Result::fail("MIDI tempo outside the supported 20-300 BPM range.");
         const auto beat = te::BeatPosition::fromBeats(message.getTimeStamp() / ppq);
         if (beat.inBeats() == 0) candidate->tempoSequence.getTempo(0)->setBpm(bpm);
         else candidate->tempoSequence.insertTempo(beat, bpm, 1.0f);
@@ -5892,7 +5892,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     {
         auto setting = change.startBeat <= 0 ? te::TimeSigSetting::Ptr(candidate->tempoSequence.getTimeSig(0))
                                             : candidate->tempoSequence.insertTimeSig(te::BeatPosition::fromBeats(change.startBeat));
-        if (setting == nullptr) return juce::Result::fail("Impossibile creare la misura dal MIDI.");
+        if (setting == nullptr) return juce::Result::fail("Could not create the bar from the MIDI file.");
         setting->numerator = change.numerator;
         setting->denominator = change.denominator;
     }
@@ -5929,23 +5929,23 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
                 if (message.isNoteOn())
                 {
                     if (active[static_cast<size_t>(message.getNoteNumber())])
-                        return juce::Result::fail("Note sovrapposte con lo stesso pitch e canale: separale prima di importare.");
+                        return juce::Result::fail("Overlapping notes with the same pitch and channel: separate them before importing.");
                     active[static_cast<size_t>(message.getNoteNumber())] = true;
                 }
                 else if (message.isNoteOff()) active[static_cast<size_t>(message.getNoteNumber())] = false;
             }
             if (std::any_of(active.begin(), active.end(), [](bool value) { return value; }))
-                return juce::Result::fail("Il MIDI contiene note senza note-off.");
+                return juce::Result::fail("The MIDI file has notes without a note-off.");
             sequence.updateMatchedPairs();
             for (int e = 0; e < sequence.getNumEvents(); ++e)
             {
                 auto* event = sequence.getEventPointer(e);
                 const auto time = event->message.getTimeStamp() / ppq;
                 if (!std::isfinite(time) || time < 0 || time > 1000000)
-                    return juce::Result::fail("Posizione MIDI fuori dai limiti del progetto.");
+                    return juce::Result::fail("MIDI position outside the project limits.");
                 if (event->message.isNoteOn()
                     && (!event->noteOffObject || event->noteOffObject->message.getTimeStamp() <= event->message.getTimeStamp()))
-                    return juce::Result::fail("Il MIDI contiene note senza note-off o con durata nulla.");
+                    return juce::Result::fail("The MIDI file has notes without a note-off or with zero length.");
                 event->message.setTimeStamp(time);
             }
             // Match again after converting all event timestamps to beats.
@@ -5958,10 +5958,10 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
             for (const auto& bar : meter::barsBetween(meters, 0, sequence.getEndTime() + 1.0e-9))
                 length = bar.start + bar.length;
             if (!validPartRange(*candidate, 0, length))
-                return juce::Result::fail("La durata MIDI supera il limite temporale del motore.");
+                return juce::Result::fail("The MIDI length exceeds the engine's time limit.");
             auto part = te::insertMIDIClip(*track, name, candidate->tempoSequence.toTime(
                 te::BeatRange { te::BeatPosition(), te::BeatPosition::fromBeats(length) }));
-            if (!part) return juce::Result::fail("Impossibile creare una parte dal MIDI.");
+            if (!part) return juce::Result::fail("Could not create a part from the MIDI file.");
             part->getSequence().setMidiChannel(te::MidiChannel(static_cast<uint8_t>(channel)));
             part->getSequence().importMidiSequence(sequence, nullptr, te::TimePosition(), nullptr);
             for (auto* note : part->getSequence().getNotes())
@@ -5970,7 +5970,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
             if (!first) first = part;
         }
     }
-    if (!first) return juce::Result::fail("Il file non contiene eventi MIDI importabili.");
+    if (!first) return juce::Result::fail("The file has no importable MIDI events.");
     candidate->state.setProperty("composerSchemaVersion", 3, nullptr);
     // Track construction during Undo must not lazily create the scene tree through the undo manager.
     candidate->getSceneList();
@@ -6057,7 +6057,7 @@ juce::Result ProjectSession::exportMidi(const juce::File& file)
                 {
                     const auto down = std::round((start + note->getStartBeat().inBeats()) * ppq);
                     const auto up = std::round((start + note->getEndBeat().inBeats()) * ppq);
-                    if (up <= down) return juce::Result::fail("Una nota e piu breve della risoluzione MIDI di 1/9600 di quarto.");
+                    if (up <= down) return juce::Result::fail("A note is shorter than the MIDI resolution of 1/9600 of a quarter.");
                     ranges.push_back({channel, note->getNoteNumber(), down, up});
                     auto on = juce::MidiMessage::noteOn(channel, note->getNoteNumber(), static_cast<juce::uint8>(note->getVelocity()));
                     auto off = juce::MidiMessage::noteOff(channel, note->getNoteNumber(), static_cast<juce::uint8>(note->getNoteOffVelocity()));
@@ -6077,19 +6077,19 @@ juce::Result ProjectSession::exportMidi(const juce::File& file)
         { return std::tie(a.channel, a.pitch, a.start) < std::tie(b.channel, b.pitch, b.start); });
         for (size_t i = 1; i < ranges.size(); ++i)
             if (ranges[i].channel == ranges[i-1].channel && ranges[i].pitch == ranges[i-1].pitch && ranges[i].start < ranges[i-1].end)
-                return juce::Result::fail("Note sovrapposte con lo stesso pitch e canale nella stessa traccia: separale prima di esportare.");
+                return juce::Result::fail("Overlapping notes with the same pitch and channel on one track: separate them before exporting.");
         midi.addTrack(sequence);
     }
     juce::TemporaryFile temporary(file);
     {
         juce::FileOutputStream output(temporary.getFile());
         if (!output.openedOk() || !midi.writeTo(output, 1))
-            return juce::Result::fail("Esportazione MIDI non riuscita.");
+            return juce::Result::fail("MIDI export failed.");
         output.flush();
         if (output.getStatus().failed()) return output.getStatus();
     }
     if (!temporary.overwriteTargetFileWithTemporary())
-        return juce::Result::fail("Impossibile sostituire il file MIDI. Il file precedente e conservato.");
+        return juce::Result::fail("Could not replace the MIDI file. The previous file is kept.");
     return juce::Result::ok();
 }
 
@@ -6295,7 +6295,7 @@ juce::Result ProjectSession::createFolder(const juce::String& name, const std::v
         targets.addIfNotAlreadyThere(track);
     }
     auto& history = edit->getUndoManager();
-    history.beginNewTransaction("Nuovo folder");
+    history.beginNewTransaction("New folder");
     auto list = folderList(true);
     const auto folderID = nextFolderId();
     juce::ValueTree definition(trackFolder::folder);
@@ -6549,7 +6549,7 @@ juce::Result ProjectSession::moveTracksToFolder(const std::vector<juce::ValueTre
             return juce::Result::fail("Moving \"" + track->getName()
                 + "\" into this bus folder would create a feedback loop and was rejected.");
     auto& history = edit->getUndoManager();
-    history.beginNewTransaction("Sposta tracce nel folder");
+    history.beginNewTransaction("Move tracks into folder");
     for (auto* track : targets)
     {
         const auto current = track->state[trackFolder::trackProperty].toString();
@@ -6700,7 +6700,7 @@ juce::Result ProjectSession::removeFolder(const juce::String& id)
         info = folder(id);
     }
     auto& history = edit->getUndoManager();
-    history.beginNewTransaction("Rimuovi folder");
+    history.beginNewTransaction("Remove folder");
     for (const auto& identity : folderTracks(id))
         if (auto* track = resolveTrack(identity))
         {
@@ -6733,7 +6733,7 @@ juce::Result ProjectSession::deleteFolderWithContents(const juce::String& id)
     std::vector<juce::ValueTree> targets = folderTracks(id);
     for (const auto& child : childFolders(id))
         for (const auto& identity : folderTracks(child)) targets.push_back(identity);
-    edit->getUndoManager().beginNewTransaction("Elimina folder e contenuto");
+    edit->getUndoManager().beginNewTransaction("Delete folder and contents");
     if (!targets.empty())
         if (auto result = deleteTracksInTransaction(targets, true); result.failed()) return result;
     if (auto definition = findFolderTree(id); definition.isValid())
