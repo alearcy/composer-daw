@@ -1,8 +1,10 @@
 // D06 — the pure chord model: names, parsing, recognition, scales, numerals and the lane rules (D06.1),
-// voicing, voice leading, rhythm and the write conflict (D06.2).
+// voicing, voice leading, rhythm and the write conflict (D06.2), and the piano roll's harmony (D06.3):
+// chord track from notes, stacked thirds, strum, folded rows and out-of-chord notes.
 #include "ChordMap.h"
 #include "ChordVoicing.h"
 #include "ChordPlayback.h"
+#include "ChordNotes.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -293,6 +295,79 @@ void playback()
 }
 }
 
+void pianoRoll()
+{
+    // Chord track from notes: one chord per change on the grid, a melody note over held harmony
+    // extends it, equal neighbours merge, a cell with no chord leaves a gap.
+    const std::vector<HeldNote> part {
+        { 0, 4, 48 }, { 0, 4, 52 }, { 0, 4, 55 },          // C for bar 1
+        { 4, 5, 72 },                                       // a lone C5 over nothing: extends C
+        { 5, 8, 53 }, { 5, 8, 57 }, { 5, 8, 60 },          // F
+        { 8, 10, 55 }, { 8, 10, 59 }, { 8, 10, 62 }, { 8, 10, 65 }, // G7
+        { 10, 12, 61 },                                     // C#: not a tone of G7, no chord: a gap
+    };
+    std::vector<double> grid;
+    for (double b = 0; b <= 12; b += 1) grid.push_back(b);
+    const auto found = analyse(part, grid);
+    require(found.size() == 3, "C, F, G7 are found: " + juce::String((int) found.size()));
+    require(name(found[0].chord) == "C" && found[0].start == 0 && found[0].end == 5, "C runs on under the melody note");
+    require(name(found[1].chord) == "F" && found[1].start == 5 && found[1].end == 8, "F from beat 5 to 8");
+    require(name(found[2].chord) == "G7" && found[2].start == 8 && found[2].end == 10, "G7 stops where no chord is heard");
+    require(analyse({ { 0, 4, 60 } }, grid).empty(), "One pitch class names no chord");
+    require(name(analyse({ { 0, 2, 52 }, { 0, 2, 55 }, { 0, 2, 60 } }, { 0, 2 })[0].chord) == "C/E", "The lowest note is the bass");
+
+    // Stacked thirds in C major from C4: E4 G4 B4 D5 F5 A5, then the ladder stops.
+    const Scale cMajor {};
+    const auto stack = stackTones(60, 10, cMajor, false);
+    require(stack == std::vector<int> { 64, 67, 71, 74, 77, 81 }, "Diatonic thirds up to the thirteenth");
+    require(name(*recognise({ 60, 64, 67, 71 })) == "Cmaj7" && numeral(*recognise({ 60, 64, 67, 71 }), cMajor) == "Imaj7",
+            "Three steps from C build Cmaj7, Imaj7");
+    require(stackTones(62, 2, cMajor, false) == std::vector<int> { 65, 69 }, "From D: F and A (Dm)");
+    require(stackTones(61, 1, cMajor, false) == std::vector<int> { 64 }, "Above a tone outside the scale: the lowest scale tone a minor third up");
+    const Scale aHarmonic { 9, Mode::harmonicMinor };
+    require(stackTones(64, 3, aHarmonic, false) == std::vector<int> { 68, 71, 74 }, "E in A harmonic minor: E7 with G#");
+    require(stackTones(60, 4, cMajor, true) == std::vector<int> { 61, 62, 63, 64 }, "Chromatic steps by semitone");
+    require(stackTones(120, 6, cMajor, false) == std::vector<int> { 124, 127 }, "The stack stops at 127");
+    require(stackTones(125, 5, cMajor, true) == std::vector<int> { 126, 127 }, "A chromatic stack stops at 127 too");
+    require(stepsReaching(60, 66, cMajor, false) == 1 && stepsReaching(60, 67, cMajor, false) == 2
+                && stepsReaching(60, 59, cMajor, false) == 0 && stepsReaching(60, 127, cMajor, false) == 6,
+            "The pointer's pitch reaches every tone at or below it");
+    require(intervalName(4) == "M3" && intervalName(7) == "P5" && intervalName(11) == "M7" && intervalName(14) == "M9"
+                && intervalName(17) == "P11" && intervalName(21) == "M13" && intervalName(6) == "TT" && intervalName(24) == "P15",
+            "Interval names");
+    require(stepName(1) == "3" && stepName(2) == "Triad" && stepName(3) == "7th" && stepName(6) == "13th", "Ladder captions");
+
+    // Strum: an up-strum staggers low to high, a down-strum high to low; ends stay and no note
+    // starts later than one tick before its end.
+    const std::vector<StrumNote> chord { { 0, 4, 67 }, { 0, 4, 60 }, { 0, 4, 64 }, { 0, 0.1, 72 } };
+    const auto tick = 1.0 / 960.0;
+    const auto up = strumStarts(chord, 0, 0.05, true, tick);
+    require(up[1] == 0 && std::abs(up[2] - 0.05) < 1e-9 && std::abs(up[0] - 0.10) < 1e-9, "Up-strum: C, E, G");
+    require(std::abs(up[3] - (0.1 - tick)) < 1e-9, "The short top note is not pushed past its end");
+    const auto down = strumStarts(chord, 0, 0.05, false, tick);
+    require(down[3] == 0 && std::abs(down[0] - 0.05) < 1e-9 && std::abs(down[2] - 0.10) < 1e-9 && std::abs(down[1] - 0.15) < 1e-9,
+            "Down-strum: C5, G, E, C");
+    const auto again = strumStarts({ { 0.2, 4, 60 }, { 0.0, 4, 64 } }, 0.0, 0.1, true, tick);
+    require(again[0] == 0.0 && std::abs(again[1] - 0.1) < 1e-9, "Re-strumming starts again from the anchor");
+
+    // Fold: Off shows every row, Scale the scale tones plus the pitches with notes, Used only those.
+    require(foldedPitches(Fold::off, {}, {}).size() == 128, "Off: every row");
+    const auto scaleRows = foldedPitches(Fold::scale, { cMajor }, { 61 });
+    require(scaleRows.front() == 127 && std::find(scaleRows.begin(), scaleRows.end(), 61) != scaleRows.end()
+                && std::find(scaleRows.begin(), scaleRows.end(), 63) == scaleRows.end(),
+            "Scale keeps the white keys and a note's pitch");
+    const auto union_ = foldedPitches(Fold::scale, { cMajor, aHarmonic }, {});
+    require(std::find(union_.begin(), union_.end(), 68) != union_.end(), "Every scale in force over the range counts");
+    require(foldedPitches(Fold::used, { cMajor }, { 64, 60, 60 }) == std::vector<int> { 64, 60 }, "Used: the pitches with notes, top first");
+    require(foldedPitches(Fold::used, { cMajor }, {}).size() == 128, "Used with no note: every row");
+
+    // Out-of-chord: against the chord in force at the note's start; no chord, nothing is marked.
+    const std::vector<Event> lane { { 1, 0, 4, *parse("G7") } };
+    require(!outOfChord(lane, 1, 65) && outOfChord(lane, 1, 64) && outOfChord(lane, 1, 66), "E and F# are outside G7, F is inside");
+    require(!outOfChord(lane, 5, 64), "After the last chord nothing is outside");
+    require(!outOfChord({ { 1, 0, 4, *parse("C/D") } }, 0, 62), "A slash bass is a chord tone");
+}
+
 int main()
 {
     try
@@ -304,6 +379,7 @@ int main()
         voicing();
         rhythm();
         playback();
+        pianoRoll();
         std::cout << "Chord tests passed\n";
         return 0;
     }

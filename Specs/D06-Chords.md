@@ -5,7 +5,8 @@
 Specified 2026-11-12 from the composer interview; spec approved by the composer 2026-11-12;
 mockup approved 2026-11-12 (after the comment round recorded in the rules marked "revised").
 D06.1 implemented and accepted by the composer after a GUI check 2026-11-12. D06.2 implemented
-2026-11-12, automated checks passed, composer's GUI check and listening pending. D06.3 open.
+2026-11-12, automated checks passed, composer's GUI check and listening pending. D06.3 implemented
+2026-11-12 and accepted by the composer after two rounds of GUI fixes ("provato e funziona"). Done.
 Mockup (Claude Design):
 https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb — boards 1 (chord track and scale row),
 2 (chord editor callout), 3 (write chords to track, conflict prompt), 4 (piano roll: chord band,
@@ -364,3 +365,134 @@ quantise is D69 and global transposition D78.
   to the right; it now keeps the grab offset. `ProjectSessionTests --chords` passed with the new
   check (a chord grabbed 2.5 beats in and dragged straight down drops on its own beats 20–24).
 - Composer GUI check of the ghost fix (2026-11-12): "provato e funziona".
+
+## D06.3 — implementation (2026-11-12)
+
+### Design decisions
+
+- **Pure model** `Source/ChordNotes.h` (`composer::chord`): `analyse` (chord track from notes),
+  `nextStackTone` / `stackTones` / `stepsReaching` (build), `intervalName`, `stepName`,
+  `strumStarts`, `Fold` and `foldedPitches`, `outOfChord`.
+- **Chord track from a part** (rule 10). The cells are the grid lines at the zoom of the view the
+  selection comes from (the piano roll's for selected notes, else the arrangement's for the selected
+  parts), starting on the grid line at or before the first note. A cell's chord is recognised from
+  every note sounding in it; a cell that names no chord but whose tones all belong to the chord before
+  it (a melody note over held harmony) extends that chord; any other cell leaves a gap; equal
+  neighbours merge. `ProjectSession::replaceChords` clears the range (a chord reaching into it is
+  cut back, one inside it removed) and writes the chords in one step "Chord track from selection".
+  With chords already in the range the kit alert asks Replace / Cancel; the lane is shown.
+- **Build** (rule 16a). Each step adds the tone two scale degrees above the top note (above a tone
+  outside the scale, the lowest scale tone at least a minor third up); ⇧ steps by semitone. The
+  step count is how many stack tones lie at or below the pointer's pitch, so a ghost appears as the
+  pointer reaches its row; a diatonic stack stops at the thirteenth, any stack at 127. A ghost that
+  repeats an existing note (same pitch and start) is skipped. Release writes the ghosts in one step
+  "Build chord" and keeps source and new notes selected, so a strum can follow. The pressed note
+  must belong to the active part (a note of another open part makes it active first).
+- **Strum** (rule 16b). The chord is the selection when the pressed note is in it (two or more
+  notes), else the active part's notes starting with the pressed note. The drag's width spreads over
+  the notes (the last note starts under the pointer), so the offset per note is the width over
+  n − 1, never snapped; the status bar reads "Up-strum: N ms per note" at the tempo there. Starts are
+  measured from the chord's earliest start, so a re-strum replaces the previous offsets. One step
+  "Strum chord".
+- **Modifier** (rule 16a's setting). Settings › Editing › *Chord gestures*: ⌃ Control (default) or
+  ⌘ Command, an application setting. The spec said "Keyboard › Gestures"; the Keyboard shortcuts
+  page is JUCE's key-mapping editor, which holds no other settings, so the row lives in Editing and
+  its search keywords include "keyboard gestures". On macOS a Control-click is also a popup-menu
+  click: the canvas checks the chord gesture first.
+- **Fold** (rule 16). Scale keeps the tones of every scale in force over the open parts' range and
+  also every pitch that holds a note: a fold never hides a note (edge case decided here). Used notes
+  with no note shows every row. Rows are rebuilt on refresh, never during a gesture; a note dragged
+  onto a folded-away pitch draws on the nearest shown row until the rows are rebuilt; moves step by
+  shown rows. The pitch at the top of the view stays there when rows open or close.
+- **Scale rows**. The shade follows the scale changes along the time axis; the keybed marks show
+  the scale at the playhead.
+- **Out-of-chord** notes are judged at their start against the chord in force (slash bass counts);
+  selected notes keep the selection colour unmarked.
+- **Chord band** (rule 15): 16 px under the marker row, present while the project has chords, the
+  chord name spelled by the scale at its start and its numeral. A click locates to the chord's start.
+- **Selection readout** (rule 8's piano-roll half): the selected notes, else the active part's notes
+  sounding at the playhead. It updates on selection, playhead and edits.
+- **View state** (rule 18): `composerRollFold`, `composerRollScaleRows`, `composerRollChordTones` on
+  the edit root, clamped on read; missing state is the default, so no schema bump.
+- **Tool row**. The readout, Fold, SCALE and CHORD TONES sit right-aligned before the fits. The row was
+  already full at common widths; on a short row they yield in reverse priority (readout first, Fold
+  last). By the layout arithmetic: at 1900 px with the channel strip open all four show; at 1512 px
+  only Fold with the strip open, Fold, SCALE and CHORD TONES with it closed.
+  The commands stay in the registry, Commands search and their keystrokes.
+- **Kit**: `paintPitchRows` over a row list and `paintKeyRows` (the folded keybed, one key per row:
+  a piano cannot fold), `paintScaleMark`, token `outOfScale` (#0A1214).
+- **Commands** (category Chords): Chord track from selection, Toggle scale rows, Fold off, Fold to
+  scale, Fold to used notes, Toggle out-of-chord notes; no default keystrokes. The Fold menu lists the
+  three fold commands with their live bindings.
+
+### Verification (2026-11-12)
+
+- `ChordTests` (pure): passed — the analysis (C under a melody note, F, G7 ending where no chord is
+  heard, a slash bass, one pitch class), stacked thirds in C major and A harmonic minor, above a tone
+  outside the scale, chromatic, the 127 ceiling, pointer steps, interval and ladder names, up- and
+  down-strum with the one-tick floor and a re-strum from the anchor, the three folds, out-of-chord.
+- `ProjectSessionTests --chords`: passed — the notes of a part, Replace over Am and G with its
+  undo, refusals, the roll view through save/reopen and a damaged fold value; with the real
+  `MainComponent`: the six commands in the registry, the tool-row controls, the readout (selection,
+  then playhead), Fold to scale (75 rows, a note outside the scale keeps its row), used notes, off,
+  both toggles and their chips, the chord band's layout and click-to-locate, build (triad, seventh,
+  ⇧ chromatic, release as one "Build chord" step with the source's length and velocity, Escape),
+  up- and down-strum as "Strum chord" steps and their undo order, two notes building their own
+  stacks, the Command setting, and Chord track from selection with its Replace prompt answered Cancel.
+- Style kit tests: passed with `paintPitchRows` over a row list, `paintKeyRows`, `paintScaleMark`
+  and the `outOfScale` token.
+- `ctest` in `build-tracktion-matched`: 13/13 passed. Two older checks followed the new defaults: the
+  C# row of a C-major roll is now `outOfScale`, and the keybed audition samples turn the scale marks
+  off (the mark covers the sampled pixel). Registry count 404.
+- Real-component snapshots `UI/Library/snapshots/piano-roll-harmony.png`, `piano-roll-build.png` and
+  `piano-roll-fold.png` compared with board 4: chord band names and numerals, out-of-scale rows, the
+  E4/F#4 pair against G7 outlined, the readout "Dm9 · ii9", Fold and the chips, the ladder with
+  "7th · Cmaj7 · Imaj7" lit, the folded scale keybed. Differences, by design: the readout well is
+  narrower; the build ghosts are outlines without fill as drawn, but the ladder is opaque over the grid;
+  the folded keybed is one key per row; recognition names a full seven-tone stack ambiguously
+  ("13th · Am11(b13)/C"), a limit of D06.1's recognition, not of the build.
+- NOT VERIFIED: the gestures in the built app's main window (⌃-drag and ⌃⌥-drag, including that a
+  Control-click reaches the canvas and opens no context menu), the tool row at real window widths,
+  and the composer's GUI check of the band, rows and marks.
+
+### Fixes after the composer's GUI check (2026-11-12)
+
+1. **Hearing the input.** While the chord editor is open or a chord take records, the Play via
+   track (else the selected MIDI track) monitors the MIDI input as a D67 Auto condition
+   (`ProjectSession::chordListeningTrack`); a track set to Off, or the Manual mode, stays silent.
+   Replaces D06.2's "fills the editor without an audition (the player already hears it)".
+2. **A take shows as it records.** `recordingChordLane` gives the lane with the chords heard so far,
+   the one still sounding drawn up to the playhead; the lane redraws at its 15 Hz timer.
+3. **Drag from the piano-roll chord band** onto the grid writes the chord as notes (last settings,
+   no dialog); a click still locates. Drops into the roll keep the grab offset, from the lane too.
+4. **Fold** moved beside the ruler's bars row, by the keys (composer's choice of three placements).
+5. **Build and strum** work with every tool but Erase and Scissors (Draw and Paint included).
+6. **SCALE and CHORD TONES** follow the tool buttons past a divider; the readout stays at the right.
+
+Verification: `ProjectSessionTests --chords` passed with checks for 1, 2, 3 (the drop offset), 4, 5
+and 6; `ctest` 13/13 passed; snapshots regenerated. NOT VERIFIED: the drag gesture itself from the
+band and hearing a real keyboard in the editor and during a take.
+
+### Second round after the composer's GUI check (2026-11-12)
+
+1. **Chords inside Draw and Paint strokes.** While a Draw or Paint stroke is under way, holding the
+   modifier shapes a chord on the stroke's note(s): ⌃ dragged up stacks steps on the drawn root (⇧ by
+   semitone), ⌃⌥ dragged sideways strums it (the offset measured from where ⌥ was pressed, spread
+   over the stacked notes). Letting go: Draw lengthens the chord again, Paint goes on painting and
+   every new cell repeats the chord, its root on the pitch the stroke had where the modifier was let
+   go (moving the pointer up or down from there moves the roots). A modified press on empty grid with
+   Draw or Paint starts the stroke (it is not a context-menu click). The stroke is one step, "Draw
+   chord" or "Paint chords". A modified press on an existing note still builds on that note.
+2. **SCALE and CHORD TONES** are 28 px high like Legato (64 and 108 wide).
+
+Verification: `ProjectSessionTests --chords` passed with a drawn, stacked and strummed chord (C6 E6
+G6 at 0.1 beat per note, one "Draw chord" step) and a painted stroke repeating C7 E7 G7 per cell
+("Paint chords"), plus the chip heights; `ctest` 13/13 passed; snapshots regenerated.
+
+### Acceptance (2026-11-12)
+
+Composer's GUI check: "provato e funziona" — D06.3 accepted, D06 done. Last fix in the same round:
+every bodied control of both tool rows is `metrics::controlHeight` (24) tall, centred in the 28-pixel
+row (the arrangement's note-length menu went from 22 to 24, the piano roll's row and the Mixer
+sections menu from 28 to 24); the piano roll's Shape menu sits before the divider and the two chips.
+`ctest` 13/13 passed; snapshots regenerated.

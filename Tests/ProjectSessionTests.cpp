@@ -1377,8 +1377,9 @@ int main(int argc, char** argv)
             { return image.getPixelAt(keybed.getRight() + 5, keybed.getY() + (72 - pitch) * 18 + 9); };
             const auto gridRowTopPixel = [&image, &keybed](int pitch)
             { return image.getPixelAt(keybed.getRight() + 5, keybed.getY() + (72 - pitch) * 18); };
+            // D06.3: with the scale rows on (the default), C#, outside C major, is the darker out-of-scale row.
             require(gridRowPixel(62) != gridRowPixel(61) && gridRowPixel(62) != style::colours::canvas
-                    && gridRowPixel(61) == style::colours::canvas,
+                    && gridRowPixel(61) == style::colours::outOfScale,
                     "Piano-roll rows are dark for black keys and light for white keys");
             // The C-B seal sits on the B row's top edge; the C#-C edge above C stays plain.
             require(gridRowTopPixel(59) == style::colours::background.darker(0.6f)
@@ -1390,6 +1391,8 @@ int main(int argc, char** argv)
             ProjectSession session(directory.getChildFile("RollKeybedAudition"));
             require(session.addPart(0, 0).wasOk(), "Keybed audition part");
             const auto beforeUndo = session.canUndo(), beforeModified = session.isModified();
+            // The samples read the key bodies: the D06.3 scale marks are off here.
+            session.setChordRollView({ chord::Fold::off, false, true });
             PianoRoll roll(session);
             roll.setSize(900, 520);
             roll.refresh();

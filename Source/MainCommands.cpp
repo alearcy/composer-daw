@@ -173,6 +173,24 @@ void MainComponent::initialiseCommands()
     add(command::lockChordInversion, "Lock chord inversion", "Chords",
         "Keep the selected chords in the inversion set in Write chords to track; voice leading leads the next chord from them", {},
         arrange(command::lockChordInversion), chordSelection);
+    // D06.3: the piano roll's harmony view (saved with the document) and the chord track from notes.
+    add(command::chordTrackFromSelection, "Chord track from selection", "Chords",
+        "Write the chords heard in the selected notes (else the selected MIDI parts) on the chord track, one per change on the grid", {},
+        [this] { chordTrackFromSelection(); },
+        [this, editable] { return editable() && (!roll.selectedNotes().empty() || !session.selectedParts().empty()); });
+    const auto rollView = [this](std::function<void()> change) { return [this, change] { change(); syncHarmonyControls(); }; };
+    add(command::toggleScaleRows, "Toggle scale rows", "Chords",
+        "Shade the piano-roll rows outside the scale in force and mark the in-scale keys on the keybed", {},
+        rollView([this] { roll.toggleScaleRows(); }), editable);
+    add(command::foldOff, "Fold off", "Chords", "Show every pitch row in the piano roll", {},
+        rollView([this] { roll.setFold(chord::Fold::off); }), editable);
+    add(command::foldToScale, "Fold to scale", "Chords", "Show only the rows of the scale in force (and any row holding a note)", {},
+        rollView([this] { roll.setFold(chord::Fold::scale); }), editable);
+    add(command::foldToUsedNotes, "Fold to used notes", "Chords", "Show only the pitches the open parts hold", {},
+        rollView([this] { roll.setFold(chord::Fold::used); }), editable);
+    add(command::toggleOutOfChordNotes, "Toggle out-of-chord notes", "Chords",
+        "Mark the notes that are not in the chord in force with a danger outline", {},
+        rollView([this] { roll.toggleChordTones(); }), editable);
     add(command::resetMarkerColour, "Use marker track colour", "Markers", "The selected markers take their marker track's colour again", {},
         arrange(command::resetMarkerColour), markerSelection);
     // D90 locators: loop, punch and project ranges from the selection or the playhead.

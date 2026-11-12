@@ -31,6 +31,7 @@ ChordLane::ChordLane(ProjectSession& s, double pixelsPerBeat) : session(s), scal
 }
 ChordLane::~ChordLane()
 {
+    session.setChordEditorListening(false);
     session.stopChordAudition();
     if (callout) callout->dismiss();
 }
@@ -196,7 +197,27 @@ void ChordLane::refresh()
     repaint();
 }
 void ChordLane::select(std::vector<int> ids) { selection = std::move(ids); repaint(); }
-std::vector<chord::Event> ChordLane::shown() const { return preview ? *preview : session.chords(); }
+juce::ScaledImage ChordLane::dragChip(const juce::String& text)
+{
+    const auto font = style::font(12.0f);
+    const int w = juce::roundToInt(juce::TextLayout::getStringWidth(font, text)) + 16;
+    juce::Image chip(juce::Image::ARGB, w, 22, true);
+    juce::Graphics cg(chip);
+    cg.setColour(palette::field);
+    cg.fillRoundedRectangle(chip.getBounds().toFloat(), 2.0f);
+    cg.setColour(palette::text);
+    cg.setFont(font);
+    cg.drawText(text, 8, 0, w - 16, 22, juce::Justification::centredLeft, false);
+    return juce::ScaledImage(chip);
+}
+
+std::vector<chord::Event> ChordLane::shown() const
+{
+    if (preview) return *preview;
+    // D06.3 follow-up: a take in progress shows its chords as they are heard.
+    if (auto recording = session.recordingChordLane()) return *recording;
+    return session.chords();
+}
 bool ChordLane::editorOpen() const { return callout != nullptr; }
 
 juce::String ChordLane::nameOf(const chord::Event& e) const { return chord::name(e.chord, session.scaleAt(e.start)); }
@@ -263,6 +284,13 @@ void ChordLane::timerCallback()
     const auto heard = session.playedChord();
     const auto text = heard ? chord::name(*heard, session.scaleAt(playheadBeat)) : juce::String();
     if (text != played) { played = text; repaint(playedBox()); }
+    // D06.3 follow-up: the editor's chords are heard while it is open; a take redraws as it grows.
+    session.setChordEditorListening(editorOpen());
+    if (auto recording = session.recordingChordLane(); recording != recordingShown)
+    {
+        recordingShown = std::move(recording);
+        repaint();
+    }
     // A clicked chord sounds while the button is down, and at least half a second.
     if (auditionReleaseAt != 0 && !auditionHeld && juce::Time::getMillisecondCounter() >= auditionReleaseAt)
     {
@@ -502,19 +530,8 @@ void ChordLane::mouseDrag(const juce::MouseEvent& e)
                     // Where the pointer grabbed the dragged chords, measured from the earliest one.
                     const double grabOffset = beatOf(down.x) - first;
                     cancelGesture();
-                    const auto text = names.joinIntoString(juce::String::fromUTF8(" \xc2\xb7 "));
-                    const auto font = style::font(12.0f);
-                    const int w = juce::roundToInt(juce::TextLayout::getStringWidth(font, text)) + 16;
-                    juce::Image chip(juce::Image::ARGB, w, 22, true);
-                    {
-                        juce::Graphics cg(chip);
-                        cg.setColour(palette::field);
-                        cg.fillRoundedRectangle(chip.getBounds().toFloat(), 2.0f);
-                        cg.setColour(palette::text);
-                        cg.setFont(font);
-                        cg.drawText(text, 8, 0, w - 16, 22, juce::Justification::centredLeft, false);
-                    }
-                    container->startDragging(dragDescription(ids, grabOffset), this, juce::ScaledImage(chip), false);
+                    container->startDragging(dragDescription(ids, grabOffset), this,
+                                             dragChip(names.joinIntoString(juce::String::fromUTF8(" \xc2\xb7 "))), false);
                     return;
                 }
             auto delta = snap(g->start + (e.position.x - down.x) / scale, bypass) - g->start;

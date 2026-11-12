@@ -634,6 +634,22 @@ int main(int argc, char** argv)
     check(hoverWhiteImage.getPixelAt(1, hoverRow) == hoverWhiteImage.getPixelAt(30, hoverRow),
           "The hover cue is a solid fill without a border");
 
+    // D06.3 Fold: folded rows keep the pitch-class tint and seal a closed gap; the folded keybed is
+    // one key per row, dark keys 57 % wide; the scale mark is an accent strip at the right edge.
+    {
+        const std::vector<int> folded { 64, 61, 60 };
+        juce::Image rows(juce::Image::ARGB, 40, 36, true);
+        { juce::Graphics g(rows); paintPitchRows(g, { 0, 0, 40, 36 }, folded, 12); }
+        check(rows.getPixelAt(20, 6) != colours::canvas && rows.getPixelAt(20, 18) == colours::canvas
+              && rows.getPixelAt(20, 12) == colours::background.darker(0.6f),
+              "Folded rows keep the tint and seal the gap between E and C#");
+        // 8-pixel rows carry no names, so the samples read the key bodies alone.
+        juce::Image keys(juce::Image::ARGB, 56, 24, true);
+        { juce::Graphics g(keys); paintKeyRows(g, { 0, 0, 56, 24 }, folded, 8, {}, colours::tracks[0]); paintScaleMark(g, { 0, 16, 56, 8 }); }
+        check(keys.getPixelAt(10, 12) == colours::background && keys.getPixelAt(45, 12) == colours::capLight
+              && keys.getPixelAt(10, 4) == colours::capLight && keys.getPixelAt(53, 20) == colours::accent,
+              "A folded keybed: one key per row, dark keys partial, the scale mark at the edge");
+    }
     // Rows carry the pitch class, because the keys cannot follow the semitones: a white key's row is
     // the lighter surface and a black key's row stays on the canvas.
     const juce::Rectangle<int> rowsArea { 0, 0, 40, 156 };
@@ -839,7 +855,7 @@ int main(int argc, char** argv)
     const auto file = juce::File(juce::String::fromUTF8(argv[1])).getChildFile("tokens.json");
     juce::var tokens;
     check(juce::JSON::parse(file.loadFileAsString(), tokens).wasOk(), "Portable tokens parse");
-    const std::array<std::pair<const char*, juce::Colour>, 25> palette {{
+    const std::array<std::pair<const char*, juce::Colour>, 26> palette {{
         { "background", colours::background }, { "panel", colours::panel }, { "canvas", colours::canvas },
         { "field", colours::field }, { "text", colours::text }, { "secondary", colours::secondary },
         { "disabled", colours::disabled }, { "accent", colours::accent }, { "peacock", colours::peacock },
@@ -848,6 +864,7 @@ int main(int argc, char** argv)
         { "grid", colours::grid }, { "barLine", colours::barLine }, { "cap", colours::cap },
         { "capLight", colours::capLight }, { "capDark", colours::capDark },
         { "globalHeader", colours::globalHeader }, { "globalLane", colours::globalLane }, { "automationHeader", colours::automationHeader }, { "automationLane", colours::automationLane }, { "automationOutside", colours::automationOutside },
+        { "outOfScale", colours::outOfScale },
         { "sidechain", colours::sidechain }, { "midi", colours::midi }
     }};
     for (const auto& [name, c] : palette)

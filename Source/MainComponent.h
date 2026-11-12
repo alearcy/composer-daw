@@ -137,6 +137,10 @@ private:
     void showAddTracksDialog();
     void writeChordsIntoOpenPart(std::vector<chord::Event>);
     void stampChord();
+    // D06.3: the chords heard in the selected notes (else the selected parts) onto the chord track.
+    void chordTrackFromSelection();
+    // D06.3: the piano roll's Fold, SCALE and CHORD TONES controls follow the session's view state.
+    void syncHarmonyControls();
     void updateToolStates();
     void selectAllAudioChannels(bool inputs);
     void refreshAudioSettingsHints();
@@ -279,6 +283,11 @@ private:
         legatoButton { "Legato" };
     // D47: the legato overlap in ticks, an application setting.
     juce::TextEditor legatoField;
+    // D06.3: the piano roll's harmony controls: the Selection readout, the Fold menu and two chips.
+    juce::Label rollHarmonyCaption, rollHarmony;
+    juce::TextButton rollScaleButton { "SCALE" }, rollChordTonesButton { "CHORD TONES" };
+    // The divider between the editor's tools and the two harmony chips (painted).
+    juce::Rectangle<int> rollToolDivider;
     // Transport and tool glyphs come from the kit; no text labels and no toolbar tiles.
     style::ToolButton rewindButton { style::Icon::rewind, "Back to start" },
         playButton { style::Icon::play, "Play" },

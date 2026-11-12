@@ -1169,6 +1169,8 @@ bool ProjectSession::autoMonitoringLive(const juce::ValueTree& target) const
     const bool byArm = mode == AutoMonitoring::onArm || mode == AutoMonitoring::onArmOrSelection;
     const bool bySelection = mode == AutoMonitoring::onSelection || mode == AutoMonitoring::onArmOrSelection;
     if (byArm && static_cast<bool>(track->state["composerRecordArm"])) return true;
+    // D06.3 follow-up: the chord editor and a chord take are heard through their listening track.
+    if (mode != AutoMonitoring::manual && track->state == chordListeningTrack()) return true;
     if (!bySelection) return false;
     // A take keeps the selection it started with; selecting a folder leaves no active MIDI track.
     if (isRecording()) return track->state == autoMonitorSelectionAtRecord;
@@ -1878,6 +1880,7 @@ void ProjectSession::resetDocumentViewState()
     mixerCollapsedState.clear();
     markerLaneViews.clear();
     chordLaneView = {};
+    chordRollState = {};
     chordWrite = {};
     chordPlayViaID = {};
     punchOn = false;
@@ -1918,6 +1921,11 @@ void ProjectSession::restoreDocumentViewState()
     chordLaneView.collapsed = edit->state["composerChordLaneCollapsed"];
     chordLaneView.armed = edit->state["composerChordLaneArmed"];
     chordLaneView.shown = edit->state["composerChordLaneShown"];
+    // D06.3: the piano roll's harmony view; missing attributes are the defaults (no fold, both marks on).
+    chordRollState = {};
+    chordRollState.fold = static_cast<chord::Fold>(std::clamp(static_cast<int>(edit->state["composerRollFold"]), 0, 2));
+    chordRollState.scaleRows = edit->state.getProperty("composerRollScaleRows", true);
+    chordRollState.chordTones = edit->state.getProperty("composerRollChordTones", true);
     readChordWriteState();
     // D45: each marker lane keeps its height and collapsed state on its own list entry.
     markerLaneViews.clear();
@@ -5421,7 +5429,7 @@ juce::Result ProjectSession::validate(const NoteValue& value, double clipLength)
     return juce::Result::ok();
 }
 
-juce::Result ProjectSession::addNotes(const std::vector<NoteValue>& values, std::vector<juce::ValueTree>& added)
+juce::Result ProjectSession::addNotes(const std::vector<NoteValue>& values, std::vector<juce::ValueTree>& added, const juce::String& undoName)
 {
     if (!clip) return juce::Result::fail("Select a MIDI part before editing notes.");
     if (values.empty())
@@ -5453,7 +5461,7 @@ juce::Result ProjectSession::addNotes(const std::vector<NoteValue>& values, std:
         p.changes = directions::shifted(p.changes, growth->shift, false, 0, 0);
         if (auto result = directions::preflight(*edit, { p }); result.failed()) return result;
     }
-    focus.begin("Insert notes");
+    focus.begin(undoName);
     if (growth->grow)
         applyNoteDrivenPartGrowth(*clip, growth->start, growth->length, growth->shift, history);
     added.clear();
@@ -5464,7 +5472,7 @@ juce::Result ProjectSession::addNotes(const std::vector<NoteValue>& values, std:
     return juce::Result::ok();
 }
 
-juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes)
+juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes, const juce::String& undoName)
 {
     if (!clip) return juce::Result::fail("Select a MIDI part before editing notes.");
     // D46: a change may touch notes of several selected parts; each stays in its own part and grows
@@ -5525,7 +5533,7 @@ juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes)
         }
     if (!articulationGrowth.empty())
         if (auto result = directions::preflight(*edit, articulationGrowth); result.failed()) return result;
-    focus.begin("Edit notes");
+    focus.begin(undoName);
     for (auto& [part, targets] : byPart)
     {
         const auto& growth = growths[part];
@@ -5810,6 +5818,9 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerChordLaneCollapsed", chordLaneView.collapsed, nullptr);
     edit->state.setProperty("composerChordLaneArmed", chordLaneView.armed, nullptr);
     edit->state.setProperty("composerChordLaneShown", chordLaneView.shown, nullptr);
+    edit->state.setProperty("composerRollFold", static_cast<int>(chordRollState.fold), nullptr);
+    edit->state.setProperty("composerRollScaleRows", chordRollState.scaleRows, nullptr);
+    edit->state.setProperty("composerRollChordTones", chordRollState.chordTones, nullptr);
     writeChordWriteState();
     for (auto lane : edit->state.getChildWithName(markerLaneList))
     {

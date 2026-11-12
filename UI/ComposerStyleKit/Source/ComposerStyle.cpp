@@ -1668,6 +1668,69 @@ void paintPitchRows(juce::Graphics& g, juce::Rectangle<int> area, int lowestPitc
     }
 }
 
+void paintPitchRows(juce::Graphics& g, juce::Rectangle<int> area, const std::vector<int>& pitches, int rowHeight)
+{
+    if (area.isEmpty() || rowHeight <= 0) return;
+    juce::Graphics::ScopedSaveState state(g); g.reduceClipRegion(area);
+    g.setColour(colours::canvas); g.fillRect(area);
+    const auto whiteRow = colours::field.withAlpha(0.6f);
+    for (size_t i = 0; i < pitches.size(); ++i)
+    {
+        const auto pitch = pitches[i];
+        const juce::Rectangle<int> row(area.getX(), area.getY() + (int) i * rowHeight, area.getWidth(), rowHeight);
+        if (!row.intersects(g.getClipBounds())) continue;
+        if (!isBlackKey(pitch)) { g.setColour(whiteRow); g.fillRect(row); }
+        // The seals of the unfolded rows (E-F, and the darker B-C), plus a darker seal over a gap.
+        const bool gap = i > 0 && pitches[i - 1] != pitch + 1;
+        const auto pitchClass = ((pitch % 12) + 12) % 12;
+        if (gap || (i > 0 && (pitchClass == 11 || pitchClass == 4)))
+        {
+            g.setColour(gap || pitchClass == 11 ? colours::background.darker(0.6f) : colours::canvas);
+            g.drawHorizontalLine(row.getY(), (float) area.getX(), (float) area.getRight());
+        }
+    }
+}
+
+void paintKeyRows(juce::Graphics& g, juce::Rectangle<int> area, const std::vector<int>& pitches, int rowHeight,
+                  const std::array<bool, 128>& sounding, juce::Colour soundingColour, int hoverPitch)
+{
+    if (area.isEmpty() || rowHeight <= 0) return;
+    juce::Graphics::ScopedSaveState state(g); g.reduceClipRegion(area);
+    g.setColour(colours::capLight); g.fillRect(area);
+    g.setFont(font(metrics::small));
+    for (size_t i = 0; i < pitches.size(); ++i)
+    {
+        const auto pitch = pitches[i];
+        const juce::Rectangle<int> row(area.getX(), area.getY() + (int) i * rowHeight, area.getWidth(), rowHeight);
+        if (!row.intersects(g.getClipBounds())) continue;
+        const bool active = pitch >= 0 && pitch < 128 && sounding[(size_t) pitch];
+        const bool black = isBlackKey(pitch);
+        auto key = black ? row.withWidth(juce::roundToInt(area.getWidth() * 0.57f)) : row;
+        const auto fill = active ? soundingColour : black ? colours::background : colours::capLight;
+        g.setColour(fill); g.fillRect(key);
+        g.setColour(active ? fill.darker(0.3f) : colours::capDark.withAlpha(0.55f));
+        g.fillRect(row.getX(), row.getBottom() - 1, row.getWidth(), 1);
+        if (pitch == hoverPitch) { g.setColour(colours::accent.withAlpha(0.4f)); g.fillRect(key); }
+        const bool gap = i > 0 && pitches[i - 1] != pitch + 1;
+        if (gap) { g.setColour(colours::capDark); g.fillRect(row.getX(), row.getY(), row.getWidth(), 2); }
+        if (rowHeight >= 9 && (((pitch % 12) + 12) % 12 == 0 || gap || i == 0))
+        {
+            const auto back = black && !active ? colours::capLight : fill;
+            g.setColour(foregroundFor(back).withAlpha(0.75f));
+            g.drawText(pitchName(pitch), row.withTrimmedRight(5), juce::Justification::centredRight, false);
+        }
+    }
+    g.setColour(colours::divider);
+    g.drawVerticalLine(area.getRight() - 1, (float) area.getY(), (float) area.getBottom());
+}
+
+void paintScaleMark(juce::Graphics& g, juce::Rectangle<int> keybedRow)
+{
+    if (keybedRow.getHeight() < 3) return;
+    g.setColour(colours::accent);
+    g.fillRect(keybedRow.getRight() - 4, keybedRow.getY() + 1, 3, keybedRow.getHeight() - 2);
+}
+
 // White-key index inside its octave: C=0, D=1, E=2, F=3, G=4, A=5, B=6. Black keys are -1.
 int whiteKeyIndex(int pitch)
 {

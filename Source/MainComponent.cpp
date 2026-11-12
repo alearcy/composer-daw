@@ -423,6 +423,8 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     duplicateButton.onClick = [this] { roll.duplicateSelection(); };
     addAndMakeVisible(legatoButton);
     addAndMakeVisible(legatoField);
+    for (auto* c : std::initializer_list<juce::Component*> { &rollHarmonyCaption, &rollHarmony, &rollScaleButton, &rollChordTonesButton })
+        addAndMakeVisible(*c);
     legatoButton.onClick = [this] { commands.invoke(command::legato); };
     legatoField.setTitle("Legato overlap (ticks)");
     legatoField.setTooltip("Legato overlap in ticks (960 per quarter), 0-960");
@@ -439,6 +441,38 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     };
     legatoField.onReturnKey = commitLegato;
     legatoField.onFocusLost = commitLegato;
+    // D06.3: the harmony controls; the chips and the menu only invoke registry commands.
+    rollHarmonyCaption.setText("Selection", juce::dontSendNotification);
+    rollHarmonyCaption.setFont(style::font(10.0f));
+    rollHarmonyCaption.setColour(juce::Label::textColourId, palette::secondary);
+    rollHarmonyCaption.setJustificationType(juce::Justification::centredRight);
+    rollHarmony.setTitle("Chord of the selected notes");
+    rollHarmony.setFont(style::font(12.0f).boldened());
+    rollHarmony.setColour(juce::Label::textColourId, palette::accent);
+    rollHarmony.setColour(juce::Label::backgroundColourId, palette::canvas);
+    rollHarmony.setJustificationType(juce::Justification::centred);
+    roll.onHarmonyChanged = [this] { if (const auto text = roll.harmonyReadout(); text != rollHarmony.getText()) rollHarmony.setText(text, juce::dontSendNotification); };
+    for (auto* chip : { &rollScaleButton, &rollChordTonesButton })
+    {
+        chip->setClickingTogglesState(false);
+        chip->setColour(juce::TextButton::buttonOnColourId, palette::content);
+    }
+    rollScaleButton.onClick = [this] { commands.invoke(command::toggleScaleRows); };
+    rollChordTonesButton.onClick = [this] { commands.invoke(command::toggleOutOfChordNotes); };
+    roll.onFoldMenu = [this](juce::Component& button)
+    {
+        juce::PopupMenu menu;
+        const auto fold = session.chordRollView().fold;
+        const auto item = [this, &menu](int id, const juce::String& text, bool ticked)
+        { menu.addItem(juce::PopupMenu::Item(withShortcut(text, commands.shortcut(id))).setID(id).setTicked(ticked)); };
+        item(command::foldOff, "Off", fold == chord::Fold::off);
+        item(command::foldToScale, "Scale", fold == chord::Fold::scale);
+        item(command::foldToUsedNotes, "Used notes", fold == chord::Fold::used);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&button),
+                           [safe](int id) { if (safe && id != 0) safe->commands.invoke(id); });
+    };
+    syncHarmonyControls();
     deleteButton.onClick = [this] { roll.deleteSelection(); };
     for (auto* button : { &rollFitWidthButton, &rollFitHeightButton })
     {
@@ -1001,7 +1035,9 @@ void MainComponent::showSettings(int category)
             return page;
         } });
     categories.push_back({ "Editing", {
-        Setting { "Legato overlap", "ticks, 960 per quarter", "legato overlap ticks" } },
+        Setting { "Legato overlap", "ticks, 960 per quarter", "legato overlap ticks" },
+        Setting { "Chord gestures", "Control or Command builds a chord from a note; with Option it strums",
+                  "keyboard gestures chord build strum modifier control command" } },
         [safe]() -> std::unique_ptr<juce::Component>
         {
             if (!safe) return nullptr;
@@ -1022,6 +1058,16 @@ void MainComponent::showSettings(int category)
             field->onReturnKey = commit;
             field->onFocusLost = commit;
             rows->add("Legato overlap (tick)", std::move(field), "0-960 ticks, 960 per quarter; the same value as the piano roll's field");
+            // D06.3 (Keyboard › Gestures in the spec): the modifier of the build and strum gestures.
+            auto modifier = std::make_unique<juce::ComboBox>();
+            modifier->setTitle("Chord gestures modifier");
+            modifier->addItem(juce::String::fromUTF8("⌃ Control"), 1);
+            modifier->addItem(juce::String::fromUTF8("⌘ Command"), 2);
+            modifier->setSelectedId(safe->session.chordGesturesUseCommand() ? 2 : 1, juce::dontSendNotification);
+            auto* box = modifier.get();
+            modifier->onChange = [safe, box] { if (safe) safe->session.setChordGesturesUseCommand(box->getSelectedId() == 2); };
+            rows->add("Chord gestures", std::move(modifier),
+                      juce::String::fromUTF8("Drag up from a note to stack thirds (⇧ by semitone); with ⌥ drag on a chord to strum it"));
             return rows;
         } });
     categories.push_back({ "Automation", {
@@ -1168,6 +1214,54 @@ void MainComponent::writeChordsIntoOpenPart(std::vector<chord::Event> events)
         if (info.identity == part) track = session.trackIdentity(info.track);
     if (!part.isValid() || !track.isValid()) { showStatus("Open a part to write the chords into.", true); return; }
     arrangement.writeChords(track, std::move(events), part, false);
+}
+void MainComponent::syncHarmonyControls()
+{
+    const auto& view = session.chordRollView();
+    roll.syncFoldButton();
+    roll.foldButton.setTooltip(withShortcut("Fold the pitch rows: Off, Scale or Used notes", commands.shortcut(command::foldToScale), " (Scale ", ")"));
+    rollScaleButton.setToggleState(view.scaleRows, juce::dontSendNotification);
+    rollScaleButton.setTooltip(withShortcut("Shade rows outside the scale and mark in-scale keys", commands.shortcut(command::toggleScaleRows)));
+    rollChordTonesButton.setToggleState(view.chordTones, juce::dontSendNotification);
+    rollChordTonesButton.setTooltip(withShortcut("Mark notes outside the chord in force", commands.shortcut(command::toggleOutOfChordNotes)));
+    rollHarmony.setText(roll.harmonyReadout(), juce::dontSendNotification);
+}
+void MainComponent::chordTrackFromSelection()
+{
+    std::vector<chord::HeldNote> held;
+    double pixelsPerBeat = session.viewZoom().arrangementPixelsPerBeat;
+    if (const auto notes = roll.selectedNotes(); !notes.empty())
+    {
+        const auto origin = session.editorOriginInBeats();
+        for (const auto& n : notes) held.push_back({ origin + n.value.start, origin + n.value.start + n.value.duration, n.value.pitch });
+        pixelsPerBeat = session.viewZoom().rollPixelsPerQuarter;
+    }
+    else held = session.heldNotesOfParts(session.selectedParts());
+    if (held.empty()) { showStatus("Select notes or MIDI parts to read chords from.", true); return; }
+    auto events = session.chordsFromNotes(held, pixelsPerBeat);
+    if (events.empty()) { showStatus("No chord was recognised in the selection.", true); return; }
+    double from = events.front().start, to = events.back().end;
+    for (const auto& n : held) to = std::max(to, n.end);
+    const auto existing = session.chords();
+    const auto overlapping = std::count_if(existing.begin(), existing.end(), [from, to](const chord::Event& e)
+    { return e.start < to - chord::epsilon && e.end > from + chord::epsilon; });
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto write = [safe, from, to, events]
+    {
+        if (!safe) return;
+        safe->session.setChordLaneShown(true);
+        if (safe->showResult(safe->session.replaceChords(from, to, events, "Chord track from selection")))
+            safe->showStatus(juce::String((int) events.size()) + (events.size() == 1 ? " chord" : " chords") + " written on the chord track.");
+        safe->refresh();
+    };
+    if (overlapping == 0) { write(); return; }
+    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+        .withTitle("The chord track already has chords there")
+        .withMessage(juce::String((int) overlapping) + (overlapping == 1 ? " chord" : " chords")
+                     + " in that range. Replace removes them and writes the chords heard in the selection.")
+        .withAssociatedComponent(this).withButton("Replace", 1).withButton("Cancel", 0),
+        [write](int choice) { if (choice == 1) write(); });
 }
 void MainComponent::stampChord()
 {
@@ -2075,6 +2169,11 @@ void MainComponent::putInstrumentRack(bool wrap)
 void MainComponent::paint(juce::Graphics& g)
 {
     g.fillAll(palette::background);
+    if (rollScaleButton.isVisible() && !rollToolDivider.isEmpty())
+    {
+        g.setColour(palette::divider);
+        g.fillRect(rollToolDivider);
+    }
     // UI09: the transport casts a soft edge into its margin instead of a rule.
     style::paintRegionShadow(g, transportBounds, { 0, 1 });
     // The transport is one drawn surface, not a row of stock controls.
@@ -2182,23 +2281,38 @@ void MainComponent::resized()
     const int lowerLeft = inspectorVisible ? 18 + style::metrics::inspectorWidth + 12 : 18;
     const int dockWidth = browserVisible ? browser.preferredWidth() : style::metrics::inspectorWidth;
     const int lowerRight = getWidth() - 18 - (playlistVisible || monitorFxVisible || browserVisible ? dockWidth + 12 : 0);
-    mixerSectionsButton.setBounds(lowerLeft, toolbarY, 84, 28);
+    mixerSectionsButton.setBounds(lowerLeft, toolbarY + 2, 84, style::metrics::controlHeight);
     x = lowerLeft;
     for (auto* button : { &rollSelectButton, &rollDrawButton, &rollPaintButton, &rollEraseButton, &rollCutButton, &rollShapeButton })
     {
         button->setBounds(x, toolbarY, style::metrics::toolTarget, style::metrics::toolTarget);
         x += style::metrics::toolTarget + 4;
     }
-    // The board: the shape menu beside the Shape tool.
-    rollShapeMenu.setBounds(x, toolbarY + 2, 150, 24);
+    // Every bodied control of a tool row is controlHeight tall, centred in the toolTarget row, as in
+    // the arrangement's row (composer, 2026-11-12); the tool glyphs keep their toolTarget square.
+    const int controlY = toolbarY + (style::metrics::toolTarget - style::metrics::controlHeight) / 2;
+    // The board: the shape menu beside the Shape tool, part of its drawing.
+    rollShapeMenu.setBounds(x, controlY, 150, style::metrics::controlHeight);
     x += 150 + 8;
+    // D06.3: SCALE and CHORD TONES follow the tools, past a divider: they are view toggles, not tools.
+    rollToolDivider = { x, toolbarY + 4, 1, style::metrics::toolTarget - 8 };
+    x += 9;
+    rollScaleButton.setBounds(x, controlY, 60, style::metrics::controlHeight); x += 60 + 6;
+    rollChordTonesButton.setBounds(x, controlY, 104, style::metrics::controlHeight); x += 104 + 8;
     auto place = [&](juce::Component& component, int width)
-    { component.setBounds(x, toolbarY, width, 28); x += width + 8; };
+    { component.setBounds(x, controlY, width, style::metrics::controlHeight); x += width + 8; };
     place(snapLabel, 40); place(snapBox, 112); place(feelBox, 92);
     place(lengthLabel, 52); place(lengthBox, 108); place(legatoButton, 64); place(legatoLabel, 92); place(legatoField, 44);
     closeEditorButton.setBounds(lowerRight - 28, toolbarY, 28, 28);
     rollFitHeightButton.setBounds(closeEditorButton.getX() - 40, toolbarY, 28, 28);
     rollFitWidthButton.setBounds(rollFitHeightButton.getX() - 32, toolbarY, 28, 28);
+    {
+        // D06.3: the Selection readout sits right-aligned before the fits; on a short row it yields.
+        const int right = rollFitWidthButton.getX() - 12, floor = legatoField.getRight() + 12;
+        const bool room = right - 52 - 6 - 104 >= floor;
+        rollHarmony.setBounds(room ? juce::Rectangle<int>(right - 104, controlY, 104, style::metrics::controlHeight) : juce::Rectangle<int>());
+        rollHarmonyCaption.setBounds(room ? juce::Rectangle<int>(right - 104 - 6 - 52, controlY, 52, style::metrics::controlHeight) : juce::Rectangle<int>());
+    }
     contentTop = transportBounds.getBottom() + 12;
     const bool visible = editorOpen;
     panelTop = getHeight() - 44 - lowerPanelHeight();
@@ -2848,6 +2962,7 @@ void MainComponent::syncGridControls()
 void MainComponent::refresh()
 {
     roll.refresh();
+    syncHarmonyControls();
     if (markerListWindow)
         if (auto* list = dynamic_cast<MarkerList*>(markerListWindow->getContentComponent()))
         {
@@ -2870,7 +2985,8 @@ void MainComponent::refresh()
             &roll, &inspectorTitle, &selectedCount, &help, &duplicateButton, &deleteButton,
             &rollSelectButton, &rollDrawButton, &rollPaintButton, &rollEraseButton, &rollCutButton, &rollShapeButton, &rollShapeMenu,
             &snapLabel, &snapBox, &feelBox, &lengthLabel, &lengthBox, &legatoButton, &legatoLabel, &legatoField,
-            &rollFitWidthButton, &rollFitHeightButton })
+            &rollFitWidthButton, &rollFitHeightButton,
+            &rollHarmonyCaption, &rollHarmony, &rollScaleButton, &rollChordTonesButton })
         control->setVisible(rollShown);
     for (auto& field : fields) field.setVisible(rollShown);
     for (auto& label : fieldLabels) label.setVisible(rollShown);

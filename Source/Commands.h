@@ -130,7 +130,9 @@ enum ID
     // D06.1: the chord lane and its scale row.
     addChordAtPlayhead, editChord, deleteChord, addScaleChangeAtPlayhead, toggleChordLaneArm, collapseChordLane, showChordTrack,
     // D06.2: from chords to notes, Play via and the inversion lock.
-    writeChordsToTrack, stampChord, playChordsViaSelectedTrack, stopChordPlayback, lockChordInversion
+    writeChordsToTrack, stampChord, playChordsViaSelectedTrack, stopChordPlayback, lockChordInversion,
+    // D06.3: the piano roll's harmony and the chord track from notes.
+    chordTrackFromSelection, toggleScaleRows, foldOff, foldToScale, foldToUsedNotes, toggleOutOfChordNotes
 };
 }
 

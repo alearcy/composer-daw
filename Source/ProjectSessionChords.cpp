@@ -266,6 +266,40 @@ void ProjectSession::setChordLaneArmed(bool armed)
     if (!armed && chordTakeOnly) stop();
 }
 
+std::optional<std::vector<chord::Event>> ProjectSession::recordingChordLane() const
+{
+    if (!chordTake || !edit) return {};
+    auto heard = chordTakeEvents;
+    auto current = chordTake->events;
+    const auto now = std::max(0.0, snapToGrid(chordTakeLastBeat, viewZoom().arrangementPixelsPerBeat));
+    if (chordTake->current && !current.empty()) current.back().end = std::max(current.back().end, now);
+    heard.insert(heard.end(), current.begin(), current.end());
+    auto lane = chords();
+    for (auto e : heard)
+    {
+        if (e.end <= e.start + chord::epsilon) continue;
+        e.id = chord::firstFreeId(chordIds(lane));
+        lane = chord::place(lane, { e });
+    }
+    return lane;
+}
+
+void ProjectSession::setChordEditorListening(bool listening)
+{
+    if (listening == chordEditorListening) return;
+    chordEditorListening = listening;
+    updateMidiInputs();
+}
+
+juce::ValueTree ProjectSession::chordListeningTrack() const
+{
+    if (!edit || !(chordEditorListening || chordTake)) return {};
+    if (const auto via = chordPlayVia(); via.isValid()) return via;
+    const auto selected = selectedTrackIdentity();
+    auto* track = resolveTrack(selected);
+    return track && trackRole::acceptsMidiRoute(trackRole::read(track->state)) ? track->state : juce::ValueTree();
+}
+
 void ProjectSession::beginChordTake()
 {
     chordTake.emplace();
@@ -273,6 +307,7 @@ void ProjectSession::beginChordTake()
     // A looped take starts at the loop start, as Tracktion picks it; the count-in before it is not heard.
     chordTakeStart = loopEnabled ? loopRangeInBeats().startBeats : positionInBeats();
     chordTakeLastBeat = chordTakeStart;
+    updateMidiInputs(); // the listening track monitors for the take
 }
 
 void ProjectSession::updateChordRecording()
@@ -305,6 +340,7 @@ void ProjectSession::commitChordTake(bool insideTakeTransaction)
     const auto last = chordTake->finish(end);
     heard.insert(heard.end(), last.begin(), last.end());
     chordTake.reset();
+    updateMidiInputs();
     if (heard.empty()) return;
     // Later passes win where loop passes overlap: they are placed last.
     auto lane = chords();
@@ -558,5 +594,73 @@ juce::Result ProjectSession::writeChords(const juce::ValueTree& trackState, cons
                          note.velocity, 0, &history);
     modified = true;
     return juce::Result::ok();
+}
+}
+
+// ---- D06.3: the chord track from notes and the build-gesture setting -------------------------------
+
+namespace composer
+{
+std::vector<chord::HeldNote> ProjectSession::heldNotesOfParts(const std::vector<juce::ValueTree>& selected) const
+{
+    std::vector<chord::HeldNote> result;
+    for (const auto& identity : selected)
+    {
+        auto* part = findPart(identity);
+        if (!part) continue;
+        const auto start = partStartInBeats(*part);
+        for (const auto& note : notes(identity))
+            result.push_back({ start + note.value.start, start + note.value.start + note.value.duration, note.value.pitch });
+    }
+    return result;
+}
+
+std::vector<chord::Event> ProjectSession::chordsFromNotes(const std::vector<chord::HeldNote>& held, double pixelsPerBeat) const
+{
+    if (held.empty()) return {};
+    double from = held.front().start, to = held.front().end;
+    for (const auto& n : held) { from = std::min(from, n.start); to = std::max(to, n.end); }
+    // Cells start on the grid line at or before the first note, so a chord lands on the grid.
+    from = std::max(0.0, std::min(from, snapToGrid(from, pixelsPerBeat, grid::Rounding::down)));
+    std::vector<double> boundaries { from };
+    for (const auto line : gridLines(from, to, pixelsPerBeat))
+        if (line > boundaries.back() + chord::epsilon && line < to - chord::epsilon) boundaries.push_back(line);
+    boundaries.push_back(to);
+    return chord::analyse(held, boundaries); // ids are given by replaceChords
+}
+
+juce::Result ProjectSession::replaceChords(double from, double to, std::vector<chord::Event> events, const juce::String& undoName)
+{
+    if (!edit) return juce::Result::fail("No composition is open.");
+    if (!finite(from) || !finite(to) || from < 0 || to <= from + chord::epsilon) return juce::Result::fail("Select notes or parts with chords in them.");
+    if (events.empty()) return juce::Result::fail("No chord was recognised in the selection.");
+    // The range is cleared first: a chord reaching into it is cut back, one inside it is removed.
+    auto lane = chord::place(chords(), { { -1, from, to, {} } });
+    std::erase_if(lane, [](const chord::Event& e) { return e.id == -1; });
+    auto used = chordIds(lane);
+    for (auto& e : events)
+    {
+        if (!finite(e.start) || !finite(e.end) || e.start < 0 || e.end <= e.start + chord::epsilon)
+            return juce::Result::fail("A chord needs a length.");
+        e.id = chord::firstFreeId(used);
+        used.push_back(e.id);
+    }
+    edit->getUndoManager().beginNewTransaction(undoName);
+    storeChords(chordList(true), chord::place(lane, events), edit->getUndoManager());
+    modified = true;
+    refreshChordPlayback();
+    return juce::Result::ok();
+}
+
+bool ProjectSession::chordGesturesUseCommand() const
+{
+    return engine->getPropertyStorage().getPropertiesFile().getBoolValue("chordGesturesUseCommand", false);
+}
+
+void ProjectSession::setChordGesturesUseCommand(bool useCommand)
+{
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
+    properties.setValue("chordGesturesUseCommand", useCommand);
+    properties.saveIfNeeded();
 }
 }

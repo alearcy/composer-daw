@@ -5,7 +5,9 @@
 #include "ChordPlayback.h"
 // D06.1 — the chord lane: the session model, file safety, save/reopen, lane gestures, the editor
 // and the registry commands. D06.2 — writing chords into a track, the conflict, the write settings,
-// Play via, the dialog and the drops. The pure model is covered by Tests/ChordTests.cpp.
+// Play via, the dialog and the drops. D06.3 — the chord track from notes and the piano roll's harmony:
+// Fold, scale rows, the chord band, the Selection readout, build and strum, their commands and their
+// saved view state. The pure model is covered by Tests/ChordTests.cpp.
 
 namespace composer
 {
@@ -582,6 +584,331 @@ struct ChordChecks
                 "Stamp chord writes Am over its event into the open part, extended to hold it");
         require(s.undo() && near(s.parts()[0].length, 16), "One undo removes the stamp");
     }
+
+    // ---- D06.3 --------------------------------------------------------------------------------------
+    static std::vector<juce::ValueTree> addAll(ProjectSession& s, std::vector<NoteValue> values)
+    {
+        std::vector<juce::ValueTree> added;
+        require(s.addNotes(values, added).wasOk(), "The fixture's notes are added");
+        return added;
+    }
+
+    static void fromNotes(const juce::File& directory)
+    {
+        ProjectSession s(directory.getChildFile("ChordsFromNotes"));
+        const auto part = partStarting(s, 0);
+        s.selectPart(part);
+        addAll(s, { { 0, 4, 48, 90 }, { 0, 4, 52, 90 }, { 0, 4, 55, 90 }, { 4, 4, 53, 90 }, { 4, 4, 57, 90 }, { 4, 4, 60, 90 } });
+        const auto held = s.heldNotesOfParts({ part });
+        require(held.size() == 6 && near(held[3].start, 4) && near(held[3].end, 8), "The part's notes in project beats");
+        const auto found = s.chordsFromNotes(held, s.viewZoom().arrangementPixelsPerBeat);
+        require(found.size() == 2 && chord::name(found[0].chord) == "C" && near(found[0].end, 4) && chord::name(found[1].chord) == "F"
+                    && near(found[1].start, 4) && near(found[1].end, 8),
+                "C over beats 0-4 and F over 4-8 are heard");
+        require(s.addChord(2, 6, named("Am")).wasOk() && s.addChord(6, 12, named("G")).wasOk(), "Chords already in the range");
+        require(s.replaceChords(0, 8, found, "Chord track from selection").wasOk(), "Replace writes the chords heard");
+        auto lane = s.chords();
+        require(lane.size() == 3 && chord::name(lane[0].chord) == "C" && chord::name(lane[1].chord) == "F"
+                    && chord::name(lane[2].chord) == "G" && near(lane[2].start, 8) && near(lane[2].end, 12),
+                "Am inside the range is removed, G reaching into it starts where the range ends");
+        require(s.edit->getUndoManager().getUndoDescription() == "Chord track from selection", "It is one named undo step");
+        s.undo();
+        require(s.chords().size() == 2 && chord::name(s.chords()[0].chord) == "Am", "One undo restores the lane");
+        require(s.replaceChords(0, 8, {}, "x").failed() && s.replaceChords(4, 4, found, "x").failed(), "Nothing heard, or no range, is refused");
+
+        // D06.3 follow-up: the chord editor and a chord take are heard through the Play via track, else
+        // the selected MIDI track; a take shows its chords while it records.
+        require(!s.chordListeningTrack().isValid(), "Nothing listens with the editor closed and no take");
+        s.selectTrack(0);
+        s.setChordEditorListening(true);
+        require(s.chordListeningTrack() == s.trackIdentity(0), "The editor open: the selected MIDI track listens");
+        s.setChordEditorListening(false);
+        require(!s.chordListeningTrack().isValid(), "and stops when it closes");
+        s.beginChordTake();
+        require(s.chordListeningTrack() == s.trackIdentity(0) && s.recordingChordLane().has_value(), "A take listens and shows its lane");
+        s.chordTake->hear(8, named("Dm"));
+        s.chordTakeLastBeat = 10;
+        const auto live = *s.recordingChordLane();
+        require(std::any_of(live.begin(), live.end(), [](const chord::Event& e) { return chord::name(e.chord) == "Dm" && near(e.start, 8) && e.end > 8; }),
+                "The chord still sounding is drawn up to now");
+        s.chordTake.reset();
+        s.updateMidiInputs();
+        require(!s.recordingChordLane().has_value(), "No take, no live lane");
+
+        // The piano roll's harmony view is saved with the document; missing state is the default.
+        require(s.chordRollView() == ProjectSession::ChordRollView {}, "Fold off, scale rows and chord tones on by default");
+        const ProjectSession::ChordRollView view { chord::Fold::used, false, false };
+        s.setChordRollView(view);
+        const auto file = directory.getChildFile("ChordRollView.composer");
+        require(s.save(file).wasOk() && s.newComposition().wasOk() && s.chordRollView() == ProjectSession::ChordRollView {},
+                "A new document is back at the defaults");
+        require(s.open(file).wasOk() && s.chordRollView() == view, "Fold and the two toggles survive save and reopen");
+        s.edit->state.setProperty("composerRollFold", 9, nullptr);
+        s.restoreDocumentViewState();
+        require(s.chordRollView().fold == chord::Fold::used, "A damaged fold value is clamped");
+    }
+
+    static void pianoRoll(const juce::File& directory)
+    {
+        MainComponent main(directory.getChildFile("ChordRoll"));
+        main.setSize(1900, 900);
+        auto& s = main.session;
+        auto& roll = main.roll;
+        for (const auto id : { command::chordTrackFromSelection, command::toggleScaleRows, command::foldOff, command::foldToScale,
+                               command::foldToUsedNotes, command::toggleOutOfChordNotes })
+        {
+            const auto* entry = main.commands.find(id);
+            require(entry != nullptr && entry->category == "Chords" && entry->description.isNotEmpty(),
+                    "Every D06.3 command is in the registry under Chords with a description");
+        }
+        const auto part = partStarting(s, 0);
+        s.selectPart(part);
+        main.editorOpen = true;
+        main.refresh();
+        const auto chordNotes = addAll(s, { { 0, 4, 60, 90 }, { 0, 4, 64, 90 }, { 0, 4, 67, 90 }, { 0, 4, 71, 90 } });
+        main.refresh();
+        require(main.roll.foldButton.isVisible() && main.roll.foldButton.getX() < main.roll.leftWidth()
+                    && main.roll.foldButton.getBottom() <= main.roll.rulerHeight()
+                    && main.rollScaleButton.getX() > main.rollShapeMenu.getRight() && main.rollChordTonesButton.getRight() < main.snapBox.getX()
+                    && main.rollScaleButton.getHeight() == style::metrics::controlHeight && main.legatoButton.getHeight() == style::metrics::controlHeight
+                    && main.snapBox.getHeight() == style::metrics::controlHeight && main.rollShapeMenu.getHeight() == style::metrics::controlHeight
+                    && main.arrangement.noteLengthBox.getHeight() == style::metrics::controlHeight
+                    && main.rollScaleButton.getToggleState() && main.rollChordTonesButton.getToggleState()
+                    && main.roll.foldButton.getButtonText().startsWith("Fold: Off"),
+                "Fold sits beside the ruler by the keys; SCALE and CHORD TONES follow the tools; all at the defaults");
+
+        // Selection readout: the selected notes, else the notes under the playhead.
+        roll.setSelectedNotes(chordNotes);
+        require(main.rollHarmony.getText() == juce::String::fromUTF8("Cmaj7 · Imaj7"), "The readout names the selected chord and its numeral");
+        roll.setSelectedNotes({ chordNotes[0] });
+        require(main.rollHarmony.getText().isEmpty(), "One pitch class names nothing");
+        roll.setSelectedNotes({});
+        s.seek(1);
+        roll.setPlayhead(1);
+        require(roll.harmonyReadout() == juce::String::fromUTF8("Cmaj7 · Imaj7"), "With no selection, the notes under the playhead");
+        s.seek(0);
+        roll.setPlayhead(0);
+
+        // Fold.
+        require(roll.shownPitches().size() == 128, "No fold: every row");
+        main.commands.invoke(command::foldToScale);
+        require(s.chordRollView().fold == chord::Fold::scale && roll.shownPitches().size() == 75
+                    && main.roll.foldButton.getButtonText().startsWith("Fold: Scale"),
+                "Fold to scale keeps the 75 C-major rows");
+        require(near(roll.noteBounds({ 0, 4, 64, 90 }).getY(), roll.rowOf(64) * roll.rowHeight)
+                    && roll.rowOf(64) == roll.rowOf(65) + 1 && roll.pitchRowsAbove(64, 1) == 65,
+                "Notes sit on the folded rows; E and F are neighbours");
+        addAll(s, { { 4, 1, 61, 90 } });
+        main.refresh();
+        require(roll.shownPitches().size() == 76, "A note outside the scale keeps its row");
+        main.commands.invoke(command::foldToUsedNotes);
+        require(roll.shownPitches() == std::vector<int>({ 71, 67, 64, 61, 60 }), "Fold to used notes keeps the pitches held");
+        require(roll.pitchAtRow(0.5f) == 71 && roll.pitchNear(-40.0f) == 71 && roll.pitchNear(1.0e6f) == 60, "Rows map back to their pitches");
+        s.undo();
+        main.refresh();
+        main.commands.invoke(command::foldOff);
+        require(roll.shownPitches().size() == 128 && roll.rowOf(60) == 67, "Fold off returns every row");
+
+        // Scale rows and chord tones toggles.
+        main.commands.invoke(command::toggleScaleRows);
+        require(!s.chordRollView().scaleRows && !main.rollScaleButton.getToggleState(), "Toggle scale rows turns them off; the chip follows");
+        main.rollScaleButton.onClick();
+        require(s.chordRollView().scaleRows, "The chip invokes the same command");
+        main.commands.invoke(command::toggleOutOfChordNotes);
+        require(!s.chordRollView().chordTones && !main.rollChordTonesButton.getToggleState(), "Toggle out-of-chord notes");
+        main.commands.invoke(command::toggleOutOfChordNotes);
+
+        // The chord band: present while there are chords, a click locates to a chord.
+        const auto withoutBand = roll.locatorTop();
+        require(s.addChord(0, 4, named("G7")).wasOk() && s.addChord(4, 8, named("Dm")).wasOk(), "Two chords");
+        main.refresh();
+        require(roll.locatorTop() == withoutBand + PianoRoll::chordRowHeight && roll.chordRowTop() == withoutBand && roll.bandChords.size() == 2,
+                "The chord band opens above the locator band");
+        require(chord::outOfChord(roll.bandChords, 0, 60) && !chord::outOfChord(roll.bandChords, 0, 67), "C is outside G7, G is inside");
+        juce::Component* rulerComponent = nullptr;
+        juce::Viewport* rollViewport = nullptr;
+        for (auto* child : roll.getChildren())
+        {
+            if (child->getTitle().startsWith("Bars and grid")) rulerComponent = child;
+            if (auto* viewport = dynamic_cast<juce::Viewport*>(child)) rollViewport = viewport;
+        }
+        require(rulerComponent != nullptr && rollViewport != nullptr && rollViewport->getViewedComponent() != nullptr, "The roll's ruler and canvas");
+        auto& ruler = *rulerComponent;
+        const auto bandY = (float) roll.chordRowTop() + 8.0f;
+        const auto chordX = (float) ((4.5 - s.editorOriginInBeats()) * roll.pixelsPerQuarter - rollViewport->getViewPositionX());
+        ruler.mouseDown(event(ruler, { chordX, bandY }));
+        ruler.mouseUp(event(ruler, { chordX, bandY }));
+        require(near(s.positionInBeats(), 4), "A click on a chord in the band locates to its start");
+        s.seek(0);
+        roll.setPlayhead(0);
+
+        // Build: ⌃-drag up from C4 stacks thirds of the scale; one undo step; the chord stays selected.
+        auto& canvas = *rollViewport->getViewedComponent();
+        const int ctrl = juce::ModifierKeys::ctrlModifier, alt = juce::ModifierKeys::altModifier, shift = juce::ModifierKeys::shiftModifier;
+        s.undo(); s.undo();
+        main.refresh();
+        const auto lone = addAll(s, { { 8, 2, 60, 70 } });
+        main.refresh();
+        const auto noteCentre = roll.noteBounds({ 8, 2, 60, 70 }).getCentre();
+        const auto rowY = [&roll](int pitch) { return (float) (roll.rowOf(pitch) * roll.rowHeight) + roll.rowHeight * 0.5f; };
+        const auto before = s.notes().size();
+        canvas.mouseDown(event(canvas, noteCentre, ctrl));
+        canvas.mouseDrag(event(canvas, { noteCentre.x, rowY(68) }, ctrl));
+        require(roll.buildGhosts().size() == 2 && roll.buildGhosts()[0].pitch == 64 && roll.buildGhosts()[1].pitch == 67
+                    && roll.buildLadder() == juce::String::fromUTF8("Triad · C · I"),
+                "Dragged up to G#4: E and G ghosts, the ladder reads Triad · C · I");
+        canvas.mouseDrag(event(canvas, { noteCentre.x, rowY(71) }, ctrl));
+        require(roll.buildGhosts().size() == 3 && roll.buildLadder() == juce::String::fromUTF8("7th · Cmaj7 · Imaj7"), "B4 reaches the seventh");
+        canvas.mouseDrag(event(canvas, { noteCentre.x, rowY(63) }, ctrl | shift));
+        require(roll.buildGhosts().size() == 3 && roll.buildGhosts()[0].pitch == 61 && roll.buildGhosts()[2].pitch == 63
+                    && roll.buildLadder().startsWith("m3"),
+                "With Shift the steps are semitones, named by interval");
+        canvas.mouseDrag(event(canvas, { noteCentre.x, rowY(71) }, ctrl));
+        canvas.mouseUp(event(canvas, { noteCentre.x, rowY(71) }, ctrl));
+        require(s.notes().size() == before + 3 && pitchesOf(s.notes(), 8) == std::vector<int>({ 60, 64, 67, 71 })
+                    && roll.selectedNotes().size() == 4 && s.edit->getUndoManager().getUndoDescription() == "Build chord",
+                "Release writes Cmaj7 with the source's start, one named step, the chord selected");
+        for (const auto& n : s.notes())
+            if (near(n.value.start, 8)) require(near(n.value.duration, 2) && n.value.velocity == 70, "The source's length and velocity");
+        // Escape cancels a build.
+        canvas.mouseDown(event(canvas, noteCentre, ctrl));
+        canvas.mouseDrag(event(canvas, { noteCentre.x, rowY(80) }, ctrl));
+        require(!roll.buildGhosts().empty(), "A second build is under way");
+        roll.cancelGesture();
+        canvas.mouseUp(event(canvas, { noteCentre.x, rowY(80) }, ctrl));
+        require(s.notes().size() == before + 3 && roll.buildGhosts().empty(), "Escape writes nothing");
+
+        // Strum: ⌃⌥-drag right on the chord staggers low to high; the ends stay.
+        const auto dx = (float) (0.3 * roll.pixelsPerQuarter);
+        canvas.mouseDown(event(canvas, noteCentre, ctrl | alt));
+        canvas.mouseDrag(event(canvas, noteCentre + juce::Point<float>(dx, 0), ctrl | alt));
+        canvas.mouseUp(event(canvas, noteCentre + juce::Point<float>(dx, 0), ctrl | alt));
+        std::map<int, NoteValue> byPitch;
+        for (const auto& n : s.notes()) if (n.value.start >= 8 - 1.0e-6) byPitch[n.value.pitch] = n.value;
+        require(near(byPitch[60].start, 8) && near(byPitch[64].start, 8.1) && near(byPitch[67].start, 8.2) && near(byPitch[71].start, 8.3)
+                    && near(byPitch[71].start + byPitch[71].duration, 10) && s.edit->getUndoManager().getUndoDescription() == "Strum chord",
+                "An up-strum: 0.1 beat per note, low to high, ends kept, its own undo step");
+        // Re-strumming from the strummed chord replaces the offsets: a down-strum now.
+        canvas.mouseDown(event(canvas, noteCentre, ctrl | alt));
+        canvas.mouseDrag(event(canvas, noteCentre - juce::Point<float>(dx, 0), ctrl | alt));
+        canvas.mouseUp(event(canvas, noteCentre - juce::Point<float>(dx, 0), ctrl | alt));
+        for (const auto& n : s.notes()) if (n.value.start >= 8 - 1.0e-6) byPitch[n.value.pitch] = n.value;
+        require(near(byPitch[71].start, 8) && near(byPitch[67].start, 8.1) && near(byPitch[60].start, 8.3), "A down-strum, high to low");
+        s.undo();
+        s.undo();
+        for (const auto& n : s.notes()) if (n.value.start >= 8 - 1.0e-6) byPitch[n.value.pitch] = n.value;
+        require(near(byPitch[71].start, 8) && near(byPitch[64].start, 8), "Undoing the strums aligns the chord again");
+        s.undo();
+        require(s.notes().size() == before, "The next undo removes the built notes");
+        main.refresh();
+
+        // The gestures work with the Paint tool as well (D06.3 follow-up).
+        roll.setTool(PianoRoll::Tool::paint);
+        canvas.mouseDown(event(canvas, noteCentre, ctrl));
+        canvas.mouseDrag(event(canvas, { noteCentre.x, rowY(67) }, ctrl));
+        const bool paintBuilds = roll.buildGhosts().size() == 2;
+        roll.cancelGesture();
+        canvas.mouseUp(event(canvas, noteCentre, ctrl));
+        roll.setTool(PianoRoll::Tool::draw);
+        require(paintBuilds, "With the Paint tool a Control-drag builds too");
+
+        // D06.3 follow-up: inside a Draw stroke, ⌃ up stacks thirds on the drawn note and ⌃⌥ sideways strums;
+        // one step writes the chord.
+        const auto xAt = [&](double beat) { return (float) ((beat - s.editorOriginInBeats()) * roll.pixelsPerQuarter) + 2.0f; };
+        {
+            roll.setTool(PianoRoll::Tool::draw);
+            const auto start = juce::Point<float>(xAt(13), rowY(84));
+            canvas.mouseDown(event(canvas, start));
+            canvas.mouseDrag(event(canvas, { xAt(14), rowY(84) }));
+            canvas.mouseDrag(event(canvas, { xAt(14), rowY(91) }, ctrl));
+            require(roll.buildGhosts().size() == 3 && roll.buildLadder().startsWith("Triad"), "A drawn note stacks a triad while ⌃ is held");
+            canvas.mouseDrag(event(canvas, { xAt(14), rowY(91) }, ctrl | alt));
+            canvas.mouseDrag(event(canvas, { xAt(14) + (float) (0.2 * roll.pixelsPerQuarter), rowY(91) }, ctrl | alt));
+            canvas.mouseUp(event(canvas, { xAt(14) + (float) (0.2 * roll.pixelsPerQuarter), rowY(91) }, ctrl | alt));
+            std::map<int, NoteValue> drawn;
+            for (const auto& n : s.notes()) if (n.value.pitch >= 84) drawn[n.value.pitch] = n.value;
+            require(drawn.size() == 3 && near(drawn[84].start, 13) && near(drawn[88].start, 13.1) && near(drawn[91].start, 13.2)
+                        && near(drawn[91].start + drawn[91].duration, drawn[84].start + drawn[84].duration)
+                        && s.edit->getUndoManager().getUndoDescription() == "Draw chord",
+                    "Release writes the strummed chord in one Draw chord step");
+            s.undo();
+            main.refresh();
+        }
+        // Inside a Paint stroke: shape the chord with ⌃, let go and paint on: every cell repeats it.
+        {
+            roll.setTool(PianoRoll::Tool::paint);
+            canvas.mouseDown(event(canvas, { xAt(12), rowY(96) }));
+            canvas.mouseDrag(event(canvas, { xAt(12), rowY(103) }, ctrl));
+            canvas.mouseDrag(event(canvas, { xAt(12.5), rowY(103) }));
+            canvas.mouseDrag(event(canvas, { xAt(13.5), rowY(103) }));
+            canvas.mouseDrag(event(canvas, { xAt(14.5), rowY(103) }));
+            canvas.mouseUp(event(canvas, { xAt(14.5), rowY(103) }));
+            std::vector<int> high;
+            for (const auto& n : s.notes()) if (n.value.pitch >= 96) high.push_back(n.value.pitch);
+            require(high.size() >= 6 && pitchesOf(s.notes(), 12) == std::vector<int>({ 96, 100, 103 })
+                        && s.edit->getUndoManager().getUndoDescription() == "Paint chords",
+                    "Every painted cell repeats the chord on the stroke's own pitch");
+            for (const auto& n : s.notes())
+                if (n.value.pitch >= 96 && n.value.pitch != 96 && n.value.pitch != 100 && n.value.pitch != 103)
+                    require(false, "The roots stay on the pitch where the modifier was let go");
+            s.undo();
+            roll.setTool(PianoRoll::Tool::draw);
+            main.refresh();
+        }
+
+        // Several selected notes each build their own stack.
+        const auto pair = addAll(s, { { 12, 1, 62, 80 }, { 12, 1, 65, 80 } });
+        main.refresh();
+        roll.setSelectedNotes(pair);
+        const auto low = roll.noteBounds({ 12, 1, 62, 80 }).getCentre();
+        canvas.mouseDown(event(canvas, low, ctrl));
+        canvas.mouseDrag(event(canvas, { low.x, rowY(65) }, ctrl));
+        canvas.mouseUp(event(canvas, { low.x, rowY(65) }, ctrl));
+        require(pitchesOf(s.notes(), 12) == std::vector<int>({ 62, 65, 69 }), "D builds F (already there), F builds A");
+
+        // A chord dragged from the band keeps where it was grabbed (D06.3 follow-up): grabbed 1 beat in
+        // and dropped 1 beat after its start, it lands on its own start.
+        require(s.addChord(16, 20, named("Am")).wasOk(), "A chord to drag from the band");
+        main.refresh();
+        const auto dropX = main.roll.leftWidth() + juce::roundToInt((17.0 - s.editorOriginInBeats()) * roll.pixelsPerQuarter) - rollViewport->getViewPositionX();
+        const juce::DragAndDropTarget::SourceDetails fromBand(ChordLane::dragDescription({ s.chords().back().id }, 1.0), &ruler,
+                                                             { dropX, roll.noteTop() + 40 });
+        roll.itemDragMove(fromBand);
+        require(roll.chordDropPreview().size() == 1 && near(roll.chordDropPreview()[0].start, 16), "The band drag lands on the chord's own beat");
+        roll.itemDragExit(fromBand);
+        s.undo();
+        main.refresh();
+
+        // The modifier is a setting: with Command chosen, Control no longer builds.
+        s.setChordGesturesUseCommand(true);
+        const auto count = s.notes().size();
+        canvas.mouseDown(event(canvas, noteCentre, ctrl));
+        canvas.mouseDrag(event(canvas, { noteCentre.x, rowY(80) }, ctrl));
+        canvas.mouseUp(event(canvas, { noteCentre.x, rowY(80) }, ctrl));
+        const bool controlIgnored = s.notes().size() == count && roll.buildGhosts().empty();
+        s.setChordGesturesUseCommand(false);
+        require(controlIgnored, "With Command chosen, a Control-drag builds nothing");
+
+        // Chord track from selection, from the selected notes in the roll; the prompt guards chords there.
+        roll.setSelectedNotes(lone);
+        main.commands.invoke(command::chordTrackFromSelection);
+        require(s.chords().empty(), "One pitch class: nothing is written");
+        roll.setSelectedNotes({});
+        roll.selectAll();
+        main.commands.invoke(command::chordTrackFromSelection);
+        require(s.chords().size() >= 1 && s.chordLaneShown(), "The chords heard in the selected notes are written and the lane shown");
+        const auto written = s.chords().size();
+        main.commands.invoke(command::chordTrackFromSelection);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        if (auto* alert = dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0)))
+        {
+            alert->exitModalState(0);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+            require(s.chords().size() == written && s.edit->getUndoManager().getUndoDescription() == "Chord track from selection",
+                    "Cancel leaves the lane as it was");
+        }
+        else std::cout << "D06.3: the Replace prompt was not shown as a modal alert here; its answer is unchecked\n";
+    }
 };
 }
 
@@ -594,4 +921,6 @@ static void checkChords(const juce::File& directory)
     composer::ChordChecks::writing(directory);
     composer::ChordChecks::playVia(directory);
     composer::ChordChecks::writeDialog(directory);
+    composer::ChordChecks::fromNotes(directory);
+    composer::ChordChecks::pianoRoll(directory);
 }

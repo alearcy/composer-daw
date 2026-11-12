@@ -56,6 +56,8 @@ public:
     static juce::var dragDescription(const std::vector<int>& ids, double grabOffset = 0);
     static std::vector<int> draggedChords(const juce::var& description);
     static double dragGrabOffset(const juce::var& description);
+    // The chip a chord drag shows under the pointer (the chords' names on `field`).
+    static juce::ScaledImage dragChip(const juce::String& text);
     // The dragged chords moved so the earliest starts at `beat`.
     static std::vector<chord::Event> movedTo(const ProjectSession&, const std::vector<int>& ids, double beat);
     void resized() override;
@@ -125,6 +127,7 @@ private:
     std::vector<int> erased;
     int grabbed = 0, resizeOriginal = chord::defaultHeight;
     juce::String played; // the name on the Played display, refreshed by the timer
+    std::optional<std::vector<chord::Event>> recordingShown; // the take last drawn
     // Copied chords relative to the earliest start, and the span they cover.
     std::vector<chord::Event> clipboard;
     double clipboardLength = 0;

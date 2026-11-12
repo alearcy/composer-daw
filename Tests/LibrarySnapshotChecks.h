@@ -95,6 +95,55 @@ struct LibrarySnapshotChecks
             write(on(editor, palette::surface, true), folder, "chord-editor.png");
             editor.setLookAndFeel(nullptr);
         }
+        {
+            // D06.3: board 4 — the piano roll with the chord band, scale rows, an out-of-chord pair, the
+            // Selection readout and the chips; then a build in progress and the scale fold.
+            MainComponent rollHost(directory.getChildFile("LibrarySnapshotsRoll"));
+            rollHost.setSize(1900, 980);
+            auto& s = rollHost.session;
+            s.setChordLaneShown(true);
+            const auto add = [&s](double start, double end, const char* name) { s.addChord(start, end, *chord::parse(name)); };
+            add(0, 4, "Dm9"); add(4, 8, "G7sus4"); add(8, 12, "G7"); add(12, 16, "Cmaj7/E");
+            s.selectPart(s.parts().front().identity);
+            std::vector<juce::ValueTree> added;
+            const std::vector<NoteValue> notes {
+                { 0, 4, 50, 90 }, { 0, 4, 53, 90 }, { 0, 4, 57, 90 }, { 0, 4, 60, 90 }, { 0, 4, 64, 90 },
+                { 4, 4, 55, 90 }, { 4, 4, 60, 90 }, { 4, 4, 62, 90 }, { 4, 4, 65, 90 },
+                { 8, 4, 55, 90 }, { 8, 4, 59, 90 }, { 8, 4, 62, 90 }, { 8, 2, 65, 90 }, { 10, 2, 64, 90 }, { 10, 2, 66, 90 },
+                { 12, 4, 52, 90 }, { 12, 4, 55, 90 }, { 12, 4, 59, 90 }, { 12, 4, 60, 90 }, { 14, 2, 48, 90 } };
+            s.addNotes(notes, added);
+            rollHost.editorOpen = true;
+            rollHost.refresh();
+            auto& roll = rollHost.roll;
+            roll.fitHeight();
+            roll.setSelectedNotes({ added.begin(), added.begin() + 5 });
+            const auto band = [&rollHost](const juce::Rectangle<int>& area) { return rollHost.createComponentSnapshot(area); };
+            const auto rollArea = roll.getBounds().withTop(rollHost.rollScaleButton.getY() - 8)
+                                      .withRight(rollHost.closeEditorButton.getRight() + 8).withBottom(roll.getY() + 420);
+            write(band(rollArea), folder, "piano-roll-harmony.png");
+            juce::Component* canvas = nullptr;
+            for (auto* child : roll.getChildren())
+                if (auto* viewport = dynamic_cast<juce::Viewport*>(child)) canvas = viewport->getViewedComponent();
+            if (canvas != nullptr)
+            {
+                roll.setSelectedNotes({});
+                const auto source = roll.noteBounds({ 14, 2, 48, 90 }).getCentre();
+                const auto event = [canvas](juce::Point<float> p, int mods)
+                {
+                    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p,
+                        juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | mods), 1.0f, 0, 0, 0, 0,
+                        canvas, canvas, juce::Time::getCurrentTime(), p, juce::Time::getCurrentTime(), 1, false);
+                };
+                const int ctrl = juce::ModifierKeys::ctrlModifier;
+                canvas->mouseDown(event(source, ctrl));
+                canvas->mouseDrag(event({ source.x, roll.noteBounds({ 14, 2, 59, 90 }).getCentreY() }, ctrl));
+                write(band(rollArea), folder, "piano-roll-build.png");
+                roll.cancelGesture();
+                canvas->mouseUp(event(source, ctrl));
+            }
+            rollHost.commands.invoke(command::foldToScale);
+            write(band(rollArea), folder, "piano-roll-fold.png");
+        }
         auto& engine = *tracktion::Engine::getEngines()[0];
         engine.getPluginManager().createPluginInstance = [](const juce::PluginDescription& d, double, int, juce::String&)
             -> std::unique_ptr<juce::AudioPluginInstance> { return std::make_unique<quarantineFixture::Gain>(d); };

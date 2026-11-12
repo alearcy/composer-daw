@@ -46,6 +46,7 @@ Use the role, never the hex. In `Source/` the roles are `composer::palette::<rol
 | automationHeader | — (kit) | #070D0F | Recessed lane headers under a track (automation, takes, CC) |
 | automationLane | — (kit) | #0C1416 | Recessed lane bands |
 | automationOutside | — (kit) | #070D0F | Region lane outside every part |
+| outOfScale | — (kit) | #0A1214 | Piano-roll row outside the scale in force (D06.3) |
 | sidechain | sidechain | #A98BD0 | Sidechain outlines, pins and cables only |
 | midi | midi | #C08A4E | MIDI pins and cables, velocity bars in nodes, range bands |
 

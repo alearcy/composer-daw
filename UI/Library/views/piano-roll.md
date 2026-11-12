@@ -1,12 +1,12 @@
 ---
 name: Piano roll
 kind: view
-kit: paintKeybed, keybedKeyBounds, paintPitchRows, pitchRowBounds, paintRollGrid, paintRollRuler, paintPlayhead, paintNote
+kit: paintKeybed, keybedKeyBounds, paintPitchRows, pitchRowBounds, paintKeyRows, paintScaleMark, paintRollGrid, paintRollRuler, paintPlayhead, paintNote
 status: mixed
 source: [Source/PianoRoll.cpp, Source/PianoRoll.h]
 components: [note, range-overlay, shadows, scroll-zoom-bars]
 views: [timeline-rulers, controller-lanes, articulation-band, tool-row]
-snapshot: snapshots/piano-roll.png
+snapshot: snapshots/piano-roll.png, snapshots/piano-roll-harmony.png, snapshots/piano-roll-build.png, snapshots/piano-roll-fold.png
 ---
 
 # Piano roll
@@ -28,6 +28,32 @@ The product's core surface.
   ruler grip (snap, Alt free, `accent` while dragged; refuses to cut notes).
 - [Rulers](timeline-rulers.md) above, [articulation band](articulation-band.md) between the locators
   and the grid, [controller lanes](controller-lanes.md) below.
+
+## Harmony (D06.3)
+Mockup: https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb, board 4.
+- **Scale rows**: rows outside the scale in force are `outOfScale` (darker than `canvas`), segment by
+  segment along the scale changes; every in-scale key on the keybed carries a 3-pixel `accent` mark at
+  its right edge (`paintScaleMark`, the scale at the playhead). The **SCALE** chip toggles both.
+- **Fold** ([menu button](../components/menu-button.md) "Fold: Off ▾", Off · Scale · Used notes):
+  folded rows close up and keep their pitch-class tint, with a darker seal where a gap closed
+  (`paintPitchRows` over a row list); the keybed becomes one key per row (`paintKeyRows`: light keys,
+  dark keys 57 % wide, names on C and after each gap). Scale keeps any row that holds a note.
+- **Out-of-chord notes**: see [note](../components/note.md). The **CHORD TONES** chip toggles them.
+- **Selection readout**: caption "Selection" (10 px `secondary`) and a `canvas` well with the chord
+  in bold 12 px `accent` ("Dm9 · ii9"): the selected notes, else the open part's notes under the
+  playhead; empty under two pitch classes.
+- **Placement** (composer, 2026-11-12): Fold sits in the column beside the ruler's bars row, by the
+  keys, with the meter right-aligned after it; SCALE and CHORD TONES (28 high, as Legato) follow the tool buttons past a
+  1-pixel `divider` line (they are view toggles, not tools); the readout sits right-aligned before the
+  fits and yields on a short row. All only invoke registry commands.
+- The **chord band** is a drag source: a chord dragged from it onto the grid is written as notes,
+  as from the chord lane; a click still locates.
+- **Build** (⌃-drag up from a note; the modifier is a setting): ghosts are 1-pixel `accent` outlines
+  with "M3 · E4" labels (10 px `accent`) beside them; a ladder (210 wide, `background` at 90 %) at the
+  view's top right lists "3 · …", "Triad · C", "7th · Cmaj7 · Imaj7" … with the reached step on a
+  `peacock` fill. Inside a Draw or Paint stroke the same modifier shapes the chord on the drawn note
+  (its root keeps the selection fill); after letting go, Paint repeats the chord in every cell. ⌃⇧ steps by semitone and the ladder shows the interval. **Strum** (⌃⌥-drag) has no
+  overlay: the notes move and the status bar reads "Up-strum: 24 ms per note".
 
 ## Rules
 Host owns zoom, scroll and quantization; the kit paints. Several open parts keep their colours,

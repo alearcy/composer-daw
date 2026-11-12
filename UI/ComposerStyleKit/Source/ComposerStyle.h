@@ -30,7 +30,9 @@ inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canva
     // D58: the outline of an insert whose plugin hears a sidechain; no role or lamp uses lavender.
     sidechain { 0xffa98bd0 },
     // D59: MIDI pins and cables in a rack graph; audio stays accent, so the two never mix.
-    midi { 0xffc08a4e };
+    midi { 0xffc08a4e },
+    // D06.3: a piano-roll row outside the scale in force, darker than the canvas.
+    outOfScale { 0xff0a1214 };
 // The field control's hover edge (and the checkbox box), in the bar-line tone: 1.8:1 on panel.
 // UI10 Fix 7: at rest controls read by their raised or recessed depth instead.
 inline const juce::Colour controlEdge = barLine;
@@ -460,6 +462,15 @@ void paintKeybed(juce::Graphics&, juce::Rectangle<int> area, int lowestPitch, in
 // bottom of the key across its full width, below the black key that would cover a centred name.
 void paintPitchRows(juce::Graphics&, juce::Rectangle<int> area, int lowestPitch, int highestPitch,
                     int rowHeight);
+// D06.3 Fold: any rows, top to bottom (`pitches`), one row each. A row keeps its pitch-class tint;
+// where the fold closes a gap between two rows a darker seal marks it.
+void paintPitchRows(juce::Graphics&, juce::Rectangle<int> area, const std::vector<int>& pitches, int rowHeight);
+// D06.3 Fold: the keybed of folded rows is one key per row (a piano cannot fold): a white-key row is a
+// light key, a black-key row a dark key 57 % wide over it; names on every C and on any key after a gap.
+void paintKeyRows(juce::Graphics&, juce::Rectangle<int> area, const std::vector<int>& pitches, int rowHeight,
+                  const std::array<bool, 128>& sounding, juce::Colour soundingColour, int hoverPitch = -1);
+// D06.3: an in-scale key's mark, a 3-pixel accent strip at the right edge of its row on the keybed.
+void paintScaleMark(juce::Graphics&, juce::Rectangle<int> keybedRow);
 
 struct GridLevels
 {

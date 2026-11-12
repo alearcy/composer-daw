@@ -44,13 +44,34 @@ struct PianoRoll::Canvas : juce::Component
         // Rows carry the pitch class: thanks to the kit, a white key's row is the lighter surface and a
         // black key's row stays on the canvas. The keybed is a piano, so the rows cannot follow its key
         // edges; this tint is what tells the composer which key a row belongs to.
-        style::paintPitchRows(g, { 0, 0, getWidth(), 128 * owner.rowHeight }, 0, 127, owner.rowHeight);
+        if (owner.rowCount() == 128) style::paintPitchRows(g, { 0, 0, getWidth(), 128 * owner.rowHeight }, 0, 127, owner.rowHeight);
+        else style::paintPitchRows(g, { 0, 0, getWidth(), owner.rowCount() * owner.rowHeight }, owner.rowPitches, owner.rowHeight);
         // D43: bar lines come from the document's meter map and from the part's position in it, so
         // 3/4, 6/8 and a meter change inside one part all land where the ruler says they do.
         const auto partStart = owner.session.editorOriginInBeats();
         const auto shift = owner.displayShiftInBeats();
         const auto project = [partStart, shift](double canvasBeat) { return canvasBeat - shift + partStart; };
         const auto canvas = [partStart, shift](double projectBeat) { return projectBeat + shift - partStart; };
+        // D06.3: rows outside the scale in force are darker, segment by segment along the scale changes.
+        if (owner.session.chordRollView().scaleRows)
+        {
+            std::vector<std::pair<double, chord::Scale>> segments { { 0.0, owner.session.scaleAt(0.0) } };
+            for (const auto& change : owner.session.scaleChanges())
+                if (change.start > chord::epsilon) segments.push_back({ change.start, change.scale });
+            const int firstRow = std::max(0, clip.getY() / owner.rowHeight);
+            const int lastRow = std::min(owner.rowCount() - 1, clip.getBottom() / owner.rowHeight);
+            g.setColour(style::colours::outOfScale);
+            for (size_t i = 0; i < segments.size(); ++i)
+            {
+                const auto left = std::max((float) clip.getX(), (float) (canvas(segments[i].first) * owner.pixelsPerQuarter));
+                const auto right = i + 1 < segments.size() ? std::min((float) clip.getRight(), (float) (canvas(segments[i + 1].first) * owner.pixelsPerQuarter))
+                                                           : (float) clip.getRight();
+                if (right <= left) continue;
+                for (int row = firstRow; row <= lastRow; ++row)
+                    if (!chord::inScale(segments[i].second, owner.rowPitches[(size_t) row]))
+                        g.fillRect(left, (float) (row * owner.rowHeight), right - left, (float) owner.rowHeight);
+            }
+        }
         // D39: grid lines restart at every bar; a grid finer than 4 px is left undrawn but still snaps.
         const auto step = owner.gridStep();
         if (step <= 0 || step * owner.pixelsPerQuarter >= 4)
@@ -95,6 +116,8 @@ struct PianoRoll::Canvas : juce::Component
         }
         auto notes = owner.visibleNotes();
         const auto partColour = owner.partTrackColour();
+        // D06.3: notes not in the chord in force at their start are marked, the chord band's chords.
+        const bool markOutside = owner.session.chordRollView().chordTones && !owner.bandChords.empty();
         // UI09: notes displaced by a move drag lift: they paint last, over one shared shadow.
         const bool lifting = owner.gesture == Gesture::move && owner.preview.size() == owner.starting.size()
             && !std::equal(owner.preview.begin(), owner.preview.end(), owner.starting.begin(),
@@ -147,9 +170,18 @@ struct PianoRoll::Canvas : juce::Component
             auto fill = (!note.identity.isValid() || selected) ? palette::selection : noteColour;
             // D66 addition: a note of the edited take that the comp does not play is dimmed (selected: oxblood at 50 %).
             if (note.identity.isValid() && !owner.session.notePlays(note.identity)) fill = fill.withMultipliedAlpha(selected ? 0.5f : 0.35f);
+            const bool outside = markOutside && note.identity.isValid() && !selected
+                && chord::outOfChord(owner.bandChords, partStart + note.value.start, note.value.pitch);
+            if (outside) fill = fill.withMultipliedAlpha(0.45f);
             const auto fg = foregroundOn(fill.isOpaque() ? fill : palette::surface.interpolatedWith(fill.withAlpha(1.0f), fill.getFloatAlpha()));
             g.setColour(fill);
             g.fillRoundedRectangle(bounds, 2);
+            if (outside)
+            {
+                // Never a new fill colour (oxblood stays the selection): a faded fill and a danger outline.
+                g.setColour(palette::danger);
+                g.drawRoundedRectangle(bounds.reduced(0.75f), 2.0f, 1.5f);
+            }
             if (selected)
             {
                 g.setColour(fg.withAlpha(0.9f));
@@ -186,6 +218,7 @@ struct PianoRoll::Canvas : juce::Component
                 style::paintNote(g, bounds, partColour, style::NoteState::ghost,
                                  pitchName(owner.ghost->pitch));
         }
+        owner.paintBuild(g);
         if (notes.empty() && !owner.ghost)
         {
             g.setColour(palette::secondary);
@@ -216,7 +249,12 @@ struct PianoRoll::Canvas : juce::Component
     bool keyPressed(const juce::KeyPress& key) override { return owner.handleKey(key); }
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (e.mods.isPopupMenu()) return;
+        // D06.3: ⌃ (the setting's modifier) on a note builds a chord, with ⌥ strums one. On macOS a
+        // Control-click is also a popup-menu click, so this is decided first.
+        if (owner.chordModifier(e.mods) && owner.beginChordGesture(e)) { grabKeyboardFocus(); return; }
+        // With Draw or Paint a modified press on empty grid starts the stroke: the chord follows in the drag.
+        const bool chordStroke = owner.chordModifier(e.mods) && (owner.tool == Tool::draw || owner.tool == Tool::paint);
+        if (e.mods.isPopupMenu() && !chordStroke) return;
         grabKeyboardFocus();
         owner.cancelGesture();
         owner.down = e.position;
@@ -287,15 +325,21 @@ struct PianoRoll::Canvas : juce::Component
     {
         owner.setHoverPitch(owner.pitchAtRow(e.position.y));
         if (owner.gesture == Gesture::erase) { owner.collectErase(e, false); return; }
-        if (owner.gesture == Gesture::paint) { owner.extendPaint(e); return; }
+        // D06.3 follow-up: inside a Draw or Paint stroke the modifier shapes a chord on the drawn note(s).
+        if ((owner.gesture == Gesture::draw || owner.gesture == Gesture::paint) && owner.chordModifier(e.mods))
+        { owner.updateDrawnChord(e); return; }
+        owner.leaveDrawnChordModifier(e);
+        if (owner.gesture == Gesture::paint) { owner.extendPaint(e); owner.refreshDrawnChords(); return; }
         if (owner.gesture == Gesture::cut) { owner.extendCut(e); return; }
+        if (owner.gesture == Gesture::build) { owner.updateBuild(e); return; }
+        if (owner.gesture == Gesture::strum) { owner.updateStrum(e); return; }
         const auto dx = (e.position.x - owner.down.x) / owner.pixelsPerQuarter;
         switch (owner.gesture)
         {
             case Gesture::move:
                 owner.preview = movedNotes(owner.starting, owner.session.editorLengthInBeats(),
                     owner.quantise(owner.anchor.start + dx, e.mods.isAltDown()) - owner.anchor.start,
-                    juce::roundToInt((owner.down.y - e.position.y) / owner.rowHeight),
+                    owner.pitchRowsAbove(owner.anchor.pitch, juce::roundToInt((owner.down.y - e.position.y) / owner.rowHeight)) - owner.anchor.pitch,
                     owner.session.editorOriginInBeats());
                 break;
             case Gesture::resize:
@@ -312,6 +356,7 @@ struct PianoRoll::Canvas : juce::Component
                 owner.preview.front().value.duration = std::clamp(
                     owner.quantise(e.position.x / owner.pixelsPerQuarter, e.mods.isAltDown()) - owner.anchor.start,
                     1.0 / 960.0, owner.session.editorLengthInBeats() - owner.anchor.start);
+                owner.refreshDrawnChords();
                 break;
             case Gesture::marquee:
                 owner.marquee = juce::Rectangle<float>(owner.down, e.position);
@@ -379,9 +424,21 @@ struct PianoRoll::Keyboard : juce::Component
         // geometry and takes the part's track colour, so live input and playback read alike; the
         // pitch under the pointer gets its own weaker cue.
         const auto area = juce::Rectangle<int>(0, -owner.viewport->getViewPositionY(), getWidth(),
-                                              128 * owner.rowHeight);
-        composer::style::paintKeybed(g, area, 0, 127, owner.rowHeight, owner.sounding, owner.partTrackColour(),
-                                     owner.hoverPitch);
+                                              owner.rowCount() * owner.rowHeight);
+        if (owner.rowCount() == 128)
+            composer::style::paintKeybed(g, area, 0, 127, owner.rowHeight, owner.sounding, owner.partTrackColour(),
+                                         owner.hoverPitch);
+        else
+            composer::style::paintKeyRows(g, area, owner.rowPitches, owner.rowHeight, owner.sounding, owner.partTrackColour(),
+                                          owner.hoverPitch);
+        // D06.3: every in-scale key carries a mark: the scale in force at the playhead.
+        if (owner.session.chordRollView().scaleRows)
+        {
+            const auto scale = owner.session.scaleAt(owner.session.editorOriginInBeats() + std::max(0.0, owner.playheadBeat));
+            for (int row = 0; row < owner.rowCount(); ++row)
+                if (chord::inScale(scale, owner.rowPitches[(size_t) row]))
+                    style::paintScaleMark(g, { area.getX(), area.getY() + row * owner.rowHeight, area.getWidth(), owner.rowHeight });
+        }
     }
     void mouseDown(const juce::MouseEvent& e) override
     {
@@ -445,6 +502,15 @@ struct PianoRoll::Ruler : juce::Component
         }
         if (nearPartEnd(e.position.x)) { owner.beginPartResize(e.position.x); return; }
         // D45: a marker label locates to its marker; the markers themselves are edited in the arrangement.
+        // D06.3: a chord in the chord band locates to its start the same way.
+        // A drag carries it into the grid, written as notes (D06.3 follow-up).
+        if (const int y = juce::roundToInt(e.position.y) - owner.chordRowTop(); y >= 0 && y < owner.locatorTop() - owner.chordRowTop())
+            if (const auto pressed = chord::at(owner.bandChords, beatAt(e.position.x)))
+            {
+                bandPress = pressed;
+                bandDown = e.position;
+                return;
+            }
         for (const auto& [box, beat] : markerLabels)
             if (box.contains(e.position))
             {
@@ -458,6 +524,15 @@ struct PianoRoll::Ruler : juce::Component
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (bandPress)
+        {
+            if (e.position.getDistanceFrom(bandDown) < 5.0f) return;
+            const auto pressed = *std::exchange(bandPress, std::nullopt);
+            if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this))
+                container->startDragging(ChordLane::dragDescription({ pressed.id }, beatAt(bandDown.x) - pressed.start), this,
+                                         ChordLane::dragChip(chord::name(pressed.chord, owner.session.scaleAt(pressed.start))), false);
+            return;
+        }
         if (locatorGesture)
         {
             locatorBand::update(*locatorGesture, beatAt(e.position.x), [this, alt = e.mods.isAltDown()](double beat)
@@ -470,6 +545,14 @@ struct PianoRoll::Ruler : juce::Component
     }
     void mouseUp(const juce::MouseEvent&) override
     {
+        if (bandPress)
+        {
+            const auto pressed = *std::exchange(bandPress, std::nullopt);
+            const auto result = owner.session.seek(pressed.start);
+            if (result.failed()) { if (owner.onStatus) owner.onStatus(result.getErrorMessage()); }
+            else if (owner.onSeek) owner.onSeek();
+            return;
+        }
         if (locatorGesture)
         {
             const auto gesture = *locatorGesture;
@@ -586,6 +669,31 @@ struct PianoRoll::Ruler : juce::Component
             g.drawText(text, box.reduced(4, 0), juce::Justification::centredLeft, false);
             markerLabels.push_back({ box, m.start });
         }
+        // D06.3: the chord band, read-only like the markers: name and numeral over each chord's range.
+        if (!owner.bandChords.empty())
+        {
+            const auto top = static_cast<float>(owner.chordRowTop());
+            g.setColour(palette::globalLane);
+            g.fillRect(0.0f, top, static_cast<float>(getWidth()), static_cast<float>(PianoRoll::chordRowHeight));
+            g.setFont(style::font(10.0f));
+            for (const auto& c : owner.bandChords)
+            {
+                const auto left = static_cast<float>(canvas(c.start) * owner.pixelsPerQuarter - offset);
+                const auto right = static_cast<float>(canvas(c.end) * owner.pixelsPerQuarter - offset);
+                if (right < 0 || left > getWidth()) continue;
+                const juce::Rectangle<float> box(left, top, std::max(2.0f, right - left - 1.0f), static_cast<float>(PianoRoll::chordRowHeight));
+                g.setColour(palette::field);
+                g.fillRect(box);
+                g.setColour(palette::accent);
+                g.fillRect(box.withWidth(2.0f));
+                const auto scale = owner.session.scaleAt(c.start);
+                auto text = chord::name(c.chord, scale);
+                if (const auto numeral = chord::numeral(c.chord, scale); numeral.isNotEmpty())
+                    text << juce::String::fromUTF8(" · ") << numeral;
+                g.setColour(palette::text);
+                g.drawText(text, box.withTrimmedLeft(5.0f), juce::Justification::centredLeft, true);
+            }
+        }
         locatorBand::paint(g, owner.session, { 0, owner.locatorTop(), getWidth(), locator::bandHeight }, xOf(), locatorGesture);
         // The part end is the only ruler object that is not the playhead: one line plus a grip.
         if (owner.session.editorLengthInBeats() > 0)
@@ -603,6 +711,8 @@ struct PianoRoll::Ruler : juce::Component
     PianoRoll& owner;
     bool scrubbing = false;
     std::vector<std::pair<juce::Rectangle<float>, double>> markerLabels;
+    std::optional<chord::Event> bandPress; // a chord pressed in the chord band, until it is dragged or released
+    juce::Point<float> bandDown;
 };
 
 struct PianoRoll::Velocity : juce::Component
@@ -1650,6 +1760,8 @@ struct PianoRoll::PartColumn : juce::Component
 
 PianoRoll::PianoRoll(ProjectSession& s) : session(s)
 {
+    rowPitches = chord::foldedPitches(chord::Fold::off, {}, {});
+    for (size_t i = 0; i < rowPitches.size(); ++i) pitchRows[(size_t) rowPitches[i]] = static_cast<int>(i);
     canvas = std::make_unique<Canvas>(*this);
     viewport = std::make_unique<ScrollingViewport>(*this);
     keyboard = std::make_unique<Keyboard>(*this);
@@ -1658,6 +1770,9 @@ PianoRoll::PianoRoll(ProjectSession& s) : session(s)
     partColumn = std::make_unique<PartColumn>(*this);
     articulations = std::make_unique<Articulations>(*this);
     viewport->setViewedComponent(canvas.get(), false);
+    foldButton.setTitle("Fold the pitch rows");
+    foldButton.onClick = [this] { if (onFoldMenu) onFoldMenu(foldButton); };
+    addAndMakeVisible(foldButton);
     scrollBars = std::make_unique<ZoomScrollBars>(*this, *viewport, "piano roll");
     scrollBars->onZoom = [this](bool vertical, bool in, std::optional<juce::Point<int>> anchor)
     {
@@ -1687,10 +1802,12 @@ void PianoRoll::paint(juce::Graphics& g)
     for (const auto& row : timelineRows::layout(session.rulerRows(), rulerBase))
         if (row.format == timecode::Format::bars)
             g.drawText(juce::String(meter.numerator) + "/" + juce::String(meter.denominator),
-                       0, row.top, keyWidth, row.height, juce::Justification::centred);
+                       0, row.top, keyWidth - 8, row.height, juce::Justification::centredRight);
     timelineRows::paintCaptions(g, session, rulerBase, { 0, 0, keyWidth, rulerHeight() });
-    if (locatorTop() > markerRowTop())
+    if (chordRowTop() > markerRowTop())
         g.drawText("Markers", 8, markerRowTop(), keyWidth - 14, markerRowHeight, juce::Justification::centredRight);
+    if (locatorTop() > chordRowTop())
+        g.drawText("Chords", 8, chordRowTop(), keyWidth - 14, chordRowHeight, juce::Justification::centredRight);
     locatorBand::paintCaptions(g, { 0, locatorTop(), keyWidth, locator::bandHeight });
     // The velocity and controller headers are painted by LaneHeaders so they share one column.
 }
@@ -1736,7 +1853,10 @@ void PianoRoll::setPlayhead(double projectBeat)
             regionChanged = true;
         }
     if (regionChanged && laneHeaders) laneHeaders->repaint();
+    // D06.3: the keybed's scale marks follow the scale at the playhead.
+    if (const auto scale = session.scaleAt(projectBeat); scale != markScale) { markScale = scale; if (keyboard) keyboard->repaint(); }
     if (beat == playheadBeat) return;
+    if (onHarmonyChanged) onHarmonyChanged();
     const auto invalidate = [this](double position)
     {
         const auto left = leftWidth();
@@ -1757,8 +1877,81 @@ void PianoRoll::revealPlayhead(double projectBeat)
 }
 int PianoRoll::pitchAtRow(float canvasY) const
 {
-    if (!std::isfinite(canvasY) || canvasY < 0.0f || canvasY >= (float) (128 * rowHeight)) return -1;
-    return 127 - juce::jlimit(0, 127, (int) std::floor(canvasY / (float) rowHeight));
+    if (!std::isfinite(canvasY) || canvasY < 0.0f || canvasY >= (float) (rowCount() * rowHeight)) return -1;
+    return rowPitches[(size_t) juce::jlimit(0, rowCount() - 1, (int) std::floor(canvasY / (float) rowHeight))];
+}
+void PianoRoll::rebuildRows()
+{
+    const auto& view = session.chordRollView();
+    std::vector<chord::Scale> scales;
+    std::vector<int> used;
+    if (view.fold != chord::Fold::off)
+    {
+        // Scale folds keep the tones of every scale in force over the open parts' range.
+        const auto from = session.editorOriginInBeats(), to = from + session.editorLengthInBeats();
+        scales.push_back(session.scaleAt(from));
+        for (const auto& change : session.scaleChanges())
+            if (change.start > from + chord::epsilon && change.start < to - chord::epsilon) scales.push_back(change.scale);
+        for (const auto& note : session.notes()) used.push_back(note.value.pitch);
+    }
+    auto next = chord::foldedPitches(view.fold, scales, used);
+    if (next == rowPitches) return;
+    // The pitch at the top of the view stays there when rows open or close.
+    const auto topPitch = rowPitches.empty() || !viewport ? -1 : pitchNear((float) viewport->getViewPositionY());
+    rowPitches = std::move(next);
+    pitchRows.fill(-1);
+    for (size_t i = 0; i < rowPitches.size(); ++i) pitchRows[(size_t) rowPitches[i]] = static_cast<int>(i);
+    if (topPitch >= 0 && viewport && canvas)
+    {
+        canvas->setSize(canvas->getWidth(), std::max(1, rowCount()) * rowHeight);
+        viewport->setViewPosition(viewport->getViewPositionX(), rowOf(topPitch) * rowHeight);
+    }
+}
+// A pitch folded away takes the row of the nearest shown pitch below it (else above), so a note moved
+// onto it during a drag stays in view until the rows are rebuilt.
+int PianoRoll::rowOf(int pitch) const
+{
+    pitch = juce::jlimit(0, 127, pitch);
+    if (rowPitches.empty()) return 127 - pitch;
+    for (int p = pitch; p >= 0; --p) if (pitchRows[(size_t) p] >= 0) return pitchRows[(size_t) p];
+    for (int p = pitch + 1; p < 128; ++p) if (pitchRows[(size_t) p] >= 0) return pitchRows[(size_t) p];
+    return 0;
+}
+int PianoRoll::pitchRowsAbove(int pitch, int rows) const
+{
+    if (rows == 0 || rowPitches.empty()) return juce::jlimit(0, 127, pitch + rows);
+    return rowPitches[(size_t) juce::jlimit(0, rowCount() - 1, rowOf(pitch) - rows)];
+}
+void PianoRoll::setFold(chord::Fold fold)
+{
+    auto view = session.chordRollView();
+    syncFoldButton();
+    if (view.fold == fold) return;
+    view.fold = fold;
+    session.setChordRollView(view);
+    rebuildRows();
+    syncFoldButton();
+    resized();
+    repaintAll();
+}
+void PianoRoll::toggleScaleRows()
+{
+    auto view = session.chordRollView();
+    view.scaleRows = !view.scaleRows;
+    session.setChordRollView(view);
+    repaintAll();
+}
+void PianoRoll::toggleChordTones()
+{
+    auto view = session.chordRollView();
+    view.chordTones = !view.chordTones;
+    session.setChordRollView(view);
+    repaintAll();
+}
+int PianoRoll::pitchNear(float canvasY) const
+{
+    if (rowPitches.empty() || !std::isfinite(canvasY)) return 60;
+    return rowPitches[(size_t) juce::jlimit(0, rowCount() - 1, (int) std::floor(canvasY / (float) rowHeight))];
 }
 void PianoRoll::setHoverPitch(int pitch)
 {
@@ -1774,10 +1967,11 @@ int PianoRoll::keybedPitchAt(juce::Point<float> point) const
     if (width <= 0 || !std::isfinite(point.x) || !std::isfinite(point.y)) return -1;
     // The keybed paints these keys, so the pointer is resolved against the same geometry: the whole
     // column, scrolled by the note area's own offset.
-    const juce::Rectangle<int> area(0, -viewport->getViewPositionY(), width, 128 * rowHeight);
+    const juce::Rectangle<int> area(0, -viewport->getViewPositionY(), width, rowCount() * rowHeight);
     if (!area.toFloat().contains(point)) return -1;
     const auto row = pitchAtRow(point.y - (float) area.getY());
     if (row < 0) return -1;
+    if (rowCount() != 128) return row; // D06.3: a folded keybed has one key per row
     // Black keys are painted over the deck, so they are hit first; the white key below only answers
     // where the black key does not reach.
     for (int pitch = juce::jmax(0, row - 2); pitch <= juce::jmin(127, row + 2); ++pitch)
@@ -1836,7 +2030,9 @@ void PianoRoll::itemDragMove(const SourceDetails& details)
     {
         // The pointer's beat in the editor frame, snapped like a drawn note, then in project beats.
         const double local = (at.x - leftWidth() + viewport->getViewPositionX()) / pixelsPerQuarter - displayShiftInBeats();
-        const double beat = session.editorOriginInBeats() + quantise(local, juce::ModifierKeys::currentModifiers.isAltDown());
+        // The chord keeps where it was grabbed, so dragged straight down it lands on its own beat.
+        const double grabbed = local - ChordLane::dragGrabOffset(details.description);
+        const double beat = session.editorOriginInBeats() + quantise(grabbed, juce::ModifierKeys::currentModifiers.isAltDown());
         chordDrop = ChordLane::movedTo(session, ChordLane::draggedChords(details.description), beat);
     }
     repaint();
@@ -1877,7 +2073,9 @@ void PianoRoll::paintOverChildren(juce::Graphics& g)
 }
 
 int PianoRoll::markerRowTop() const { return timecode::rulerHeight(session.rulerRows(), rulerBase); }
-int PianoRoll::locatorTop() const { return markerRowTop() + (session.markers().empty() ? 0 : markerRowHeight); }
+int PianoRoll::chordRowTop() const { return markerRowTop() + (session.markers().empty() ? 0 : markerRowHeight); }
+// D06.3: the chord band sits under the marker row while the project has chords.
+int PianoRoll::locatorTop() const { return chordRowTop() + (bandChords.empty() ? 0 : chordRowHeight); }
 int PianoRoll::rulerHeight() const { return locatorTop() + locator::bandHeight; }
 
 void PianoRoll::resized()
@@ -1891,6 +2089,8 @@ void PianoRoll::resized()
     scrollBars->layout({ left, noteTop(), getWidth() - left, contentHeight });
     keyboard->setBounds(column, noteTop(), keyWidth, viewport->getMaximumVisibleHeight());
     ruler->setBounds(left, 0, viewport->getMaximumVisibleWidth(), rulerHeight());
+    // D06.3 follow-up: Fold sits by the keys, in the column beside the ruler's bars row.
+    foldButton.setBounds(column + 4, 3, std::min(86, keyWidth - 40), rulerBase - 8);
     articulations->setBounds(column, rulerHeight(), keyWidth + viewport->getMaximumVisibleWidth(), articulationHeight());
     const auto laneWidth = viewport->getMaximumVisibleWidth();
     laneRects.assign(lanes.size(), {});
@@ -1917,10 +2117,10 @@ void PianoRoll::resized()
         cursor += height;
     }
     if (laneHeaders) laneHeaders->setBounds(column, getHeight() - stack, keyWidth, stack);
-    canvas->setSize(std::max(viewport->getMaximumVisibleWidth(), juce::roundToInt(displayLengthInBeats() * pixelsPerQuarter)), 128 * rowHeight);
+    canvas->setSize(std::max(viewport->getMaximumVisibleWidth(), juce::roundToInt(displayLengthInBeats() * pixelsPerQuarter)), std::max(1, rowCount()) * rowHeight);
     if (initialScroll && viewport->getHeight() > 0)
     {
-        viewport->setViewPosition(0, (127 - 72) * rowHeight);
+        viewport->setViewPosition(0, rowOf(72) * rowHeight);
         initialScroll = false;
     }
 }
@@ -1928,7 +2128,7 @@ void PianoRoll::resized()
 juce::Rectangle<float> PianoRoll::noteBounds(const NoteValue& v) const
 {
     const auto shift = displayShiftInBeats();
-    return { static_cast<float>((v.start + shift) * pixelsPerQuarter), static_cast<float>((127 - v.pitch) * rowHeight),
+    return { static_cast<float>((v.start + shift) * pixelsPerQuarter), static_cast<float>(rowOf(v.pitch) * rowHeight),
              static_cast<float>(std::max(5.0, v.duration * pixelsPerQuarter)), static_cast<float>(rowHeight) };
 }
 juce::Colour PianoRoll::noteColour(const juce::ValueTree& note) const
@@ -1973,8 +2173,11 @@ void PianoRoll::setSelectedNotes(std::vector<juce::ValueTree> notes)
 std::vector<NoteEdit> PianoRoll::visibleNotes() const
 {
     auto result = session.notes();
+    // D06.3 follow-up: while a stroke shapes chords, the chords (roots included) draw as the build.
+    const bool shaped = !built.empty() && (gesture == Gesture::draw || gesture == Gesture::paint);
     for (const auto& note : preview)
     {
+        if (shaped) break;
         // A Paint stroke has many transient notes with no identity. Merging them by identity would
         // collapse the stroke to its last note; only a resize/move preview replaces a real note.
         if (note.identity.isValid())
@@ -2033,6 +2236,7 @@ void PianoRoll::selectionChanged()
     canvas->setTitle("Piano roll: " + juce::String(static_cast<int>(selection.size())) + " selected notes");
     repaintAll();
     if (onSelectionChanged) onSelectionChanged();
+    if (onHarmonyChanged) onHarmonyChanged();
 }
 PianoRoll::Controller* PianoRoll::focusedController() const
 {
@@ -2357,6 +2561,9 @@ void PianoRoll::refresh()
     {
         return std::none_of(notes.begin(), notes.end(), [&](const auto& note) { return note.identity == id; });
     });
+    bandChords = session.chords();
+    rebuildRows();
+    syncFoldButton();
     rebuildLanes();
     articulations->read();
     for (auto& lane : laneContent) { lane->readModel(); lane->repaint(); }
@@ -2483,7 +2690,7 @@ void PianoRoll::beginPaint(const juce::MouseEvent& e)
     clearGhost();
     const auto start = std::clamp(cellStart(e.position.x / pixelsPerQuarter, e.mods.isAltDown()),
                                   0.0, session.editorLengthInBeats() - 1.0 / 960.0);
-    const int pitch = std::clamp(127 - static_cast<int>(e.position.y / rowHeight), 0, 127);
+    const int pitch = pitchNear(e.position.y);
     const auto duration = proposedNoteLength();
     if (duration <= 0) return;
     anchor = { start, duration, pitch, 80 };
@@ -2504,7 +2711,8 @@ void PianoRoll::extendPaint(const juce::MouseEvent& e)
     const auto cell = cellStart(e.position.x / pixelsPerQuarter, e.mods.isAltDown());
     const auto start = std::clamp(paintStepStart(anchor.start, cell, duration),
                                   0.0, session.editorLengthInBeats() - 1.0 / 960.0);
-    const int pitch = std::clamp(127 - static_cast<int>(e.position.y / rowHeight), 0, 127);
+    // After a chord was shaped, the roots keep the pitch they had where the modifier was let go.
+    const int pitch = juce::jlimit(0, 127, pitchNear(e.position.y) - paintPitchShift);
     if (start == paintCell && pitch == paintPitch) return;
     if (preview.size() >= 512) return;
     // Going back over the stroke must not stack a second note on one already painted.
@@ -2635,13 +2843,13 @@ void PianoRoll::updateGhost(juce::Point<float> canvasPoint)
 {
     std::optional<NoteValue> next;
     const auto insideNoteArea = canvasPoint.x >= 0.0f && canvasPoint.y >= 0.0f
-                             && canvasPoint.y < 128.0f * rowHeight;
+                             && canvasPoint.y < (float) (rowCount() * rowHeight);
     if (pointerInside && insideNoteArea && gesture == Gesture::none
         && (tool == Tool::draw || tool == Tool::paint))
     {
         const auto start = std::clamp(cellStart(canvasPoint.x / pixelsPerQuarter, pointerAlt),
                                       0.0, std::max(0.0, session.editorLengthInBeats() - 1.0 / 960.0));
-        const auto pitch = std::clamp(127 - static_cast<int>(canvasPoint.y / rowHeight), 0, 127);
+        const auto pitch = pitchNear(canvasPoint.y);
         // A click over a committed note selects or moves it, so no insertion is being proposed there.
         bool overNote = false;
         for (const auto& note : session.notes())
@@ -2663,7 +2871,7 @@ void PianoRoll::beginDraw(const juce::MouseEvent& e)
     const auto start = std::clamp(cellStart(e.position.x / pixelsPerQuarter, e.mods.isAltDown()),
                                   0.0, session.editorLengthInBeats() - 1.0 / 960.0);
     anchor = { start, proposedNoteLength(),
-               std::clamp(127 - static_cast<int>(e.position.y / rowHeight), 0, 127), 80 };
+               pitchNear(e.position.y), 80 };
     preview = { { {}, anchor } };
     down = e.position;
     selection.clear();
@@ -2707,6 +2915,12 @@ void PianoRoll::commitGesture()
             edited = result.wasOk();
         }
     }
+    else if ((gesture == Gesture::paint || gesture == Gesture::draw) && !built.empty())
+    {
+        // D06.3 follow-up: the drawn or painted chords, strummed or not, in one step.
+        result = session.addNotes(built, selection, gesture == Gesture::draw ? "Draw chord" : "Paint chords");
+        edited = result.wasOk();
+    }
     else if (gesture == Gesture::paint && !preview.empty())
     {
         std::vector<NoteValue> values;
@@ -2719,6 +2933,25 @@ void PianoRoll::commitGesture()
         result = session.addNotes({preview.front().value}, selection);
         edited = result.wasOk();
         if (edited) drawInsertedLength = preview.front().value.duration;
+    }
+    else if (gesture == Gesture::build)
+    {
+        // D06.3: the ghosts become notes in one step; the chord stays selected for a strum.
+        if (!built.empty())
+        {
+            std::vector<juce::ValueTree> added;
+            result = session.addNotes(built, added, "Build chord");
+            edited = result.wasOk();
+            if (edited) selection.insert(selection.end(), added.begin(), added.end());
+        }
+    }
+    else if (gesture == Gesture::strum)
+    {
+        if (!preview.empty())
+        {
+            result = session.editNotes(preview, "Strum chord");
+            edited = result.wasOk();
+        }
     }
     else if (!preview.empty() && gesture != Gesture::marquee)
     {
@@ -2736,7 +2969,11 @@ void PianoRoll::cancelGesture()
     if (ruler) ruler->cancelLocator();
     if (articulations) articulations->cancel();
     const bool active = gesture != Gesture::none || !preview.empty();
+    const bool building = !built.empty();
     preview.clear(); starting.clear(); marquee = {}; eraseTargets.clear(); cutTargets.clear(); cutBeats.clear(); gesture = Gesture::none;
+    built.clear(); builtSource.clear(); buildSteps = 0;
+    drawSteps = 0; drawStrum = 0; drawStrumUp = true; strumRefX.reset(); paintPitchShift = 0; drawModifierHeld = false;
+    if (building && canvas) canvas->repaint();
     clearGhost();
     if (active) selectionChanged();
 }
@@ -2805,14 +3042,14 @@ void PianoRoll::fitHeight()
     if (notes.empty()) return;
     const auto [low, high] = std::minmax_element(notes.begin(), notes.end(),
         [](const auto& a, const auto& b) { return a.value.pitch < b.value.pitch; });
-    const auto span = high->value.pitch - low->value.pitch + 1;
+    const auto span = rowOf(low->value.pitch) - rowOf(high->value.pitch) + 1;
     const auto height = viewport->getMaximumVisibleHeight();
     // A range too narrow to fill the area even at the largest row height leaves the view alone.
     if (height <= 0 || height / span > ProjectSession::ViewZoom::maxRow) return;
     const auto before = fitState();
     const auto row = std::max(ProjectSession::ViewZoom::minRow, height / span);
     // Centre the range: the spare pixels split above and below it.
-    const auto top = (127 - high->value.pitch) * row - (height - span * row) / 2;
+    const auto top = rowOf(high->value.pitch) * row - (height - span * row) / 2;
     setZoom(pixelsPerQuarter, row, { viewport->getViewPositionX(), std::max(0, top) });
     fitCommand = 2;
     beforeFit = before;
@@ -2984,5 +3221,286 @@ void PianoRoll::showParts(bool onlyActive)
         session.setPartVisibility(part, onlyActive && part != active ? ProjectSession::PartVisibility::ghost
                                                                     : ProjectSession::PartVisibility::shown);
     partsChanged();
+}
+}
+
+// ---- D06.3: harmony in the piano roll -------------------------------------------------------------
+
+namespace composer
+{
+juce::String PianoRoll::harmonyReadout() const
+{
+    std::vector<int> pitches;
+    double at = playheadBeat;
+    if (const auto chosen = selectedNotes(); !chosen.empty())
+    {
+        at = chosen.front().value.start;
+        for (const auto& note : chosen) { pitches.push_back(note.value.pitch); at = std::min(at, note.value.start); }
+    }
+    else
+        for (const auto& note : session.notes())
+            if (isActivePartNote(note.identity) && playheadBeat >= note.value.start - chord::epsilon
+                && playheadBeat < note.value.start + note.value.duration - chord::epsilon)
+                pitches.push_back(note.value.pitch);
+    const auto found = chord::recognise(pitches);
+    if (!found) return {};
+    const auto scale = session.scaleAt(session.editorOriginInBeats() + at);
+    auto text = chord::name(*found, scale);
+    if (const auto numeral = chord::numeral(*found, scale); numeral.isNotEmpty()) text << juce::String::fromUTF8(" · ") << numeral;
+    return text;
+}
+
+bool PianoRoll::chordModifier(const juce::ModifierKeys& mods) const
+{
+    return mods.isLeftButtonDown() && (session.chordGesturesUseCommand() ? mods.isCommandDown() : mods.isCtrlDown());
+}
+
+bool PianoRoll::beginChordGesture(const juce::MouseEvent& e)
+{
+    if (tool == Tool::erase || tool == Tool::cut) return false;
+    const auto notes = session.notes();
+    auto pressed = notes.rend();
+    for (auto it = notes.rbegin(); it != notes.rend(); ++it)
+        if (noteBounds(it->value).contains(e.position)) { pressed = it; break; }
+    if (pressed == notes.rend()) return false;
+    cancelGesture();
+    // New notes go into the active part: a note of another open part makes it active first.
+    if (const auto part = session.partOfNote(pressed->identity); part.isValid() && part != session.selectedPart())
+    {
+        const auto kept = selection;
+        activatePart(part);
+        selection = kept;
+    }
+    down = e.position;
+    anchor = pressed->value;
+    const auto inActivePart = [this](std::vector<NoteEdit> list)
+    {
+        std::erase_if(list, [this](const NoteEdit& n) { return !isActivePartNote(n.identity); });
+        return list;
+    };
+    if (e.mods.isAltDown())
+    {
+        // A strum acts on the selected chord when the pressed note belongs to it, else on the notes
+        // of the active part that start with the pressed note.
+        std::vector<NoteEdit> chordNotes;
+        if (isSelected(pressed->identity) && selection.size() >= 2) chordNotes = inActivePart(selectedNotes());
+        else
+            for (const auto& note : notes)
+                if (isActivePartNote(note.identity) && std::abs(note.value.start - anchor.start) < chord::epsilon) chordNotes.push_back(note);
+        if (chordNotes.size() < 2)
+        {
+            if (onStatus) onStatus("A strum needs a chord: two or more notes.");
+            return true;
+        }
+        selection.clear();
+        strumAnchor = chordNotes.front().value.start;
+        for (const auto& note : chordNotes) { selection.push_back(note.identity); strumAnchor = std::min(strumAnchor, note.value.start); }
+        primaryNote = pressed->identity;
+        starting = chordNotes;
+        gesture = Gesture::strum;
+        selectionChanged();
+        return true;
+    }
+    if (!isSelected(pressed->identity)) selection = { pressed->identity };
+    primaryNote = pressed->identity;
+    starting = inActivePart(selectedNotes());
+    gesture = Gesture::build;
+    selectionChanged();
+    return true;
+}
+
+void PianoRoll::updateBuild(const juce::MouseEvent& e)
+{
+    ladderRoot = anchor;
+    buildChromatic = e.mods.isShiftDown();
+    const auto origin = session.editorOriginInBeats();
+    const auto pointer = e.position.y < 0 ? 127 : pitchNear(e.position.y);
+    buildSteps = chord::stepsReaching(anchor.pitch, pointer, session.scaleAt(origin + anchor.start), buildChromatic);
+    built.clear();
+    builtSource.clear();
+    const auto existing = session.notes();
+    for (const auto& source : starting)
+        for (const auto pitch : chord::stackTones(source.value.pitch, buildSteps, session.scaleAt(origin + source.value.start), buildChromatic))
+        {
+            const auto same = [&](const NoteValue& v) { return v.pitch == pitch && std::abs(v.start - source.value.start) < chord::epsilon; };
+            if (std::any_of(existing.begin(), existing.end(), [&](const NoteEdit& n) { return same(n.value); })
+                || std::any_of(built.begin(), built.end(), same))
+                continue;
+            built.push_back({ source.value.start, source.value.duration, pitch, source.value.velocity });
+            builtSource.push_back(source.value.pitch);
+        }
+    if (onReadout) onReadout(buildLadder());
+    canvas->repaint();
+}
+
+juce::String PianoRoll::buildLadder() const
+{
+    if (gesture != Gesture::build && gesture != Gesture::draw && gesture != Gesture::paint) return {};
+    if (buildSteps <= 0) return {};
+    const auto scale = session.scaleAt(session.editorOriginInBeats() + ladderRoot.start);
+    const auto tones = chord::stackTones(ladderRoot.pitch, buildSteps, scale, buildChromatic);
+    if (tones.empty()) return {};
+    std::vector<int> all { ladderRoot.pitch };
+    all.insert(all.end(), tones.begin(), tones.end());
+    juce::String text = buildChromatic ? chord::intervalName(tones.back() - ladderRoot.pitch) : chord::stepName(static_cast<int>(tones.size()));
+    if (const auto found = chord::recognise(all))
+    {
+        text << juce::String::fromUTF8(" · ") << chord::name(*found, scale);
+        if (const auto numeral = chord::numeral(*found, scale); numeral.isNotEmpty()) text << juce::String::fromUTF8(" · ") << numeral;
+    }
+    return text;
+}
+
+void PianoRoll::updateStrum(const juce::MouseEvent& e)
+{
+    if (starting.size() < 2) return;
+    const auto dx = (e.position.x - down.x) / pixelsPerQuarter;
+    const auto offset = std::abs(dx) / static_cast<double>(starting.size() - 1);
+    std::vector<chord::StrumNote> notes;
+    for (const auto& note : starting) notes.push_back({ note.value.start, note.value.start + note.value.duration, note.value.pitch });
+    const auto starts = chord::strumStarts(notes, strumAnchor, offset, dx >= 0, 1.0 / 960.0);
+    preview = starting;
+    for (size_t i = 0; i < preview.size(); ++i)
+    {
+        preview[i].value.start = starts[i];
+        preview[i].value.duration = notes[i].end - starts[i];
+    }
+    const auto origin = session.editorOriginInBeats();
+    const auto ms = (session.secondsAtBeat(origin + strumAnchor + offset) - session.secondsAtBeat(origin + strumAnchor)) * 1000.0;
+    if (onReadout) onReadout(juce::String(dx >= 0 ? "Up-strum: " : "Down-strum: ") + juce::String(juce::roundToInt(ms)) + " ms per note");
+    selectionChanged();
+}
+
+void PianoRoll::paintBuild(juce::Graphics& g) const
+{
+    if (gesture != Gesture::build && built.empty()) return;
+    g.setFont(style::font(10.0f));
+    for (size_t i = 0; i < built.size(); ++i)
+    {
+        const auto bounds = noteBounds(built[i]).reduced(0.5f, 1.0f);
+        if (built[i].pitch == builtSource[i])
+        {
+            // A drawn root: the stroke's own transient note.
+            g.setColour(palette::selection);
+            g.fillRoundedRectangle(bounds, 2.0f);
+            continue;
+        }
+        g.setColour(palette::accent);
+        g.drawRoundedRectangle(bounds, 2.0f, 1.0f);
+        g.drawText(chord::intervalName(built[i].pitch - builtSource[i]) + juce::String::fromUTF8(" · ") + style::pitchName(built[i].pitch),
+                   juce::Rectangle<float>(bounds.getRight() + 6, bounds.getY() - 2, 90, bounds.getHeight() + 4),
+                   juce::Justification::centredLeft, false);
+    }
+    // The ladder: each diatonic step with its chord, the one reached lit; chromatic, the interval reached.
+    const auto scale = session.scaleAt(session.editorOriginInBeats() + ladderRoot.start);
+    std::vector<juce::String> rows;
+    int lit = -1;
+    if (buildChromatic) { rows.push_back(buildLadder().isEmpty() ? juce::String("Drag up") : buildLadder()); lit = buildSteps > 0 ? 0 : -1; }
+    else
+        for (int step = 1; step <= chord::maximumDiatonicSteps; ++step)
+        {
+            const auto tones = chord::stackTones(ladderRoot.pitch, step, scale, false);
+            if ((int) tones.size() < step) break;
+            std::vector<int> all { ladderRoot.pitch };
+            all.insert(all.end(), tones.begin(), tones.end());
+            juce::String text = chord::stepName(step);
+            if (const auto found = chord::recognise(all))
+            {
+                text << juce::String::fromUTF8(" · ") << chord::name(*found, scale);
+                if (const auto numeral = chord::numeral(*found, scale); step == buildSteps && numeral.isNotEmpty())
+                    text << juce::String::fromUTF8(" · ") << numeral;
+            }
+            rows.push_back(text);
+            if (step == buildSteps) lit = step - 1;
+        }
+    const auto view = viewport->getViewArea();
+    auto box = juce::Rectangle<int>(view.getRight() - 222, view.getY() + 10, 210, 16 + (int) rows.size() * 20);
+    g.setColour(palette::background.withAlpha(0.9f));
+    g.fillRoundedRectangle(box.toFloat(), 2.0f);
+    g.setColour(palette::secondary);
+    g.drawText(buildChromatic ? juce::String::fromUTF8("DRAG UP · semitones") : juce::String::fromUTF8("DRAG UP · thirds in ") + chord::scaleName(scale),
+               box.removeFromTop(16).reduced(6, 0), juce::Justification::centredLeft, true);
+    g.setFont(style::font(11.0f));
+    for (int i = 0; i < (int) rows.size(); ++i)
+    {
+        auto row = box.removeFromTop(20).reduced(4, 1);
+        if (i == lit) { g.setColour(palette::content); g.fillRoundedRectangle(row.toFloat(), 2.0f); }
+        g.setColour(i == lit ? palette::text : palette::secondary);
+        g.drawText(rows[(size_t) i], row.reduced(4, 0), juce::Justification::centredLeft, true);
+    }
+}
+}
+
+namespace composer
+{
+void PianoRoll::syncFoldButton()
+{
+    static const char* names[] { "Off", "Scale", "Used" };
+    foldButton.setButtonText(juce::String("Fold: ") + names[static_cast<int>(session.chordRollView().fold)] + juce::String::fromUTF8(" \xe2\x96\xbe"));
+}
+}
+
+namespace composer
+{
+// D06.3 follow-up: Draw and Paint shape chords on their own notes. ⌃ (the setting's modifier) dragged
+// up stacks steps on the drawn note (⇧ by semitone), ⌃⌥ dragged sideways strums; let go and Paint
+// carries the same chord along the stroke, Draw lengthens it.
+void PianoRoll::updateDrawnChord(const juce::MouseEvent& e)
+{
+    if (preview.empty()) return;
+    drawModifierHeld = true;
+    const auto& root = gesture == Gesture::draw ? preview.front().value : preview.back().value;
+    ladderRoot = root;
+    const auto origin = session.editorOriginInBeats();
+    if (e.mods.isAltDown())
+    {
+        if (!strumRefX) strumRefX = e.position.x;
+        const auto dx = (e.position.x - *strumRefX) / pixelsPerQuarter;
+        drawStrumUp = dx >= 0;
+        drawStrum = drawSteps > 0 ? std::abs(dx) / drawSteps : 0.0;
+        const auto ms = (session.secondsAtBeat(origin + root.start + drawStrum) - session.secondsAtBeat(origin + root.start)) * 1000.0;
+        if (onReadout) onReadout(juce::String(drawStrumUp ? "Up-strum: " : "Down-strum: ") + juce::String(juce::roundToInt(ms)) + " ms per note");
+    }
+    else
+    {
+        strumRefX.reset();
+        buildChromatic = e.mods.isShiftDown();
+        const auto pointer = e.position.y < 0 ? 127 : pitchNear(e.position.y);
+        drawSteps = chord::stepsReaching(root.pitch, pointer, session.scaleAt(origin + root.start), buildChromatic);
+    }
+    buildSteps = drawSteps;
+    refreshDrawnChords();
+    if (!e.mods.isAltDown() && onReadout) onReadout(buildLadder());
+}
+
+void PianoRoll::leaveDrawnChordModifier(const juce::MouseEvent& e)
+{
+    if (!drawModifierHeld) return;
+    drawModifierHeld = false;
+    strumRefX.reset();
+    // Paint goes on from the last root's pitch, wherever the pointer stands after shaping the chord.
+    if (gesture == Gesture::paint && !preview.empty()) paintPitchShift = pitchNear(e.position.y) - preview.back().value.pitch;
+}
+
+void PianoRoll::refreshDrawnChords()
+{
+    built.clear();
+    builtSource.clear();
+    if ((gesture != Gesture::draw && gesture != Gesture::paint) || drawSteps <= 0) { if (canvas) canvas->repaint(); return; }
+    const auto origin = session.editorOriginInBeats();
+    for (const auto& note : preview)
+    {
+        const auto& root = note.value;
+        std::vector<chord::StrumNote> chordNotes { { root.start, root.start + root.duration, root.pitch } };
+        for (const auto pitch : chord::stackTones(root.pitch, drawSteps, session.scaleAt(origin + root.start), buildChromatic))
+            chordNotes.push_back({ root.start, root.start + root.duration, pitch });
+        auto starts = chord::strumStarts(chordNotes, root.start, drawStrum, drawStrumUp, 1.0 / 960.0);
+        for (size_t i = 0; i < chordNotes.size(); ++i)
+        {
+            built.push_back({ starts[i], chordNotes[i].end - starts[i], chordNotes[i].pitch, root.velocity });
+            builtSource.push_back(root.pitch);
+        }
+    }
+    if (canvas) canvas->repaint();
 }
 }

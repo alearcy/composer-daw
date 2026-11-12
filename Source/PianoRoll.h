@@ -165,10 +165,30 @@ public:
     void showParts(bool onlyActive);
     // Fired after the active part or a visibility changed; the host refreshes the whole window.
     std::function<void()> onPartsChanged;
+    // D06.3 harmony. The Selection readout: the selected notes' chord ("Dm9 · ii9"), else the chord of
+    // the open part's notes under the playhead; empty under two pitch classes.
+    juce::String harmonyReadout() const;
+    // Fired when the readout may have changed (selection, playhead, edits).
+    std::function<void()> onHarmonyChanged;
+    // The view toggles are the session's (saved with the document); these re-read them and repaint.
+    void setFold(chord::Fold);
+    // The Fold menu button beside the ruler's bars row; the host shows the registry's fold menu.
+    juce::TextButton foldButton;
+    std::function<void(juce::Component&)> onFoldMenu;
+    void syncFoldButton();
+    void toggleScaleRows();
+    void toggleChordTones();
+    // The rows shown, top to bottom (all 128 with no fold).
+    const std::vector<int>& shownPitches() const { return rowPitches; }
+    // D06.3 build (⌃-drag up from a note) and strum (⌃⌥-drag on a chord): the ghosts of a build in
+    // progress and its ladder caption, for the checks.
+    const std::vector<NoteValue>& buildGhosts() const { return built; }
+    juce::String buildLadder() const;
 
 private:
     friend struct CommandChecks;
     friend struct ChordChecks;
+    friend struct LibrarySnapshotChecks;
     friend struct TimecodeChecks;
     friend struct MarkerChecks;
     friend struct MultiPartChecks;
@@ -198,7 +218,41 @@ private:
     void partsChanged();
     // The column plus the keybed: where the note grid starts.
     int leftWidth() const;
-    enum class Gesture { none, move, resize, resizeStart, draw, paint, erase, cut, marquee, velocity };
+    enum class Gesture { none, move, resize, resizeStart, draw, paint, erase, cut, marquee, velocity, build, strum };
+    // D06.3: the rows shown top to bottom and each pitch's row (-1 when folded away). Rebuilt from the
+    // fold, the scales over the editor range and the shown notes, never during a gesture.
+    std::vector<int> rowPitches;
+    std::array<int, 128> pitchRows {};
+    void rebuildRows();
+    int rowOf(int pitch) const;
+    int rowCount() const { return static_cast<int>(rowPitches.size()); }
+    // The pitch whose row is `rows` rows above `pitch`'s (clamped to the shown rows).
+    int pitchRowsAbove(int pitch, int rows) const;
+    // D06.3 build and strum.
+    bool chordModifier(const juce::ModifierKeys&) const;
+    bool beginChordGesture(const juce::MouseEvent&);
+    void updateBuild(const juce::MouseEvent&);
+    void updateStrum(const juce::MouseEvent&);
+    // D06.3 follow-up: a chord shaped inside a Draw or Paint stroke (steps, strum), on every drawn root.
+    void updateDrawnChord(const juce::MouseEvent&);
+    void leaveDrawnChordModifier(const juce::MouseEvent&);
+    void refreshDrawnChords();
+    int drawSteps = 0, paintPitchShift = 0;
+    double drawStrum = 0;
+    bool drawStrumUp = true, drawModifierHeld = false;
+    std::optional<float> strumRefX;
+    NoteValue ladderRoot; // the note the ladder names
+    std::vector<NoteValue> built;
+    std::vector<int> builtSource; // the source pitch of each ghost, for its interval label
+    chord::Scale markScale;       // the scale the keybed marks show (at the playhead)
+    int buildSteps = 0;
+    bool buildChromatic = false;
+    double strumAnchor = 0;
+    void paintBuild(juce::Graphics&) const;
+    // The chord band in the ruler: the chords over the shown range, cached by refresh().
+    std::vector<chord::Event> bandChords;
+    static constexpr int chordRowHeight = 16;
+    int chordRowTop() const;
     std::vector<NoteEdit> visibleNotes() const;
     double displayLengthInBeats() const;
     // D37: while a preview moves notes left of the part, display them after the new boundary.
@@ -228,6 +282,8 @@ private:
     // Hover cue: the pitch row under the pointer in the note area, -1 outside it.
     void setHoverPitch(int pitch);
     int pitchAtRow(float canvasY) const;
+    // D06.3: the pitch of the row nearest a canvas y (the top or bottom row beyond the grid).
+    int pitchNear(float canvasY) const;
     void commitGesture();
     void report(const juce::Result&);
     // Hover ghost: only Draw/Paint outside a gesture and over empty grid; never mutates the model.

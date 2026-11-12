@@ -29,7 +29,9 @@ and the label does not shift when selection changes.
 | recordingPreview | Transient oxblood fill with a `danger` outline, replaced by committed notes |
 | ghost | 30 % fill, faint track-colour outline (proposed note under the pointer) |
 
-Extras: outside its track's first Range Guard, a 1.5-pixel dashed `danger` edge; erase target, a
+Extras: outside the chord in force at its start (D06.3, CHORD TONES on), a 45 % fill with a
+1.5-pixel solid `danger` outline (never a new fill colour; selected notes keep the selection);
+outside its track's first Range Guard, a 1.5-pixel dashed `danger` edge; erase target, a
 solid `danger` edge; notes of non-active parts at 70 %; ghost parts at 22 % with no label, never
 hit-tested; take notes the comp doesn't play at 35 %.
 

@@ -5966,7 +5966,7 @@ void Arrangement::resized()
     gridBox.setBounds(row.getX() + x, row.getY() + 2, 112, 24);
     gridFeelBox.setBounds(row.getX() + x + 118, row.getY() + 2, 92, 24);
     x += 216;
-    noteLengthBox.setBounds(row.getX() + x + 8, row.getY() + 3, 96, 22);
+    noteLengthBox.setBounds(row.getX() + x + 8, row.getY() + 2, 96, style::metrics::controlHeight);
     fitHeightButton.setBounds(row.removeFromRight(28));
     row.removeFromRight(4);
     fitWidthButton.setBounds(row.removeFromRight(28));

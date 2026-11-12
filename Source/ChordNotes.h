@@ -1,0 +1,173 @@
+#pragma once
+#include "ChordMap.h"
+
+namespace composer::chord
+{
+// D06.3: what the piano roll asks of the harmony model, as plain values: the chord track from notes,
+// stacked thirds from a note, strummed starts, folded rows and out-of-chord notes. Positions are beats.
+
+// ---- Chord track from notes ---------------------------------------------------------------------
+
+struct HeldNote
+{
+    double start = 0, end = 0;
+    int pitch = 60;
+};
+
+// One chord per harmonic change at the given cell boundaries (ascending; cells are [b[i], b[i+1])).
+// A cell's chord is recognised from every note sounding in it. A cell that names no chord but whose
+// tones all belong to the chord before it (a melody note over held harmony, a tone held on) extends
+// that chord; any other cell without a chord leaves a gap. Equal neighbouring chords merge.
+inline std::vector<Event> analyse(const std::vector<HeldNote>& notes, const std::vector<double>& boundaries)
+{
+    std::vector<Event> result;
+    for (size_t i = 0; i + 1 < boundaries.size(); ++i)
+    {
+        const auto from = boundaries[i], to = boundaries[i + 1];
+        if (to <= from + epsilon) continue;
+        std::vector<int> pitches;
+        for (const auto& n : notes)
+            if (n.start < to - epsilon && n.end > from + epsilon) pitches.push_back(n.pitch);
+        const bool joins = !result.empty() && std::abs(result.back().end - from) < epsilon;
+        const auto found = recognise(pitches);
+        if (!found)
+        {
+            if (joins && !pitches.empty())
+            {
+                const auto tones = pitchClasses(result.back().chord);
+                if (std::all_of(pitches.begin(), pitches.end(), [&tones](int p)
+                                { return std::find(tones.begin(), tones.end(), wrap(p)) != tones.end(); }))
+                    result.back().end = to;
+            }
+            continue;
+        }
+        if (joins && result.back().chord == *found) { result.back().end = to; continue; }
+        result.push_back({ 0, from, to, *found });
+    }
+    return result;
+}
+
+// ---- Build a chord from a note ------------------------------------------------------------------
+
+// A diatonic stack stops at the thirteenth: third, fifth, seventh, ninth, eleventh, thirteenth.
+inline constexpr int maximumDiatonicSteps = 6;
+
+// The tone above `top`: two scale degrees up (the diatonic third), or one semitone when chromatic.
+// Above a tone outside the scale, the lowest scale tone at least a minor third up.
+inline int nextStackTone(int top, const Scale& scale, bool chromatic)
+{
+    if (chromatic) return top + 1;
+    if (inScale(scale, top))
+    {
+        int pitch = top, degrees = 0;
+        while (degrees < 2)
+            if (inScale(scale, ++pitch)) ++degrees;
+        return pitch;
+    }
+    int pitch = top + 3;
+    while (!inScale(scale, pitch)) ++pitch;
+    return pitch;
+}
+
+// The tones stacked above `source`, lowest first: at most `steps`, never above 127, and never past the
+// thirteenth in a diatonic stack.
+inline std::vector<int> stackTones(int source, int steps, const Scale& scale, bool chromatic)
+{
+    std::vector<int> tones;
+    if (!chromatic) steps = std::min(steps, maximumDiatonicSteps);
+    int top = source;
+    for (int i = 0; i < steps; ++i)
+    {
+        top = nextStackTone(top, scale, chromatic);
+        if (top > 127) break;
+        tones.push_back(top);
+    }
+    return tones;
+}
+
+// How many stack steps a pointer at `pointerPitch` reaches: every tone at or below it.
+inline int stepsReaching(int source, int pointerPitch, const Scale& scale, bool chromatic)
+{
+    const auto all = stackTones(source, chromatic ? 127 : maximumDiatonicSteps, scale, chromatic);
+    return static_cast<int>(std::count_if(all.begin(), all.end(), [pointerPitch](int p) { return p <= pointerPitch; }));
+}
+
+// Interval names above a root: P1 m2 M2 m3 M3 P4 TT P5 m6 M6 m7 M7 P8, then m9 M9 m10 M10 P11 A11 P12
+// m13 M13 m14 M14 P15; wider intervals restart past the double octave.
+inline juce::String intervalName(int semitones)
+{
+    static const char* simple[] { "P1", "m2", "M2", "m3", "M3", "P4", "TT", "P5", "m6", "M6", "m7", "M7" };
+    static const char* compound[] { "P8", "m9", "M9", "m10", "M10", "P11", "A11", "P12", "m13", "M13", "m14", "M14" };
+    semitones = std::max(0, semitones);
+    if (semitones < 12) return simple[semitones];
+    if (semitones < 24) return compound[semitones - 12];
+    return semitones == 24 ? juce::String("P15") : intervalName(12 + (semitones - 12) % 12);
+}
+
+// The ladder's caption for a diatonic stack of `steps` tones: 3, Triad, 7th, 9th, 11th, 13th.
+inline juce::String stepName(int steps)
+{
+    static const char* names[] { "", "3", "Triad", "7th", "9th", "11th", "13th" };
+    return names[std::clamp(steps, 0, maximumDiatonicSteps)];
+}
+
+// ---- Strum --------------------------------------------------------------------------------------
+
+struct StrumNote
+{
+    double start = 0, end = 0;
+    int pitch = 60;
+};
+
+// The strummed starts, in input order: the notes, sorted by pitch (low to high for an up-strum, high
+// to low for a down-strum), start at `anchor`, `anchor + offset`, `anchor + 2 offset`… Ends stay, so a
+// later note shortens; it never starts later than `minimum` before its end.
+inline std::vector<double> strumStarts(const std::vector<StrumNote>& notes, double anchor, double offset, bool up,
+                                       double minimum)
+{
+    std::vector<size_t> order(notes.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&notes, up](size_t a, size_t b)
+    { return up ? notes[a].pitch < notes[b].pitch : notes[a].pitch > notes[b].pitch; });
+    std::vector<double> starts(notes.size());
+    for (size_t k = 0; k < order.size(); ++k)
+    {
+        const auto& n = notes[order[k]];
+        starts[order[k]] = std::min(anchor + static_cast<double>(k) * std::max(0.0, offset), n.end - minimum);
+    }
+    return starts;
+}
+
+// ---- Piano-roll rows ----------------------------------------------------------------------------
+
+enum class Fold { off, scale, used };
+
+// The pitch rows the piano roll shows, top to bottom. Scale keeps the tones of every scale in force
+// over the shown range, plus any pitch that holds a note (a fold never hides a note); Used keeps the
+// pitches that hold notes, every row when there is none.
+inline std::vector<int> foldedPitches(Fold fold, const std::vector<Scale>& scales, const std::vector<int>& used)
+{
+    std::array<bool, 128> keep {};
+    for (const auto p : used)
+        if (p >= 0 && p < 128) keep[static_cast<size_t>(p)] = true;
+    const bool none = std::none_of(keep.begin(), keep.end(), [](bool k) { return k; });
+    for (int p = 0; p < 128; ++p)
+        if (fold == Fold::off || (fold == Fold::used && none)
+            || (fold == Fold::scale && std::any_of(scales.begin(), scales.end(), [p](const Scale& s) { return inScale(s, p); })))
+            keep[static_cast<size_t>(p)] = true;
+    std::vector<int> rows;
+    for (int p = 127; p >= 0; --p)
+        if (keep[static_cast<size_t>(p)]) rows.push_back(p);
+    return rows;
+}
+
+// A note is out of the chord when a chord is in force at its start and its pitch class is none of
+// the chord's tones (the slash bass counts).
+inline bool outOfChord(const std::vector<Event>& events, double beat, int pitch)
+{
+    const auto c = at(events, beat);
+    if (!c) return false;
+    const auto tones = pitchClasses(c->chord);
+    return std::find(tones.begin(), tones.end(), wrap(pitch)) == tones.end();
+}
+}

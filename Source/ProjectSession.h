@@ -6,6 +6,7 @@
 #include "MarkerMap.h"
 #include "ChordMap.h"
 #include "ChordVoicing.h"
+#include "ChordNotes.h"
 #include "ArrangementTrack.h"
 #include "Locators.h"
 #include "TapTempo.h"
@@ -373,6 +374,25 @@ public:
     juce::Result addScaleChange(double start, const chord::Scale&, int* createdId = nullptr);
     juce::Result updateScaleChange(const chord::ScaleEvent&);
     juce::Result removeScaleChanges(const std::vector<int>& ids);
+    // D06.3: the chord track from notes. The notes of the given parts in project beats; the chords
+    // heard in notes, one per change on the grid at this zoom; and the write that replaces the chords
+    // over a range with them (chords there are cut back or removed), one undo step.
+    std::vector<chord::HeldNote> heldNotesOfParts(const std::vector<juce::ValueTree>& parts) const;
+    std::vector<chord::Event> chordsFromNotes(const std::vector<chord::HeldNote>&, double pixelsPerBeat) const;
+    juce::Result replaceChords(double from, double to, std::vector<chord::Event>, const juce::String& undoName);
+    // D06.3: the piano roll's harmony view (Fold, scale rows, out-of-chord marks), saved with the document.
+    struct ChordRollView
+    {
+        chord::Fold fold = chord::Fold::off;
+        bool scaleRows = true, chordTones = true;
+        bool operator==(const ChordRollView&) const = default;
+    };
+    const ChordRollView& chordRollView() const { return chordRollState; }
+    void setChordRollView(const ChordRollView& view) { chordRollState = view; }
+    // D06.3: the modifier that builds a chord from a note (with Option it strums): Control, else Command.
+    // An application setting (Settings › Editing), never part of a document.
+    bool chordGesturesUseCommand() const;
+    void setChordGesturesUseCommand(bool);
     // Shown, height, collapsed and armed are document view state, saved with it. A new document
     // hides the lane, like the arrangement track; arming it shows it.
     bool chordLaneShown() const { return chordLaneView.shown; }
@@ -389,6 +409,13 @@ public:
     std::optional<chord::Chord> playedChord() const { return chord::recognise(chordInputPitches()); }
     // Armed chord recording: polled by the host's UI timer while recording; Stop commits it.
     void updateChordRecording();
+    // D06.3 follow-up: the lane as it will be after the take in progress (the chords heard so far,
+    // the one still sounding up to now), for the lane to draw while recording. Empty outside a take.
+    std::optional<std::vector<chord::Event>> recordingChordLane() const;
+    // D06.3 follow-up: what is played on a MIDI input is heard while the chord editor is open or the
+    // chord track records: the Play via track (else the selected MIDI track) monitors, as D67's Auto.
+    void setChordEditorListening(bool);
+    juce::ValueTree chordListeningTrack() const;
     // D06.2: from chords to notes. The last write settings (voicing and rhythm) belong to the
     // document and also voice Play via and the audition.
     const chord::WriteSettings& chordWriteSettings() const { return chordWrite; }
@@ -1342,8 +1369,9 @@ public:
     double selectedPartStartInBeats() const;
     bool beatIsReachable(double beat) const;
     juce::Result moveTransport(double beat);
-    juce::Result addNotes(const std::vector<NoteValue>&, std::vector<juce::ValueTree>& added);
-    juce::Result editNotes(const std::vector<NoteEdit>&);
+    // D06.3: the build and strum gestures name their own undo step.
+    juce::Result addNotes(const std::vector<NoteValue>&, std::vector<juce::ValueTree>& added, const juce::String& undoName = "Insert notes");
+    juce::Result editNotes(const std::vector<NoteEdit>&, const juce::String& undoName = "Edit notes");
     juce::Result deleteNotes(const std::vector<juce::ValueTree>&);
     // D92 scissors, one transaction each. Note cuts are editor-frame beats; part cuts are project beats.
     // A cut closer than one tick to an edge, or to another cut, is ignored.
@@ -1411,6 +1439,8 @@ private:
     std::vector<int> chordAuditioned;
     juce::ValueTree chordAuditionTrack;
     struct ChordLaneView { int height = chord::defaultHeight; bool shown = false, collapsed = false, armed = false; } chordLaneView;
+    ChordRollView chordRollState;
+    bool chordEditorListening = false;
     // Armed chord recording: the pass being heard and what earlier loop passes heard.
     std::optional<chord::Recorder> chordTake;
     std::vector<chord::Event> chordTakeEvents;

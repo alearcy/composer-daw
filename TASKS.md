@@ -21,7 +21,6 @@ A spec in `Specs/` that this list does not link is done.
 **6 Recording and takes.** Done.
 
 **7 Chords and composition**
-- [D06 — Chords and composition](Specs/D06-Chords.md) — D06.1 and D06.2 done; D06.3 open (piano-roll chord band, scale rows, Fold, build and strum, chord track from a part)
 - D68 — Split a chord into one track per note
 - D69 — Scale-constrained pitch quantisation
 
