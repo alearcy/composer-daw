@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "AudioSettingsPanel.h"
 #include "SidechainHeader.h"
+#include "ChordLane.h"
 
 namespace composer
 {
@@ -14,6 +15,7 @@ MainComponent::CommandContext MainComponent::commandContext() const
     if (focused && roll.isVisible() && (&roll == focused || roll.isParentOf(focused))) return CommandContext::notes;
     if (arrangement.tempoKeysTarget()) return CommandContext::tempo;
     if (arrangement.markerKeysTarget()) return CommandContext::markers;
+    if (arrangement.chordKeysTarget()) return CommandContext::chords;
     if (arrangement.noteKeysTarget()) return CommandContext::inlineNotes;
     return arrangement.partKeysTarget() ? CommandContext::parts : CommandContext::tracks;
 }
@@ -138,6 +140,22 @@ void MainComponent::initialiseCommands()
         arrange(command::moveMarkerTrackDown), hasMarkerTrack);
     add(command::chooseMarkerColour, "Choose marker colour", "Markers", "Pick a colour of their own for the selected markers", {},
         arrange(command::chooseMarkerColour), markerSelection);
+    // D06.1 chords: adding works from anywhere; edits act on the chord lane's selection.
+    const auto chordSelection = [this, editable] { return editable() && arrangement.chordHasSelection(); };
+    add(command::addChordAtPlayhead, "Add chord at playhead", "Chords", "Add a one-bar chord at the playhead: the chord played on a MIDI input, else the tonic of the scale", {},
+        arrange(command::addChordAtPlayhead), editable);
+    add(command::editChord, juce::String::fromUTF8("Edit chord…"), "Chords", "Open the chord editor on the selected chord; Return commits, Escape cancels", {},
+        arrange(command::editChord), [this, chordSelection] { return chordSelection() && arrangement.chordLane().selectedChords().size() == 1; });
+    add(command::deleteChord, "Delete chord", "Chords", "Delete the selected chords from the chord track", {},
+        arrange(command::deleteChord), chordSelection);
+    add(command::addScaleChangeAtPlayhead, "Add scale change at playhead", "Chords", "Start a scale change at the playhead, carrying the scale in force; change its key and mode from its menu", {},
+        arrange(command::addScaleChangeAtPlayhead), editable);
+    add(command::toggleChordLaneArm, "Arm chord track", "Chords", "Record the chords played on any MIDI input onto the chord track", {},
+        arrange(command::toggleChordLaneArm), [this, editable] { return editable() && !session.isRecording(); });
+    add(command::collapseChordLane, "Collapse chord track", "Chords", "Collapse or expand the chord track under the marker tracks", {},
+        arrange(command::collapseChordLane), [this, editable] { return editable() && session.chordLaneShown(); });
+    add(command::showChordTrack, "Show chord track", "Chords", "Show or hide the chord track and its scale row under the marker tracks", {},
+        arrange(command::showChordTrack), editable);
     add(command::resetMarkerColour, "Use marker track colour", "Markers", "The selected markers take their marker track's colour again", {},
         arrange(command::resetMarkerColour), markerSelection);
     // D90 locators: loop, punch and project ranges from the selection or the playhead.
@@ -590,6 +608,7 @@ void MainComponent::initialiseCommands()
         else if (commandContext() == CommandContext::notes && roll.hasControllerSelection()) roll.copyControllerSelection();
         else arrangement.performCommand(command::copy);
     }, [this, hasPart, rollAutomation, laneAutomation] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
+        if (commandContext() == CommandContext::chords) return arrangement.chordHasSelection();
         return rollAutomation() || laneAutomation()
         || (hasPart() && (commandContext() == CommandContext::parts
                           || (commandContext() == CommandContext::notes && roll.hasControllerSelection()))); });
@@ -605,6 +624,7 @@ void MainComponent::initialiseCommands()
         }
         else arrangement.performCommand(command::cutSelection);
     }, [this, rollAutomation, laneAutomation] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
+        if (commandContext() == CommandContext::chords) return arrangement.chordHasSelection();
         return rollAutomation() || laneAutomation()
         || (commandContext() == CommandContext::notes && roll.hasControllerSelection()); });
     add(command::openPart, "Open part in Piano Roll", "Arrangement", "Open MIDI editor for selected part", {key(juce::KeyPress::returnKey)}, arrange(command::openPart), [this, hasPart] { return hasPart() && commandContext() == CommandContext::parts; });
@@ -621,6 +641,7 @@ void MainComponent::initialiseCommands()
         }
         else arrangement.performCommand(command::duplicate);
     }, [this, selection, rollAutomation, laneAutomation] { if (commandContext() == CommandContext::racks) return rackEditor.canDuplicateSelection();
+                           if (commandContext() == CommandContext::chords) return arrangement.chordHasSelection();
                            if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
                            return selection() || rollAutomation() || laneAutomation()
                                || (commandContext() == CommandContext::notes && roll.hasControllerSelection()); });
@@ -642,7 +663,8 @@ void MainComponent::initialiseCommands()
                                                                     && (roll.hasControllerSelection() || roll.hasAutomationSelection()))
                                              || (commandContext() == CommandContext::tracks && hasTrack())
                                              || (commandContext() == CommandContext::tempo && arrangement.tempoHasSelection())
-                                             || (commandContext() == CommandContext::markers && arrangement.markerHasSelection()); });
+                                             || (commandContext() == CommandContext::markers && arrangement.markerHasSelection())
+                                             || (commandContext() == CommandContext::chords && arrangement.chordHasSelection()); });
     add(command::renamePart, "Rename selected part", "Arrangement", "Edit the selected part name inline; Enter commits, Escape cancels",
         {key(juce::KeyPress::F2Key, shift)}, arrange(command::renamePart), hasPart);
     add(command::paste, "Paste at playhead", "Edit", "Paste the copied part onto the selected track, or copied controller or automation points into the focused lane",
@@ -653,6 +675,7 @@ void MainComponent::initialiseCommands()
         else if (commandContext() == CommandContext::notes && roll.canPasteControllerPoints()) roll.pasteControllerPoints();
         else arrangement.performCommand(command::paste);
     }, [this, hybrid] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.canPasteArticulations();
+        if (commandContext() == CommandContext::chords) return arrangement.chordCanPaste();
         return (hybrid() && session.canPastePart() && commandContext() != CommandContext::notes)
                              || (commandContext() != CommandContext::notes && arrangement.canPasteAutomation())
                              || (commandContext() == CommandContext::notes && (roll.canPasteAutomation() || roll.canPasteControllerPoints())); });
@@ -1056,6 +1079,7 @@ void MainComponent::initialiseCommands()
     {
         return dispatchCommandKey(k, arrangement.tempoKeysTarget() ? CommandContext::tempo
                                      : arrangement.markerKeysTarget() ? CommandContext::markers
+                                     : arrangement.chordKeysTarget() ? CommandContext::chords
                                      : arrangement.noteKeysTarget() ? CommandContext::inlineNotes
                                      : part ? CommandContext::parts : CommandContext::tracks);
     };

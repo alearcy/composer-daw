@@ -1,4 +1,5 @@
 #include "ProjectSession.h"
+#include "ChordInput.h"
 #include "RandomColours.h"
 #include "ArticulationValidation.h"
 #include "AudioInputRouting.h"
@@ -435,6 +436,7 @@ struct ProjectSession::LiveInputFeedback : te::PhysicalMidiInputDevice::Listener
 
 void ProjectSession::syncLiveInputFeedback()
 {
+    syncChordInput();
     if (!liveFeedback) liveFeedback = std::make_unique<LiveInputFeedback>();
     // Only a monitored or recording track is audible, so only then does a key light up.
     const auto target = isRecording() ? recordingTrack : juce::ValueTree {};
@@ -476,6 +478,7 @@ void ProjectSession::syncLiveInputFeedback()
 
 void ProjectSession::detachLiveInputFeedback()
 {
+    detachChordInput();
     if (!liveFeedback) return;
     const auto devices = engine->getDeviceManager().getMidiInDevices();
     for (const auto& device : devices)
@@ -1221,7 +1224,7 @@ void ProjectSession::cycleMonitorMode(const juce::ValueTree& target)
     const auto mode = monitorMode(target);
     setMonitorMode(mode == MonitorMode::automatic ? MonitorMode::on : mode == MonitorMode::on ? MonitorMode::off : MonitorMode::automatic, target);
 }
-bool ProjectSession::isRecording() const { return edit->getTransport().isRecording(); }
+bool ProjectSession::isRecording() const { return edit->getTransport().isRecording() || chordTakeOnly; }
 void ProjectSession::updateMidiInputs()
 {
     if (!playbackInitialised) return;
@@ -1402,6 +1405,17 @@ juce::Result ProjectSession::record()
     monitor->applyCompensation(); // D60: the master's route may have changed since the last publish.
     const auto target = recordingTarget();
     auto* track = resolveTrack(target);
+    // D06: an armed chord lane records on its own when no MIDI track is armed: the transport plays
+    // and only chords are written.
+    if (chordLaneArmed() && !armedTrackIdentity().isValid())
+    {
+        stop();
+        if (auto result = play(); result.failed()) return result;
+        stopAtEnd = false; // recording never stops at the project end
+        beginChordTake();
+        chordTakeOnly = true;
+        return juce::Result::ok();
+    }
     if (!track || !trackRole::acceptsClips(trackRole::read(track->state)))
         return juce::Result::fail("Choose a hybrid MIDI track to record into.");
     if (midiInputID(target).isEmpty()) return juce::Result::fail("Choose a MIDI input for the recording track.");
@@ -1481,6 +1495,7 @@ juce::Result ProjectSession::record()
             loopEnabled ? loopRangeInBeats().startBeats : recordingStartBeat)).inSeconds(), std::memory_order_relaxed);
     else countIn::open();
     edit->getTransport().record(false);
+    if (chordLaneArmed()) beginChordTake();
     if (edit->getNumCountInBeats() > 0)
         countIn::silenceUntilSeconds.store(edit->getTransport().getTimeWhenStarted().inSeconds(), std::memory_order_relaxed);
     startAutomationPass();
@@ -1539,6 +1554,7 @@ void ProjectSession::stop()
     closeConductorPass();
     edit->dispatchPendingUpdatesSynchronously();
     const bool wasRecording = isRecording();
+    const bool chordOnly = std::exchange(chordTakeOnly, false);
     std::optional<te::TimePosition> audibleStop;
     if (isPlaying())
         if (auto* context = edit->getTransport().getCurrentPlaybackContext(); context && context->isPlaybackGraphAllocated())
@@ -1561,6 +1577,8 @@ void ProjectSession::stop()
         if (auto* context = edit->getTransport().getCurrentPlaybackContext()) context->postPosition(*audibleStop);
     }
     stopAtEnd = false;
+    // D06: the chords heard join the MIDI take's undo step; a chord-only take is a step of its own.
+    if (chordTake) commitChordTake(wasRecording && !chordOnly && recordingTrack.isValid());
     if (recordingTrack.isValid())
     {
         restoreTakeInput();
@@ -1858,6 +1876,7 @@ void ProjectSession::resetDocumentViewState()
     mixerSectionsState = mixerSectionsDefault;
     mixerCollapsedState.clear();
     markerLaneViews.clear();
+    chordLaneView = {};
     punchOn = false;
     playStartModeState = PlayStartMode::resume;
     gridState = {};
@@ -1890,6 +1909,12 @@ void ProjectSession::restoreDocumentViewState()
     auto& fits = arrangementFitsState;
     ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) *fitSlots[i] = fitFromText(edit->state[fitProperties[i]].toString());
+    // D06: the chord lane's view state; a document without it opens at the defaults.
+    chordLaneView = {};
+    setChordLaneHeight(edit->state.getProperty("composerChordLaneHeight", chord::defaultHeight));
+    chordLaneView.collapsed = edit->state["composerChordLaneCollapsed"];
+    chordLaneView.armed = edit->state["composerChordLaneArmed"];
+    chordLaneView.shown = edit->state["composerChordLaneShown"];
     // D45: each marker lane keeps its height and collapsed state on its own list entry.
     markerLaneViews.clear();
     for (auto lane : edit->state.getChildWithName(markerLaneList))
@@ -5771,6 +5796,10 @@ juce::Result ProjectSession::save(const juce::File& file)
     const auto& fits = arrangementFitsState;
     const ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) edit->state.setProperty(fitProperties[i], fitText(*fitSlots[i]), nullptr);
+    edit->state.setProperty("composerChordLaneHeight", chordLaneView.height, nullptr);
+    edit->state.setProperty("composerChordLaneCollapsed", chordLaneView.collapsed, nullptr);
+    edit->state.setProperty("composerChordLaneArmed", chordLaneView.armed, nullptr);
+    edit->state.setProperty("composerChordLaneShown", chordLaneView.shown, nullptr);
     for (auto lane : edit->state.getChildWithName(markerLaneList))
     {
         const auto id = lane[markerLaneId].toString();

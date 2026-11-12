@@ -126,7 +126,9 @@ enum ID
     // D88 plugin quarantine: the focused slot's plugin, or the Settings list's selected one.
     pluginQuarantine, pluginRetryQuarantined, pluginReleaseQuarantined, showQuarantinedPlugins,
     // D67: the automatic MIDI monitoring mode.
-    cycleAutoMonitoring
+    cycleAutoMonitoring,
+    // D06.1: the chord lane and its scale row.
+    addChordAtPlayhead, editChord, deleteChord, addScaleChangeAtPlayhead, toggleChordLaneArm, collapseChordLane, showChordTrack
 };
 }
 

@@ -8,6 +8,7 @@
 #include "VelocityEntry.h"
 #include "TempoLane.h"
 #include "MarkerLanes.h"
+#include "ChordLane.h"
 #include "ArrangementLane.h"
 #include "TimelineRows.h"
 #include "LocatorBand.h"
@@ -44,6 +45,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     explicit Timeline(Arrangement& a)
         : lane(a.session, a.session.viewZoom().arrangementPixelsPerBeat, rulerBase),
           markers(a.session, a.session.viewZoom().arrangementPixelsPerBeat),
+          chords(a.session, a.session.viewZoom().arrangementPixelsPerBeat),
           blocks(a.session, a.session.viewZoom().arrangementPixelsPerBeat), scale(a.session.viewZoom().arrangementPixelsPerBeat), owner(a)
     {
         setTitle("MIDI arrangement");
@@ -74,6 +76,15 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         };
         blocks.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
         { owner.chooseColour(what, initial, std::move(apply)); };
+        // D06.1: the chord lane follows the marker lanes in the sticky header.
+        addAndMakeVisible(chords);
+        chords.onLayout = [this] { updateHeight(); };
+        chords.onChanged = [this] { if (owner.onChanged) owner.onChanged(); };
+        chords.onError = [this](juce::String text) { if (owner.onError) owner.onError(text); };
+        chords.onCommandKey = [this](const juce::KeyPress& key) { return owner.onCommandKey && owner.onCommandKey(key, false); };
+        chords.commandShortcut = [this](int id) { return owner.commandShortcut ? owner.commandShortcut(id) : juce::String(); };
+        chords.onCommand = [this](int id) { if (owner.onCommand) owner.onCommand(id); };
+        chords.onPreview = [this] { repaint(); };
         markers.onLayout = [this] { updateHeight(); };
         markers.onChanged = [this] { if (owner.onChanged) owner.onChanged(); };
         markers.onError = [this](juce::String text) { if (owner.onError) owner.onError(text); };
@@ -805,12 +816,16 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // D45: the marker lanes sit under the tempo row in the same sticky header.
         markers.setBounds(0, lane.getBottom(), getWidth(), markers.totalHeight());
         markers.setView(labelWidth, owner.viewport.getViewPositionX());
+        chords.setBounds(0, markers.getBottom(), getWidth(), chords.totalHeight());
+        chords.setVisible(chords.totalHeight() > 0);
+        chords.setView(labelWidth, owner.viewport.getViewPositionX());
         // D53: the arrangement track closes the sticky header.
-        blocks.setBounds(0, markers.getBottom(), getWidth(), blocks.totalHeight());
+        blocks.setBounds(0, chords.getBottom(), getWidth(), blocks.totalHeight());
         blocks.setVisible(blocks.totalHeight() > 0);
         blocks.setView(labelWidth, owner.viewport.getViewPositionX());
         blocks.toFront(false);
         markers.toFront(false);
+        chords.toFront(false);
         divider.setBounds(owner.viewport.getViewPositionX() + labelWidth - 4, 0, 8, getHeight());
         divider.toFront(false);
         positionNameEditor();
@@ -913,6 +928,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     int labelWidth = 320; // UI10.5: the board's 320 px case, so the mode chip and A n keep their columns
     TempoLane lane; // built from the constructor argument: `owner` is declared later
     MarkerLanes markers;
+    ChordLane chords;
     ArrangementLane blocks;
     // D48: the horizontal zoom in pixels per beat; the session owns it as document view state.
     double scale;
@@ -921,12 +937,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         scale = pixelsPerBeat;
         lane.setScale(pixelsPerBeat);
         markers.setScale(pixelsPerBeat);
+        chords.setScale(pixelsPerBeat);
         blocks.setScale(pixelsPerBeat);
     }
     // The sticky header: the ruler band, the tempo row and the marker lanes. Rows start under it in
     // content coordinates.
     // The sticky header: ruler, the global band (tempo, markers, arrangement) and the seam closing it.
-    int headerHeight() const { return rulerHeight() + lane.laneHeight() + markers.totalHeight() + blocks.totalHeight() + style::globalSeam; }
+    int headerHeight() const { return rulerHeight() + lane.laneHeight() + markers.totalHeight() + chords.totalHeight() + blocks.totalHeight() + style::globalSeam; }
     int bodyTop() const { return owner.viewport.getViewPositionY() + headerHeight(); }
     struct ColumnDivider : juce::Component
     {
@@ -4277,6 +4294,8 @@ void Arrangement::setTool(Tool value)
     timeline->markers.setTool(tool == Tool::erase ? MarkerLanes::Tool::erase : selects ? MarkerLanes::Tool::select : MarkerLanes::Tool::draw);
     timeline->lane.setToolCursor(style::toolCursor(currentToolIcon()));
     timeline->markers.setToolCursor(style::toolCursor(currentToolIcon()));
+    timeline->chords.setTool(tool == Tool::erase ? ChordLane::Tool::erase : selects ? ChordLane::Tool::select : ChordLane::Tool::draw);
+    timeline->chords.setToolCursor(style::toolCursor(currentToolIcon()));
     timeline->blocks.setToolCursor(style::toolCursor(currentToolIcon()));
     selectButton.setToggleState(tool == Tool::select, juce::dontSendNotification);
     drawButton.setToggleState(tool == Tool::draw, juce::dontSendNotification);
@@ -4388,6 +4407,10 @@ bool Arrangement::markerKeysTarget() const { return timeline->markers.hasKeyboar
 bool Arrangement::markerHasSelection() const { return !timeline->markers.selectedMarkers().empty(); }
 std::vector<int> Arrangement::selectedMarkers() const { return timeline->markers.selectedMarkers(); }
 void Arrangement::selectMarkers(std::vector<int> ids) { timeline->markers.select(std::move(ids)); }
+bool Arrangement::chordKeysTarget() const { return timeline->chords.hasKeyboardFocus(false); }
+bool Arrangement::chordHasSelection() const { return !timeline->chords.selectedChords().empty(); }
+bool Arrangement::chordCanPaste() const { return timeline->chords.canPaste(); }
+ChordLane& Arrangement::chordLane() const { return timeline->chords; }
 std::vector<int> Arrangement::takeLaneRows() const
 {
     std::vector<int> result;
@@ -4572,20 +4595,33 @@ void Arrangement::performCommand(int id)
         case command::moveMarkerTrackDown: timeline->markers.moveLane(1); break;
         case command::chooseMarkerColour: timeline->markers.chooseMarkerColour(); break;
         case command::resetMarkerColour: timeline->markers.resetMarkerColour(); break;
+        case command::addChordAtPlayhead: timeline->chords.addAtPlayhead(); break;
+        case command::editChord: timeline->chords.editSelected(); break;
+        case command::deleteChord: timeline->chords.deleteSelection(); break;
+        case command::addScaleChangeAtPlayhead: timeline->chords.addScaleChangeAtPlayhead(); break;
+        case command::toggleChordLaneArm: timeline->chords.toggleArm(); break;
+        case command::collapseChordLane: timeline->chords.toggleCollapsed(); break;
+        case command::showChordTrack: timeline->chords.toggleShown(); break;
         case command::deleteSelection:
             if (tempoKeysTarget()) { timeline->lane.deleteSelection(); break; }
             if (markerKeysTarget()) { timeline->markers.deleteSelection(); break; }
+            if (chordKeysTarget()) { timeline->chords.deleteSelection(); break; }
             if (!timeline->partKeyboardTarget) { confirmDeleteTracks(session.selectedTrackIdentities()); break; }
             performPartAction(4, session.selectedPart(), {}, 0); break;
         case command::copy:
+            if (chordKeysTarget()) { timeline->chords.copySelection(false); break; }
             if (hasAutomationSelection()) { automationClipboard(id); break; }
             performPartAction(1, session.selectedPart(), {}, 0); break;
-        case command::cutSelection: automationClipboard(id); break;
+        case command::cutSelection:
+            if (chordKeysTarget()) { timeline->chords.copySelection(true); break; }
+            automationClipboard(id); break;
         case command::openPart: performPartAction(2, session.selectedPart(), {}, 0); break;
         case command::duplicate:
+            if (chordKeysTarget()) { timeline->chords.duplicateSelection(); break; }
             if (hasAutomationSelection()) { automationClipboard(id); break; }
             performPartAction(3, session.selectedPart(), {}, 0); break;
         case command::paste:
+            if (chordKeysTarget()) { timeline->chords.pasteAtPlayhead(); break; }
             if (canPasteAutomation()) { automationClipboard(id); break; }
             performPartAction(5, {}, session.selectedTrackIdentity(), session.positionInBeats());
             timeline->partKeyboardTarget = true;
@@ -5628,6 +5664,7 @@ void Arrangement::setPlayhead(double projectBeat)
     timeline->setPlayhead(projectBeat);
     timeline->lane.setPlayhead(projectBeat);
     timeline->markers.setPlayhead(projectBeat);
+    timeline->chords.setPlayhead(projectBeat);
     timeline->blocks.setPlayhead(projectBeat);
     juce::Rectangle<int> area;
     if (const auto recording = session.recordingPreview())
@@ -5667,6 +5704,7 @@ void Arrangement::refresh()
     timeline->cancel();
     timeline->lane.refresh();
     timeline->markers.refresh();
+    timeline->chords.refresh();
     timeline->blocks.refresh();
     displayed = session.parts();
     const auto names = session.trackNames();

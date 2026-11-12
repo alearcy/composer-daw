@@ -763,6 +763,8 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::legato, true);
         // D45: marker tracks are reachable from the menu bar, not only from Commands search.
         add(command::addMarkerTrack, true); add(command::addMarkerAtPlayhead); add(command::showMarkerList);
+        // D06.1: the chord track.
+        add(command::showChordTrack, true); add(command::addChordAtPlayhead); add(command::addScaleChangeAtPlayhead); add(command::toggleChordLaneArm);
         // D53: the arrangement track.
         add(command::showArrangementTrack, true); add(command::addArrangementBlock); add(command::insertArrangementBlock);
         add(command::toggleArrangementWeld); add(command::togglePlaylistPlayback); add(command::flattenPlaylist);
@@ -2256,6 +2258,7 @@ void MainComponent::followPlayhead(double beat)
 void MainComponent::timerCallback()
 {
     session.updateRecordingPreview();
+    session.updateChordRecording();
     session.updateCaptureClock();
     // D65: about 4 Hz; the session copies the input buffer only when it changed.
     if (++captureTicks >= 8) { captureTicks = 0; updateCaptureButton(); }
@@ -2413,7 +2416,7 @@ void MainComponent::updateTransport()
     const auto target = session.recordingTarget();
     bool inputAvailable = false;
     for (const auto& d : session.midiInputs()) if (d.identifier == session.midiInputID(target)) inputAvailable = true;
-    recordButton.setEnabled(target.isValid() && inputAvailable && !session.isRecording());
+    recordButton.setEnabled(((target.isValid() && inputAvailable) || session.chordLaneArmed()) && !session.isRecording());
     recordButton.setToggleState(session.isRecording(), juce::dontSendNotification);
     recordButton.setTooltip(withShortcut(commands.find(command::record)->name, commands.shortcut(command::record), "  ("));
     updateCaptureButton();
@@ -2573,6 +2576,17 @@ juce::PopupMenu MainComponent::rulerRowsMenu() const
             item.isEnabled = commands.enabled(id);
             menu.addItem(std::move(item));
         }
+    // D06.1: the chord track is shown from the same menu.
+    menu.addSectionHeader("Chords");
+    if (const auto* entry = commands.find(command::showChordTrack))
+    {
+        juce::PopupMenu::Item item(entry->name);
+        item.itemID = command::showChordTrack;
+        item.shortcutKeyDescription = commands.shortcut(command::showChordTrack);
+        item.isEnabled = commands.enabled(command::showChordTrack);
+        item.isTicked = session.chordLaneShown();
+        menu.addItem(std::move(item));
+    }
     // D53: the arrangement track is added from the same menu as a marker track.
     menu.addSectionHeader("Arrangement");
     for (const auto id : { command::showArrangementTrack })

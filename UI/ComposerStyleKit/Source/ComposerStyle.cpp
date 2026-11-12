@@ -151,6 +151,10 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             p.startNewSubPath(10, 5); p.lineTo(10, 15);
             solid.addTriangle(10, 5, 6.5f, 9, 13.5f, 9); solid.addTriangle(10, 15, 6.5f, 11, 13.5f, 11); break;
         // A flag on its pole: the marker lanes.
+        // D06: three stacked note heads on a stem: the chord lane.
+        case Icon::chord:
+            solid.addEllipse(4, 13, 6, 4); solid.addEllipse(4, 8.5f, 6, 4); solid.addEllipse(4, 4, 6, 4);
+            p.startNewSubPath(10, 15); p.lineTo(10, 2); break;
         case Icon::marker:
             p.startNewSubPath(5, 18); p.lineTo(5, 2);
             solid.startNewSubPath(5.75f, 2.5f); solid.lineTo(16, 5.5f); solid.lineTo(5.75f, 9.5f); solid.closeSubPath(); break;

@@ -67,7 +67,7 @@ juce::Colour foregroundFor(juce::Colour opaqueBackground);
 
 enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
     rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
-    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning };
+    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 // D58: a slot button outlined in `colours::sidechain` while its plugin hears a sidechain.
 void setSidechainOutline(juce::Button&, bool);

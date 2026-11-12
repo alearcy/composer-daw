@@ -4,6 +4,8 @@
 #include "ColourPicker.h"
 #include "SidechainHeader.h"
 #include "QuarantineChecks.h"
+#include "ChordLane.h"
+#include "ChordEditor.h"
 
 namespace composer
 {
@@ -56,6 +58,23 @@ struct LibrarySnapshotChecks
                 x += w * scale + gap;
             }
             write(image, folder, "monitor-states.png");
+        }
+        {
+            // D06.1: the chord lane with the mockup's progression and a selected chord, and the chord editor.
+            session.setChordLaneShown(true);
+            const auto add = [&session](double start, double end, const char* name) { session.addChord(start, end, *chord::parse(name)); };
+            add(0, 8, "C"); add(8, 12, "Am7"); add(12, 16, "Dm9"); add(16, 20, "G7sus4"); add(20, 24, "G7");
+            add(24, 32, "Cmaj7/E"); add(32, 40, "Am"); add(40, 44, "E7(b9)"); add(44, 48, "Am");
+            session.addScaleChange(32, { 9, chord::Mode::harmonicMinor });
+            ChordLane lane(session, 15);
+            lane.setSize(1040, lane.totalHeight());
+            lane.setView(300, 0);
+            lane.select({ 3 });
+            write(on(lane, palette::background, false), folder, "chord-lane.png");
+            ChordEditor editor(session, *chord::parse("G7(b9)/B"), {}, juce::String::fromUTF8("Chord · bar 5"));
+            editor.setLookAndFeel(&main.getLookAndFeel());
+            write(on(editor, palette::surface, true), folder, "chord-editor.png");
+            editor.setLookAndFeel(nullptr);
         }
         auto& engine = *tracktion::Engine::getEngines()[0];
         engine.getPluginManager().createPluginInstance = [](const juce::PluginDescription& d, double, int, juce::String&)

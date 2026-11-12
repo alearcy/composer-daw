@@ -7,6 +7,7 @@
 
 namespace composer
 {
+class ChordLane;
 class Arrangement : public juce::Component
 {
 public:
@@ -104,6 +105,11 @@ public:
     // D45: the marker lanes' keyboard target and selection; the list window shares the selection.
     bool markerKeysTarget() const;
     bool markerHasSelection() const;
+    // D06.1: the chord lane's keyboard target, selection and clipboard.
+    bool chordKeysTarget() const;
+    bool chordHasSelection() const;
+    bool chordCanPaste() const;
+    ChordLane& chordLane() const;
     std::vector<int> selectedMarkers() const;
     void selectMarkers(std::vector<int>);
     // The shared colour picker (tracks, marker tracks, markers): OK applies once, Cancel discards.

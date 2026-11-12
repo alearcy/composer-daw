@@ -964,6 +964,8 @@ struct ChromeChecks
         const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,
                                         command::duplicate, command::deleteSelection, command::legato, // D47
                                         command::addMarkerTrack, command::addMarkerAtPlayhead, command::showMarkerList, // D45
+                                        command::showChordTrack, command::addChordAtPlayhead, command::addScaleChangeAtPlayhead, // D06.1
+                                        command::toggleChordLaneArm,
                                         command::showArrangementTrack, command::addArrangementBlock, command::insertArrangementBlock, // D53
                                         command::toggleArrangementWeld, command::togglePlaylistPlayback, command::flattenPlaylist,
                                         0, // D90: the Locators submenu

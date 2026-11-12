@@ -45,6 +45,7 @@ private:
     friend struct PartRenameChecks;
     friend struct TimecodeChecks;
     friend struct MarkerChecks;
+    friend struct ChordChecks;
     friend struct MultiPartChecks;
     friend struct InlineEditingChecks;
     friend struct LocatorChecks;
@@ -52,7 +53,7 @@ private:
     friend struct MixerChecks;
     friend struct SidechainChecks;
     // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
-    enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, text, racks };
+    enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, chords, text, racks };
     CommandContext commandContext() const;
     bool dispatchCommandKey(const juce::KeyPress&, CommandContext);
     void initialiseCommands();

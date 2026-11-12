@@ -17,7 +17,8 @@ One vector glyph set for every glyph-only control. Glyphs carry no fill tile, bo
 `enum class Icon`: select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play,
 stop, record, rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker,
 arrangement, chain, chainBroken, sendPre, sendPost, panelLeft, scissors, conductor, shape, capture,
-search, warning (D88: a triangle with its mark, drawn in `danger` for a quarantined plugin).
+search, warning (D88: a triangle with its mark, drawn in `danger` for a quarantined plugin), chord
+(D06: three stacked note heads on a stem, the chord lane's header glyph).
 `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
 
 ## Metrics

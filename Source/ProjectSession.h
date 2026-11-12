@@ -4,6 +4,7 @@
 #include "Grid.h"
 #include "MeterMap.h"
 #include "MarkerMap.h"
+#include "ChordMap.h"
 #include "ArrangementTrack.h"
 #include "Locators.h"
 #include "TapTempo.h"
@@ -355,6 +356,38 @@ public:
     bool markerLaneCollapsed(const juce::String& lane) const;
     void setMarkerLaneCollapsed(const juce::String& lane, bool collapsed);
     juce::Result setLoopToMarkerRange(int id);
+    // D06: the global chord lane and its scale row, children of the edit state written through the
+    // edit's undo manager (no schema bump: a document without them has no chords and C major).
+    // Chords never overlap: an added or changed chord trims the ones it covers (chord::place).
+    std::vector<chord::Event> chords() const;
+    std::optional<chord::Event> chordById(int id) const;
+    // The stored scale changes; with none, C major is in force from bar 1.
+    std::vector<chord::ScaleEvent> scaleChanges() const;
+    chord::Scale scaleAt(double beat) const;
+    juce::Result addChord(double start, double end, const chord::Chord&, int* createdId = nullptr);
+    // Several chords as one undo step (a drag of a selection); ids are kept, new ids are added.
+    juce::Result updateChords(const std::vector<chord::Event>& changed, const juce::String& undoName);
+    juce::Result removeChords(const std::vector<int>& ids);
+    // A change at an existing change's start replaces its scale.
+    juce::Result addScaleChange(double start, const chord::Scale&, int* createdId = nullptr);
+    juce::Result updateScaleChange(const chord::ScaleEvent&);
+    juce::Result removeScaleChanges(const std::vector<int>& ids);
+    // Shown, height, collapsed and armed are document view state, saved with it. A new document
+    // hides the lane, like the arrangement track; arming it shows it.
+    bool chordLaneShown() const { return chordLaneView.shown; }
+    void setChordLaneShown(bool shown) { chordLaneView.shown = shown; }
+    int chordLaneHeight() const { return chordLaneView.height; }
+    void setChordLaneHeight(int logicalPixels) { chordLaneView.height = std::clamp(logicalPixels, chord::minimumHeight, chord::maximumHeight); }
+    bool chordLaneCollapsed() const { return chordLaneView.collapsed; }
+    void setChordLaneCollapsed(bool collapsed) { chordLaneView.collapsed = collapsed; }
+    bool chordLaneArmed() const { return chordLaneView.armed; }
+    void setChordLaneArmed(bool armed);
+    // The chord held on any MIDI input now (held and sustained keys), for the lane's display and
+    // the chord editor. Read on the message thread from counters the MIDI thread writes.
+    std::vector<int> chordInputPitches() const;
+    std::optional<chord::Chord> playedChord() const { return chord::recognise(chordInputPitches()); }
+    // Armed chord recording: polled by the host's UI timer while recording; Stop commits it.
+    void updateChordRecording();
     // Host hook: keys a focused plugin window does not consume reach the project's command registry.
     std::function<bool(const juce::KeyPress&)> onPluginWindowKey;
     // Host hook (D58): the header bar a sidechain-capable plugin's window shows above its editor.
@@ -1337,6 +1370,21 @@ private:
     tracktion::MPESourceID auditionSource = tracktion::createUniqueMPESourceID();
     void syncLiveInputFeedback();
     void detachLiveInputFeedback();
+    // D06: every physical MIDI input, for chord recognition; same thread rules as liveFeedback.
+    struct ChordInput;
+    std::unique_ptr<ChordInput> chordInput;
+    std::vector<tracktion::PhysicalMidiInputDevice*> chordInputDevices;
+    void syncChordInput();
+    void detachChordInput();
+    struct ChordLaneView { int height = chord::defaultHeight; bool shown = false, collapsed = false, armed = false; } chordLaneView;
+    // Armed chord recording: the pass being heard and what earlier loop passes heard.
+    std::optional<chord::Recorder> chordTake;
+    std::vector<chord::Event> chordTakeEvents;
+    double chordTakeLastBeat = 0, chordTakeStart = 0;
+    bool chordTakeOnly = false; // a take with no MIDI track: the transport plays, only chords record
+    void beginChordTake();
+    void commitChordTake(bool insideTakeTransaction);
+    juce::ValueTree chordList(bool create);
     tap::Sequence tapSequence;
     const tracktion::Edit* tapEdit = nullptr;
     // Held while a D40 sequence is writing, so Tracktion's idle timer cannot split its undo step.
@@ -1573,6 +1621,7 @@ private:
     mutable std::vector<std::pair<juce::String, juce::String>> cachedAudioInputKeys;
     void cancelInstrumentLoad();
     void rememberDocument(const juce::File&);
+    friend struct ChordChecks; // D06.1: writes damaged chord items straight into the edit state
     friend struct TakesChecks; // D66: drives the Stop placement without a MIDI device
     friend struct StartupStorageChecks; // D98: seeds D97-era application properties
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;

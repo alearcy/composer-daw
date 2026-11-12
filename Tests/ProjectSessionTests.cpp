@@ -65,6 +65,7 @@ void require(bool condition, const char* message)
 #include "TempoTrackChecks.h"
 #include "TimecodeChecks.h"
 #include "MarkerChecks.h"
+#include "ChordChecks.h"
 #include "LocatorChecks.h"
 #include "MultiPartChecks.h"
 #include "FitViewChecks.h"
@@ -101,6 +102,13 @@ int main(int argc, char** argv)
             composer::checkQuarantine(directory);
             composer::QuarantineUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--chords")
+        {
+            checkChords(directory);
+            directory.deleteRecursively();
+            std::cout << "Chord checks passed\n";
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--takes")
@@ -177,6 +185,7 @@ int main(int argc, char** argv)
         checkTempoTrack(directory);
         composer::TimecodeChecks::run(directory);
         checkMarkers(directory);
+        checkChords(directory);
         composer::LocatorChecks::run(directory);
         composer::MultiPartChecks::run(directory);
         composer::TakesChecks::run(directory);
