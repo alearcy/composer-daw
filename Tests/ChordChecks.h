@@ -909,6 +909,176 @@ struct ChordChecks
         }
         else std::cout << "D06.3: the Replace prompt was not shown as a modal alert here; its answer is unchecked\n";
     }
+    // ---- D68: split a chord into one track per note -----------------------------------------------
+    static std::vector<int> trackPitches(const ProjectSession& s, int track)
+    {
+        std::vector<int> pitches;
+        for (const auto& part : s.parts())
+            if (part.track == track)
+                for (const auto& n : s.notes(part.identity)) pitches.push_back(n.value.pitch);
+        return pitches;
+    }
+    static void voiceTracks(const juce::File& directory)
+    {
+        using Pitches = std::vector<int>;
+        ProjectSession s(directory.getChildFile("VoiceTracks"));
+        const auto part = partStarting(s, 0);
+        s.selectPart(part);
+        const auto name = s.trackNames()[0];
+        const auto notes = addAll(s, { { 0, 4, 60, 90 }, { 0, 4, 64, 91 }, { 0, 4, 67, 92 }, { 0, 4, 71, 93 },
+                                       { 4, 4, 62, 90 }, { 4, 4, 65, 90 }, { 4, 4, 69, 90 } });
+        int voices = 0;
+        require(s.voicesToSplit(notes, voices).wasOk() && voices == 4, "A seventh then a triad: four voices");
+        const auto tracksBefore = s.trackNames().size();
+        require(s.splitIntoVoiceTracks(notes, true).wasOk() && s.trackNames().size() == tracksBefore + 4, "Keep: four new tracks");
+        require(s.trackNames()[1] == name + " Voice 1" && s.trackNames()[4] == name + " Voice 4", "Named and placed below the source, top first");
+        for (int t = 1; t <= 4; ++t)
+            require(s.role(s.trackIdentity(t)) == ProjectSession::TrackRole::hybrid && s.instrumentName(s.trackIdentity(t)) == "None",
+                    "Each voice is a MIDI track with no instrument");
+        require(trackPitches(s, 1) == Pitches({ 71, 69 }) && trackPitches(s, 2) == Pitches({ 67, 65 }) && trackPitches(s, 3) == Pitches({ 64, 62 })
+                    && trackPitches(s, 4) == Pitches({ 60 }), "Top-down voices; the lowest rests under the triad");
+        juce::String sourceName;
+        for (const auto& p : s.parts()) if (p.identity == part) sourceName = p.name;
+        for (const auto& p : s.parts())
+            if (p.track == 2) require(p.name == sourceName && near(p.start, 0) && near(p.length, 16), "A part per source part, same place and name");
+        require(s.notes(part).size() == 7, "Keep leaves the originals");
+        bool velocityKept = false;
+        for (const auto& p : s.parts())
+            if (p.track == 2) for (const auto& n : s.notes(p.identity)) if (n.value.pitch == 67) velocityKept = n.value.velocity == 92 && near(n.value.start, 0) && near(n.value.duration, 4);
+        require(velocityKept, "A note keeps its start, length and velocity");
+        require(s.edit->getUndoManager().getUndoDescription() == "Split chord into tracks", "One named undo step");
+        require(s.undo() && s.trackNames().size() == tracksBefore && s.notes(part).size() == 7, "One undo removes the tracks");
+        require(s.splitIntoVoiceTracks(notes, false).wasOk() && s.notes(part).empty() && partStarting(s, 0).isValid()
+                    && trackPitches(s, 1) == Pitches({ 71, 69 }),
+                "Delete removes the originals and keeps the part");
+        require(s.undo() && s.trackNames().size() == tracksBefore && s.notes(part).size() == 7, "Undo restores the deleted notes");
+
+        // Refusals: nothing to split, no notes.
+        const auto line = addAll(s, { { 8, 1, 72, 90 }, { 9, 1, 74, 90 } });
+        require(s.voicesToSplit(line, voices).failed() && s.splitIntoVoiceTracks(line, true).failed() && s.trackNames().size() == tracksBefore,
+                "Notes that never overlap are not split");
+        require(s.voicesToSplit({}, voices).failed(), "No notes are refused");
+
+        // The chord-track entry: the write settings' voicing, one track per voice.
+        require(s.addChord(16, 20, named("C")).wasOk() && s.addChord(20, 24, named("F")).wasOk(), "Two chords");
+        s.setChordWriteSettings({});
+        require(s.chordVoiceCount(s.chords()) == 3, "A close triad progression has three voices");
+        require(s.writeChordsToVoiceTracks(s.trackIdentity(0), s.chords()).wasOk() && s.trackNames().size() == tracksBefore + 3,
+                "Write chords to tracks creates three tracks");
+        require(trackPitches(s, 1) == Pitches({ 67, 69 }) && trackPitches(s, 2) == Pitches({ 64, 65 }) && trackPitches(s, 3) == Pitches({ 60, 60 }),
+                "The voice-led close voicing, top voice first");
+        require(s.undo() && s.trackNames().size() == tracksBefore, "One undo");
+        require(s.writeChordsToVoiceTracks({}, s.chords()).wasOk(), "Write chords to tracks with no track");
+        const auto names = s.trackNames();
+        const int first = names.indexOf("Chords Voice 1");
+        require(first > static_cast<int>(tracksBefore) - 2 && names[first + 1] == "Chords Voice 2" && names[first + 2] == "Chords Voice 3",
+                "Without a track the voices go to the end (before the master), top first");
+        s.undo();
+        auto settings = s.chordWriteSettings();
+        settings.trackPerVoice = true;
+        s.setChordWriteSettings(settings);
+        const auto file = directory.getChildFile("VoiceTracks.composer");
+        require(s.save(file).wasOk() && s.open(file).wasOk() && s.chordWriteSettings().trackPerVoice, "One track per voice is remembered");
+
+        // The command and the dialog.
+        MainComponent main(directory.getChildFile("VoiceTracksDialog"));
+        main.setSize(1240, 864);
+        auto& m = main.session;
+        const auto* entry = main.commands.find(command::splitChordIntoTracks);
+        require(entry != nullptr && entry->category == "Chords" && entry->description.isNotEmpty() && entry->defaults.isEmpty(),
+                "Split chord into tracks is in the registry under Chords, with no default key");
+        require(m.addChord(16, 20, named("C")).wasOk() && m.addChord(20, 24, named("F")).wasOk(), "Two chords");
+        main.arrangement.writeChords({}, m.chords(), {}, true);
+        auto* panel = main.arrangement.chordWriter().panel();
+        require(panel != nullptr && !panel->targetTrack().isValid() && panel->settings().trackPerVoice && !panel->trackPerVoice.isEnabled()
+                    && panel->outcome().startsWith("Creates 3 tracks at the end"),
+                "With no MIDI track the dialog writes one track per voice");
+        const auto before = m.trackNames().size();
+        panel->onWrite();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        require(m.trackNames().size() == before + 3 && !m.chordWriteSettings().trackPerVoice,
+                "Write creates the tracks; the forced choice is not remembered");
+        m.selectTrack(0);
+        main.arrangement.writeChords(m.trackIdentity(0), m.chords(), {}, true);
+        panel = main.arrangement.chordWriter().panel();
+        require(panel != nullptr && panel->trackPerVoice.isEnabled() && !panel->settings().trackPerVoice && panel->outcome().startsWith("Creates a part"),
+                "With a MIDI track the checkbox is the composer's");
+        panel->trackPerVoice.setToggleState(true, juce::sendNotificationSync);
+        require(panel->outcome().startsWith("Creates 3 tracks below " + m.trackNames()[0]), "Checked, the outcome names the new tracks");
+        panel->onCancel();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+    }
+
+    // ---- D69: scale-constrained pitch quantisation ----------------------------------------------
+    static void pitchToScale(const juce::File& directory)
+    {
+        using Pitches = std::vector<int>;
+        ProjectSession s(directory.getChildFile("PitchToScale"));
+        const auto part = partStarting(s, 0);
+        s.selectPart(part);
+        require(s.addScaleChange(8, { 2, chord::Mode::major }).wasOk(), "D major from beat 8");
+        const auto notes = addAll(s, { { 0, 1, 61, 80 }, { 1, 2, 64, 81 }, { 2, 1, 66, 82 }, { 9, 1.5, 65, 83 }, { 10, 1, 66, 84 } });
+        int moved = 0;
+        require(s.quantisePitchToScale(notes, moved).wasOk() && moved == 3, "Three out-of-scale notes move");
+        Pitches pitches;
+        for (const auto& n : s.notes(part)) pitches.push_back(n.value.pitch);
+        require(pitches == Pitches({ 60, 64, 65, 64, 66 }), "Each note uses the scale at its start, ties downward");
+        bool kept = false;
+        for (const auto& n : s.notes(part))
+            if (near(n.value.start, 9)) kept = n.value.pitch == 64 && near(n.value.duration, 1.5) && n.value.velocity == 83;
+        require(kept, "Only the pitch changes");
+        require(s.edit->getUndoManager().getUndoDescription() == "Quantise pitch to scale", "One named undo step");
+        require(s.quantisePitchToScale(notes, moved).failed() && moved == 0, "Every note already in the scale is refused");
+        require(s.undo(), "Undo");
+        pitches.clear();
+        for (const auto& n : s.notes(part)) pitches.push_back(n.value.pitch);
+        require(pitches == Pitches({ 61, 64, 66, 65, 66 }), "One undo restores every pitch");
+        require(s.quantisePitchToScale({}, moved).failed(), "No notes are refused");
+
+        // The command: the selected notes, else every note of the selected parts.
+        MainComponent main(directory.getChildFile("PitchToScaleCommand"));
+        main.setSize(1240, 864);
+        auto& m = main.session;
+        const auto* entry = main.commands.find(command::quantisePitchToScale);
+        require(entry != nullptr && entry->category == "Chords" && entry->description.isNotEmpty() && entry->defaults.isEmpty(),
+                "Quantise pitch to scale is in the registry under Chords, with no default key");
+        const auto mainPart = partStarting(m, 0);
+        m.selectPart(mainPart);
+        addAll(m, { { 0, 1, 61, 90 }, { 1, 1, 63, 90 } });
+        require(main.commands.invoke(command::quantisePitchToScale), "The command runs on the selected part");
+        pitches.clear();
+        for (const auto& n : m.notes(mainPart)) pitches.push_back(n.value.pitch);
+        require(pitches == Pitches({ 60, 62 }), "Every note of the selected part moves");
+
+        // The note context menu: a right-click on a note outside the selection selects it, then asks for the menu.
+        main.editorOpen = true;
+        main.refresh();
+        const auto lone = addAll(m, { { 4, 1, 66, 90 } });
+        main.refresh();
+        auto& roll = main.roll;
+        juce::Viewport* rollViewport = nullptr;
+        for (auto* child : roll.getChildren()) if (auto* v = dynamic_cast<juce::Viewport*>(child)) rollViewport = v;
+        require(rollViewport != nullptr && rollViewport->getViewedComponent() != nullptr, "The roll's canvas");
+        auto& canvas = *rollViewport->getViewedComponent();
+        int menus = 0;
+        roll.onNoteMenu = [&menus](juce::Point<int>) { ++menus; };
+        const auto right = [&canvas](juce::Point<float> point)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), point,
+                                    juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier), 1.0f, 0, 0, 0, 0,
+                                    &canvas, &canvas, now, point, now, 1, false);
+        };
+        roll.setSelectedNotes({});
+        canvas.mouseDown(right({ 2.0f, 2.0f }));
+        require(menus == 0, "A right-click on empty grid with nothing selected opens no menu");
+        canvas.mouseDown(right(roll.noteBounds({ 4, 1, 66, 90 }).getCentre()));
+        require(menus == 1 && roll.selectedNotes().size() == 1 && roll.selectedNotes()[0].identity == lone[0],
+                "A right-click on a note selects it and opens the note menu");
+        require(main.commands.invoke(command::quantisePitchToScale) && m.notes(mainPart).back().value.pitch == 65,
+                "The menu's command acts on the note selection only");
+    }
+
 };
 }
 
@@ -923,4 +1093,6 @@ static void checkChords(const juce::File& directory)
     composer::ChordChecks::writeDialog(directory);
     composer::ChordChecks::fromNotes(directory);
     composer::ChordChecks::pianoRoll(directory);
+    composer::ChordChecks::voiceTracks(directory);
+    composer::ChordChecks::pitchToScale(directory);
 }

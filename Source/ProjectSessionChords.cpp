@@ -361,7 +361,7 @@ namespace
 {
 const char* const writeProperties[] { "composerChordInversion", "composerChordSpread", "composerChordTopNote",
     "composerChordVoiceLeading", "composerChordSeparateBass", "composerChordBassOctave", "composerChordDoubleRoot",
-    "composerChordRhythm", "composerChordFeel", "composerChordGate", "composerChordVelocity" };
+    "composerChordRhythm", "composerChordFeel", "composerChordGate", "composerChordVelocity", "composerChordTrackPerVoice" };
 const juce::Identifier playViaProperty ("composerChordPlayVia");
 
 // The notes of a part whose project start lies inside [from, to).
@@ -394,6 +394,7 @@ void ProjectSession::readChordWriteState()
     s.feel = static_cast<chord::Feel>(std::clamp(number(writeProperties[8], 0), 0, chord::feelCount - 1));
     s.gate = number(writeProperties[9], d.gate);
     s.velocity = number(writeProperties[10], d.velocity);
+    s.trackPerVoice = flag(writeProperties[11], d.trackPerVoice);
     chordWrite = chord::clamped(s);
     chordPlayViaID = te::EditItemID::fromVar(state[playViaProperty]);
 }
@@ -403,7 +404,7 @@ void ProjectSession::writeChordWriteState()
     auto& state = edit->state;
     const auto& s = chordWrite;
     const juce::var values[] { s.inversion, static_cast<int>(s.spread), s.topNote, s.voiceLeading, s.separateBass, s.bassOctave,
-                               s.doubleRoot, static_cast<int>(s.rhythm), static_cast<int>(s.feel), s.gate, s.velocity };
+                               s.doubleRoot, static_cast<int>(s.rhythm), static_cast<int>(s.feel), s.gate, s.velocity, s.trackPerVoice };
     for (size_t i = 0; i < std::size(values); ++i) state.setProperty(writeProperties[i], values[i], nullptr);
     // A target that no longer exists is saved as None.
     if (auto* target = chordPlayViaTrack()) state.setProperty(playViaProperty, target->itemID.toVar(), nullptr);
@@ -662,5 +663,186 @@ void ProjectSession::setChordGesturesUseCommand(bool useCommand)
     auto& properties = engine->getPropertyStorage().getPropertiesFile();
     properties.setValue("chordGesturesUseCommand", useCommand);
     properties.saveIfNeeded();
+}
+}
+
+// ---- D68: split a chord into one track per note -----------------------------------------------------
+
+namespace composer
+{
+juce::Result ProjectSession::voiceNotes(const std::vector<juce::ValueTree>& notes, std::vector<VoiceNote>& result) const
+{
+    result.clear();
+    if (!edit) return juce::Result::fail("No composition is open.");
+    if (isRecording()) return juce::Result::fail("Stop recording before splitting notes into tracks.");
+    const te::Track* owner = nullptr;
+    for (const auto& note : notes)
+    {
+        if (!note.isValid() || !note.hasType(te::IDs::NOTE)) continue;
+        auto* part = findPart(partOfNote(note));
+        if (!part) continue;
+        if (owner && part->getTrack() != owner) return juce::Result::fail("Select notes of one track to split.");
+        owner = part->getTrack();
+        const double start = part->getContentStartBeat().inBeats() + static_cast<double>(note[te::IDs::b]);
+        result.push_back({ note, part, { start, start + static_cast<double>(note[te::IDs::l]), static_cast<int>(note[te::IDs::p]) } });
+    }
+    if (result.empty()) return juce::Result::fail("Select notes or MIDI parts to split into tracks.");
+    return juce::Result::ok();
+}
+
+juce::Result ProjectSession::voicesToSplit(const std::vector<juce::ValueTree>& notes, int& voices) const
+{
+    voices = 0;
+    std::vector<VoiceNote> found;
+    if (auto result = voiceNotes(notes, found); result.failed()) return result;
+    std::vector<chord::HeldNote> held;
+    for (const auto& n : found) held.push_back(n.held);
+    voices = chord::splitVoices(held).voices;
+    if (voices < 2) return juce::Result::fail("Nothing to split: the notes never overlap.");
+    return juce::Result::ok();
+}
+
+te::AudioTrack* ProjectSession::insertVoiceTrack(const juce::String& name, te::AudioTrack* after, te::AudioTrack* folderOf)
+{
+    auto* track = insertChannel(name, TrackRole::hybrid);
+    if (!track) return nullptr;
+    if (after) edit->moveTrack(track, te::TrackInsertPoint(*after, false));
+    if (folderOf)
+        if (const auto folder = folderOf->state[trackFolder::trackProperty].toString(); folder.isNotEmpty())
+            track->state.setProperty(trackFolder::trackProperty, folder, &edit->getUndoManager());
+    return track;
+}
+
+juce::Result ProjectSession::splitIntoVoiceTracks(const std::vector<juce::ValueTree>& notes, bool keepOriginals)
+{
+    int voices = 0;
+    if (auto result = voicesToSplit(notes, voices); result.failed()) return result;
+    std::vector<VoiceNote> found;
+    voiceNotes(notes, found);
+    std::vector<chord::HeldNote> held;
+    for (const auto& n : found) held.push_back(n.held);
+    const auto split = chord::splitVoices(held);
+    auto* owner = dynamic_cast<te::AudioTrack*>(found.front().part->getTrack());
+    if (!owner) return juce::Result::fail("Track no longer exists.");
+    // The source parts in timeline order, each once.
+    std::vector<te::MidiClip*> parts;
+    for (const auto& n : found)
+        if (std::find(parts.begin(), parts.end(), n.part) == parts.end()) parts.push_back(n.part);
+    std::sort(parts.begin(), parts.end(), [](te::MidiClip* a, te::MidiClip* b) { return a->getPosition().getStart() < b->getPosition().getStart(); });
+    auto& history = edit->getUndoManager();
+    history.beginNewTransaction("Split chord into tracks");
+    auto* after = owner;
+    for (int voice = 0; voice < split.voices; ++voice)
+    {
+        auto* track = insertVoiceTrack(owner->getName() + " Voice " + juce::String(voice + 1), after, owner);
+        if (!track) { history.undoCurrentTransactionOnly(); return juce::Result::fail("Unable to create the track."); }
+        after = track;
+        for (auto* source : parts)
+        {
+            auto copy = te::insertMIDIClip(*track, source->getName(), source->getPosition().time);
+            if (!copy) { history.undoCurrentTransactionOnly(); return juce::Result::fail("Could not create the part."); }
+            const double origin = copy->getContentStartBeat().inBeats();
+            auto sequence = copy->getSequence().state;
+            for (size_t i = 0; i < found.size(); ++i)
+            {
+                if (found[i].part != source || split.voiceOf[i] != voice) continue;
+                // The note keeps its per-note data; only its place in the new part changes.
+                auto event = found[i].note.createCopy();
+                event.setProperty(te::IDs::b, found[i].held.start - origin, nullptr);
+                sequence.appendChild(event, &history);
+            }
+        }
+    }
+    if (!keepOriginals)
+        for (auto& n : found)
+            if (auto parent = n.note.getParent(); parent.isValid()) parent.removeChild(n.note, &history);
+    reconcileRouting();
+    modified = true;
+    return juce::Result::ok();
+}
+
+int ProjectSession::chordVoiceCount(const std::vector<chord::Event>& events) const
+{
+    std::vector<chord::HeldNote> held;
+    for (const auto& n : chord::render(chord::sorted(events), chordWrite)) held.push_back({ n.start, n.start + n.length, n.pitch });
+    return chord::splitVoices(held).voices;
+}
+
+juce::Result ProjectSession::writeChordsToVoiceTracks(const juce::ValueTree& below, const std::vector<chord::Event>& events)
+{
+    if (!edit) return juce::Result::fail("No composition is open.");
+    if (isRecording()) return juce::Result::fail("Stop recording before writing chords.");
+    const auto ordered = chord::sorted(events);
+    const auto notes = chord::render(ordered, chordWrite);
+    if (notes.empty()) return juce::Result::fail("Select the chords to write first.");
+    const auto [from, to] = chord::span(ordered);
+    if (!std::isfinite(from) || !std::isfinite(to) || from < 0 || !beatIsReachable(to))
+        return juce::Result::fail("The chords lie outside the project range.");
+    std::vector<chord::HeldNote> held;
+    for (const auto& n : notes) held.push_back({ n.start, n.start + n.length, n.pitch });
+    const auto split = chord::splitVoices(held);
+    te::AudioTrack* owner = nullptr;
+    for (auto* candidate : channelTracks(*edit))
+        if (below.isValid() && candidate->state == below) owner = candidate;
+    const auto base = owner ? owner->getName() : juce::String("Chords");
+    auto& history = edit->getUndoManager();
+    history.beginNewTransaction("Write chords to tracks");
+    auto* after = owner;
+    te::AudioTrack* first = nullptr;
+    const auto range = edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(from), te::BeatPosition::fromBeats(to) });
+    for (int voice = 0; voice < split.voices; ++voice)
+    {
+        auto* track = insertVoiceTrack(base + " Voice " + juce::String(voice + 1), after, owner);
+        if (!track) { history.undoCurrentTransactionOnly(); return juce::Result::fail("Unable to create the track."); }
+        after = track;
+        if (!first) first = track;
+        auto part = te::insertMIDIClip(*track, "Chords", range);
+        if (!part) { history.undoCurrentTransactionOnly(); return juce::Result::fail("Could not create the part."); }
+        const double origin = part->getContentStartBeat().inBeats();
+        auto& sequence = part->getSequence();
+        for (size_t i = 0; i < notes.size(); ++i)
+            if (split.voiceOf[i] == voice)
+                sequence.addNote(notes[i].pitch, te::BeatPosition::fromBeats(notes[i].start - origin),
+                                 te::BeatDuration::fromBeats(notes[i].length), notes[i].velocity, 0, &history);
+    }
+    reconcileRouting();
+    if (first) setActiveTrack(first->state);
+    modified = true;
+    return juce::Result::ok();
+}
+}
+
+// ---- D69: scale-constrained pitch quantisation ------------------------------------------------------
+
+namespace composer
+{
+juce::Result ProjectSession::quantisePitchToScale(const std::vector<juce::ValueTree>& notes, int& moved)
+{
+    moved = 0;
+    if (!edit) return juce::Result::fail("No composition is open.");
+    if (isRecording()) return juce::Result::fail("Stop recording before quantising pitch.");
+    std::vector<std::pair<te::MidiNote*, int>> changes;
+    bool any = false;
+    for (const auto& state : notes)
+    {
+        if (!state.isValid() || !state.hasType(te::IDs::NOTE)) continue;
+        auto* part = findPart(partOfNote(state));
+        if (!part) continue;
+        auto* note = part->getSequence().getNoteFor(state);
+        if (!note) continue;
+        any = true;
+        const auto scale = scaleAt(part->getContentStartBeat().inBeats() + note->getStartBeat().inBeats());
+        if (const auto pitch = chord::toScale(scale, note->getNoteNumber()); pitch != note->getNoteNumber())
+            if (std::none_of(changes.begin(), changes.end(), [note](const auto& c) { return c.first == note; }))
+                changes.emplace_back(note, pitch);
+    }
+    if (!any) return juce::Result::fail("Select notes or MIDI parts to quantise to the scale.");
+    if (changes.empty()) return juce::Result::fail("Every note is already in the scale.");
+    auto& history = edit->getUndoManager();
+    history.beginNewTransaction("Quantise pitch to scale");
+    for (const auto& [note, pitch] : changes) note->setNoteNumber(pitch, &history);
+    moved = static_cast<int>(changes.size());
+    modified = true;
+    return juce::Result::ok();
 }
 }

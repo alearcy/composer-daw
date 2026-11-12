@@ -134,7 +134,11 @@ enum ID
     // D06.3: the piano roll's harmony and the chord track from notes.
     chordTrackFromSelection, toggleScaleRows, foldOff, foldToScale, foldToUsedNotes, toggleOutOfChordNotes,
     // D101: the track band's search (arrangement or mixer) and its "+" creation menu.
-    findTrack, showAddTrackMenu
+    findTrack, showAddTrackMenu,
+    // D68: split a chord into one track per note.
+    splitChordIntoTracks,
+    // D69: scale-constrained pitch quantisation.
+    quantisePitchToScale
 };
 }
 

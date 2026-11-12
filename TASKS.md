@@ -20,9 +20,7 @@ A spec in `Specs/` that this list does not link is done.
 
 **6 Recording and takes.** Done.
 
-**7 Chords and composition**
-- D68 — Split a chord into one track per note
-- D69 — Scale-constrained pitch quantisation
+**7 Chords and composition.** Done.
 
 **8 Audio** — needs its own `UI/` pass before implementation
 - [D05 — Audio editing](Specs/D05-Audio-Editing.md) — import, waveform, move, split, trim

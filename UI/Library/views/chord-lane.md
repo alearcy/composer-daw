@@ -78,7 +78,7 @@ sevenths) with name and numeral. Cancel and the primary OK at the bottom right. 
 Escape or a click outside cancels. A chord played on any MIDI input fills the editor.
 
 ## Write chords to track (dialog)
-Snapshot: `snapshots/chord-write-dialog.png`. A 640 × 470 dialog window (not modal). Bold 16 px
+Snapshot: `snapshots/chord-write-dialog.png`. A 640 × 498 dialog window (not modal). Bold 16 px
 title; right, in 11 px `secondary`, "track · bars a–b · Dm9 → G7sus4 → G7". Three sections under
 [section headings](../components/caption-and-heading.md) with 10 px `secondary` row captions:
 - **Voicing** — INVERSION: a [segmented control](../components/segmented-control.md) Root | 1st |
@@ -86,7 +86,10 @@ title; right, in 11 px `secondary`, "track · bars a–b · Dm9 → G7sus4 → G
   [text buttons](../components/text-button.md) Close, Drop-2, Drop-3, Drop-2+4, Open; TOP NOTE: a
   [menu button](../components/menu-button.md) "Top note at or below: C5 ▾" (octave submenus);
   then [checkboxes](../components/checkbox.md) Voice leading, Separate bass, the menu button
-  "Bass octave: 2 ▾" (enabled with Separate bass) and Double root.
+  "Bass octave: 2 ▾" (enabled with Separate bass) and Double root. OUTPUT (D68): the checkbox
+  **One track per voice** — each voice of the written chords goes to a new MIDI track below the
+  target, top voice first. Without a MIDI track (no track, or not a MIDI one) the title reads "New
+  tracks", the box is checked and disabled, and that forced choice is not stored.
 - **Rhythm** — VALUE: lit text buttons Sustain, 1/1, 1/2, 1/4, 1/8, 1/16 and a segmented control
   Straight | Triplet | Dotted; GATE · VELOCITY: two stepper fields ("90 %", "72") with the hint
   "Gate applies to grid values only". Sustain disables the feel and the gate.
@@ -94,13 +97,23 @@ title; right, in 11 px `secondary`, "track · bars a–b · Dm9 → G7sus4 → G
   track's colour, a `grid` line and the chord name (10 px `secondary`) at each chord, and
   "Total movement: N semitones" bottom right. It follows every control live.
 Bottom: what the write does in 11 px `secondary` ("Creates a part over bars 4–6", "Extends “name” to
-cover bars 4–6", "Writes into “name”, bars 4–6"), then Cancel and the primary Write. Return writes,
+cover bars 4–6", "Writes into “name”, bars 4–6", "Creates 3 tracks below Strings, bars 4–6", "Creates 3 tracks
+at the end, bars 4–6"), then Cancel and the primary Write. Return writes,
 Escape cancels. The settings are stored with the document on Write.
 
 The **conflict prompt** is the kit alert: title "<track> already has notes there", message "N notes
 in “part”. Replace removes them; Add keeps them and writes the chords on top.", buttons Replace
 (default), Add, Cancel. It appears for the command, a drop and Stamp chord alike, only when the
-written range already holds notes.
+written range already holds notes. One track per voice never asks: its tracks are new.
+
+**Split chord into tracks** (D68, notes or parts → tracks) asks with the kit alert too: title "Split
+into N tracks", message "Each voice goes to a new track below, top voice first. Keep leaves the
+original notes in place; Delete removes them.", buttons Keep (default), Delete, Cancel. The part
+menu lists the command after Duplicate, with its live binding.
+
+**Quantise pitch to scale** (D69, notes or parts) has no dialog or alert: it reports "N notes moved to
+the scale." in the status line. The part menu lists it after Split chord into tracks, with its live
+binding.
 
 ## Do / Don't
 - Do keep harmony on the lane and voicing in the write-to-track dialog (D06.2).

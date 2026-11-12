@@ -368,6 +368,69 @@ void pianoRoll()
     require(!outOfChord({ { 1, 0, 4, *parse("C/D") } }, 0, 62), "A slash bass is a chord tone");
 }
 
+// D68: one track per voice, top-down by polyphony.
+void voiceSplit()
+{
+    const auto split = [](std::vector<HeldNote> n) { return splitVoices(n); };
+    {
+        const auto r = split({ { 0, 1, 60 }, { 0, 1, 64 }, { 0, 1, 67 }, { 1, 2, 60 }, { 1, 2, 64 }, { 1, 2, 67 } });
+        require(r.voices == 3 && r.voiceOf == std::vector<int>({ 2, 1, 0, 2, 1, 0 }), "Equal triads: top note is voice 1");
+    }
+    {
+        const auto r = split({ { 0, 1, 60 }, { 0, 1, 64 }, { 0, 1, 67 }, { 0, 1, 71 }, { 1, 2, 62 }, { 1, 2, 65 }, { 1, 2, 69 } });
+        require(r.voices == 4 && r.voiceOf == std::vector<int>({ 3, 2, 1, 0, 2, 1, 0 }), "Seventh then triad: the lowest voice rests");
+    }
+    {
+        const auto r = split({ { 0, 4, 48 }, { 0, 1, 64 }, { 0, 1, 67 }, { 1, 2, 65 }, { 1, 2, 69 } });
+        require(r.voices == 3 && r.voiceOf == std::vector<int>({ 2, 1, 0, 1, 0 }), "A held bass stays in the bottom voice");
+    }
+    {
+        const auto r = split({ { 0, 4, 60 }, { 0, 4, 64 }, { 0, 4, 67 }, { 2, 3, 84 } });
+        require(r.voices == 4 && r.voiceOf == std::vector<int>({ 2, 1, 0, 3 }),
+                "A top note entering over held voices takes the free voice below");
+    }
+    {
+        const auto r = split({ { 0, 1, 60 }, { 0, 1, 60 } });
+        require(r.voices == 2 && r.voiceOf == std::vector<int>({ 0, 1 }), "Unison doubling: the first note given is the upper voice");
+    }
+    {
+        const auto r = split({ { 0, 1, 60 }, { 1, 2, 62 }, { 2, 3, 64 } });
+        require(r.voices == 1, "Notes that never overlap make one voice");
+        require(split({}).voices == 0, "No notes, no voices");
+    }
+    {
+        // Voices never overlap themselves.
+        const std::vector<HeldNote> n { { 0, 3, 72 }, { 0, 1, 60 }, { 0.5, 2, 67 }, { 1, 2.5, 64 }, { 2, 4, 76 }, { 2.5, 3, 55 } };
+        const auto r = splitVoices(n);
+        for (size_t a = 0; a < n.size(); ++a)
+            for (size_t b = a + 1; b < n.size(); ++b)
+                require(r.voiceOf[a] != r.voiceOf[b] || n[a].end <= n[b].start + epsilon || n[b].end <= n[a].start + epsilon,
+                        "Two notes of one voice overlap");
+    }
+}
+
+// D69: the nearest scale pitch, ties downward, inside 0-127.
+void scaleQuantise()
+{
+    const Scale cMajor {}, dMajor { 2, Mode::major }, aHarmonic { 9, Mode::harmonicMinor };
+    for (int p = 0; p < 128; ++p)
+    {
+        const auto q = toScale(cMajor, p);
+        require(inScale(cMajor, q) && std::abs(q - p) <= 1 && q >= 0 && q <= 127, "Every pitch lands on the scale within a semitone");
+        if (inScale(cMajor, p)) require(q == p, "An in-scale note is untouched");
+    }
+    require(toScale(cMajor, 61) == 60 && toScale(cMajor, 66) == 65 && toScale(cMajor, 70) == 69, "C major: ties go down");
+    require(toScale(dMajor, 65) == 64 && toScale(dMajor, 60) == 59 && toScale(dMajor, 62) == 62, "D major: ties go down, degrees stay");
+    // A harmonic minor's augmented second (F to G#) leaves G two semitones from F and one from G#.
+    require(toScale(aHarmonic, 67) == 68 && toScale(aHarmonic, 66) == 65, "Harmonic minor: the nearest degree, not the lower");
+    for (int m = 0; m < modeCount; ++m)
+        for (int key = 0; key < 12; ++key)
+            for (int p = 0; p < 128; ++p)
+                require(inScale({ key, static_cast<Mode>(m) }, toScale({ key, static_cast<Mode>(m) }, p)), "Every mode and key lands on the scale");
+    // E-flat harmonic minor lacks C and C#; A harmonic minor lacks F# and G, and its G# is above 127.
+    require(toScale({ 3, Mode::harmonicMinor }, 0) == 2 && toScale(aHarmonic, 127) == 125, "The range edges take the nearest in-range degree");
+}
+
 int main()
 {
     try
@@ -380,6 +443,8 @@ int main()
         rhythm();
         playback();
         pianoRoll();
+        voiceSplit();
+        scaleQuantise();
         std::cout << "Chord tests passed\n";
         return 0;
     }

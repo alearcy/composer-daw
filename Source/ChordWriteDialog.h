@@ -11,8 +11,11 @@ class ChordWritePanel final : public juce::Component
 {
 public:
     ChordWritePanel(ProjectSession& s, juce::ValueTree t, std::vector<chord::Event> e)
-        : session(s), track(std::move(t)), events(chord::sorted(std::move(e))), value(s.chordWriteSettings())
+        : session(s), track(std::move(t)), events(chord::sorted(std::move(e))), value(s.chordWriteSettings()),
+          remembered(value.trackPerVoice), hasTrack(track.isValid() && s.role(track) == ProjectSession::TrackRole::hybrid)
     {
+        // D68: without a MIDI track the chords can only go to new tracks, one per voice.
+        if (!hasTrack) { track = {}; value.trackPerVoice = true; }
         setTitle("Write chords to track");
         setDescription("Choose the voicing and the rhythm; the preview shows the notes that will be written. "
                        "Return writes, Escape cancels.");
@@ -30,6 +33,8 @@ public:
         voiceLeading.onClick = [this] { value.voiceLeading = voiceLeading.getToggleState(); changed(); };
         separateBass.onClick = [this] { value.separateBass = separateBass.getToggleState(); changed(); };
         doubleRoot.onClick = [this] { value.doubleRoot = doubleRoot.getToggleState(); changed(); };
+        trackPerVoice.onClick = [this] { value.trackPerVoice = trackPerVoice.getToggleState(); remembered = value.trackPerVoice; changed(); };
+        trackPerVoice.setEnabled(hasTrack);
         for (int i = 0; i < rhythms.size(); ++i)
             add(rhythmButtons, rhythms[i], [this, i] { value.rhythm = static_cast<chord::RhythmValue>(i); changed(); });
         feel.onSelect = [this](int i) { value.feel = static_cast<chord::Feel>(i); changed(); };
@@ -50,6 +55,7 @@ public:
         for (juce::Component* c : { static_cast<juce::Component*>(&topButton), static_cast<juce::Component*>(&bassButton),
                                     static_cast<juce::Component*>(&voiceLeading), static_cast<juce::Component*>(&separateBass),
                                     static_cast<juce::Component*>(&doubleRoot), static_cast<juce::Component*>(&feel),
+                                    static_cast<juce::Component*>(&trackPerVoice),
                                     static_cast<juce::Component*>(&cancelButton), static_cast<juce::Component*>(&writeButton) })
             addAndMakeVisible(*c);
         writeButton.setColour(juce::TextButton::buttonColourId, palette::content);
@@ -57,11 +63,13 @@ public:
         cancelButton.addShortcut(juce::KeyPress(juce::KeyPress::escapeKey));
         writeButton.onClick = [this] { if (onWrite) onWrite(); };
         cancelButton.onClick = [this] { if (onCancel) onCancel(); };
-        setSize(640, 470);
+        setSize(640, 498);
         changed();
     }
     std::function<void()> onCancel, onWrite;
     const chord::WriteSettings& settings() const { return value; }
+    // What the document remembers: a choice forced by a missing track is not the composer's.
+    chord::WriteSettings rememberedSettings() const { auto s = value; s.trackPerVoice = remembered; return s; }
     void setSettings(const chord::WriteSettings& s) { value = chord::clamped(s); changed(); }
     const juce::ValueTree& targetTrack() const { return track; }
     const std::vector<chord::Event>& chords() const { return events; }
@@ -69,8 +77,16 @@ public:
     juce::String outcome() const
     {
         const auto [from, to] = chord::span(events);
-        const auto target = session.chordWriteTarget(track, from, to);
         const auto range = barsText(from, to);
+        if (value.trackPerVoice)
+        {
+            std::vector<chord::HeldNote> held;
+            for (const auto& n : chord::render(events, value)) held.push_back({ n.start, n.start + n.length, n.pitch });
+            const int voices = chord::splitVoices(held).voices;
+            return "Creates " + juce::String(voices) + (voices == 1 ? " track " : " tracks ")
+                + (track.isValid() ? "below " + session.trackName(track) : juce::String("at the end")) + ", " + range;
+        }
+        const auto target = session.chordWriteTarget(track, from, to);
         if (!target.part.isValid()) return "Creates a part over " + range;
         const auto name = juce::String::fromUTF8("\xe2\x80\x9c") + target.partName + juce::String::fromUTF8("\xe2\x80\x9d");
         return target.extends ? "Extends " + name + " to cover " + range : "Writes into " + name + ", " + range;
@@ -93,7 +109,7 @@ public:
         for (const auto& e : events) names.add(chord::name(e.chord, session.scaleAt(e.start)));
         g.setColour(palette::secondary);
         g.setFont(11.0f);
-        g.drawText(session.trackName(track) + juce::String::fromUTF8(" \xc2\xb7 ") + barsText(from, to) + juce::String::fromUTF8(" \xc2\xb7 ")
+        g.drawText((track.isValid() ? session.trackName(track) : juce::String("New tracks")) + juce::String::fromUTF8(" \xc2\xb7 ") + barsText(from, to) + juce::String::fromUTF8(" \xc2\xb7 ")
                        + names.joinIntoString(juce::String::fromUTF8(" \xe2\x86\x92 ")),
                    240, 12, getWidth() - 256, 20, juce::Justification::centredRight, true);
         style::paintSectionHeading(g, { 16, voicingTop - 20, 200, 16 }, "Voicing");
@@ -126,6 +142,7 @@ public:
         separateBass.setBounds(left + 116, optionsY, 116, 22);
         bassButton.setBounds(left + 236, optionsY, 120, 22);
         doubleRoot.setBounds(left + 366, optionsY, 110, 22);
+        trackPerVoice.setBounds(left, row("OUTPUT"), 200, 22);
         y += 24;
         rhythmTop = y;
         x = left;
@@ -160,6 +177,7 @@ private:
         voiceLeading.setToggleState(value.voiceLeading, juce::dontSendNotification);
         separateBass.setToggleState(value.separateBass, juce::dontSendNotification);
         doubleRoot.setToggleState(value.doubleRoot, juce::dontSendNotification);
+        trackPerVoice.setToggleState(value.trackPerVoice, juce::dontSendNotification);
         bassButton.setButtonText("Bass octave: " + juce::String(value.bassOctave) + juce::String::fromUTF8(" \xe2\x96\xbe"));
         bassButton.setEnabled(value.separateBass);
         const bool grid = value.rhythm != chord::RhythmValue::sustain;
@@ -225,7 +243,7 @@ private:
             g.drawText(chord::name(e.chord, session.scaleAt(e.start)), juce::roundToInt(xOf(e.start)) + 5, previewArea.getY() + 2,
                        std::max(10, juce::roundToInt(xOf(e.end) - xOf(e.start)) - 8), 14, juce::Justification::centredLeft, true);
         }
-        const auto colour = session.trackColour(track);
+        const auto colour = track.isValid() ? session.trackColour(track) : palette::accent;
         for (const auto& n : notes)
         {
             const float x = xOf(n.start), y = plot.getBottom() - (n.pitch - low + 1) * row;
@@ -245,7 +263,9 @@ private:
     style::SegmentedControl inversion { { "Root", "1st", "2nd", "3rd" } }, feel { { "Straight", "Triplet", "Dotted" } };
     juce::OwnedArray<juce::TextButton> spreadButtons, rhythmButtons;
     juce::TextButton topButton, bassButton, cancelButton { "Cancel" }, writeButton { "Write" };
-    juce::ToggleButton voiceLeading { "Voice leading" }, separateBass { "Separate bass" }, doubleRoot { "Double root" };
+    bool remembered = false, hasTrack = false;
+    juce::ToggleButton voiceLeading { "Voice leading" }, separateBass { "Separate bass" }, doubleRoot { "Double root" },
+        trackPerVoice { "One track per voice" };
     juce::Slider gate, velocity;
     std::vector<std::pair<int, juce::String>> captions;
     juce::Rectangle<int> previewArea;
@@ -266,8 +286,6 @@ public:
     {
         window.reset();
         if (events.empty()) { done(juce::Result::fail("Select the chords to write first.")); return; }
-        if (!track.isValid() || session.role(track) != ProjectSession::TrackRole::hybrid)
-        { done(juce::Result::fail("Select a MIDI track to write the chords to.")); return; }
         auto panel = std::make_unique<ChordWritePanel>(session, track, std::move(events));
         auto* raw = panel.get();
         // Closing defers the delete: the window owns the panel whose button is calling.
@@ -276,11 +294,14 @@ public:
         panel->onCancel = close;
         panel->onWrite = [this, raw, close]
         {
-            session.setChordWriteSettings(raw->settings());
+            const bool perVoice = raw->settings().trackPerVoice;
+            session.setChordWriteSettings(raw->rememberedSettings());
             const auto track = raw->targetTrack();
             const auto chords = raw->chords();
             close();
-            write(track, chords);
+            // D68: one new track per voice, below the target (the write settings voice them).
+            if (perVoice) done(session.writeChordsToVoiceTracks(track, chords));
+            else write(track, chords);
         };
         juce::DialogWindow::LaunchOptions options;
         options.dialogTitle = "Write Chords to Track";

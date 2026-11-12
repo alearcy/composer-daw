@@ -437,6 +437,21 @@ public:
     // step. Replace first removes the track's notes that start inside the range.
     juce::Result writeChords(const juce::ValueTree& track, const std::vector<chord::Event>&, chord::Conflict,
                              const juce::ValueTree& part = {});
+    // D68: split a chord into one track per note. The voices of the given notes (note states, from
+    // the piano roll or the selected parts), all on one track; fails with the reason to show when
+    // there is nothing to split. Splitting writes one new MIDI track per voice (top first, no
+    // instrument) below the source, each with a part per source part, and keeps or deletes the
+    // originals: one undo step.
+    juce::Result voicesToSplit(const std::vector<juce::ValueTree>& notes, int& voices) const;
+    juce::Result splitIntoVoiceTracks(const std::vector<juce::ValueTree>& notes, bool keepOriginals);
+    // The chord-track entry: the events voiced with the write settings, one new track per voice
+    // below `below` (else at the end), each with one part over the range.
+    int chordVoiceCount(const std::vector<chord::Event>&) const;
+    juce::Result writeChordsToVoiceTracks(const juce::ValueTree& below, const std::vector<chord::Event>&);
+    // D69: moves each out-of-scale note of the given notes (note states) to the nearest pitch of the
+    // scale in force at its start, ties downward; only pitch changes. One undo step; `moved` counts
+    // the notes changed. Fails with the reason to show when there is nothing to change.
+    juce::Result quantisePitchToScale(const std::vector<juce::ValueTree>& notes, int& moved);
     // Play via (rule 1a): the instrument track the lane is heard through; invalid = None. A deleted
     // target reads as None. Its notes are published to the playback graph, never written into parts.
     juce::ValueTree chordPlayVia() const;
@@ -1692,6 +1707,11 @@ private:
     friend struct TakesChecks; // D66: drives the Stop placement without a MIDI device
     friend struct StartupStorageChecks; // D98: seeds D97-era application properties
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;
+    // D68: the given notes with their parts and project-beat spans; fails when they cannot be split.
+    struct VoiceNote { juce::ValueTree note; tracktion::MidiClip* part = nullptr; chord::HeldNote held; };
+    juce::Result voiceNotes(const std::vector<juce::ValueTree>& notes, std::vector<VoiceNote>&) const;
+    // D68: a new MIDI track after `after` (else at the end) in its folder; no transaction of its own.
+    tracktion::AudioTrack* insertVoiceTrack(const juce::String& name, tracktion::AudioTrack* after, tracktion::AudioTrack* folderOf);
     void restoreSelection();
     void resetDocumentViewState();
     void restoreDocumentViewState();

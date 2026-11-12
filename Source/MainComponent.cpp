@@ -349,6 +349,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     mixer.onTrackPresetDropped = arrangement.onTrackPresetDropped;
     mixer.onInstrumentDropped = arrangement.onInstrumentDropped;
     roll.onRulerMenu = [this](juce::Point<int> screen) { showRulerRowsMenu(screen); };
+    roll.onNoteMenu = [this](juce::Point<int> screen) { showNoteContextMenu(screen); };
     addAndMakeVisible(editorButton);
     addChildComponent(closeEditorButton);
     closeEditorButton.onClick = [this] { setEditorOpen(false); };
@@ -1263,6 +1264,44 @@ void MainComponent::chordTrackFromSelection()
         .withAssociatedComponent(this).withButton("Replace", 1).withButton("Cancel", 0),
         [write](int choice) { if (choice == 1) write(); });
 }
+// D68: the notes' voices on new tracks; asks whether to keep or delete the originals.
+void MainComponent::splitChordIntoTracks()
+{
+    std::vector<juce::ValueTree> notes;
+    for (const auto& n : roll.selectedNotes()) notes.push_back(n.identity);
+    if (notes.empty())
+        for (const auto& part : session.selectedParts())
+            for (const auto& n : session.notes(part)) notes.push_back(n.identity);
+    int voices = 0;
+    if (const auto check = session.voicesToSplit(notes, voices); check.failed()) { showStatus(check.getErrorMessage(), true); return; }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+        .withTitle("Split into " + juce::String(voices) + " tracks")
+        .withMessage("Each voice goes to a new track below, top voice first. Keep leaves the original notes in place; "
+                     "Delete removes them.")
+        .withAssociatedComponent(this).withButton("Keep", 1).withButton("Delete", 2).withButton("Cancel", 0),
+        [safe, notes, voices](int choice)
+        {
+            if (!safe || choice == 0) return;
+            if (safe->showResult(safe->session.splitIntoVoiceTracks(notes, choice == 1)))
+                safe->showStatus(juce::String(voices) + " voices split into new tracks.");
+            safe->refresh();
+        });
+}
+// D69: one undo step; the status says how many notes moved.
+void MainComponent::quantisePitchToScale()
+{
+    std::vector<juce::ValueTree> notes;
+    for (const auto& n : roll.selectedNotes()) notes.push_back(n.identity);
+    if (notes.empty())
+        for (const auto& part : session.selectedParts())
+            for (const auto& n : session.notes(part)) notes.push_back(n.identity);
+    int moved = 0;
+    if (showResult(session.quantisePitchToScale(notes, moved)))
+        showStatus(juce::String(moved) + (moved == 1 ? " note" : " notes") + " moved to the scale.");
+    refresh();
+}
 void MainComponent::stampChord()
 {
     const auto chord = chord::at(session.chords(), session.positionInBeats());
@@ -1467,6 +1506,24 @@ void MainComponent::showControllerLaneContextMenu()
     juce::Component::SafePointer<MainComponent> safe (this);
     menu.showMenuAsync (menuAnchor::options(nullptr),
                         [safe] (int id) { if (safe && id) safe->commands.invoke (id); });
+}
+// D69: the note commands of the selected notes, each with its live binding.
+void MainComponent::showNoteContextMenu(juce::Point<int> screen)
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&look);
+    for (const auto id : { command::quantisePitchToScale, command::splitChordIntoTracks, command::chordTrackFromSelection })
+        if (const auto* entry = commands.find(id))
+        {
+            juce::PopupMenu::Item item(entry->name);
+            item.itemID = id;
+            item.shortcutKeyDescription = commands.shortcut(id);
+            item.isEnabled = commands.enabled(id);
+            menu.addItem(std::move(item));
+        }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screen.x, screen.y, 1, 1 }),
+                       [safe](int id) { if (safe && id) safe->commands.invoke(id); });
 }
 void MainComponent::editControllerCurvature()
 {

@@ -26,6 +26,7 @@ struct WriteSettings
     Feel feel = Feel::straight;
     int gate = 90;                // percent of a grid step, grid values only
     int velocity = 72;
+    bool trackPerVoice = false;   // D68: each voice of the written chords on a new track of its own
     bool operator==(const WriteSettings&) const = default;
 };
 

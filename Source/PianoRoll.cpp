@@ -254,7 +254,7 @@ struct PianoRoll::Canvas : juce::Component
         if (owner.chordModifier(e.mods) && owner.beginChordGesture(e)) { grabKeyboardFocus(); return; }
         // With Draw or Paint a modified press on empty grid starts the stroke: the chord follows in the drag.
         const bool chordStroke = owner.chordModifier(e.mods) && (owner.tool == Tool::draw || owner.tool == Tool::paint);
-        if (e.mods.isPopupMenu() && !chordStroke) return;
+        if (e.mods.isPopupMenu() && !chordStroke) { owner.popupNoteMenu(e); return; }
         grabKeyboardFocus();
         owner.cancelGesture();
         owner.down = e.position;
@@ -3255,6 +3255,24 @@ bool PianoRoll::chordModifier(const juce::ModifierKeys& mods) const
     return mods.isLeftButtonDown() && (session.chordGesturesUseCommand() ? mods.isCommandDown() : mods.isCtrlDown());
 }
 
+void PianoRoll::popupNoteMenu(const juce::MouseEvent& e)
+{
+    // The event is the note grid's own, the frame noteBounds draws in.
+    const auto notes = session.notes();
+    for (auto it = notes.rbegin(); it != notes.rend(); ++it)
+    {
+        if (!noteBounds(it->value).contains(e.position)) continue;
+        if (!isSelected(it->identity))
+        {
+            if (const auto part = session.partOfNote(it->identity); part.isValid() && part != session.selectedPart()) activatePart(part);
+            selection = { it->identity };
+            primaryNote = it->identity;
+            selectionChanged();
+        }
+        break;
+    }
+    if (!selection.empty() && onNoteMenu) onNoteMenu(e.getScreenPosition());
+}
 bool PianoRoll::beginChordGesture(const juce::MouseEvent& e)
 {
     if (tool == Tool::erase || tool == Tool::cut) return false;

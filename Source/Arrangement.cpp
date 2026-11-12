@@ -5189,7 +5189,8 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         item.itemID = action;
         item.isEnabled = enabled;
         const int ids[] { 0, command::copy, command::openPart, command::duplicate, command::deleteSelection,
-                          command::paste, command::renamePart };
+                          command::paste, command::renamePart, command::splitChordIntoTracks,
+                          command::quantisePitchToScale };
         item.shortcutKeyDescription = commandShortcut ? commandShortcut(ids[action]) : partShortcut(action).getTextDescriptionWithIcons();
         if (action == 4 && !commandShortcut)
             item.shortcutKeyDescription += " / " + juce::KeyPress(juce::KeyPress::deleteKey).getTextDescriptionWithIcons();
@@ -5201,6 +5202,8 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(2, "Open in Piano Roll");
         addAction(6, "Rename Part...");
         addAction(3, "Duplicate");
+        addAction(7, juce::String::fromUTF8("Split chord into tracks…"), !session.isRecording()); // D68
+        addAction(8, "Quantise pitch to scale", !session.isRecording()); // D69
         // D66: Takes (board "D66 · Comp gesture, menus and states"); the take's index is in the action.
         if (const int takes = session.partTakeCount(identity); takes >= 2)
         {
@@ -5279,6 +5282,8 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
         apply(session.isPartSelected(identity) && session.selectedParts().size() > 1 ? session.deleteParts(session.selectedParts())
                                                                                    : session.deletePart(identity));
     if (action == 6) renamePart(identity);
+    if (action == 7 && onCommand) onCommand(command::splitChordIntoTracks); // D68: the selection showPartMenu made
+    if (action == 8 && onCommand) onCommand(command::quantisePitchToScale); // D69
     // D66: the part menu's Takes entries act on that part alone.
     if (action == takeActionLanes) { session.setTakeLanesShown(track, !session.takeLanesShown(track)); refresh(); }
     if (action == takeActionFlatten) apply(session.flattenComp({ identity }));

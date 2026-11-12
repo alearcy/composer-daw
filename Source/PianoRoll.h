@@ -151,6 +151,9 @@ public:
     std::function<void(juce::String)> onReadout;
     // D44: right-click on the ruler; the host shows the registry's timeline-row menu there.
     std::function<void(juce::Point<int>)> onRulerMenu;
+    // D69: right-click on the note grid with notes selected (a note clicked outside the selection
+    // becomes the selection first); the host shows the note commands there.
+    std::function<void(juce::Point<int>)> onNoteMenu;
     std::function<bool(const juce::KeyPress&)> onCommandKey;
     // D46: the open-part column and the part commands. The column shows while more than one part
     // is open, unless the composer hid it.
@@ -231,6 +234,7 @@ private:
     // D06.3 build and strum.
     bool chordModifier(const juce::ModifierKeys&) const;
     bool beginChordGesture(const juce::MouseEvent&);
+    void popupNoteMenu(const juce::MouseEvent&);
     void updateBuild(const juce::MouseEvent&);
     void updateStrum(const juce::MouseEvent&);
     // D06.3 follow-up: a chord shaped inside a Draw or Paint stroke (steps, strum), on every drawn root.

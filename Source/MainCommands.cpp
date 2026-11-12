@@ -178,6 +178,16 @@ void MainComponent::initialiseCommands()
         "Write the chords heard in the selected notes (else the selected MIDI parts) on the chord track, one per change on the grid", {},
         [this] { chordTrackFromSelection(); },
         [this, editable] { return editable() && (!roll.selectedNotes().empty() || !session.selectedParts().empty()); });
+    // D68: the voices of the selected notes (else of the selected MIDI parts) on new tracks, top first.
+    add(command::splitChordIntoTracks, juce::String::fromUTF8("Split chord into tracks…"), "Chords",
+        "Put each voice of the selected notes (else of the selected MIDI parts) on a new track below, top voice first", {},
+        [this] { splitChordIntoTracks(); },
+        [this, editable] { return editable() && !session.isRecording() && (!roll.selectedNotes().empty() || !session.selectedParts().empty()); });
+    // D69: the selected notes (else the selected MIDI parts) onto the scale in force, ties downward.
+    add(command::quantisePitchToScale, "Quantise pitch to scale", "Chords",
+        "Move each out-of-scale note of the selected notes (else of the selected MIDI parts) to the nearest pitch of the scale in force, ties downward", {},
+        [this] { quantisePitchToScale(); },
+        [this, editable] { return editable() && !session.isRecording() && (!roll.selectedNotes().empty() || !session.selectedParts().empty()); });
     const auto rollView = [this](std::function<void()> change) { return [this, change] { change(); syncHarmonyControls(); }; };
     add(command::toggleScaleRows, "Toggle scale rows", "Chords",
         "Shade the piano-roll rows outside the scale in force and mark the in-scale keys on the keybed", {},

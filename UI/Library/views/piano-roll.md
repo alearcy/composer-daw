@@ -55,6 +55,13 @@ Mockup: https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb, board 4.
   (its root keeps the selection fill); after letting go, Paint repeats the chord in every cell. ⌃⇧ steps by semitone and the ladder shows the interval. **Strum** (⌃⌥-drag) has no
   overlay: the notes move and the status bar reads "Up-strum: 24 ms per note".
 
+## Note menu (D69)
+
+Right-click on a note opens the kit popup menu for the note selection: a note outside the selection
+becomes the selection first; right-click on empty grid opens it only while notes are selected.
+Entries, each a registry command with its live binding and availability: Quantise pitch to scale,
+Split chord into tracks…, Chord track from selection. On macOS ⌃-click stays the chord gesture.
+
 ## Rules
 Host owns zoom, scroll and quantization; the kit paints. Several open parts keep their colours,
 non-active at 70 %, ghosts at 22 % never hit-tested.

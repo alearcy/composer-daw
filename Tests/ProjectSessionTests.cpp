@@ -306,9 +306,11 @@ int main(int argc, char** argv)
                 if (!it.getItem().isSeparator)
                 {
                     labels.add(it.getItem().text);
-                    require(it.getItem().shortcutKeyDescription.isNotEmpty(), "Every part menu action displays its shortcut");
+                    // D68's split and D69's quantise have no default key: they show their live binding once one is assigned.
+                    require(it.getItem().shortcutKeyDescription.isNotEmpty() || it.getItem().itemID == 7 || it.getItem().itemID == 8,
+                            "Every part menu action displays its shortcut");
                 }
-            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", "Delete", "Paste"},
+            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Delete", "Paste"},
                 "Part menu exposes the requested actions and Paste");
             require(!session.canPastePart() && session.pastePart(0, 0).failed(), "Empty clipboard cannot paste");
             ArrangementChecks::act(arrangement, 1, source);

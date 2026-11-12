@@ -140,6 +140,9 @@ private:
     void stampChord();
     // D06.3: the chords heard in the selected notes (else the selected parts) onto the chord track.
     void chordTrackFromSelection();
+    void splitChordIntoTracks();
+    void quantisePitchToScale();
+    void showNoteContextMenu(juce::Point<int> screen);
     // D06.3: the piano roll's Fold, SCALE and CHORD TONES controls follow the session's view state.
     void syncHarmonyControls();
     void updateToolStates();

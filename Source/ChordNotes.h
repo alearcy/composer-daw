@@ -170,4 +170,71 @@ inline bool outOfChord(const std::vector<Event>& events, double beat, int pitch)
     const auto tones = pitchClasses(c->chord);
     return std::find(tones.begin(), tones.end(), wrap(pitch)) == tones.end();
 }
+
+// ---- D68: split a chord into one track per note -------------------------------------------------
+
+// The voice (0 = top) of each note, in the order given, and how many voices there are: the most notes
+// sounding at once. Notes are taken in onset order (ties: higher pitch first); a note goes to its rank
+// from the top among the notes sounding at its onset, or, while that voice still sounds, to the
+// nearest free voice, below first. Notes are never cut, so a voice never overlaps itself.
+struct VoiceSplit
+{
+    std::vector<int> voiceOf;
+    int voices = 0;
+};
+inline VoiceSplit splitVoices(const std::vector<HeldNote>& notes)
+{
+    const auto count = notes.size();
+    std::vector<size_t> order(count);
+    for (size_t i = 0; i < count; ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&notes](size_t a, size_t b)
+    {
+        if (std::abs(notes[a].start - notes[b].start) >= epsilon) return notes[a].start < notes[b].start;
+        return notes[a].pitch > notes[b].pitch;
+    });
+    std::vector<size_t> position(count);
+    for (size_t k = 0; k < count; ++k) position[order[k]] = k;
+    const auto soundsAt = [&notes](size_t i, double beat) { return notes[i].start <= beat + epsilon && notes[i].end > beat + epsilon; };
+    VoiceSplit result;
+    result.voiceOf.assign(count, -1);
+    // The voice count is reached at some onset: the notes sounding there, the note itself included.
+    for (size_t i = 0; i < count; ++i)
+    {
+        int sounding = 1;
+        for (size_t j = 0; j < count; ++j)
+            if (j != i && soundsAt(j, notes[i].start)) ++sounding;
+        result.voices = std::max(result.voices, sounding);
+    }
+    std::vector<double> busyUntil(static_cast<size_t>(result.voices), -std::numeric_limits<double>::infinity());
+    for (const auto i : order)
+    {
+        const auto& n = notes[i];
+        int rank = 0;
+        for (size_t j = 0; j < count; ++j)
+            if (j != i && soundsAt(j, n.start) && (notes[j].pitch > n.pitch || (notes[j].pitch == n.pitch && position[j] < position[i]))) ++rank;
+        const auto free = [&](int v) { return v >= 0 && v < result.voices && busyUntil[static_cast<size_t>(v)] <= n.start + epsilon; };
+        int voice = -1;
+        if (free(rank)) voice = rank;
+        for (int v = rank + 1; voice < 0 && v < result.voices; ++v) if (free(v)) voice = v;
+        for (int v = rank - 1; voice < 0 && v >= 0; --v) if (free(v)) voice = v;
+        if (voice < 0) voice = result.voices - 1; // unreachable: fewer voices sound than there are
+        result.voiceOf[i] = voice;
+        busyUntil[static_cast<size_t>(voice)] = std::max(busyUntil[static_cast<size_t>(voice)], n.end);
+    }
+    return result;
+}
+// ---- D69: scale-constrained pitch quantisation --------------------------------------------------
+
+// The pitch on the scale nearest to `pitch` (itself when in the scale); at equal distance the lower
+// one. Only MIDI pitches 0-127 are candidates, so an edge pitch takes the nearest in-range degree.
+inline int toScale(const Scale& scale, int pitch)
+{
+    if (inScale(scale, pitch)) return pitch;
+    for (int distance = 1; distance < 12; ++distance)
+    {
+        if (pitch - distance >= 0 && inScale(scale, pitch - distance)) return pitch - distance;
+        if (pitch + distance <= 127 && inScale(scale, pitch + distance)) return pitch + distance;
+    }
+    return pitch; // unreachable: every scale has a degree within an octave
+}
 }
