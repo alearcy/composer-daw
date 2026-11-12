@@ -24,6 +24,7 @@ public:
     std::function<void(juce::String)> onError;
     std::function<bool(const juce::KeyPress&, bool partTarget)> onCommandKey;
     std::function<juce::String(int)> commandShortcut;
+    std::function<bool(int)> commandEnabled; // registry availability of a command; unset means enabled
     std::function<void(int, const juce::ValueTree&)> onTrackCommand;
     // D59.2: a pinned macro moved in a header.
     std::function<void()> onMacrosChanged;

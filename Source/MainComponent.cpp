@@ -1265,13 +1265,18 @@ void MainComponent::chordTrackFromSelection()
         [write](int choice) { if (choice == 1) write(); });
 }
 // D68: the notes' voices on new tracks; asks whether to keep or delete the originals.
-void MainComponent::splitChordIntoTracks()
+std::vector<juce::ValueTree> MainComponent::splitSourceNotes() const
 {
     std::vector<juce::ValueTree> notes;
     for (const auto& n : roll.selectedNotes()) notes.push_back(n.identity);
     if (notes.empty())
         for (const auto& part : session.selectedParts())
             for (const auto& n : session.notes(part)) notes.push_back(n.identity);
+    return notes;
+}
+void MainComponent::splitChordIntoTracks()
+{
+    const auto notes = splitSourceNotes();
     int voices = 0;
     if (const auto check = session.voicesToSplit(notes, voices); check.failed()) { showStatus(check.getErrorMessage(), true); return; }
     juce::Component::SafePointer<MainComponent> safe(this);

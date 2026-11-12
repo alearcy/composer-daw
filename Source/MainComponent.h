@@ -141,6 +141,7 @@ private:
     // D06.3: the chords heard in the selected notes (else the selected parts) onto the chord track.
     void chordTrackFromSelection();
     void splitChordIntoTracks();
+    std::vector<juce::ValueTree> splitSourceNotes() const; // D68: selected notes, else the notes of the selected parts
     void quantisePitchToScale();
     void showNoteContextMenu(juce::Point<int> screen);
     // D06.3: the piano roll's Fold, SCALE and CHORD TONES controls follow the session's view state.

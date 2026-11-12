@@ -36,7 +36,8 @@ instrument (violin I, violin II, viola, cello…).
 - **One undo step** per split, named *Split chord into tracks*; Cancel leaves no history.
 - **Command** (registry, Actions list, Commands search, user-assignable, no default key): *Split chord
   into tracks*, category Chords, available when the piano roll has selected notes or MIDI parts are
-  selected. It also appears in the part menu, after Duplicate, with its live binding. (The piano
+  selected and the notes overlap (at least two voices), so the command and its menu entries are disabled
+  otherwise instead of failing. It also appears in the part menu, after Duplicate, with its live binding. (The piano
   roll has no note context menu; adding one is new UI, so the notes entry is the command there.
   Resolved 2026-11-12 during implementation.)
 

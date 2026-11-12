@@ -182,7 +182,11 @@ void MainComponent::initialiseCommands()
     add(command::splitChordIntoTracks, juce::String::fromUTF8("Split chord into tracks…"), "Chords",
         "Put each voice of the selected notes (else of the selected MIDI parts) on a new track below, top voice first", {},
         [this] { splitChordIntoTracks(); },
-        [this, editable] { return editable() && !session.isRecording() && (!roll.selectedNotes().empty() || !session.selectedParts().empty()); });
+        [this, editable]
+        {
+            int voices = 0; // disabled while the notes never overlap (fewer than two voices)
+            return editable() && !session.isRecording() && session.voicesToSplit(splitSourceNotes(), voices).wasOk();
+        });
     // D69: the selected notes (else the selected MIDI parts) onto the scale in force, ties downward.
     add(command::quantisePitchToScale, "Quantise pitch to scale", "Chords",
         "Move each out-of-scale note of the selected notes (else of the selected MIDI parts) to the nearest pitch of the scale in force, ties downward", {},
@@ -1138,6 +1142,7 @@ void MainComponent::initialiseCommands()
                                      : part ? CommandContext::parts : CommandContext::tracks);
     };
     arrangement.commandShortcut = [this](int id) { return commands.shortcut(id); };
+    arrangement.commandEnabled = [this](int id) { return commands.enabled(id); };
     strip.commandShortcut = mixer.commandShortcut = arrangement.commandShortcut; // D61 automation menus
     arrangement.onTrackCommand = [this](int id, const juce::ValueTree& target)
     {

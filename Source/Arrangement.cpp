@@ -5202,7 +5202,8 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(2, "Open in Piano Roll");
         addAction(6, "Rename Part...");
         addAction(3, "Duplicate");
-        addAction(7, juce::String::fromUTF8("Split chord into tracks…"), !session.isRecording()); // D68
+        addAction(7, juce::String::fromUTF8("Split chord into tracks…"),
+                  !session.isRecording() && (!commandEnabled || commandEnabled(command::splitChordIntoTracks))); // D68
         addAction(8, "Quantise pitch to scale", !session.isRecording()); // D69
         // D66: Takes (board "D66 · Comp gesture, menus and states"); the take's index is in the action.
         if (const int takes = session.partTakeCount(identity); takes >= 2)
