@@ -4,11 +4,17 @@ kind: view
 kit: paintChannelBackground, ChannelRole, paintLevelMeter, channelWidth, channelGap
 status: mixed
 source: [Source/Mixer.cpp, Source/Mixer.h, Source/ProjectSession.h (MixerSection)]
-components: [slot-button, power-button, tap-button, knob, width-knob, fader, level-meter, mute-solo, track-state-button, automation-mode-chip, chip, knob-cell, range-overlay, menus]
+components: [search-field, slot-button, power-button, tap-button, knob, width-knob, fader, level-meter, mute-solo, track-state-button, automation-mode-chip, chip, knob-cell, range-overlay, menus]
 snapshot: snapshots/mixer.png
 ---
 
 # Mixer
+
+## Search row
+D101: a 30-pixel row above the bank with the mixer's own [search field](../components/search-field.md)
+(200 wide, at the first strip's edge, "Find channel", ⌘F right-aligned) and "N of M channels · Esc clears". It filters the bank only (folders
+that enclose a match show open; a D54-hidden match shows with the `hidden` glyph and a dimmed name);
+the dock never filters. Independent of the arrangement's search.
 
 ## Bank
 Strips 92 wide, touching, separated only by the `background` gap; a small bank is never stretched.

@@ -92,7 +92,7 @@ static void checkTrackColours(const juce::File& directory)
     // Timeline geometry comes from the live column width: 24px ruler, 18px/beat, +4 part inset.
     const int column = arrangement.trackColumnWidth();
     const auto partX = [column](double beat) { return column + juce::roundToInt(beat * 18) + 4; };
-    const int tempoRow = session.tempoTrackHeight() + style::globalSeam; // D42: the tempo row sits under the ruler, then the band seam
+    const int tempoRow = session.tempoTrackHeight() + style::trackBandHeight; // D42: the tempo row sits under the ruler, then the band seam
     const auto headerStrip = [&](int row) { return sample(juce::Rectangle<int>(2, 24 + locator::bandHeight + tempoRow + row * 76 + 30, 2, 2)); };
     const auto row0 = juce::Rectangle<int>(partX(0), 29 + tempoRow, 30, 60), row1 = juce::Rectangle<int>(partX(30), 105 + tempoRow, 30, 60);
     require(colourCloseTo(headerStrip(0), blue) && colourCloseTo(headerStrip(1), pale),

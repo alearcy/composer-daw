@@ -95,6 +95,7 @@ Code. Omit a section only when it would be empty.
 | [menu-button](components/menu-button.md) | Combo box and "Name: value ▾" prefixed menu button | kit |
 | [segmented-control](components/segmented-control.md) | Row of 2–4 exclusive segments | mixed |
 | [text-field](components/text-field.md) | Native text field, inline rename, typed value | mixed |
+| [search-field](components/search-field.md) | Filter field: search glyph, live hint, clear button, match wash | kit |
 | [fader](components/fader.md) | Linear slider with satin cap and recessed travel | kit |
 | [knob](components/knob.md) | Rotary control | kit |
 | [knob-cell](components/knob-cell.md) | Knob with caption and value on two lines | app-local |

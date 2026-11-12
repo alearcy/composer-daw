@@ -44,7 +44,7 @@ static void checkTrackHeights(const juce::File& directory)
     // gone, so the same fact is asserted on the scrolled content height.
     // D29: the pinned master adds its own always-visible row under the scrolling channels.
     // D42: the tempo row sits between the ruler and the first track.
-    const int tempoRow = session.tempoTrackHeight() + locator::bandHeight + style::globalSeam; // D90: the locator band closes the ruler; the seam closes the global band
+    const int tempoRow = session.tempoTrackHeight() + locator::bandHeight + style::trackBandHeight; // D90: the locator band closes the ruler; the seam closes the global band
     const auto masterHeight = session.trackHeight(session.masterTrackIdentity());
     const auto expectedContentHeight = [masterHeight, tempoRow](int stacked) { return 24 + tempoRow + stacked + masterHeight + 38; };
     require(timeline->getHeight() == expectedContentHeight(83 + 152), "Timeline height follows cumulative track heights");

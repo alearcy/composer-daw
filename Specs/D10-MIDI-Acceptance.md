@@ -1,7 +1,7 @@
 # D10 — MIDI reliability and musical acceptance
 
 Status: Checkpoint 1 CLOSED 2026-11-05 on the user's declaration that it is tested ("considera il checkpoint come testato e chiudilo"); no
-acceptance run, listening or device pass is recorded by the assistant. Checkpoint 2 (after automation, takes and chords) is TODO.
+acceptance run, listening or device pass is recorded by the assistant. Checkpoint 2 (after automation, takes and chords) CLOSED 2026-11-12 on the same declaration ("considera il checkpoint come testato e chiudilo"); again no acceptance run, listening or device pass is recorded by the assistant.
 Depends on D08/D09 and D11–D13. Stop after D10.
 
 ## Scope and acceptance

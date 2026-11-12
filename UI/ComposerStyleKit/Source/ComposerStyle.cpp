@@ -152,6 +152,10 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             solid.addTriangle(10, 5, 6.5f, 9, 13.5f, 9); solid.addTriangle(10, 15, 6.5f, 11, 13.5f, 11); break;
         // A flag on its pole: the marker lanes.
         // D06: three stacked note heads on a stem: the chord lane.
+        case Icon::hidden:
+            // D101: an eye crossed out: a track hidden by a view preset, shown because it matches a search.
+            p.startNewSubPath(2, 10); p.quadraticTo(10, 2.5f, 18, 10); p.quadraticTo(10, 17.5f, 2, 10);
+            p.addEllipse(7.5f, 7.5f, 5, 5); p.startNewSubPath(3.5f, 17); p.lineTo(16.5f, 3); break;
         case Icon::chord:
             solid.addEllipse(4, 13, 6, 4); solid.addEllipse(4, 8.5f, 6, 4); solid.addEllipse(4, 4, 6, 4);
             p.startNewSubPath(10, 15); p.lineTo(10, 2); break;
@@ -319,10 +323,122 @@ ToolButton::ToolButton(Icon i, const juce::String& name) : juce::Button(name), i
     setSize(metrics::toolTarget, metrics::toolTarget);
 }
 void ToolButton::setActiveColour(juce::Colour c) { activeColour = c; repaint(); }
+void ToolButton::setRestColour(juce::Colour c) { restColour = c; repaint(); }
+SearchField::SearchField()
+{
+    setIndents(22, 4);
+    setSelectAllWhenFocused(true);
+    onEscapeKey = [this]
+    {
+        if (getText().isNotEmpty()) setText({}, true);
+        if (onEscape) onEscape();
+    };
+    // The host's onTextChange stays its own: the clear glyph follows the text through the listener.
+    addListener(this);
+}
+
+void SearchField::textEditorTextChanged(juce::TextEditor&) { sync(); }
+
+void SearchField::setSearchText(const juce::String& text)
+{
+    setText(text, false);
+    sync();
+}
+
+void SearchField::setShortcutHint(const juce::String& hint)
+{
+    if (hint == shortcutHint) return;
+    shortcutHint = hint;
+    repaint();
+}
+
+juce::Rectangle<int> SearchField::clearArea() const
+{
+    return getText().isEmpty() ? juce::Rectangle<int>() : getLocalBounds().removeFromRight(getHeight());
+}
+
+void SearchField::sync()
+{
+    // Text never runs under the clear glyph; set only on change (setBorder relayouts the editor).
+    const juce::BorderSize<int> border { 0, 0, 0, getText().isEmpty() ? 0 : getHeight() - 4 };
+    if (getBorder() != border) setBorder(border);
+    if (getText().isEmpty()) overClear = false;
+    repaint();
+}
+
+void SearchField::resized()
+{
+    juce::TextEditor::resized();
+    sync();
+}
+
+void SearchField::paintOverChildren(juce::Graphics& g)
+{
+    juce::TextEditor::paintOverChildren(g);
+    // The glass sits in the left indent, in `accent` while the field filters.
+    const auto glass = juce::Rectangle<float>(12.0f, 12.0f).withPosition(7.0f, (getHeight() - 12) * 0.5f);
+    drawIcon(g, Icon::search, glass, getText().isNotEmpty() ? colours::accent : colours::secondary);
+    if (const auto area = clearArea(); !area.isEmpty())
+        drawIcon(g, Icon::close, area.toFloat().withSizeKeepingCentre(9.0f, 9.0f), overClear ? colours::text : colours::secondary);
+    else if (shortcutHint.isNotEmpty())
+    {
+        g.setColour(colours::disabled);
+        g.setFont(font(10.0f));
+        g.drawText(shortcutHint, getLocalBounds().withTrimmedRight(7), juce::Justification::centredRight, false);
+    }
+}
+
+void SearchField::mouseDown(const juce::MouseEvent& e)
+{
+    if (clearArea().contains(e.getPosition()))
+    {
+        setText({}, true);
+        grabKeyboardFocus();
+        return;
+    }
+    juce::TextEditor::mouseDown(e);
+}
+
+void SearchField::mouseMove(const juce::MouseEvent& e)
+{
+    const bool over = clearArea().contains(e.getPosition());
+    if (over != overClear) { overClear = over; repaint(); }
+    juce::TextEditor::mouseMove(e);
+}
+
+void SearchField::mouseExit(const juce::MouseEvent& e)
+{
+    if (overClear) { overClear = false; repaint(); }
+    juce::TextEditor::mouseExit(e);
+}
+
+juce::MouseCursor SearchField::getMouseCursor()
+{
+    return overClear ? juce::MouseCursor::PointingHandCursor : juce::TextEditor::getMouseCursor();
+}
+
+void paintMatchHighlight(juce::Graphics& g, const juce::Font& font, const juce::String& text, int start, int length,
+                         juce::Rectangle<float> area, juce::Justification justification)
+{
+    if (start < 0 || length <= 0 || start >= text.length()) return;
+    const auto width = [&font](const juce::String& part) { return juce::GlyphArrangement::getStringWidth(font, part); };
+    const float total = width(text);
+    float x = area.getX();
+    if (justification.testFlags(juce::Justification::horizontallyCentred)) x = area.getCentreX() - total * 0.5f;
+    else if (justification.testFlags(juce::Justification::right)) x = area.getRight() - total;
+    x += width(text.substring(0, start));
+    const float w = width(text.substring(start, start + length));
+    const float h = font.getHeight() + 2.0f;
+    const auto wash = juce::Rectangle<float>(x - 1.0f, area.getCentreY() - h * 0.5f, w + 2.0f, h)
+                          .getIntersection(area.expanded(1.0f, 0.0f));
+    g.setColour(colours::accent.withAlpha(0.45f));
+    g.fillRoundedRectangle(wash, 2.0f);
+}
+
 void ToolButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
     const auto active = getToggleState();
-    auto c = active ? activeColour : colours::text;
+    auto c = active ? activeColour : restColour;
     if (over || down) c = c.brighter(0.12f);
     // A lit lamp reports state, so a disabled play/record keeps glowing instead of going grey.
     if (!isEnabled() && !active) c = colours::disabled;

@@ -56,8 +56,10 @@ private:
     Gesture edgeAt(const arrangementTrack::Block&, float x) const;
     juce::Rectangle<float> boundsOf(const arrangementTrack::Block&) const;
     juce::Rectangle<int> addButton() const { return { viewX + labelWidth - 24, 3, 20, height - 6 }; }
-    juce::Rectangle<int> playlistButton() const { return { viewX + labelWidth - 60, 3, 34, height - 6 }; }
-    juce::Rectangle<int> weldButton() const { return { viewX + labelWidth - 86, 3, 24, height - 6 }; }
+    // A raised body is 2 px shorter than its bounds (the shadow strip below), so the chips start at 4:
+    // their bodies are centred on the lane like the caption and the "+".
+    juce::Rectangle<int> playlistButton() const { return { viewX + labelWidth - 60, 4, 34, height - 6 }; }
+    juce::Rectangle<int> weldButton() const { return { viewX + labelWidth - 86, 4, 24, height - 6 }; }
     struct Editor : juce::TextEditor
     {
         explicit Editor(ArrangementLane& l) : lane(l) {}

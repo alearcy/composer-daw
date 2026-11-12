@@ -49,6 +49,7 @@ Use the role, never the hex. In `Source/` the roles are `composer::palette::<rol
 | outOfScale | — (kit) | #0A1214 | Piano-roll row outside the scale in force (D06.3) |
 | sidechain | sidechain | #A98BD0 | Sidechain outlines, pins and cables only |
 | midi | midi | #C08A4E | MIDI pins and cables, velocity bars in nodes, range bands |
+| create | create | #E0913A | The track band's "+" (create a track) only (D101) |
 
 `roleColour(role)` in `ComposerTheme.h` gives routing channels their accent: FX oxblood, bus peacock,
 master accent, tracks secondary. Role accents tint only a name box, a fader cap and cables, at 10 %

@@ -1,4 +1,5 @@
 #include "ProjectSession.h"
+#include "TrackFilter.h"
 #include "ChordPlayback.h"
 #include "ChordInput.h"
 #include "RandomColours.h"
@@ -6394,7 +6395,7 @@ std::vector<juce::ValueTree> ProjectSession::folderTracksDeep(const juce::String
     }
     return result;
 }
-ProjectSession::MixerLayout ProjectSession::mixerLayout() const
+ProjectSession::MixerLayout ProjectSession::mixerLayout(const juce::String& filter) const
 {
     MixerLayout layout;
     const auto all = folders();
@@ -6404,9 +6405,11 @@ ProjectSession::MixerLayout ProjectSession::mixerLayout() const
         for (; id.isNotEmpty() && !chain.contains(id); id = folder(id).parent) chain.insert(0, id);
         return chain;
     };
-    // The mixer's own disclosure, never the arrangement's.
+    const bool filtering = filter.isNotEmpty();
+    // The mixer's own disclosure, never the arrangement's; a search shows every enclosing folder open.
     const auto collapsedAt = [&](const juce::StringArray& chain)
     {
+        if (filtering) return -1;
         for (int i = 0; i < chain.size(); ++i)
             if (mixerFolderCollapsed(chain[i])) return i;
         return -1;
@@ -6436,7 +6439,8 @@ ProjectSession::MixerLayout ProjectSession::mixerLayout() const
     {
         const auto identity = track->state;
         const auto role = trackRole::read(identity);
-        if (trackHidden(identity)) continue;
+        if (trackRole::isPinned(role) ? trackHidden(identity)
+            : filtering ? !trackFilter::matches(trackName(identity), filter) : trackHidden(identity)) continue;
         if (trackRole::isPinned(role))
         {
             if (std::any_of(busOf.begin(), busOf.end(), [&](const auto& entry) { return entry.second == identity; })) continue;
@@ -6459,6 +6463,7 @@ ProjectSession::MixerLayout ProjectSession::mixerLayout() const
     // members; place it in arrangement order if nested empty folders become common.
     for (const auto& definition : all)
     {
+        if (filtering) break; // a search shows only the folders that enclose a match
         const auto chain = path(definition.id);
         const auto collapsed = collapsedAt(chain);
         if (collapsed >= 0 && collapsed < chain.size() - 1) continue;

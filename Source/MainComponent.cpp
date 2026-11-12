@@ -3144,6 +3144,7 @@ void MainComponent::newDocument()
         if (safe && safe->showResult(safe->session.newComposition(false)))
         {
             safe->roll.resetProposedNoteLength();
+            safe->clearTrackSearches();
             safe->refresh();
             safe->showStatus("New empty composition.");
         }
@@ -3156,6 +3157,7 @@ void MainComponent::closeDocument()
     {
         if (!safe || !safe->showResult(safe->session.newComposition(false))) return;
         safe->roll.resetProposedNoteLength();
+        safe->clearTrackSearches();
         safe->refresh();
         safe->showStartupChooser({});
     });
@@ -3175,6 +3177,12 @@ void MainComponent::openDocument()
             });
         });
 }
+// D101: a search is view state of one document; a new or reopened document starts unfiltered.
+void MainComponent::clearTrackSearches()
+{
+    arrangement.setTrackSearchText({});
+    mixer.setSearchText({});
+}
 void MainComponent::documentOpened()
 {
     if (chooserView) juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe) safe->chooserView.reset(); });
@@ -3183,6 +3191,7 @@ void MainComponent::documentOpened()
     editorHeight = session.documentEditorHeight();
     racksHeight = session.documentRacksHeight();
     roll.resetProposedNoteLength();
+    clearTrackSearches();
     refresh();
     arrangement.restoreFitView();
     // D29: a legacy document gains the master on open; the composer is told once.
@@ -3351,6 +3360,7 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
         if (result.wasOk()) { safe->documentOpened(); return; }
         safe->showResult(safe->session.newComposition(false));
         safe->roll.resetProposedNoteLength();
+        safe->clearTrackSearches();
         safe->refresh();
         safe->showStatus((fromChooser ? "The session could not be opened: " : "The last session could not be opened: ")
                          + result.getErrorMessage(), true);
@@ -3481,7 +3491,7 @@ void MainComponent::midiDocument(bool exporting)
             const auto result = exporting ? safe->session.exportMidi(file) : safe->session.importMidi(file);
             if (safe->showResult(result))
             {
-                if (!exporting) safe->roll.resetProposedNoteLength();
+                if (!exporting) { safe->roll.resetProposedNoteLength(); safe->clearTrackSearches(); }
                 safe->refresh();
                 safe->showStatus(exporting ? "MIDI arrangement exported." : "MIDI imported as a new project. Save it as a .composer document.");
             }

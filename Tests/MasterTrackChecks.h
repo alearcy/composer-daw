@@ -231,7 +231,7 @@ static void checkMasterPinnedRows(const juce::File& directory)
 {
     ProjectSession session(directory.getChildFile("MasterPinned"));
     Arrangement arrangement(session);
-    arrangement.setSize(900, 460);
+    arrangement.setSize(900, 460 + style::trackBandHeight); // D101: room for the track band, so the pinned block still hugs the bottom
     arrangement.onChanged = [&] { arrangement.refresh(); };
     require(session.addFxTrack().wasOk() && session.addBusTrack().wasOk() && session.addTrack().wasOk(),
         "Pinned zone fixture channels");

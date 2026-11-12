@@ -112,9 +112,11 @@ void ArrangementLane::paint(juce::Graphics& g)
     }
     // Header in the track column, like the marker lanes: name, then the weld and playlist switches
     // and the add button, right-aligned.
-    style::paintGlobalHeader(g, { viewX, 0, labelWidth - 88, height }, style::Icon::arrangement, "Arrangement");
+    // The kit centres a header's caption on its first 20 px; this lane is 24 high, so the caption
+    // starts 2 px down to sit on the lane's centre line with the chips and the "+".
     g.setColour(palette::globalHeader);
-    g.fillRect(viewX + labelWidth - 88, 0, 88, height);
+    g.fillRect(viewX, 0, labelWidth, height);
+    style::paintGlobalHeader(g, { viewX, (height - 20) / 2, labelWidth - 88, 20 }, style::Icon::arrangement, "Arrangement");
     const auto chip = [&](juce::Rectangle<int> area, bool on)
     {
         if (on) { g.setColour(palette::accent); g.fillRoundedRectangle(style::controlBody(area, style::ControlDepth::raised).toFloat(), 3); }

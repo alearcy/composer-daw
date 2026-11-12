@@ -330,7 +330,10 @@ public:
         std::vector<Column> bank;
         std::vector<juce::ValueTree> dock;
     };
-    MixerLayout mixerLayout() const;
+    // D101: a non-empty normalised `filter` (trackFilter) keeps only the musical channels whose name
+    // contains it, with every folder that encloses one, expanded; a channel hidden by D54 visibility
+    // that matches is shown. The dock is never filtered.
+    MixerLayout mixerLayout(const juce::String& filter = {}) const;
     // D45: marker lanes and markers. Markers are Tracktion MarkerClips on the edit's single marker
     // track, so they save, reopen and undo with the edit; a clip's sync type is the marker's anchor
     // (bars/beats or locked to time) and the tempo remap honours it. Lanes are a list on the edit

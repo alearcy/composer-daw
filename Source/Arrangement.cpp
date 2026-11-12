@@ -19,6 +19,7 @@
 #include "PresetList.h"
 #include "PluginList.h"
 #include "MonitorButtonState.h"
+#include "TrackFilter.h"
 #include <charconv>
 #include <iterator>
 #include <optional>
@@ -95,6 +96,16 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         markers.onPreview = [this] { repaint(); };
         markers.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
         { owner.chooseColour(what, initial, std::move(apply)); };
+        // D101: the track band: search first, then the "+" creation menu.
+        search.setTitle("Find track by name");
+        search.onTextChange = [this] { applySearch(); };
+        search.onEscape = [this] { grabKeyboardFocus(); };
+        addAndMakeVisible(search);
+        addButton.setTitle("Add track");
+        addButton.setRestColour(style::colours::create);
+        addButton.setWantsKeyboardFocus(false);
+        addButton.onClick = [this] { owner.showAddTrackMenu(); };
+        addAndMakeVisible(addButton);
         addChildComponent(nameEditor);
         addChildComponent(partNameEditor);
         addChildComponent(velocityField);
@@ -827,7 +838,22 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         blocks.toFront(false);
         markers.toFront(false);
         chords.toFront(false);
+        // D101: the track band closes the sticky header: search, then "+", in the header column.
+        {
+            const int bandY = bodyTop() - style::trackBandHeight, viewX = owner.viewport.getViewPositionX();
+            // The field's edge is the header column's edge (the rows' and the selection outline's), so its
+            // glass lands on the names' inset; the "+" shares the global lanes' "+" column.
+            // The field's raised body is 20 px (its bounds keep a 2-px shadow strip below): 8 px above the
+            // body and 8 px below it, so the top and bottom margins mirror each other; the "+" centres on it.
+            const int field = 22, y = bandY + (style::trackBandHeight - 20) / 2;
+            addButton.setBounds(viewX + labelWidth - 24, y, 20, 20);
+            search.setBounds(viewX, y, std::max(40, addButton.getX() - 6 - viewX), field);
+            search.toFront(false);
+            addButton.toFront(false);
+        }
         divider.setBounds(owner.viewport.getViewPositionX() + labelWidth - 4, 0, 8, getHeight());
+        if (const juce::Range<int> band(bodyTop() - style::trackBandHeight + 1, bodyTop()); band != divider.gap)
+        { divider.gap = band; divider.repaint(); }
         divider.toFront(false);
         positionNameEditor();
         positionPartNameEditor();
@@ -944,7 +970,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // The sticky header: the ruler band, the tempo row and the marker lanes. Rows start under it in
     // content coordinates.
     // The sticky header: ruler, the global band (tempo, markers, arrangement) and the seam closing it.
-    int headerHeight() const { return rulerHeight() + lane.laneHeight() + markers.totalHeight() + chords.totalHeight() + blocks.totalHeight() + style::globalSeam; }
+    int headerHeight() const { return rulerHeight() + lane.laneHeight() + markers.totalHeight() + chords.totalHeight() + blocks.totalHeight() + style::trackBandHeight; }
+    // D101: the track band's search field and "+" menu button; `filter` is its normalised text.
+    style::SearchField search;
+    style::ToolButton addButton { style::Icon::plus, "Add track" };
+    juce::String filter;
+    void applySearch()
+    {
+        const auto next = trackFilter::normalised(search.getText());
+        if (next == filter) return;
+        filter = next;
+        owner.refresh();
+    }
     int bodyTop() const { return owner.viewport.getViewPositionY() + headerHeight(); }
     struct ColumnDivider : juce::Component
     {
@@ -982,8 +1019,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         void paint(juce::Graphics& g) override
         {
             g.setColour(hasKeyboardFocus(true) ? palette::accent : palette::divider);
-            g.fillRect(getWidth() / 2, 0, 1, getHeight());
+            // D101: the track band is one open strip; the column line skips it.
+            g.fillRect(getWidth() / 2, 0, 1, std::max(0, gap.getStart()));
+            g.fillRect(getWidth() / 2, gap.getEnd(), 1, std::max(0, getHeight() - gap.getEnd()));
         }
+        juce::Range<int> gap;
         Timeline& timeline;
         int original = 130, startX = 0;
         bool dragging = false;
@@ -1825,6 +1865,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 if (owner.session.trackIdentity(i) == definition.bus) return i;
             return -1;
         };
+        // D101: a search keeps the matching channels (a D54-hidden match included) and every folder that
+        // encloses one, shown open; the bottom block is never filtered.
+        const bool filtering = filter.isNotEmpty();
         juce::StringArray emitted;
         std::function<void(const juce::String&)> emitFolder = [&](const juce::String& id)
         {
@@ -1832,7 +1875,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto definition = folderByID(id);
             if (definition.parent.isNotEmpty()) emitFolder(definition.parent);
             emitted.add(id);
-            if (hiddenByAncestor(id)) return;
+            if (!filtering && hiddenByAncestor(id)) return;
             Row row;
             row.isFolder = true;
             row.folderID = id;
@@ -1851,13 +1894,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             // scrolling with the music; a folder's bus channel keeps its folder row position.
             if (trackRole::isPinned(owner.session.role(owner.session.trackIdentity(i)))) continue;
             const auto identity = owner.session.trackIdentity(i);
-            // D54: a hidden channel keeps playing but has no row.
-            if (owner.session.trackHidden(identity)) continue;
+            // D54: a hidden channel keeps playing but has no row (unless a search matches it).
+            if (filtering ? !trackFilter::matches(owner.session.trackName(identity), filter) : owner.session.trackHidden(identity)) continue;
             const auto folderID = owner.session.trackFolder(identity);
             if (folderID.isNotEmpty())
             {
                 emitFolder(folderID);
-                if (owner.session.folderCollapsed(folderID) || hiddenByAncestor(folderID)) continue;
+                if (!filtering && (owner.session.folderCollapsed(folderID) || hiddenByAncestor(folderID))) continue;
             }
             Row row;
             row.track = i;
@@ -1882,8 +1925,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
             emitAutomation(i, row.depth, false);
         }
-        // Folders without member channels still need a header row.
-        for (const auto& definition : folders) emitFolder(definition.id);
+        // Folders without member channels still need a header row (not under a search).
+        if (!filtering) for (const auto& definition : folders) emitFolder(definition.id);
         // D50: a row is pinned when its root folder, or its own root channel, is pinned to the top.
         const auto pinnedRow = [&](const Row& row)
         {
@@ -2107,9 +2150,29 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     void paint(juce::Graphics& g) override
     {
         paintRows(g);
-        // The seam closing the global band: rows scrolled under the sticky header never show through it.
-        g.setColour(palette::divider.brighter(0.5f));
-        g.fillRect(0, bodyTop() - style::globalSeam, getWidth(), style::globalSeam);
+        // D101: the track band closes the global band (no seam): rows scrolled under it never show through.
+        const int bandTop = bodyTop() - style::trackBandHeight, left = owner.viewport.getViewPositionX();
+        g.setColour(palette::background);
+        g.fillRect(0, bandTop, getWidth(), style::trackBandHeight);
+        // A 1-pixel `divider` line closes the global band (the light replacement for the old 2-px seam).
+        g.setColour(palette::divider);
+        g.fillRect(0, bandTop, getWidth(), 1);
+        if (filter.isEmpty()) return;
+        int shown = 0, total = 0;
+        for (const auto& row : rows)
+            if (row.track >= 0 && !row.isFolder && !row.pinned) ++shown;
+        for (int i = 0; i < owner.session.trackNames().size(); ++i)
+            if (!trackRole::isPinned(owner.session.role(owner.session.trackIdentity(i)))) ++total;
+        g.setColour(palette::secondary);
+        g.setFont(style::font(style::metrics::small));
+        g.drawText(juce::String(shown) + " of " + juce::String(total) + " tracks" + juce::String::fromUTF8(" \xc2\xb7 ") + "Esc clears",
+                   left + labelWidth + 10, bandTop, 260, style::trackBandHeight, juce::Justification::centredLeft, true);
+        if (shown == 0)
+        {
+            g.setFont(style::font(style::metrics::body));
+            g.drawText("No tracks match \"" + search.getText().trim() + "\"", left + labelWidth + 16, bodyTop() + 12, 420, 20,
+                       juce::Justification::centredLeft, true);
+        }
     }
     void paintRows(juce::Graphics& g)
     {
@@ -2311,7 +2374,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (row.isFolder)
             {
                 const auto info = folderOf(row.folderID);
-                const bool collapsed = owner.session.folderCollapsed(row.folderID);
+                // D101: a search shows every enclosing folder open, whatever its saved state.
+                const bool collapsed = filter.isEmpty() && owner.session.folderCollapsed(row.folderID);
                 const bool selectedRow = owner.session.selectedFolder() == row.folderID
                     || (row.track >= 0 && std::find(owner.session.selectedTrackIdentities().begin(),
                            owner.session.selectedTrackIdentities().end(),
@@ -2439,11 +2503,31 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 nameWidth = std::max(20, nameWidth - wordWidth - capWidth - 6);
                 g.setFont(13.0f);
             }
-            g.setColour(palette::text);
+            // D101: a D54-hidden track shown by the search: the crossed-out eye, a dimmed name and HIDDEN.
+            const int nameLine = rowHeight >= 70 ? 22 : rowHeight;
+            const bool hiddenMatch = owner.session.trackHidden(identity);
+            if (hiddenMatch)
+            {
+                style::drawIcon(g, style::Icon::hidden, juce::Rectangle<float>(14.0f, 14.0f)
+                                    .withPosition(static_cast<float>(nameX), y + (nameLine - 14) * 0.5f), palette::secondary);
+                nameX += 18;
+                g.setFont(9.0f);
+                const int wordWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), "HIDDEN")) + 2;
+                nameWidth = std::max(20, nameWidth - 18 - wordWidth - 6);
+                g.setColour(palette::secondary);
+                g.drawText("HIDDEN", nameX + nameWidth + 6, y, wordWidth, nameLine, juce::Justification::centredLeft, false);
+                g.setFont(13.0f);
+            }
             // The MASTER chip already names the master row, so it carries no track name.
             if (role != ProjectSession::TrackRole::master)
-                g.drawText(owner.session.trackName(identity), nameX, y, nameWidth,
-                       rowHeight >= 70 ? 22 : rowHeight, juce::Justification::centredLeft);
+            {
+                const auto name = owner.session.trackName(identity);
+                const juce::Rectangle<int> nameArea(nameX, y, nameWidth, nameLine);
+                style::paintMatchHighlight(g, g.getCurrentFont(), name, trackFilter::find(name, filter), filter.length(),
+                                           nameArea.toFloat(), juce::Justification::centredLeft);
+                g.setColour(hiddenMatch ? palette::secondary : palette::text);
+                g.drawText(name, nameArea, juce::Justification::centredLeft);
+            }
             g.setColour(palette::divider);
             g.drawHorizontalLine(y + rowHeight, static_cast<float>(left), static_cast<float>(left + labelWidth));
         }
@@ -4418,9 +4502,52 @@ void Arrangement::setTrackColumnWidth(int width)
     timeline->repaint();
 }
 void Arrangement::updateTrackControls() { timeline->updateControls(); }
+void Arrangement::focusTrackSearch() { timeline->search.grabKeyboardFocus(); }
+bool Arrangement::trackSearchFocused() const { return timeline->search.hasKeyboardFocus(true); }
+juce::String Arrangement::trackSearchText() const { return timeline->search.getText(); }
+void Arrangement::setTrackSearchText(const juce::String& text)
+{
+    // JUCE posts the field's change message; the filter follows at once.
+    timeline->search.setSearchText(text);
+    timeline->applySearch();
+}
+void Arrangement::showAddTrackMenu()
+{
+    // D101: the Tracks menu's creation commands, in its order, with their live bindings.
+    juce::PopupMenu menu;
+    const auto add = [&](int id, const juce::String& label)
+    {
+        juce::PopupMenu::Item item(label);
+        item.itemID = id;
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+        menu.addItem(std::move(item));
+    };
+    add(command::addTrack, "New Audio/MIDI Track");
+    add(command::addFxTrack, "New FX Track");
+    add(command::addBusTrack, "New Bus Track");
+    menu.addSeparator();
+    add(command::addMultipleTracks, juce::String::fromUTF8("Add Multiple Tracks\xe2\x80\xa6"));
+    auto& anchor = timeline->addButton;
+    menu.showMenuAsync(menuAnchor::options(menuAnchor::onScreen(anchor) ? &anchor : nullptr),
+        [safe = juce::Component::SafePointer<Arrangement>(this)](int id)
+        {
+            if (safe == nullptr || id == 0) return;
+            // A new track always shows: an active search would hide it. The timeline takes focus so the
+            // creation command (unavailable while a text field has focus) runs.
+            safe->setTrackSearchText({});
+            safe->focusTimeline();
+            if (safe->onCommand) safe->onCommand(id);
+        });
+}
 void Arrangement::updateCommandHints()
 {
     timeline->updateControls();
+    {
+        const auto find = commandShortcut ? commandShortcut(command::findTrack) : juce::String();
+        timeline->search.setTextToShowWhenEmpty("Find track", palette::secondary);
+        timeline->search.setShortcutHint(find);
+        timeline->addButton.setTooltip(withShortcut("Add track", commandShortcut ? commandShortcut(command::showAddTrackMenu) : juce::String(), "  ("));
+    }
     if (!commandShortcut) return;
     const auto hint = [this](juce::Button& button, int id)
     { button.setTooltip(withShortcut(button.getTitle(), commandShortcut(id), "  (")); };

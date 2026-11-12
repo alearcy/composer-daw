@@ -447,7 +447,7 @@ struct CommandChecks
             // controller-lane actions, F03 the two play-start modes and D43 the time signature;
             // existing IDs are never renumbered. D39 appends the six grid actions, D42 the four tempo-track actions,
             // D45 the twenty-four marker actions.
-            require(ids.size() == 404, "All principal actions are registered, including the seven D06.1, five D06.2 and six D06.3 chord actions, the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
+            require(ids.size() == 406, "All principal actions are registered, including the two D101 track-band actions, the seven D06.1, five D06.2 and six D06.3 chord actions, the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
             // D66: record modes and take actions are searchable, assignable, and act as their menus do.
             for (const auto id : { command::recordModeMerge, command::recordModeReplace, command::recordModeNewTake,
                                    command::trackRecordModeGlobal, command::trackRecordModeMerge, command::trackRecordModeReplace,
@@ -868,7 +868,7 @@ struct CommandChecks
             const auto beforeTracks = main.session.musicalTrackCount();
             const auto beforeParts = main.session.parts().size();
             require(main.commands.invoke(command::addTrack), "Create an empty track through registry");
-            const juce::Point<float> header(20, static_cast<float>(24 + locator::bandHeight + main.session.tempoTrackHeight() + beforeTracks * 38 + 10));
+            const juce::Point<float> header(20, static_cast<float>(24 + locator::bandHeight + main.session.tempoTrackHeight() + style::trackBandHeight + beforeTracks * 38 + 10));
             const auto time = juce::Time::getCurrentTime();
             timeline->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), header,
                 juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0, 0, 0, 0,

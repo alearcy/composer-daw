@@ -49,6 +49,13 @@ public:
     int sectionScrollRange() const;
     // Smallest height that keeps every strip's fixed bottom (pan to name) whole.
     int minimumHeight() const;
+    // D101: the mixer's own track search, independent of the arrangement's. It filters the bank only.
+    void focusSearch();
+    bool searchFocused() const { return search.hasKeyboardFocus(true); }
+    juce::String searchText() const { return search.getText(); }
+    void setSearchText(const juce::String& text) { search.setSearchText(text); filterChanged(); }
+    void setSearchHint(const juce::String& shortcut);
+    static constexpr int searchHeight = 30;
 
     class Strip;
     // D59.2: a column of pinned macros beside a track's strip; open by default on the selected
@@ -102,6 +109,10 @@ private:
     Strip* stripAt(juce::Point<int> screen) const;
 
     ProjectSession& session;
+    style::SearchField search;
+    juce::String filter; // normalised search text (trackFilter)
+    int unfilteredCount = 0; // bank channels without the search, for its count
+    void filterChanged();
     ProjectSession::MixerLayout layout;
     juce::Viewport bankView;
     Painted bankContent;

@@ -132,7 +132,9 @@ enum ID
     // D06.2: from chords to notes, Play via and the inversion lock.
     writeChordsToTrack, stampChord, playChordsViaSelectedTrack, stopChordPlayback, lockChordInversion,
     // D06.3: the piano roll's harmony and the chord track from notes.
-    chordTrackFromSelection, toggleScaleRows, foldOff, foldToScale, foldToUsedNotes, toggleOutOfChordNotes
+    chordTrackFromSelection, toggleScaleRows, foldOff, foldToScale, foldToUsedNotes, toggleOutOfChordNotes,
+    // D101: the track band's search (arrangement or mixer) and its "+" creation menu.
+    findTrack, showAddTrackMenu
 };
 }
 

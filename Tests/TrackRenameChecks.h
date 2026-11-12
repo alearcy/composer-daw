@@ -82,7 +82,7 @@ void checkTrackRenaming(const juce::File& directory)
         arrangement.refresh();
         session.selectTrack(0);
         arrangement.performCommand(command::renameTrack);
-        require(editor->getHeight() >= 20 && editor->getBottom() <= 24 + locator::bandHeight + session.tempoTrackHeight() + style::globalSeam + height, "Editor fits every track-height preset");
+        require(editor->getHeight() >= 20 && editor->getBottom() <= 24 + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight + height, "Editor fits every track-height preset");
         press(juce::KeyPress::escapeKey);
     }
     timeline->setSize(timeline->getWidth() + 200, timeline->getHeight());
@@ -94,7 +94,7 @@ void checkTrackRenaming(const juce::File& directory)
             juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0, 0, 0, 0,
             timeline, timeline, juce::Time::getCurrentTime(), point, juce::Time::getCurrentTime(), 2, false);
     };
-    timeline->mouseDoubleClick(click(90, 34.0f + locator::bandHeight + session.tempoTrackHeight()));
+    timeline->mouseDoubleClick(click(90, 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight));
     require(editor->isVisible() && editor->getText() == "First" && editor->getX() == 84, "Double-click fixed-column name uses same editor");
     editor->selectAll();
     press(juce::KeyPress::backspaceKey);

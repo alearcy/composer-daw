@@ -504,6 +504,15 @@ void MainComponent::initialiseCommands()
     { showResult(session.addFxTrack()); refresh(); }, editable);
     add(command::addBusTrack, "New Bus Track", "Track", "Create a subgroup bus that receives track outputs and sends", {}, [this]
     { showResult(session.addBusTrack()); refresh(); }, editable);
+    // D101: the track band; the mixer's own search when the mixer (or something in it) has focus.
+    add(command::findTrack, "Find Track", "Track", "Focus the track search: the mixer's when the mixer has focus, otherwise the arrangement's",
+        {key('F', cmd)}, [this]
+        {
+            if (mixer.isShowing() && mixer.hasKeyboardFocus(true)) mixer.focusSearch();
+            else arrangement.focusTrackSearch();
+        });
+    add(command::showAddTrackMenu, "Show Add Track Menu", "Track", "Open the track band's creation menu under its \"+\"", {},
+        [this] { arrangement.showAddTrackMenu(); });
     // D93: compound creation, each one undo step.
     add(command::addMultipleTracks, "Add Multiple Tracks...", "Track", "Create several tracks of one type with name, colour, output, folder and instrument", {},
         [this] { showAddTracksDialog(); }, editable);
@@ -1263,5 +1272,6 @@ void MainComponent::updateCommandHints()
         + spoken("Inspector", command::focusInspector)
         + "Tab cycles notes. Arrows move notes. Escape cancels a gesture.");
     arrangement.updateCommandHints();
+    mixer.setSearchHint(commands.shortcut(command::findTrack));
 }
 }

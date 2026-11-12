@@ -4,6 +4,7 @@
 #include "VelocityEntry.h"
 #include "Arrangement.h"
 #include "MainComponent.h"
+#include "TrackFilter.h"
 #include "SettingsPanel.h"
 #include "HostedInstrumentChecks.h"
 #include "QuarantineChecks.h"
@@ -33,6 +34,7 @@ void require(bool condition, const char* message)
 
 #include "CommandChecks.h"
 #include "TrackHeightChecks.h"
+#include "TrackSearchChecks.h"
 #include "TrackRenameChecks.h"
 #include "TrackStateChecks.h"
 #include "TrackColourChecks.h"
@@ -156,6 +158,7 @@ int main(int argc, char** argv)
         checkTrackStates(directory);
         checkTrackRenaming(directory);
         checkTrackHeights(directory);
+        checkTrackSearch(directory);
         checkTrackColours(directory);
         checkRandomLaneColours(directory);
         checkPartRenaming(directory);
@@ -273,7 +276,7 @@ int main(int argc, char** argv)
             // The part starts at beat 0 behind the fixed column, so sample inside its real bounds.
             const float partX = static_cast<float>(arrangement.trackColumnWidth() + 20);
             const float emptyX = static_cast<float>(arrangement.trackColumnWidth() + 30 * 18);
-            const float laneY = 34.0f + locator::bandHeight + session.tempoTrackHeight(); // ruler + D42 tempo row + inset
+            const float laneY = 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight; // ruler + D42 tempo row + inset
             timeline->mouseDown(click({partX, laneY}, 1));
             timeline->mouseUp(click({partX, laneY}, 1));
             require(opens == 0, "Single click does not open editor");
@@ -352,17 +355,17 @@ int main(int argc, char** argv)
                     juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier), 1.0f, 0, 0, 0, 0,
                     timeline, timeline, juce::Time::getCurrentTime(), point, juce::Time::getCurrentTime(), 1, false);
             };
-            timeline->mouseDown(popupClick({beatX(0), 34.0f + locator::bandHeight + session.tempoTrackHeight()}));
+            timeline->mouseDown(popupClick({beatX(0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
             require(session.selectedPart() == source && opens == 1 && session.parts().size() == 3,
                 "Right-click selects the hit part without opening or creating content");
             juce::PopupMenu::dismissAllActiveMenus();
-            timeline->mouseUp(popupClick({beatX(3), 34.0f + locator::bandHeight + session.tempoTrackHeight()}));
+            timeline->mouseUp(popupClick({beatX(3), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
             require(session.selectedPartStartInBeats() == 0, "Popup click cannot start part movement");
             viewport->setViewPosition(200, 0);
-            timeline->mouseDown(popupClick({beatX(24), 72.0f + locator::bandHeight + session.tempoTrackHeight()}));
+            timeline->mouseDown(popupClick({beatX(24), 72.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
             require(session.selectedPart() == pasted, "Scrolled popup targets the visible part");
             juce::PopupMenu::dismissAllActiveMenus();
-            timeline->mouseDown(popupClick({beatX(42), 72.0f + locator::bandHeight + session.tempoTrackHeight()}));
+            timeline->mouseDown(popupClick({beatX(42), 72.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
             juce::PopupMenu::dismissAllActiveMenus();
             require(session.parts().size() == 3 && opens == 1, "Empty-space popup does not draw a part or open editor");
             ArrangementChecks::act(arrangement, 4, source);
@@ -407,7 +410,7 @@ int main(int argc, char** argv)
             const auto beatX = [&](double beat)
             { return static_cast<float>(arrangement.trackColumnWidth() + juce::roundToInt(beat * 18) + 10); };
             const auto original = session.selectedPart();
-            click({beatX(0), 34.0f + locator::bandHeight + session.tempoTrackHeight()});
+            click({beatX(0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             require(!timeline->keyPressed(juce::KeyPress('D'))
                 && !timeline->keyPressed(juce::KeyPress('D', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)),
                 "Unadvertised modifier combinations do not duplicate");
@@ -421,15 +424,15 @@ int main(int argc, char** argv)
                 && session.parts().size() == 1 && session.musicalTrackCount() == 1,
                 "Backspace after duplication deletes the part, not its track");
             require(session.undo() && session.parts().size() == 2, "Keyboard deletion is undoable");
-            click({beatX(16), 34.0f + locator::bandHeight + session.tempoTrackHeight()});
+            click({beatX(16), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             require(timeline->keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)) && session.parts().size() == 1,
                 "Forward Delete also deletes the clicked part");
             require(session.addTrack().wasOk() && session.seek(40).wasOk(), "Select a paste track and playhead");
-            click({20, 72.0f + locator::bandHeight + session.tempoTrackHeight()});
+            click({20, 72.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             require(timeline->keyPressed(command('V')) && session.parts().back().track == 1
                 && session.selectedPartStartInBeats() == 40, "Command-V pastes on selected track at playhead");
             require(session.undo() && session.parts().size() == 1, "Keyboard paste is one undo step");
-            click({20, 72.0f + locator::bandHeight + session.tempoTrackHeight()});
+            click({20, 72.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             require(!timeline->keyPressed(command('D')) && !timeline->keyPressed(command('C')),
                 "Track header focus does not run selected-part commands");
             require(timeline->keyPressed(juce::KeyPress(juce::KeyPress::backspaceKey)) && session.musicalTrackCount() == 1,
@@ -448,7 +451,7 @@ int main(int argc, char** argv)
                 && nameEditor->getText().isEmpty() && session.parts().size() == 1
                 && session.musicalTrackCount() == 1, "Text editor Backspace edits text, not parts or tracks");
             nameEditor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
-            click({beatX(0), 34.0f + locator::bandHeight + session.tempoTrackHeight()});
+            click({beatX(0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             require(timeline->keyPressed(juce::KeyPress(juce::KeyPress::backspaceKey))
                 && session.parts().empty() && session.musicalTrackCount() == 1,
                 "Keyboard deletion of final part preserves its track");
@@ -1139,7 +1142,7 @@ int main(int argc, char** argv)
                             "Track column pixels stay fixed during horizontal scroll");
             viewport->setViewPosition(400, 38 * 5);
             auto* timeline = viewport->getViewedComponent();
-            const juce::Point<float> point(410, static_cast<float>(24 + locator::bandHeight + session.tempoTrackHeight() + style::globalSeam + 38 * 6 + 10));
+            const juce::Point<float> point(410, static_cast<float>(24 + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight + 38 * 6 + 10));
             const juce::MouseEvent click(juce::Desktop::getInstance().getMainMouseSource(), point,
                 juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0, 0, 0, 0,
                 timeline, timeline, juce::Time::getCurrentTime(), point, juce::Time::getCurrentTime(), 1, false);
@@ -1153,20 +1156,19 @@ int main(int argc, char** argv)
             const auto originalNames = session.trackNames();
             const auto originalParts = session.parts();
             Arrangement arrangement(session);
-            arrangement.setSize(1000, 300);
+            arrangement.setSize(1000, 300 + style::trackBandHeight); // D101: the track band moves the empty column down
             arrangement.onChanged = [&] { arrangement.refresh(); };
             juce::Viewport* viewport = nullptr;
             for (auto* child : arrangement.getChildren())
                 if (auto* found = dynamic_cast<juce::Viewport*>(child)) viewport = found;
             require(viewport != nullptr, "Quick creation viewport");
             auto* timeline = viewport->getViewedComponent();
-            // The duplicate "+" button is gone: creation belongs to the command registry and the
-            // track context menu, and double-clicking the empty column stays as the direct gesture.
-            int duplicateCreationButtons = 0;
+            // D101 reverses D93's "no +": the track band's "+" is the one button in the timeline; it opens
+            // the creation menu (registry commands) and never creates a track itself.
+            int creationButtons = 0;
             for (auto* child : timeline->getChildren())
-                if (dynamic_cast<juce::Button*>(child) != nullptr) ++duplicateCreationButtons;
-            require(duplicateCreationButtons == 0,
-                    "No duplicate Add Track button remains in the timeline");
+                if (auto* button = dynamic_cast<juce::Button*>(child)) creationButtons += button->getTitle() == "Add track" ? 1 : 100;
+            require(creationButtons == 1, "The track band's \"+\" is the timeline's only button");
             const auto doubleClick = [&](juce::Point<float> point, int clicks = 2,
                                          int modifiers = juce::ModifierKeys::leftButtonModifier)
             {
@@ -1177,15 +1179,15 @@ int main(int argc, char** argv)
                 timeline->mouseDoubleClick(event);
                 timeline->mouseUp(event);
             };
-            doubleClick({10, 40.0f + locator::bandHeight + session.tempoTrackHeight()});
+            doubleClick({10, 40.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             // Canvas, beyond the fixed column: a double-click here must not create a track.
-            doubleClick({static_cast<float>(arrangement.trackColumnWidth() + 20), 100.0f + locator::bandHeight + session.tempoTrackHeight()});
+            doubleClick({static_cast<float>(arrangement.trackColumnWidth() + 20), 100.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             doubleClick({10, 10});
-            doubleClick({10, 110.0f + locator::bandHeight + session.tempoTrackHeight()}, 1);
-            doubleClick({10, 110.0f + locator::bandHeight + session.tempoTrackHeight()}, 2, juce::ModifierKeys::rightButtonModifier);
+            doubleClick({10, 110.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}, 1);
+            doubleClick({10, 110.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}, 2, juce::ModifierKeys::rightButtonModifier);
             juce::PopupMenu::dismissAllActiveMenus();
             require(session.trackNames() == originalNames, "Headers, canvas, ruler, single and right clicks do not create tracks");
-            doubleClick({10, 110.0f + locator::bandHeight + session.tempoTrackHeight()});
+            doubleClick({10, 110.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             require(session.musicalTrackCount() == 2 && session.selectedTrackIndex() == 1
                 && session.trackNames()[1] == "Track 2", "Double-click appends exactly one default selected track");
             require(session.parts().size() == originalParts.size()
@@ -1212,7 +1214,7 @@ int main(int argc, char** argv)
             require(arrangement.trackColumnWidth() == columnBefore,
                     "Horizontal scrolling keeps the fixed track column width");
             const int count = session.musicalTrackCount();
-            doubleClick({410, static_cast<float>(24 + locator::bandHeight + session.tempoTrackHeight() + style::globalSeam + count * 38 + 36)});
+            doubleClick({410, static_cast<float>(24 + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight + count * 38 + 36)});
             require(session.musicalTrackCount() == count + 1, "Scrolled empty-column double-click creates one track");
             const auto last = session.selectedTrackIdentity();
             require(session.deleteTrack(last).wasOk(), "Delete appended track");
@@ -1230,7 +1232,7 @@ int main(int argc, char** argv)
             require(session.undo() && session.musicalTrackCount() == 0 && session.hasMasterTrack(),
                 "Undo restores empty project");
             arrangement.refresh();
-            doubleClick({10, 100.0f + locator::bandHeight + session.tempoTrackHeight()});
+            doubleClick({10, 100.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight});
             require(session.musicalTrackCount() == 1 && session.selectedTrackIndex() == 0,
                     "Empty-column double-click creates first track");
         }
@@ -1290,7 +1292,7 @@ int main(int argc, char** argv)
             auto* timeline = viewport->getViewedComponent();
             const auto headerClick = [&](int row, bool shift)
             {
-                const juce::Point<float> point(10, static_cast<float>(24 + locator::bandHeight + session.tempoTrackHeight() + style::globalSeam + row * 38 + 10));
+                const juce::Point<float> point(10, static_cast<float>(24 + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight + row * 38 + 10));
                 const juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(), point,
                     juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier
                         | (shift ? juce::ModifierKeys::shiftModifier : 0)), 1.0f, 0, 0, 0, 0,
@@ -1338,9 +1340,9 @@ int main(int argc, char** argv)
             require(std::abs(session.positionInBeats() - 12) < 1e-6 && seeks == 3, "Dragging after release does not seek");
             require(!session.isModified() && !session.canUndo() && session.selectedPart() == part,
                     "Ruler drag leaves musical history and selection unchanged");
-            timeline->mouseDown(rulerEvent({column + 20.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight()}));
-            timeline->mouseDrag(rulerEvent({column + 56.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight()}));
-            timeline->mouseUp(rulerEvent({column + 56.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight()}));
+            timeline->mouseDown(rulerEvent({column + 20.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
+            timeline->mouseDrag(rulerEvent({column + 56.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
+            timeline->mouseUp(rulerEvent({column + 56.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
             require(std::abs(session.parts()[0].start - 2) < 1e-6 && std::abs(session.positionInBeats() - 12) < 1e-6,
                     "Drag that starts on a part still moves the part without seeking");
         }

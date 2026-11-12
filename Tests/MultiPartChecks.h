@@ -139,7 +139,7 @@ struct MultiPartChecks
         require(timeline != nullptr, "Arrangement timeline");
         const float column = static_cast<float>(main.arrangement.trackColumnWidth());
         const auto x = [column](double beat) { return column + static_cast<float>(beat * 18.0); };
-        const float y = 34.0f + locator::bandHeight + s.tempoTrackHeight();
+        const float y = 34.0f + locator::bandHeight + s.tempoTrackHeight() + style::trackBandHeight;
 
         click(*timeline, { x(1), y });
         click(*timeline, { x(65), y }, juce::ModifierKeys::commandModifier);

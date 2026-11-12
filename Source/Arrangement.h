@@ -92,6 +92,12 @@ public:
     void focusTimeline();
     void performCommand(int);
     void updateCommandHints();
+    // D101: the track band's search (a view filter: never saved or undone) and its "+" creation menu.
+    void focusTrackSearch();
+    bool trackSearchFocused() const;
+    juce::String trackSearchText() const;
+    void setTrackSearchText(const juce::String&);
+    void showAddTrackMenu();
     // D43: the meter menu, on the bar under the pointer or on the bar the playhead is in.
     void showMeterMenu(double beat, juce::Point<int> screenPosition, bool withMeter = true);
     // D44: the registry's timeline-row entries, appended to every ruler menu; chosen IDs go to onCommand.

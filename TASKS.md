@@ -24,8 +24,6 @@ A spec in `Specs/` that this list does not link is done.
 - D68 — Split a chord into one track per note
 - D69 — Scale-constrained pitch quantisation
 
-**Checkpoint 2 — [D10](Specs/D10-MIDI-Acceptance.md)** second pass, after automation, takes and chords.
-
 **8 Audio** — needs its own `UI/` pass before implementation
 - [D05 — Audio editing](Specs/D05-Audio-Editing.md) — import, waveform, move, split, trim
 - [D100 — MIDI tracks and audio tracks](Specs/D100-MIDI-And-Audio-Tracks.md) — two kinds; audio parts play beside the instrument on MIDI tracks; spec and mockup approved

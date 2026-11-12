@@ -32,7 +32,9 @@ inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canva
     // D59: MIDI pins and cables in a rack graph; audio stays accent, so the two never mix.
     midi { 0xffc08a4e },
     // D06.3: a piano-roll row outside the scale in force, darker than the canvas.
-    outOfScale { 0xff0a1214 };
+    outOfScale { 0xff0a1214 },
+    // D101: the track band's "+" (create a track), orange so it never reads as a global lane's "+".
+    create { 0xffe0913a };
 // The field control's hover edge (and the checkbox box), in the bar-line tone: 1.8:1 on panel.
 // UI10 Fix 7: at rest controls read by their raised or recessed depth instead.
 inline const juce::Colour controlEdge = barLine;
@@ -69,7 +71,7 @@ juce::Colour foregroundFor(juce::Colour opaqueBackground);
 
 enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
     rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
-    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord };
+    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 // D58: a slot button outlined in `colours::sidechain` while its plugin hears a sidechain.
 void setSidechainOutline(juce::Button&, bool);
@@ -79,7 +81,9 @@ void setQuarantineMark(juce::Button&, bool);
 // A global-band lane header: recessed surface, the lane's glyph and an uppercase caption starting
 // at `textX`. The host paints its own controls (chevron, values) over it.
 void paintGlobalHeader(juce::Graphics&, juce::Rectangle<int>, Icon, const juce::String& caption);
-inline constexpr int globalSeam = 2;
+// D101: the sticky track band between the global band and the first track row (no seam): the
+// track search field and the "+" creation menu in the header column.
+inline constexpr int trackBandHeight = 36;
 // Recessed transport surface: one drawn bar for the global transport and its readouts.
 void paintTransportBar(juce::Graphics&, juce::Rectangle<int>);
 // D57: a seven-segment position counter. Bits 0-6 are segments a-g (top, upper right, lower right,
@@ -95,6 +99,37 @@ juce::MouseCursor toolCursor(Icon);
 // document its pointer without creating a platform cursor.
 juce::Image toolCursorImage(Icon);
 
+// D101: a search field (track filter in the arrangement and in the mixer): a text field with the
+// search glyph at the left and, while it holds text, a clear glyph (✕, no button tile) at the right.
+// Escape or a click on the glyph clears the text; Escape then calls onEscape so the host can return
+// focus. The host owns matching and the hint text.
+class SearchField final : public juce::TextEditor, private juce::TextEditor::Listener
+{
+public:
+    SearchField();
+    std::function<void()> onEscape;
+    // Sets the text without the (asynchronous) change message; the host applies it itself.
+    void setSearchText(const juce::String&);
+    // The live binding that focuses the field, right-aligned in 10-px `disabled` while it is empty.
+    void setShortcutHint(const juce::String&);
+    void resized() override;
+    void paintOverChildren(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override;
+    juce::MouseCursor getMouseCursor() override;
+    juce::Rectangle<int> clearArea() const;
+private:
+    void textEditorTextChanged(juce::TextEditor&) override;
+    void sync();
+    bool overClear = false;
+    juce::String shortcutHint;
+};
+// D101: the matched part of a name under a search: an `accent` wash behind the characters
+// [start, start + length) of `text` drawn with `font` and `justification` in `area`.
+void paintMatchHighlight(juce::Graphics&, const juce::Font&, const juce::String& text, int start, int length,
+                         juce::Rectangle<float> area, juce::Justification);
+
 // The host's command registry owns state and invocation; no new action registry.
 class ToolButton final : public juce::Button
 {
@@ -105,10 +140,13 @@ public:
     // stays lit while its control is disabled, because the state, not the affordance, is the message.
     void setActiveColour(juce::Colour);
     juce::Colour getActiveColour() const { return activeColour; }
+    // The glyph at rest (default `text`), for a glyph whose colour carries meaning (D101 create "+").
+    void setRestColour(juce::Colour);
     void paintButton(juce::Graphics&, bool over, bool down) override;
 private:
     Icon icon;
     juce::Colour activeColour { colours::accent };
+    juce::Colour restColour { colours::text };
 };
 
 // Startup surfaces (D97 loading, D98 chooser; UI10 startup revision, 2026-11-11): the canvas carries a

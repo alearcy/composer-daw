@@ -108,6 +108,7 @@ private:
     void saveDocument(bool saveAs, std::function<void(bool)> completion = {});
     void openDocument();
     void documentOpened();
+    void clearTrackSearches();
     // D88: the quarantine commands and the notice a project with quarantined plugins opens with.
     void focusPlugin(const juce::String& pluginIdentifier, bool anyTrack = false);
     juce::String quarantineTarget(bool quarantined) const;

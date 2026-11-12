@@ -200,7 +200,7 @@ struct ChromeChecks
         auto* timeline = viewport->getViewedComponent();
         const float column = static_cast<float>(arrangement.trackColumnWidth());
         const auto beatAt = [column](double beat) { return column + static_cast<float>(beat * 18.0) + 2.0f; };
-        const float lane = 34.0f + locator::bandHeight + session.tempoTrackHeight(); // ruler + D42 tempo row + inset
+        const float lane = 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight; // ruler + D42 tempo row + inset
 
         arrangement.setTool(Arrangement::Tool::paint);
         timeline->mouseDown(event(*timeline, { beatAt(16), lane }));
@@ -691,12 +691,12 @@ struct ChromeChecks
                 juce::Time::getCurrentTime(), 1, false);
         };
 
-        timeline->mouseMove(event(*timeline, { edgeX(16.0) - 2.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
+        timeline->mouseMove(event(*timeline, { edgeX(16.0) - 2.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
         require(timeline->getMouseCursor() == juce::MouseCursor::LeftRightResizeCursor,
                 "The arrangement part end promises a horizontal resize");
-        timeline->mouseDown(event(*timeline, { edgeX(16.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseDrag(event(*timeline, { edgeX(18.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseUp(event(*timeline, { edgeX(18.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
+        timeline->mouseDown(event(*timeline, { edgeX(16.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseDrag(event(*timeline, { edgeX(18.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseUp(event(*timeline, { edgeX(18.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
         require(std::abs(session.parts().front().length - 18) < 1e-9
                 && session.parts().front().start == target.start
                 && session.notes()[0].value == notesBefore[0].value,
@@ -706,26 +706,26 @@ struct ChromeChecks
 
         // D39: the arrangement snaps to the project grid; 1/4 is one beat.
         session.setGridSetting({ grid::Mode::fixed, 4 });
-        timeline->mouseDown(event(*timeline, { edgeX(16.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseDrag(event(*timeline, { edgeX(17.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseUp(event(*timeline, { edgeX(17.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
+        timeline->mouseDown(event(*timeline, { edgeX(16.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseDrag(event(*timeline, { edgeX(17.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseUp(event(*timeline, { edgeX(17.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
         require(std::abs(session.parts().front().length - 17) < 1e-9,
                 "Arrangement part resizing snaps to the 1/4 project grid");
         require(session.undo() && std::abs(session.parts().front().length - 16) < 1e-9,
                 "Undo after a snapped arrangement resize");
 
-        timeline->mouseDown(event(*timeline, { edgeX(16.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseDrag(altEvent({ edgeX(17.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseUp(altEvent({ edgeX(17.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
+        timeline->mouseDown(event(*timeline, { edgeX(16.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseDrag(altEvent({ edgeX(17.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseUp(altEvent({ edgeX(17.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
         require(std::abs(session.parts().front().length - 17.4) < 1e-6,
                 "Alt bypasses the arrangement beat snap");
         require(session.undo() && std::abs(session.parts().front().length - 16) < 1e-9,
                 "Undo after an unsnapped arrangement resize");
 
         // Add a note in the extension, then try to trim over it: the model must stay intact.
-        timeline->mouseDown(event(*timeline, { edgeX(16.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseDrag(event(*timeline, { edgeX(18.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseUp(event(*timeline, { edgeX(18.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
+        timeline->mouseDown(event(*timeline, { edgeX(16.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseDrag(event(*timeline, { edgeX(18.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseUp(event(*timeline, { edgeX(18.4), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
         require(std::abs(session.parts().front().length - 18) < 1e-9, "Grow for the trim guard");
         std::vector<juce::ValueTree> tail;
         require(session.addNotes({ { 16.0, 1.0, 67, 80 } }, tail).wasOk()
@@ -733,9 +733,9 @@ struct ChromeChecks
         arrangement.refresh();
         const auto tailBefore = session.notes().back().value;
         error.clear();
-        timeline->mouseDown(event(*timeline, { edgeX(18.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseDrag(event(*timeline, { edgeX(16.1), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
-        timeline->mouseUp(event(*timeline, { edgeX(16.1), 34.0f + locator::bandHeight + session.tempoTrackHeight() }));
+        timeline->mouseDown(event(*timeline, { edgeX(18.0), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseDrag(event(*timeline, { edgeX(16.1), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
+        timeline->mouseUp(event(*timeline, { edgeX(16.1), 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight }));
         require(std::abs(session.parts().front().length - 18) < 1e-9
                 && session.notes().back().value == tailBefore && error.containsIgnoreCase("note"),
                 "A trim that would cut a note is blocked with a status message");
@@ -823,7 +823,7 @@ struct ChromeChecks
             if (auto* v = dynamic_cast<juce::Viewport*>(child)) arrangementViewport = v;
         require(arrangementViewport != nullptr, "Cursor arrangement viewport");
         auto* timeline = arrangementViewport->getViewedComponent();
-        const float lane = 34.0f + locator::bandHeight + session.tempoTrackHeight(); // ruler + D42 tempo row + inset
+        const float lane = 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight; // ruler + D42 tempo row + inset
         arrangement.setTool(Arrangement::Tool::paint);
         require(timeline->getMouseCursor() == style::toolCursor(Icon::paint),
                 "Arrangement shows the brush as soon as Paint is armed");
@@ -833,7 +833,7 @@ struct ChromeChecks
         timeline->mouseMove(event(*timeline, { 600.0f, 10.0f }));
         require(timeline->getMouseCursor() == juce::MouseCursor::PointingHandCursor,
                 "The ruler keeps its hand cursor while a tool is armed");
-        timeline->mouseMove(event(*timeline, { 600.0f, 24.0f + locator::bandHeight + session.tempoTrackHeight() + 38.0f }));
+        timeline->mouseMove(event(*timeline, { 600.0f, 24.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight + 38.0f }));
         require(timeline->getMouseCursor() == juce::MouseCursor::UpDownResizeCursor,
                 "A track edge still shows the resize cursor while a tool is armed");
         arrangement.setTool(Arrangement::Tool::erase);

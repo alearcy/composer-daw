@@ -150,7 +150,7 @@ inline void checkPartRenaming(const juce::File& directory)
         arrangement.refresh();
         session.selectPart(second);
         arrangement.performCommand(command::renamePart);
-        const int rowTop = 24 + locator::bandHeight + session.tempoTrackHeight() + style::globalSeam + session.trackHeight(session.trackIdentity(0)); // ruler, D42 tempo row
+        const int rowTop = 24 + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight + session.trackHeight(session.trackIdentity(0)); // ruler, D42 tempo row
         require(editor->isVisible() && editor->getHeight() >= 14 && editor->getY() == rowTop + 1
             && editor->getBottom() <= rowTop + height, "Editor fits every track-height preset");
         pressPartEditor(editor, juce::KeyPress::escapeKey);

@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "TrackFilter.h"
 #include "PresetList.h"
 #include "PluginList.h"
 #include "MenuAnchor.h"
@@ -196,6 +197,9 @@ public:
         inputRows.clear(); insertRows.clear(); sendRows.clear(); sendSides.clear(); sendValues.clear();
         const bool hybrid = trackRole::acceptsClips(role);
         name.setText(session.trackName(track), juce::dontSendNotification);
+        // D101: only a search shows a D54-hidden channel; its name is dimmed.
+        if (session.trackHidden(track)) name.setColour(juce::Label::textColourId, palette::secondary);
+        else name.removeColour(juce::Label::textColourId);
         name.setTooltip(session.trackName(track) + (role == ProjectSession::TrackRole::hybrid ? juce::String()
             : " (" + trackRole::label(role) + ")") + ". Double-click to rename, right-click for the track menu, drag to reorder.");
         if (role != ProjectSession::TrackRole::master)
@@ -574,6 +578,12 @@ public:
         g.fillRoundedRectangle(box, 2.0f);
         g.setColour(boxColour.withAlpha(0.85f));
         g.drawRoundedRectangle(box.reduced(0.5f), 2.0f, 1.0f);
+        // D101: the search's match is washed behind the name; a D54-hidden channel shown by the search
+        // carries the crossed-out eye and a dimmed name.
+        const auto trackName = session.trackName(track);
+        style::paintMatchHighlight(g, name.getFont(), trackName, trackFilter::find(trackName, mixer.filter),
+                                   mixer.filter.length(), box.reduced(3.0f, 0.0f), juce::Justification::centred);
+        if (session.trackHidden(track)) style::drawIcon(g, style::Icon::hidden, box.withWidth(box.getHeight()).reduced(5.0f), palette::secondary);
         if (meterArea.isEmpty()) return;
         // The meter and its scale follow the fader's law over the same travel, so 0 on the cap
         // lines up with 0 on the meter.
@@ -871,7 +881,9 @@ private:
 Mixer::Mixer(ProjectSession& s) : session(s)
 {
     setTitle("Mixer");
-    setWantsKeyboardFocus(false);
+    // D101 fix: a click on the mixer focuses the mixer itself. Without it JUCE hands the focus to the
+    // first focusable child, the search field.
+    setWantsKeyboardFocus(true);
     bankView.setViewedComponent(&bankContent, false);
     bankView.setScrollBarsShown(false, true);
     addAndMakeVisible(bankView);
@@ -882,7 +894,28 @@ Mixer::Mixer(ProjectSession& s) : session(s)
     sectionScroll.addListener(this);
     sectionScroll.setAutoHide(true);
     addAndMakeVisible(sectionScroll);
+    search.setTitle("Find channel by name");
+    search.onTextChange = [this] { filterChanged(); };
+    search.onEscape = [this] { grabKeyboardFocus(); };
+    setSearchHint({});
+    addAndMakeVisible(search);
     startTimerHz(25);
+}
+
+void Mixer::focusSearch() { search.grabKeyboardFocus(); }
+
+void Mixer::setSearchHint(const juce::String& shortcut)
+{
+    search.setTextToShowWhenEmpty("Find channel", palette::secondary);
+    search.setShortcutHint(shortcut);
+}
+
+void Mixer::filterChanged()
+{
+    const auto next = trackFilter::normalised(search.getText());
+    if (next == filter) return;
+    filter = next;
+    rebuild();
 }
 
 Mixer::~Mixer() { stopTimer(); }
@@ -890,6 +923,20 @@ Mixer::~Mixer() { stopTimer(); }
 void Mixer::paint(juce::Graphics& g)
 {
     g.fillAll(palette::background);
+    if (filter.isNotEmpty())
+    {
+        // D101: the count beside the field, and the reason when nothing matches.
+        const int total = unfilteredCount;
+        int shown = 0;
+        for (const auto& column : layout.bank) if (column.track.isValid()) ++shown;
+        g.setColour(palette::secondary);
+        g.setFont(style::font(style::metrics::small));
+        g.drawText(juce::String(shown) + " of " + juce::String(total) + " channels" + juce::String::fromUTF8(" \xc2\xb7 ") + "Esc clears",
+                   search.getRight() + 10, search.getY(), 220, search.getHeight(), juce::Justification::centredLeft, true);
+        if (shown == 0)
+            g.drawText("No channels match \"" + search.getText().trim() + "\"", bankView.getBounds().reduced(16, 0).withTrimmedTop(16).withHeight(20),
+                       juce::Justification::centredLeft, true);
+    }
     paintCables(g);
 }
 
@@ -1033,8 +1080,8 @@ void Mixer::renameNext(const juce::ValueTree& from, int delta)
 
 juce::String Mixer::structureSignature() const
 {
-    juce::String signature = juce::String(session.mixerSections()) + "|" + juce::String(session.fxBuses().size());
-    const auto current = session.mixerLayout();
+    juce::String signature = juce::String(session.mixerSections()) + "|" + juce::String(session.fxBuses().size()) + "|q" + filter;
+    const auto current = session.mixerLayout(filter);
     for (const auto& column : current.bank)
         signature += "|" + column.folders.joinIntoString("/") + ":" + (column.track.isValid()
             ? column.track[tracktion::IDs::id].toString() : juce::String("-"));
@@ -1162,7 +1209,10 @@ void Mixer::rebuild()
     for (auto* list : { &bank, &dock })
         for (auto& strip : *list) if (strip->isMouseButtonDown(true)) return;
     renderedStructure = structureSignature();
-    layout = session.mixerLayout();
+    layout = session.mixerLayout(filter);
+    unfilteredCount = 0;
+    if (filter.isNotEmpty())
+        for (const auto& column : session.mixerLayout().bank) if (column.track.isValid()) ++unfilteredCount;
     macroColumns.clear();
     bank.clear();
     dock.clear();
@@ -1200,7 +1250,7 @@ int Mixer::minimumHeight() const
 {
     Strip::Metrics metrics;
     metrics.sections = session.mixerSections();
-    return cableHeight + barDepth * barHeight + bankView.getScrollBarThickness() + topGap + Strip::bottomMinimum(metrics);
+    return searchHeight + cableHeight + barDepth * barHeight + bankView.getScrollBarThickness() + topGap + Strip::bottomMinimum(metrics);
 }
 
 void Mixer::layoutStrips()
@@ -1217,7 +1267,9 @@ void Mixer::layoutStrips()
                 metrics.sends = juce::jmax(metrics.sends, strip->sendCount());
             }
     const int barsHeight = barDepth * barHeight;
-    const int viewHeight = juce::jmax(0, getHeight() - cableHeight);
+    // Aligned with the first strip and the Sections button above it.
+    search.setBounds(0, (searchHeight - 22) / 2, 200, 22);
+    const int viewHeight = juce::jmax(0, getHeight() - cableHeight - searchHeight);
     const int wanted = Strip::sectionsHeight(metrics);
     // Once the sections have scrolled away the fixed bottom stops shrinking; a shorter mixer clips it.
     const int stripHeight = juce::jmax(topGap + Strip::bottomMinimum(metrics),
@@ -1231,24 +1283,25 @@ void Mixer::layoutStrips()
     int dockWidth = 0;
     for (auto& strip : dock) dockWidth += stripWidth + columnWidth(strip->track, stripHeight);
     const int dockX = getWidth() - dockWidth;
-    sectionScroll.setBounds(dockX - scrollBar - 4, barsHeight + topGap, scrollBar, metrics.sectionHeight);
+    sectionScroll.setBounds(dockX - scrollBar - 4, searchHeight + barsHeight + topGap, scrollBar, metrics.sectionHeight);
     sectionScroll.setVisible(wanted > metrics.sectionHeight);
     const int bankWidth = juce::jmax(0, dockX - (sectionScroll.isVisible() ? scrollBar + 8 : 4));
-    bankView.setBounds(0, 0, bankWidth, viewHeight);
+    bankView.setBounds(0, searchHeight, bankWidth, viewHeight);
     bankX.clear();
     int x = 0;
-    const auto place = [&](Strip& strip, int left)
+    // Bank strips sit in the viewport; the dock sits on the mixer itself, under the search row.
+    const auto place = [&](Strip& strip, int left, int top)
     {
-        strip.setBounds(left, barsHeight, stripWidth, stripHeight);
+        strip.setBounds(left, top, stripWidth, stripHeight);
         strip.setMetrics(metrics);
         const int column = columnWidth(strip.track, stripHeight);
-        if (auto* macros = macroColumnFor(strip.track)) macros->setBounds(left + stripWidth, barsHeight, column, stripHeight);
+        if (auto* macros = macroColumnFor(strip.track)) macros->setBounds(left + stripWidth, top, column, stripHeight);
         return left + stripWidth + column;
     };
-    for (auto& strip : bank) { bankX.push_back(x); x = place(*strip, x); }
+    for (auto& strip : bank) { bankX.push_back(x); x = place(*strip, x, barsHeight); }
     bankContent.setSize(x, barsHeight + stripHeight);
     x = dockX;
-    for (auto& strip : dock) x = place(*strip, x);
+    for (auto& strip : dock) x = place(*strip, x, searchHeight + barsHeight);
 }
 
 void Mixer::paintBars(juce::Graphics& g)
