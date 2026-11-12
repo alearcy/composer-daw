@@ -13,6 +13,7 @@
 #include "AudioInputPermission.h"
 #include "PluginWindow.h"
 #include "PluginQuarantine.h"
+#include "DocumentXml.h"
 #include <array>
 #include <map>
 #include <cmath>
@@ -2314,9 +2315,8 @@ void ProjectSession::markStartupLoad(const juce::File& loading)
 std::vector<ProjectSession::PluginPlace> ProjectSession::activePlugins(const juce::File& file)
 {
     std::vector<PluginPlace> found;
-    if (!file.existsAsFile() || file.getSize() > 64 * 1024 * 1024) return found;
-    const auto xml = juce::parseXML(file);
-    if (!xml) return found;
+    std::unique_ptr<juce::XmlElement> xml;
+    if (documentXml::read(file, xml).failed()) return found;
     std::function<void(const juce::XmlElement&, const juce::String&)> walk = [&](const juce::XmlElement& element, const juce::String& place)
     {
         auto here = place;
@@ -5850,9 +5850,8 @@ std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::Fi
 
 juce::Result ProjectSession::readDocument(const juce::File& file, juce::ValueTree& state)
 {
-    if (!file.existsAsFile() || file.getSize() > 64 * 1024 * 1024)
-        return juce::Result::fail("Document missing or larger than the 64 MB limit.");
-    auto xml = juce::XmlDocument::parse(file);
+    std::unique_ptr<juce::XmlElement> xml;
+    if (const auto result = documentXml::read(file, xml); result.failed()) return result;
     if (!xml || !xml->hasTagName("EDIT")
         || !juce::isPositiveAndNotGreaterThan(xml->getIntAttribute("composerSchemaVersion"), 3))
         return juce::Result::fail("Unrecognised format. Open a Composer document, version 1, 2 or 3.");
@@ -5989,6 +5988,16 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     int type = 0;
     if (!input.openedOk() || !midi.readFrom(input, false, &type) || type == 2 || midi.getTimeFormat() <= 0)
         return juce::Result::fail("Import MIDI format 0 or 1 with PPQ timing; SMPTE and format 2 are not supported.");
+    // JUCE decodes channel messages without enforcing their 7-bit data-byte range.
+    for (int track = 0; track < midi.getNumTracks(); ++track)
+        for (const auto* event : *midi.getTrack(track))
+        {
+            const auto& message = event->message;
+            const auto* bytes = message.getRawData();
+            if (bytes[0] >= 0x80 && bytes[0] < 0xf0)
+                for (int i = 1; i < message.getRawDataSize(); ++i)
+                    if (bytes[i] > 127) return juce::Result::fail("Invalid MIDI data byte: expected a value from 0 to 127.");
+        }
     const double ppq = midi.getTimeFormat();
     auto candidate = te::createEmptyEdit(*engine, {});
     if (!candidate) return juce::Result::fail("Could not create the MIDI project.");

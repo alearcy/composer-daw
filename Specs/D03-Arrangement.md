@@ -29,3 +29,41 @@ Supported: SMF 0/1 PPQ, 20–300 BPM, and — since [D43](D43-Meter-Track.md) on
 ## Limits
 
 Clip dragging automation was inconclusive (`noWindowsAvailable` in fullscreen); numeric movement was verified. Manual dragging, D02 marquee, minimum window, VoiceOver and musical usability remained open at delivery. Listening, real timing, hardware routing, Release/distribution and Windows were not verified by D03. Procedure: [TEST_GUI](../TEST_GUI.md).
+
+## Security follow-up — 2026-11-12
+
+- MIDI import now rejects channel-message data bytes outside 0–127 immediately after JUCE decoding,
+  before constructing a candidate edit or indexing the overlap detector. JUCE preserves these malformed
+  bytes; the former note-off path could write outside its 128-entry stack array (CWE-787). Valid SMF 0/1,
+  running status, boundary pitches/velocities, metadata and SysEx retain their existing behavior.
+- `Source/DocumentXml.h` is the shared file reader for document open (synchronous/asynchronous), recent
+  plugin previews and rack/track preset loading. It reads at most 64 MiB plus one overflow-detection byte,
+  decodes UTF-8/BOM and UTF-16 BOMs, rejects DTD/custom declarations before invoking JUCE and bounds XML
+  nesting to 256 elements. This closes recursive entity expansion (CWE-776), including the preview path.
+  Ordinary escaped characters, Unicode, comments and CDATA stay supported. Custom DTDs are intentionally
+  unsupported; no `.composer` schema change or dependency-source modification is needed.
+- `Tests/FileImportChecks.h`, registered as CTest `FileImports`, uses raw malformed MIDI fixtures (note-on,
+  note-off, channels 1/16, pitches 128/255, high-bit velocity/controller bytes), valid pitch/velocity limits
+  and running status in both SMF formats. XML fixtures cover self/mutual entity cycles in four encodings,
+  synchronous/asynchronous open, preview and both preset kinds; external DTD, file-size/depth bounds and
+  valid Unicode/escape/comment/CDATA controls. Rejections preserve the current project and saved bytes.
+- Before the fix, `rtk proxy ctest --test-dir build-tracktion-matched -R '^FileImports$' --output-on-failure`
+  failed on the malformed-note regression. After the fix, it passed in the isolated source/build copy.
+- An isolated AddressSanitizer check recompiled the production `Source/ProjectSession.cpp` translation unit
+  with `-fsanitize=address -fno-omit-frame-pointer`, replaced that object in a copy of `libComposerSession.a`,
+  linked `ProjectSessionTests` with ASan and ran `--file-imports`: passed with no ASan diagnostic. JUCE, UI
+  and the other translation units were not instrumented; this is a focused boundary check, not a fully
+  instrumented application run.
+- The initial isolated full suite captured D67 while its tests were still being updated: 9/11 passed;
+  `ProjectSession` and `Transport` failed. The security changes were integrated as narrow hunks over the
+  current D67 code, preserving its changes; the final repository verification is recorded below.
+- Final repository checks: `rtk proxy cmake --build build-tracktion-matched --target ComposerDAWApp
+  ProjectSessionTests -j 4` and `rtk proxy cmake --build build-tracktion-matched --target TransportTests
+  -j 4`: passed. `rtk proxy ctest --test-dir build-tracktion-matched --output-on-failure`: **11/11 passed**,
+  including `FileImports`, `ProjectSession`, `Transport`, MIDI editing, quarantine and D63 playback.
+  `rtk git diff --check`: passed. The repository-root app shortcut points at the rebuilt matched Debug app.
+- Verification and bypass review were performed sequentially in the main agent, per repository policy.
+  The three XML consumers use the same decoded text that was preflighted; comments/CDATA/quoted values
+  cannot introduce a parsed DTD, and entity declarations are rejected in all tested encodings. MIDI
+  rejection precedes candidate creation and all note-table access. No GUI, listening, physical hardware,
+  Release/distribution or new repository-wide security scan was performed for these file-boundary fixes.

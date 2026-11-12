@@ -2,6 +2,7 @@
 #include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
 #include <vector>
+#include "DocumentXml.h"
 
 // D59.5, D94: a preset library on disk. A category is a folder of the library root, a preset one file
 // (the preset tree as XML: .composerrack for racks, .composertrack for tracks) in one category, so the
@@ -97,8 +98,8 @@ inline juce::Result save(const juce::File& root, const juce::String& category, c
 
 inline juce::ValueTree load(const juce::File& file)
 {
-    const auto xml = juce::parseXML(file);
-    return xml != nullptr ? juce::ValueTree::fromXml(*xml) : juce::ValueTree();
+    std::unique_ptr<juce::XmlElement> xml;
+    return documentXml::read(file, xml).wasOk() ? juce::ValueTree::fromXml(*xml) : juce::ValueTree();
 }
 
 inline juce::Result newCategory(const juce::File& root, const juce::String& name)

@@ -74,6 +74,7 @@ void require(bool condition, const char* message)
 #include "AutomationChecks.h"
 #include "ArticulationLaneChecks.h"
 #include "TakesChecks.h"
+#include "FileImportChecks.h"
 
 int main(int argc, char** argv)
 {
@@ -82,6 +83,13 @@ int main(int argc, char** argv)
         .getChildFile("ComposerSessionTests-" + juce::Uuid().toString());
     try
     {
+        if (argc > 1 && juce::String(argv[1]) == "--file-imports")
+        {
+            composer::checkFileImports(directory);
+            directory.deleteRecursively();
+            std::cout << "PASS: untrusted file imports\n";
+            return 0;
+        }
         if (argc > 2 && juce::String(argv[1]) == "--library-snapshots")
         {
             composer::LibrarySnapshotChecks::run(directory, juce::File(argv[2]));

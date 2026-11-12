@@ -109,6 +109,9 @@ before load, replacing a track's strip from a preset.
 
 ## Implementation (2026-11-05)
 
+Security follow-up 2026-11-12: rack/track preset reads share the bounded, DTD-free XML policy described
+in [D03 — Security follow-up](D03-Arrangement.md#security-follow-up--2026-11-12).
+
 - Model (`ProjectSession.cpp`, end): `trackPreset` copies each channel's flushed Tracktion tree without clips,
   mute, solo, monitoring, pin or hidden state; internal outputs and sends keep the channel ID, external ones
   become name + role (`composerPresetOutputName/Role`, `composerPresetSendName/Role`); D58 sidechain feeds
