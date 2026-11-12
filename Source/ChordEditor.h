@@ -52,11 +52,13 @@ public:
         addAndMakeVisible(okButton);
         setSize(660, 440);
         changed();
+        ready = true;
         startTimerHz(20);
     }
     ~ChordEditor() override
     {
         stopTimer();
+        session.stopChordAudition();
         // A click outside closes the callout without a commit: that is a cancel.
         if (!finished && onCancel) onCancel();
     }
@@ -64,7 +66,7 @@ public:
     std::function<void()> onCancel;
     const chord::Chord& chordValue() const { return value; }
     // Tests and the MIDI fill: replace the whole chord.
-    void setChord(const chord::Chord& c) { value = c; changed(); }
+    void setChord(const chord::Chord& c) { value = c; changed(false); }
     void finish(bool commit)
     {
         if (finished) return;
@@ -162,8 +164,11 @@ private:
             value.alterations &= ~(chord::flat5 | chord::sharp5);
         while (std::popcount(static_cast<unsigned>(value.alterations)) > 2) value.alterations &= value.alterations - 1;
     }
-    void changed()
+    // D06.2: a change made in the editor is heard through the Play via instrument for a moment; a
+    // chord played on the MIDI input is already heard by the player, so it only fills the editor.
+    void changed(bool audition = true)
     {
+        if (ready && audition) { session.auditionChord(value); auditionTicks = 14; }
         for (int i = 0; i < roots.size(); ++i) roots[i]->setToggleState(value.root == i, juce::dontSendNotification);
         for (int i = 0; i < qualityButtons.size(); ++i) qualityButtons[i]->setToggleState(static_cast<int>(value.quality) == i, juce::dontSendNotification);
         const bool power = value.quality == chord::Quality::power;
@@ -240,6 +245,7 @@ private:
     }
     void timerCallback() override
     {
+        if (auditionTicks > 0 && --auditionTicks == 0) session.stopChordAudition();
         // A played chord fills the editor once per change; letting go keeps the last one.
         const auto heard = session.playedChord();
         if (heard && heard != lastHeard) setChord(*heard);
@@ -256,6 +262,7 @@ private:
     juce::TextButton bassButton, cancelButton { "Cancel" }, okButton { "OK" };
     int diatonicTop = 300;
     std::optional<chord::Chord> lastHeard;
-    bool wasHearing = false, finished = false;
+    bool wasHearing = false, finished = false, ready = false;
+    int auditionTicks = 0;
 };
 }

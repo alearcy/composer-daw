@@ -4,7 +4,8 @@
 
 Specified 2026-11-12 from the composer interview; spec approved by the composer 2026-11-12;
 mockup approved 2026-11-12 (after the comment round recorded in the rules marked "revised").
-D06.1 implemented and accepted by the composer after a GUI check 2026-11-12; D06.2 and D06.3 open.
+D06.1 implemented and accepted by the composer after a GUI check 2026-11-12. D06.2 implemented
+2026-11-12, automated checks passed, composer's GUI check and listening pending. D06.3 open.
 Mockup (Claude Design):
 https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb — boards 1 (chord track and scale row),
 2 (chord editor callout), 3 (write chords to track, conflict prompt), 4 (piano roll: chord band,
@@ -247,3 +248,119 @@ quantise is D69 and global transposition D78.
 - Fix after acceptance (composer, 2026-11-12): a chord's context menu *Add Scale Change Here* starts
   the change at that chord's start, not at the pointer; on empty lane space it stays at the pointer.
 
+## D06.2 — implementation (2026-11-12)
+
+### Design decisions
+
+- **Pure model** `Source/ChordVoicing.h` (`composer::chord`): `WriteSettings` (inversion, spread, top
+  note, voice leading, separate bass and its octave, double root, rhythm value, feel, gate,
+  velocity), `upperVoices`, `withBass`, `movement`, `voiceProgression`, `render`, `written`
+  (Replace / Add). C4 = 60.
+- **Voicing.** The chord's tones are stacked from the root, inverted, spread, then moved by octaves
+  until the top voice is the highest at or below the **top note** (the dialog's "Top note at or below",
+  C5 by default; rule 12's "top octave"). The top voice never drops, so the ceiling holds for every
+  spread: drop-2 and drop-3 lower the second or third voice from the top, drop-2+4 both, **open**
+  lowers every second voice from the top (the same as drop-2+4 on four voices, wider on five or
+  more). A triad has no drop-3; a power chord has nothing to drop. A ninth or thirteenth keeps its
+  tones above the octave in root position.
+- **Bass.** A slash chord always has its bass directly under the voices; *Separate bass* puts the
+  bass (the root without a slash) in the chosen octave (C2 = 36), lowered when that octave would sit
+  inside the voices. *Double root* adds the root under the lowest voice.
+- **Voice leading** compares only the upper voices: every inversion at the top note and one octave
+  below, least total movement, ties broken by the smallest single move (so `C F G C` never moves a
+  voice more than a tone). Equal-size voicings pair voice by voice; otherwise each note goes to its
+  nearest neighbour. A single chord (a stamp, one dragged chord) takes the explicit inversion.
+- **Lock** is the one voicing fact stored on a chord (`locked`, written only when set): the chord
+  takes the explicit inversion of the write settings. The lane shows "· locked" beside the numeral.
+- **Rhythm.** Beats are quarter notes: 1/1 = 4 beats; triplet × 2/3, dotted × 1.5. The gate is a
+  share of each step; the last step ends with the event.
+- **Write** (`ProjectSession::writeChords`): one transaction "Write chords to track". The target is
+  the given part (Stamp, piano-roll drop), else the track's first part touching the range, extended
+  on either side with its notes kept in place (D37 growth), else a new part "Chords" over the range,
+  which becomes the selected part. A note is *in the range* when it starts inside it; the conflict
+  counts every MIDI part of the track, and Replace removes those notes from all of them.
+- **Conflict prompt.** The kit alert with Replace (default), Add, Cancel, for the command, both drops
+  and the stamp. With no notes in the range the write happens at once.
+- **Settings** are stored with the document when Write is pressed (`composerChord…` properties on
+  the edit root, like the lane's view state; clamped on read, no schema bump). Cancel stores nothing.
+  They are not undoable.
+- **Dialog** (`Source/ChordWriteDialog.h`): a non-modal dialog window. Spread and rhythm value are
+  rows of lit buttons (five and six choices), inversion and feel are segmented controls; gate and
+  velocity are stepper fields. Differences from board 3, by design: the lit button rows instead of
+  one segmented row (the library's limit of four); the top note menu lists every pitch from C3 to
+  B7 in octave submenus.
+- **Drags.** Moving chords more than 10 px below the lane starts a drag that carries their ids
+  (`composerChords:1,2`); the lane itself is left as it was. The arrangement shows the dashed ghost
+  over MIDI tracks only and opens the dialog on the drop; the piano roll shows ghost notes voiced
+  with the last settings and writes on the drop. In the piano roll the first chord lands on the
+  pointer's grid position (Alt free) and the others keep their spacing.
+- **Ghost over a track under the chord** (composer, 2026-11-12; replaces rule 14's "drops at the
+  pointer's grid position" for the drag onto a track). The drag carries how far into the earliest
+  chord the pointer grabbed it (`composerChords:1,2@offset`), so the ghost starts at the pointer
+  minus that offset, snapped to the grid (Alt free): dragged straight down it coincides with the
+  chord's own segment, and moving sideways shifts it by the same amount.
+- **Stamp chord** writes the whole event in force at the playhead (its start to its end) into the
+  open part.
+- **Play via** (rule 1a). `ProjectSession::refreshChordPlayback` voices the whole lane with the
+  write settings on the message thread and publishes an immutable snapshot for the target track
+  (`Source/ChordPlayback.h`); `ComposerChordPlaybackNode` (`Source/ChordPlaybackNode.h`, spliced into
+  the generated Tracktion builder between the clip MIDI and the D31 chase node) turns it into note
+  ons and offs positioned inside the block from the block's beat range. It runs for every audio
+  track and does nothing without a snapshot. Audio thread: one hazard-pointer acquire, a binary
+  search, no allocation (output storage is reserved in `prepareToPlay`), no lock; at most 512 note
+  ons per block, note offs never dropped. A locate, a play start or a republished snapshot releases
+  what is held and starts the chord already sounding; stop and Play via None release everything.
+  What the node holds lives per track, not per graph, so a rebuilt graph still releases it. The
+  notes carry their own source id, so the D21 gate keeps them apart from a part's same pitch; the
+  gate, the track's mute/solo and its latency apply because the node is upstream of them.
+  The lock-free handoff of D31 moved into `Source/SnapshotHandoff.h` as a template shared by both.
+- **Play via target.** Stored as the track's id; a target that no longer exists (or is not an
+  instrument track) reads as None and is saved as None. Undoing the deletion brings the link back
+  with the track.
+- **Audition.** Pressing a chord on the lane and every change made in the chord editor sound the
+  chord through the Play via track while the transport is stopped (live injection, as the keybed
+  audition), released after the press or about 0.7 s. A chord played on the MIDI input fills the
+  editor without an audition (the player already hears it). With Play via None nothing sounds.
+- **Commands** (category Chords): Write chords to track…, Stamp chord, Play chords via selected
+  track, Stop chord playback (Play via None), Lock chord inversion; no default keystrokes. Edit
+  menu: Write chords to track…, Stamp chord. Lane menus: Write Chords to Track…, Lock Inversion (with
+  a tick), and on the header the two Play via commands.
+
+### Verification (2026-11-12)
+
+- `ChordTests` (pure): passed — the shapes (`Cmaj7` drop-2 from top B4 = G3 C4 E4 B4, drop-3,
+  drop-2+4, open), inversions, `C F G C` led with no voice moving more than two semitones, a locked
+  chord, bass and doubling, range clamping, settings clamping, rhythm steps and gate, Replace / Add,
+  the playback node's block logic (start, end on a block boundary, repeated pitch, locate, stop,
+  None) and the snapshot handoff.
+- `ProjectSessionTests --chords`: passed — write to a new part, undo/redo, Add and Replace, a grid
+  rhythm, extending a part, a write into a given part, refusals (bus track, no track, no chords),
+  lock, settings and Play via through save/reopen, damaged settings clamped, Play via publishing on
+  lane edits, settings and undo, nothing written into the target's parts, a deleted target; the
+  dialog from the registry, its controls, Write, the conflict prompt answered Add, the lock and Play
+  via commands, a drop on a track (dialog at the grid position), a drop into the piano roll (ghost,
+  then the write) and Stamp chord.
+- `TransportTests` (`D06.2 chord Play via render PASS`): the real track graph stepped at 44.1 kHz /
+  256 — each chord starts and ends on its beat to the sample, the old chord is released before the
+  new one at a change, a locate inside a chord starts it, stop releases it (the D21 gate releases
+  its own copy too, so a release may arrive twice), a muted target plays nothing, a lane edit is
+  picked up without rebuilding the graph, Play via None releases what sounds.
+- `ctest` in `build-tracktion-matched`, serial: 13/13 passed (registry count 398). The full
+  `ProjectSession` run failed about one time in three on the D06.1 check "A click draws one grid
+  length": the check waited a fixed 30 ms for the editor's call-out to close. It now waits until
+  the call-out is gone (`ChordChecks::settle`); six full runs in a row passed afterwards.
+- Real-component snapshots `UI/Library/snapshots/chord-write-dialog.png` and `chord-lane.png`
+  (`ProjectSessionTests --library-snapshots`) compared with boards 3 and 1; differences as listed
+  under Dialog.
+- Built app (assistant, background computer use, menus and dialog windows only; clicks did not reach
+  the main window in the background): Edit › Write chords to track… opens the dialog ("Creates a part
+  over bar 1"); Drop-2 and 1/4 light, the feel and gate enable and the preview follows; Write writes;
+  the second dialog remembers the settings and reads "Writes into “Chords”, bar 1"; Write shows
+  "Track 2 already has notes there — 12 notes in “Chords”…" and Replace completes.
+- NOT VERIFIED: gestures in the main window of the built app (Play via menu, drag to a track and
+  into the piano roll with their ghosts, the lane's audition), listening through an instrument, and
+  real timing on an audio device. These are the composer's GUI check and listening.
+- Fix after the composer's GUI check (2026-11-12): the ghost over a track was drawn from the pointer
+  to the right; it now keeps the grab offset. `ProjectSessionTests --chords` passed with the new
+  check (a chord grabbed 2.5 beats in and dragged straight down drops on its own beats 20–24).
+- Composer GUI check of the ghost fix (2026-11-12): "provato e funziona".

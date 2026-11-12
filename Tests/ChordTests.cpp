@@ -1,5 +1,8 @@
-// D06.1 — the pure chord model: names, parsing, recognition, scales, numerals and the lane rules.
+// D06 — the pure chord model: names, parsing, recognition, scales, numerals and the lane rules (D06.1),
+// voicing, voice leading, rhythm and the write conflict (D06.2).
 #include "ChordMap.h"
+#include "ChordVoicing.h"
+#include "ChordPlayback.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -128,6 +131,166 @@ void timelines()
             "Recording starts an event at each change and ends it at the next change or silence");
     require(firstFreeId({ 1, 2, 4 }) == 3 && firstFreeId({}) == 1, "First free id");
 }
+using Pitches = std::vector<int>;
+
+juce::String spelled(const Pitches& pitches)
+{
+    juce::StringArray names;
+    for (const auto p : pitches) names.add(pitchName(p));
+    return names.joinIntoString(" ");
+}
+
+void voicing()
+{
+    WriteSettings s;
+    const auto cmaj7 = *parse("Cmaj7"), c = *parse("C");
+    require(pitchName(60) == "C4" && pitchName(71) == "B4" && pitchName(36) == "C2", "Pitch names, C4 = 60");
+    s.topNote = 71;
+    require(upperVoices(cmaj7, 0, s) == Pitches({ 60, 64, 67, 71 }), "Close Cmaj7 under B4: " + spelled(upperVoices(cmaj7, 0, s)));
+    s.spread = Spread::drop2;
+    require(upperVoices(cmaj7, 0, s) == Pitches({ 55, 60, 64, 71 }), "Drop-2 of Cmaj7 from top B4 is G3 C4 E4 B4: " + spelled(upperVoices(cmaj7, 0, s)));
+    s.spread = Spread::drop3;
+    require(upperVoices(cmaj7, 0, s) == Pitches({ 52, 60, 67, 71 }), "Drop-3 of Cmaj7: " + spelled(upperVoices(cmaj7, 0, s)));
+    s.spread = Spread::drop24;
+    require(upperVoices(cmaj7, 0, s) == Pitches({ 48, 55, 64, 71 }), "Drop-2+4 of Cmaj7: " + spelled(upperVoices(cmaj7, 0, s)));
+    s.spread = Spread::open;
+    require(upperVoices(c, 0, s) == Pitches({ 52, 60, 67 }), "Open C: " + spelled(upperVoices(c, 0, s)));
+    require(upperVoices(*parse("C5"), 0, s) == Pitches({ 60, 67 }), "A power chord has nothing to drop");
+    s = {};
+    require(upperVoices(c, 0, s) == Pitches({ 60, 64, 67 }) && upperVoices(c, 1, s) == Pitches({ 64, 67, 72 })
+                && upperVoices(c, 2, s) == Pitches({ 55, 60, 64 }) && upperVoices(c, 3, s) == upperVoices(c, 2, s),
+            "Inversions of C under C5; a triad has no third inversion");
+    require(upperVoices(c, 0, s, 1) == Pitches({ 48, 52, 55 }), "An octave below the top note");
+    require(upperVoices(*parse("Dm9"), 1, s) == Pitches({ 53, 57, 60, 62, 64 }), "Dm9 first inversion: " + spelled(upperVoices(*parse("Dm9"), 1, s)));
+
+    // Voice leading: C F G C in close position, no voice moving more than a tone.
+    std::vector<Event> progression { { 1, 0, 4, c }, { 2, 4, 8, *parse("F") }, { 3, 12, 16, *parse("G") }, { 4, 16, 20, c } };
+    auto voiced = voiceProgression(progression, s);
+    require(voiced.size() == 4 && voiced[0].upper == Pitches({ 60, 64, 67 }) && voiced[1].upper == Pitches({ 60, 65, 69 })
+                && voiced[2].upper == Pitches({ 62, 67, 71 }) && voiced[3].upper == Pitches({ 64, 67, 72 }),
+            "C F G C leads to " + spelled(voiced[1].upper) + " | " + spelled(voiced[2].upper) + " | " + spelled(voiced[3].upper));
+    for (size_t i = 1; i < voiced.size(); ++i)
+        require(movement(voiced[i - 1].upper, voiced[i].upper).widest <= 2, "No voice moves more than two semitones");
+    require(totalMovement(voiced) == 3 + 6 + 3, "Total movement of C F G C");
+    // A locked chord keeps the explicit inversion and the next chord leads from it.
+    progression[1].lockInversion = true;
+    voiced = voiceProgression(progression, s);
+    require(voiced[1].upper == Pitches({ 65, 69, 72 }) && voiced[2].upper == Pitches({ 62, 67, 71 }),
+            "A locked F stays in root position and G leads from it: " + spelled(voiced[2].upper));
+    progression[1].lockInversion = false;
+    s.voiceLeading = false;
+    voiced = voiceProgression(progression, s);
+    require(voiced[1].upper == Pitches({ 65, 69, 72 }) && voiced[2].upper == Pitches({ 55, 59, 62 }), "Without voice leading every chord is explicit");
+    require(movement({ 60, 64, 67 }, { 60, 64, 67, 71 }).total == 4, "Unequal voicings: each note to its nearest neighbour");
+
+    // Bass and doubling.
+    s = {};
+    require(withBass({ 60, 64, 67 }, c, s) == Pitches({ 60, 64, 67 }), "No bass by default");
+    require(withBass({ 60, 64, 67 }, *parse("C/E"), s) == Pitches({ 52, 60, 64, 67 }), "A slash bass always sits under the voices");
+    s.separateBass = true;
+    require(withBass({ 60, 64, 67 }, c, s) == Pitches({ 36, 60, 64, 67 }) && withBass({ 60, 64, 67 }, *parse("C/G"), s) == Pitches({ 43, 60, 64, 67 }),
+            "Separate bass in octave 2");
+    s.bassOctave = 4;
+    require(withBass({ 60, 64, 67 }, c, s) == Pitches({ 48, 60, 64, 67 }), "A bass octave inside the voices drops under them");
+    s = {};
+    s.doubleRoot = true;
+    require(withBass({ 60, 64, 67 }, c, s) == Pitches({ 48, 60, 64, 67 }) && withBass({ 64, 67, 72 }, c, s) == Pitches({ 60, 64, 67, 72 }),
+            "The doubled root sits under the lowest voice");
+    require(withBass({ 130, 140 }, c, {}) == Pitches({ 116, 118 }), "Pitches above 127 move down by octaves");
+    require(detail::inRange(-3) == 9 && detail::inRange(128) == 116 && detail::inRange(64) == 64, "Range clamping by octaves");
+    WriteSettings wild;
+    wild.inversion = 9; wild.topNote = 400; wild.gate = 0; wild.velocity = 300; wild.bassOctave = -5;
+    wild = clamped(wild);
+    require(wild.inversion == 3 && wild.topNote == 108 && wild.gate == 1 && wild.velocity == 127 && wild.bassOctave == 0, "Settings are clamped");
+}
+
+void rhythm()
+{
+    WriteSettings s;
+    const std::vector<Event> one { { 1, 2, 6, *parse("C") } };
+    auto notes = render(one, s);
+    require(notes.size() == 3 && notes[0] == VoicedNote { 60, 2, 4, 72 }, "Sustain: one note per voice, the event's length");
+    s.rhythm = RhythmValue::quarter;
+    s.gate = 50;
+    s.velocity = 100;
+    notes = render(one, s);
+    require(notes.size() == 12 && notes[0] == VoicedNote { 60, 2, 0.5, 100 } && notes[9] == VoicedNote { 60, 5, 0.5, 100 },
+            "Quarter notes at half gate");
+    require(std::abs(stepBeats(RhythmValue::eighth, Feel::triplet) - 1.0 / 3.0) < 1.0e-9
+                && stepBeats(RhythmValue::quarter, Feel::dotted) == 1.5 && stepBeats(RhythmValue::whole, Feel::straight) == 4
+                && stepBeats(RhythmValue::sixteenth, Feel::straight) == 0.25 && stepBeats(RhythmValue::sustain, Feel::dotted) == 0,
+            "Step lengths");
+    s.rhythm = RhythmValue::eighth;
+    s.feel = Feel::triplet;
+    require(render(one, s).size() == 36, "Eighth triplets: twelve steps over four beats");
+    s.rhythm = RhythmValue::whole;
+    s.feel = Feel::dotted;
+    s.gate = 100;
+    notes = render({ { 1, 0, 8, *parse("C") } }, s);
+    require(notes.size() == 6 && notes[3].start == 6 && notes[3].length == 2, "The last step ends with the event");
+
+    const std::vector<VoicedNote> existing { { 60, 0, 1, 80 }, { 62, 4, 1, 80 }, { 64, 7.5, 2, 80 }, { 65, 8, 1, 80 } }, added { { 72, 4, 4, 72 } };
+    require(written(existing, added, 4, 8, Conflict::add).size() == 5, "Add keeps every note");
+    const auto replaced = written(existing, added, 4, 8, Conflict::replace);
+    require(replaced.size() == 3 && replaced[0].pitch == 60 && replaced[1].pitch == 65 && replaced[2].pitch == 72,
+            "Replace removes the notes that start in the range");
+    require(span({ { 1, 4, 8, {} }, { 2, 12, 16, {} } }) == std::pair<double, double>(4, 16), "The span of a selection");
+}
+// Play via: what the playback node sends for a block, from the published snapshot.
+void playback()
+{
+    using namespace composer::chordPlayback;
+    struct Sent { int pitch, velocity; double fraction; bool operator==(const Sent&) const = default; };
+    std::vector<Sent> sent;
+    const auto emit = [&sent](int pitch, int velocity, double fraction) { sent.push_back({ pitch, velocity, fraction }); };
+    const auto run = [&](const Snapshot* snapshot, Held& held, bool playing, bool locate, double from, double to)
+    {
+        sent.clear();
+        block(snapshot, held, playing, locate, from, to, emit);
+        return sent;
+    };
+    // Two repeated notes of one pitch and a longer one above them.
+    const auto snapshot = build({ { 60, 0, 1, 80 }, { 60, 1, 1, 90 }, { 64, 0.5, 3, 70 }, { 200, 0, 1, 80 }, { 62, 0, 0, 80 } });
+    require(snapshot->notes.size() == 3 && snapshot->events.size() == 6, "Notes outside 0-127 or without length are left out");
+    require(snapshot->events[2].beat == 1 && snapshot->events[2].velocity == 0 && snapshot->events[3].beat == 1 && snapshot->events[3].velocity == 90,
+            "At one beat the note off comes before the note on");
+    Held held;
+    require(run(snapshot.get(), held, true, true, 0, 0.75) == std::vector<Sent>({ { 60, 80, 0 }, { 64, 70, 0.5 / 0.75 } }),
+            "A block sends the notes that start in it, at their place");
+    require(run(snapshot.get(), held, true, false, 0.75, 1.5) == std::vector<Sent>({ { 60, 0, 0.25 / 0.75 }, { 60, 90, 0.25 / 0.75 } }),
+            "A repeated pitch is released and started again at the same instant");
+    require(run(snapshot.get(), held, true, false, 1.5, 2.0).empty()
+                && run(snapshot.get(), held, true, false, 2.0, 2.5) == std::vector<Sent>({ { 60, 0, 0 } }),
+            "An end on a block boundary belongs to the next block");
+    require(held.holds(64) && !held.holds(60), "The node knows what it holds");
+    require(run(snapshot.get(), held, false, false, 2.5, 3.0) == std::vector<Sent>({ { 64, 0, 0 } }) && !held.any(),
+            "A stopped transport releases what is held");
+    require(run(snapshot.get(), held, true, true, 2.0, 2.5) == std::vector<Sent>({ { 64, 70, 0 } }),
+            "A locate starts the notes already sounding there");
+    require(run(snapshot.get(), held, true, true, 0.75, 1.0) == std::vector<Sent>({ { 64, 0, 0 }, { 60, 80, 0 }, { 64, 70, 0 } }),
+            "A jump releases, then starts what sounds at the new place");
+    require(run(nullptr, held, true, false, 1.0, 1.5).size() == 2 && !held.any(), "Play via None releases what is held");
+    require(run(nullptr, held, true, false, 1.5, 2.0).empty() && run(snapshot.get(), held, true, false, 5, 6).empty(), "Nothing to send otherwise");
+    const auto other = build({ { 60, 0, 1, 80 } });
+    require(other->serial != snapshot->serial, "A republished snapshot has a new serial");
+
+    // The handoff: publish, read under the hazard pointer, retire.
+    auto& registry = Registry::instance();
+    const auto slot = registry.slotFor(424242);
+    require(acquire(*slot) == nullptr, "An empty slot reads as nothing");
+    release(*slot);
+    registry.publish(424242, snapshot);
+    const auto* reading = acquire(*slot);
+    require(reading == snapshot.get(), "The published snapshot is read");
+    registry.publish(424242, other);
+    registry.sweep();
+    require(registry.retiredCount() == 1, "A snapshot still being read is not freed");
+    release(*slot);
+    registry.sweep();
+    require(registry.retiredCount() == 0, "and is freed once released");
+    registry.publish(424242, nullptr);
+    registry.sweep();
+}
 }
 
 int main()
@@ -138,6 +301,9 @@ int main()
         recognition();
         scales();
         timelines();
+        voicing();
+        rhythm();
+        playback();
         std::cout << "Chord tests passed\n";
         return 0;
     }

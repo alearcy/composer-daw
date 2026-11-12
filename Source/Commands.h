@@ -128,7 +128,9 @@ enum ID
     // D67: the automatic MIDI monitoring mode.
     cycleAutoMonitoring,
     // D06.1: the chord lane and its scale row.
-    addChordAtPlayhead, editChord, deleteChord, addScaleChangeAtPlayhead, toggleChordLaneArm, collapseChordLane, showChordTrack
+    addChordAtPlayhead, editChord, deleteChord, addScaleChangeAtPlayhead, toggleChordLaneArm, collapseChordLane, showChordTrack,
+    // D06.2: from chords to notes, Play via and the inversion lock.
+    writeChordsToTrack, stampChord, playChordsViaSelectedTrack, stopChordPlayback, lockChordInversion
 };
 }
 

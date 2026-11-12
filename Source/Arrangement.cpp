@@ -9,6 +9,7 @@
 #include "TempoLane.h"
 #include "MarkerLanes.h"
 #include "ChordLane.h"
+#include "ChordWriteDialog.h"
 #include "ArrangementLane.h"
 #include "TimelineRows.h"
 #include "LocatorBand.h"
@@ -2463,6 +2464,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         paintInlineKeybeds(g, left);
         paintDragIndicator(g, left);
+        paintChordDrop(g, left);
         g.setColour(palette::divider);
         g.drawVerticalLine(left + labelWidth - 1, 0, static_cast<float>(getHeight()));
         paintPinnedBlock(g, left);
@@ -3375,13 +3377,62 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     bool browserDrop = false;
     juce::ValueTree browserTarget;
     int browserTargetRow = -1;
+    // D06.2: chords dragged out of the chord lane. Over a MIDI track's lane the dashed ghost shows the
+    // range they would be written to, held where the pointer grabbed them and snapped to the grid (Alt free);
+    // the drop opens Write chords to track.
+    std::vector<chord::Event> chordDrop;
+    int chordDropRow = -1;
+    void updateChordDrop(const std::vector<int>& ids, juce::Point<float> at, double grabOffset)
+    {
+        chordDrop.clear();
+        chordDropRow = -1;
+        const int row = rowAt(at.y);
+        if (row < 0 || rows[static_cast<size_t>(row)].track < 0 || at.x < owner.viewport.getViewPositionX() + labelWidth) return;
+        if (owner.session.role(owner.session.trackIdentity(rows[static_cast<size_t>(row)].track)) != ProjectSession::TrackRole::hybrid) return;
+        const bool free = juce::ModifierKeys::currentModifiers.isAltDown();
+        // The chords keep the place the pointer holds them at: dragged straight down, the ghost
+        // sits exactly under the chord's own segment.
+        const auto beat = std::max(0.0, beatAt(at.x) - grabOffset);
+        chordDrop = ChordLane::movedTo(owner.session, ids, free ? beat : std::max(0.0, owner.session.snapToGrid(beat, scale)));
+        if (!chordDrop.empty()) chordDropRow = row;
+    }
+    void paintChordDrop(juce::Graphics& g, int left)
+    {
+        if (chordDropRow < 0 || chordDrop.empty()) return;
+        const auto [from, to] = chord::span(chordDrop);
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(left + labelWidth, bodyTop(), std::max(0, getWidth() - left - labelWidth), std::max(0, getHeight() - bodyTop()));
+        const juce::Rectangle<float> box(xOfBeat(from), static_cast<float>(top(chordDropRow) + 3),
+                                         std::max(4.0f, xOfBeat(to) - xOfBeat(from)), static_cast<float>(std::max(6, height(chordDropRow) - 6)));
+        const auto colour = owner.session.trackColour(owner.session.trackIdentity(rows[static_cast<size_t>(chordDropRow)].track));
+        g.setColour(colour.withAlpha(0.35f));
+        g.fillRoundedRectangle(box, 2);
+        juce::Path outline;
+        outline.addRoundedRectangle(box.reduced(0.5f), 2);
+        const float dashes[] { 4.0f, 3.0f };
+        juce::Path dashed;
+        juce::PathStrokeType(1.0f).createDashedStroke(dashed, outline, dashes, 2);
+        g.setColour(colour);
+        g.fillPath(dashed);
+        juce::StringArray names;
+        for (const auto& c : chordDrop) names.add(chord::name(c.chord, owner.session.scaleAt(c.start)));
+        g.setColour(palette::text);
+        g.setFont(10.0f);
+        g.drawText("Drop: " + names.joinIntoString(juce::String::fromUTF8(" \xc2\xb7 ")), box.reduced(5, 2).withHeight(12), juce::Justification::centredLeft, true);
+    }
     bool isInterestedInDragSource(const SourceDetails& details) override
     {
         return PresetList::isTrackPresetDrag(details.description) || PresetList::isPresetDrag(details.description)
-            || PluginList::pluginFor(details.description).has_value();
+            || PluginList::pluginFor(details.description).has_value() || !ChordLane::draggedChords(details.description).empty();
     }
     void itemDragMove(const SourceDetails& details) override
     {
+        if (const auto ids = ChordLane::draggedChords(details.description); !ids.empty())
+        {
+            updateChordDrop(ids, details.localPosition.toFloat(), ChordLane::dragGrabOffset(details.description));
+            repaint();
+            return;
+        }
         const auto plugin = PluginList::pluginFor(details.description);
         const bool rack = PresetList::isPresetDrag(details.description);
         const auto at = details.localPosition.toFloat();
@@ -3402,6 +3453,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     void itemDragExit(const SourceDetails&) override
     {
+        chordDrop.clear();
+        chordDropRow = -1;
         browserDrop = false;
         dropRow = browserTargetRow = -1;
         repaint();
@@ -3409,6 +3462,15 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     void itemDropped(const SourceDetails& details) override
     {
         itemDragMove(details);
+        if (!ChordLane::draggedChords(details.description).empty())
+        {
+            const auto dropped = std::exchange(chordDrop, {});
+            const int row = std::exchange(chordDropRow, -1);
+            repaint();
+            if (row >= 0 && !dropped.empty())
+                owner.writeChords(owner.session.trackIdentity(rows[static_cast<size_t>(row)].track), dropped, {}, true);
+            return;
+        }
         const auto target = browserTarget;
         const int row = dropRow, index = dropTrackIndex;
         const auto folder = dropFolder;
@@ -4207,6 +4269,8 @@ void Arrangement::paint(juce::Graphics& g) { g.fillAll(palette::background); }
 
 Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_unique<Timeline>(*this))
 {
+    chordWrites = std::make_unique<ChordWriter>(session, *this);
+    chordWrites->onDone = [this](const juce::Result& result) { apply(result); };
     for (auto* button : { &selectButton, &drawButton, &paintButton, &eraseButton, &cutButton, &shapeButton })
     {
         // Icon-only tools: the active tool is a glyph colour, never a filled tile or underline.
@@ -4411,6 +4475,11 @@ bool Arrangement::chordKeysTarget() const { return timeline->chords.hasKeyboardF
 bool Arrangement::chordHasSelection() const { return !timeline->chords.selectedChords().empty(); }
 bool Arrangement::chordCanPaste() const { return timeline->chords.canPaste(); }
 ChordLane& Arrangement::chordLane() const { return timeline->chords; }
+void Arrangement::writeChords(const juce::ValueTree& track, std::vector<chord::Event> events, const juce::ValueTree& part, bool dialog)
+{
+    if (dialog) chordWrites->open(track, std::move(events));
+    else chordWrites->write(track, std::move(events), part);
+}
 std::vector<int> Arrangement::takeLaneRows() const
 {
     std::vector<int> result;
@@ -4602,6 +4671,13 @@ void Arrangement::performCommand(int id)
         case command::toggleChordLaneArm: timeline->chords.toggleArm(); break;
         case command::collapseChordLane: timeline->chords.toggleCollapsed(); break;
         case command::showChordTrack: timeline->chords.toggleShown(); break;
+        case command::writeChordsToTrack: writeChords(session.selectedTrackIdentity(), timeline->chords.chordsToWrite(), {}, true); break;
+        case command::lockChordInversion: timeline->chords.toggleLockSelected(); break;
+        case command::playChordsViaSelectedTrack:
+            if (const auto track = session.selectedTrackIdentity(); track.isValid()) timeline->chords.setPlayVia(track);
+            else if (onError) onError("Select an instrument track first.");
+            break;
+        case command::stopChordPlayback: timeline->chords.setPlayVia({}); break;
         case command::deleteSelection:
             if (tempoKeysTarget()) { timeline->lane.deleteSelection(); break; }
             if (markerKeysTarget()) { timeline->markers.deleteSelection(); break; }

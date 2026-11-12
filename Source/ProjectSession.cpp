@@ -1,4 +1,5 @@
 #include "ProjectSession.h"
+#include "ChordPlayback.h"
 #include "ChordInput.h"
 #include "RandomColours.h"
 #include "ArticulationValidation.h"
@@ -1877,6 +1878,8 @@ void ProjectSession::resetDocumentViewState()
     mixerCollapsedState.clear();
     markerLaneViews.clear();
     chordLaneView = {};
+    chordWrite = {};
+    chordPlayViaID = {};
     punchOn = false;
     playStartModeState = PlayStartMode::resume;
     gridState = {};
@@ -1915,6 +1918,7 @@ void ProjectSession::restoreDocumentViewState()
     chordLaneView.collapsed = edit->state["composerChordLaneCollapsed"];
     chordLaneView.armed = edit->state["composerChordLaneArmed"];
     chordLaneView.shown = edit->state["composerChordLaneShown"];
+    readChordWriteState();
     // D45: each marker lane keeps its height and collapsed state on its own list entry.
     markerLaneViews.clear();
     for (auto lane : edit->state.getChildWithName(markerLaneList))
@@ -2375,7 +2379,7 @@ juce::Result ProjectSession::setMidiChaseEnabled (bool enabled)
 void ProjectSession::refreshMidiChase()
 {
     auto& registry = chase::Registry::instance();
-    if (edit == nullptr) { registry.clear(); return; }
+    if (edit == nullptr) { registry.clear(); refreshChordPlayback(); return; }
     for (auto* track : channelTracks(*edit))
     {
         const auto trackID = track->itemID.getRawID();
@@ -2386,6 +2390,8 @@ void ProjectSession::refreshMidiChase()
         registry.publish (trackID, clips.empty() ? nullptr : chase::build (clips));
     }
     registry.sweep();
+    // D06.2: the same moments (a document, a play start, a locate) republish the chords of Play via.
+    refreshChordPlayback();
 }
 double ProjectSession::positionInBeats() const
 {
@@ -2858,6 +2864,8 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     resetMeterClient();
     clip = nullptr;
     chase::Registry::instance().clear();
+    chordPlayback::Registry::instance().clear();
+    chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
@@ -5743,6 +5751,7 @@ bool ProjectSession::undo()
     edit->restartPlayback();
     updateLowLatency();
     syncMacrosFromState();
+    refreshChordPlayback();
     modified = true;
     return true;
 }
@@ -5764,6 +5773,7 @@ bool ProjectSession::redo()
     edit->restartPlayback();
     updateLowLatency();
     syncMacrosFromState();
+    refreshChordPlayback();
     modified = true;
     return true;
 }
@@ -5800,6 +5810,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerChordLaneCollapsed", chordLaneView.collapsed, nullptr);
     edit->state.setProperty("composerChordLaneArmed", chordLaneView.armed, nullptr);
     edit->state.setProperty("composerChordLaneShown", chordLaneView.shown, nullptr);
+    writeChordWriteState();
     for (auto lane : edit->state.getChildWithName(markerLaneList))
     {
         const auto id = lane[markerLaneId].toString();
@@ -5952,6 +5963,8 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     resetMeterClient();
     clip = nullptr;
     chase::Registry::instance().clear();
+    chordPlayback::Registry::instance().clear();
+    chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
@@ -6161,6 +6174,8 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     stop();
     clip = nullptr;
     chase::Registry::instance().clear();
+    chordPlayback::Registry::instance().clear();
+    chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit

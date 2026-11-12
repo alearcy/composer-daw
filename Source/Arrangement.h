@@ -8,6 +8,7 @@
 namespace composer
 {
 class ChordLane;
+class ChordWriter;
 class Arrangement : public juce::Component
 {
 public:
@@ -110,6 +111,12 @@ public:
     bool chordHasSelection() const;
     bool chordCanPaste() const;
     ChordLane& chordLane() const;
+    // D06.2: chords into a MIDI track. With `dialog` the Write chords to track dialog opens first
+    // (the command, a drop on a track); without it the chords are written at once with the last
+    // settings (a drop into the piano roll, Stamp chord), into `part` when given. Either way the
+    // conflict prompt asks before notes already in the range are touched.
+    void writeChords(const juce::ValueTree& track, std::vector<chord::Event> events, const juce::ValueTree& part, bool dialog);
+    ChordWriter& chordWriter() const { return *chordWrites; }
     std::vector<int> selectedMarkers() const;
     void selectMarkers(std::vector<int>);
     // The shared colour picker (tracks, marker tracks, markers): OK applies once, Cancel discards.
@@ -155,6 +162,7 @@ private:
     friend struct InlineEditingChecks;
     friend struct AutomationLaneChecks;
     friend struct TakesChecks;
+    friend struct ChordChecks; // D06.2: the timeline as a drop target for chords
     // D61 check hooks: the timeline component and its automation geometry, read only.
     juce::Component& timelineView() const;
     int automationRow(const juce::ValueTree& track, const juce::String& key) const;
@@ -213,6 +221,7 @@ private:
     void confirmDisconnectAndDelete(const std::vector<juce::ValueTree>&, juce::String);
     ProjectSession& session;
     std::unique_ptr<juce::DialogWindow> colourDialog;
+    std::unique_ptr<ChordWriter> chordWrites;
     std::function<void(juce::Colour)> colourApply;
     Tool tool = Tool::select;
     style::ToolButton selectButton { style::Icon::select, "Select tool" },

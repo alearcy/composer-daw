@@ -5,6 +5,7 @@
 #include "MeterMap.h"
 #include "MarkerMap.h"
 #include "ChordMap.h"
+#include "ChordVoicing.h"
 #include "ArrangementTrack.h"
 #include "Locators.h"
 #include "TapTempo.h"
@@ -388,6 +389,32 @@ public:
     std::optional<chord::Chord> playedChord() const { return chord::recognise(chordInputPitches()); }
     // Armed chord recording: polled by the host's UI timer while recording; Stop commits it.
     void updateChordRecording();
+    // D06.2: from chords to notes. The last write settings (voicing and rhythm) belong to the
+    // document and also voice Play via and the audition.
+    const chord::WriteSettings& chordWriteSettings() const { return chordWrite; }
+    void setChordWriteSettings(const chord::WriteSettings&);
+    // Where a write over [from, to) of a track would land: the given part (the stamp), else the
+    // track's first part touching the range, else a new part; and the notes already starting there.
+    struct ChordWriteTarget
+    {
+        juce::ValueTree part;      // invalid: a new part is created over the range
+        juce::String partName;
+        bool extends = false;      // the part grows to cover the range
+        int notes = 0;             // notes of the track that start inside the range
+    };
+    ChordWriteTarget chordWriteTarget(const juce::ValueTree& track, double from, double to, const juce::ValueTree& part = {}) const;
+    // Writes the events (project beats), voiced with the write settings, into a MIDI track: one undo
+    // step. Replace first removes the track's notes that start inside the range.
+    juce::Result writeChords(const juce::ValueTree& track, const std::vector<chord::Event>&, chord::Conflict,
+                             const juce::ValueTree& part = {});
+    // Play via (rule 1a): the instrument track the lane is heard through; invalid = None. A deleted
+    // target reads as None. Its notes are published to the playback graph, never written into parts.
+    juce::ValueTree chordPlayVia() const;
+    juce::Result setChordPlayVia(const juce::ValueTree& track);
+    void refreshChordPlayback();
+    // The chord through the Play via instrument while the transport is stopped; silent with None.
+    void auditionChord(const chord::Chord&);
+    void stopChordAudition();
     // Host hook: keys a focused plugin window does not consume reach the project's command registry.
     std::function<bool(const juce::KeyPress&)> onPluginWindowKey;
     // Host hook (D58): the header bar a sidechain-capable plugin's window shows above its editor.
@@ -1376,6 +1403,13 @@ private:
     std::vector<tracktion::PhysicalMidiInputDevice*> chordInputDevices;
     void syncChordInput();
     void detachChordInput();
+    chord::WriteSettings chordWrite;
+    tracktion::EditItemID chordPlayViaID;
+    tracktion::AudioTrack* chordPlayViaTrack() const;
+    void readChordWriteState();
+    void writeChordWriteState();
+    std::vector<int> chordAuditioned;
+    juce::ValueTree chordAuditionTrack;
     struct ChordLaneView { int height = chord::defaultHeight; bool shown = false, collapsed = false, armed = false; } chordLaneView;
     // Armed chord recording: the pass being heard and what earlier loop passes heard.
     std::optional<chord::Recorder> chordTake;

@@ -966,6 +966,7 @@ struct ChromeChecks
                                         command::addMarkerTrack, command::addMarkerAtPlayhead, command::showMarkerList, // D45
                                         command::showChordTrack, command::addChordAtPlayhead, command::addScaleChangeAtPlayhead, // D06.1
                                         command::toggleChordLaneArm,
+                                        command::writeChordsToTrack, command::stampChord, // D06.2
                                         command::showArrangementTrack, command::addArrangementBlock, command::insertArrangementBlock, // D53
                                         command::toggleArrangementWeld, command::togglePlaylistPlayback, command::flattenPlaylist,
                                         0, // D90: the Locators submenu

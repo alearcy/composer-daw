@@ -44,6 +44,8 @@ struct Event
     int id = 0;
     double start = 0, end = 0;
     Chord chord;
+    // D06.2: written with the explicit inversion of the write settings, never led from the previous chord.
+    bool lockInversion = false;
     bool operator==(const Event&) const = default;
 };
 

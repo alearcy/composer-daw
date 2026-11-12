@@ -1,9 +1,11 @@
 #include "ProjectSession.h"
 #include "ChordInput.h"
+#include "ChordPlayback.h"
 
 // D06.1: the chord lane's model (chords and scale changes on the edit state, under the edit's undo
-// manager), the chord heard on the MIDI inputs and armed chord recording. Message thread only,
-// except ChordInput::handleIncomingMidiMessage, which runs on the MIDI thread.
+// manager), the chord heard on the MIDI inputs and armed chord recording. D06.2: writing chords
+// into a track, the write settings, Play via and the audition. Message thread only, except
+// ChordInput::handleIncomingMidiMessage, which runs on the MIDI thread.
 namespace composer
 {
 namespace te = tracktion;
@@ -13,7 +15,7 @@ namespace
 const juce::Identifier chordListId ("COMPOSERCHORDS"), chordItem ("CHORD"), scaleItem ("SCALE"),
     idProperty ("id"), startProperty ("start"), endProperty ("end"), rootProperty ("root"), qualityProperty ("quality"),
     extensionProperty ("extension"), majorSeventhProperty ("majorSeventh"), alterationsProperty ("alterations"),
-    bassProperty ("bass"), keyProperty ("key"), modeProperty ("mode");
+    bassProperty ("bass"), keyProperty ("key"), modeProperty ("mode"), lockedProperty ("locked");
 
 // Values come from a file: every field is clamped to what the model can hold.
 chord::Chord readChord(const juce::ValueTree& item)
@@ -32,10 +34,13 @@ chord::Chord readChord(const juce::ValueTree& item)
 
 juce::ValueTree chordTree(const chord::Event& e)
 {
-    return juce::ValueTree(chordItem, { { idProperty, e.id }, { startProperty, e.start }, { endProperty, e.end },
+    juce::ValueTree tree(chordItem, { { idProperty, e.id }, { startProperty, e.start }, { endProperty, e.end },
         { rootProperty, e.chord.root }, { qualityProperty, static_cast<int>(e.chord.quality) },
         { extensionProperty, static_cast<int>(e.chord.extension) }, { majorSeventhProperty, e.chord.majorSeventh },
         { alterationsProperty, e.chord.alterations }, { bassProperty, e.chord.bass } });
+    // Written only when set, so a lane without locks reads exactly as D06.1 wrote it.
+    if (e.lockInversion) tree.setProperty(lockedProperty, true, nullptr);
+    return tree;
 }
 
 bool finite(double value) { return std::isfinite(value); }
@@ -93,7 +98,8 @@ std::vector<chord::Event> ProjectSession::chords() const
     for (const auto& item : edit->state.getChildWithName(chordListId))
     {
         if (!item.hasType(chordItem)) continue;
-        chord::Event e { static_cast<int>(item[idProperty]), item[startProperty], item[endProperty], readChord(item) };
+        chord::Event e { static_cast<int>(item[idProperty]), item[startProperty], item[endProperty], readChord(item),
+                         static_cast<bool>(item[lockedProperty]) };
         if (e.id <= 0 || !finite(e.start) || !finite(e.end) || e.start < 0 || e.end <= e.start + chord::epsilon) continue;
         result.push_back(e);
     }
@@ -136,7 +142,7 @@ std::vector<int> chordIds(const std::vector<chord::Event>& events)
 }
 
 // Writes the whole lane in place of the stored chords, keeping the scale changes.
-static void writeChords(juce::ValueTree list, const std::vector<chord::Event>& events, juce::UndoManager& undo)
+static void storeChords(juce::ValueTree list, const std::vector<chord::Event>& events, juce::UndoManager& undo)
 {
     for (int i = list.getNumChildren(); --i >= 0;)
         if (list.getChild(i).hasType(chordItem)) list.removeChild(i, &undo);
@@ -151,9 +157,10 @@ juce::Result ProjectSession::addChord(double start, double end, const chord::Cho
     const auto existing = chords();
     chord::Event e { chord::firstFreeId(chordIds(existing)), start, end, value };
     edit->getUndoManager().beginNewTransaction("Add chord");
-    writeChords(chordList(true), chord::place(existing, { e }), edit->getUndoManager());
+    storeChords(chordList(true), chord::place(existing, { e }), edit->getUndoManager());
     if (createdId) *createdId = e.id;
     modified = true;
+    refreshChordPlayback();
     return juce::Result::ok();
 }
 
@@ -165,8 +172,9 @@ juce::Result ProjectSession::updateChords(const std::vector<chord::Event>& chang
         if (e.id <= 0 || !finite(e.start) || !finite(e.end) || e.start < 0 || e.end <= e.start + chord::epsilon)
             return juce::Result::fail("A chord needs a length.");
     edit->getUndoManager().beginNewTransaction(undoName);
-    writeChords(chordList(true), chord::place(chords(), changed), edit->getUndoManager());
+    storeChords(chordList(true), chord::place(chords(), changed), edit->getUndoManager());
     modified = true;
+    refreshChordPlayback();
     return juce::Result::ok();
 }
 
@@ -178,8 +186,9 @@ juce::Result ProjectSession::removeChords(const std::vector<int>& ids)
     std::erase_if(remaining, [&ids](const chord::Event& e) { return std::find(ids.begin(), ids.end(), e.id) != ids.end(); });
     if (remaining.size() == before) return juce::Result::fail("Select a chord first.");
     edit->getUndoManager().beginNewTransaction(ids.size() == 1 ? "Delete chord" : "Delete chords");
-    writeChords(chordList(true), remaining, edit->getUndoManager());
+    storeChords(chordList(true), remaining, edit->getUndoManager());
     modified = true;
+    refreshChordPlayback();
     return juce::Result::ok();
 }
 
@@ -306,7 +315,248 @@ void ProjectSession::commitChordTake(bool insideTakeTransaction)
         lane = chord::place(lane, { e });
     }
     if (!insideTakeTransaction) edit->getUndoManager().beginNewTransaction("Record chords");
-    writeChords(chordList(true), lane, edit->getUndoManager());
+    storeChords(chordList(true), lane, edit->getUndoManager());
     modified = true;
+    refreshChordPlayback();
+}
+// ---- D06.2: from chords to notes ------------------------------------------------------------------
+
+namespace
+{
+const char* const writeProperties[] { "composerChordInversion", "composerChordSpread", "composerChordTopNote",
+    "composerChordVoiceLeading", "composerChordSeparateBass", "composerChordBassOctave", "composerChordDoubleRoot",
+    "composerChordRhythm", "composerChordFeel", "composerChordGate", "composerChordVelocity" };
+const juce::Identifier playViaProperty ("composerChordPlayVia");
+
+// The notes of a part whose project start lies inside [from, to).
+std::vector<te::MidiNote*> notesStartingIn(te::MidiClip& part, double partStart, double from, double to)
+{
+    std::vector<te::MidiNote*> found;
+    for (auto* note : part.getSequence().getNotes())
+        if (note != nullptr && chord::startsInside(partStart + note->getStartBeat().inBeats(), from, to)) found.push_back(note);
+    return found;
+}
+}
+
+// View state of the document, like the lane's: read with the defaults for a document without it,
+// every value clamped.
+void ProjectSession::readChordWriteState()
+{
+    const chord::WriteSettings d;
+    const auto& state = edit->state;
+    const auto number = [&state](const char* name, int fallback) { return static_cast<int>(state.getProperty(name, fallback)); };
+    const auto flag = [&state](const char* name, bool fallback) { return static_cast<bool>(state.getProperty(name, fallback)); };
+    chord::WriteSettings s;
+    s.inversion = number(writeProperties[0], d.inversion);
+    s.spread = static_cast<chord::Spread>(std::clamp(number(writeProperties[1], 0), 0, chord::spreadCount - 1));
+    s.topNote = number(writeProperties[2], d.topNote);
+    s.voiceLeading = flag(writeProperties[3], d.voiceLeading);
+    s.separateBass = flag(writeProperties[4], d.separateBass);
+    s.bassOctave = number(writeProperties[5], d.bassOctave);
+    s.doubleRoot = flag(writeProperties[6], d.doubleRoot);
+    s.rhythm = static_cast<chord::RhythmValue>(std::clamp(number(writeProperties[7], 0), 0, chord::rhythmValueCount - 1));
+    s.feel = static_cast<chord::Feel>(std::clamp(number(writeProperties[8], 0), 0, chord::feelCount - 1));
+    s.gate = number(writeProperties[9], d.gate);
+    s.velocity = number(writeProperties[10], d.velocity);
+    chordWrite = chord::clamped(s);
+    chordPlayViaID = te::EditItemID::fromVar(state[playViaProperty]);
+}
+
+void ProjectSession::writeChordWriteState()
+{
+    auto& state = edit->state;
+    const auto& s = chordWrite;
+    const juce::var values[] { s.inversion, static_cast<int>(s.spread), s.topNote, s.voiceLeading, s.separateBass, s.bassOctave,
+                               s.doubleRoot, static_cast<int>(s.rhythm), static_cast<int>(s.feel), s.gate, s.velocity };
+    for (size_t i = 0; i < std::size(values); ++i) state.setProperty(writeProperties[i], values[i], nullptr);
+    // A target that no longer exists is saved as None.
+    if (auto* target = chordPlayViaTrack()) state.setProperty(playViaProperty, target->itemID.toVar(), nullptr);
+    else state.removeProperty(playViaProperty, nullptr);
+}
+
+void ProjectSession::setChordWriteSettings(const chord::WriteSettings& settings)
+{
+    const auto value = chord::clamped(settings);
+    if (value == chordWrite) return;
+    chordWrite = value;
+    modified = true;
+    refreshChordPlayback();
+}
+
+te::AudioTrack* ProjectSession::chordPlayViaTrack() const
+{
+    if (!edit || !chordPlayViaID.isValid()) return nullptr;
+    for (auto* track : channelTracks(*edit))
+        if (track->itemID == chordPlayViaID) return trackRole::acceptsClips(trackRole::read(track->state)) ? track : nullptr;
+    return nullptr;
+}
+
+juce::ValueTree ProjectSession::chordPlayVia() const
+{
+    auto* target = chordPlayViaTrack();
+    return target ? target->state : juce::ValueTree();
+}
+
+juce::Result ProjectSession::setChordPlayVia(const juce::ValueTree& track)
+{
+    if (!edit) return juce::Result::fail("No composition is open.");
+    te::EditItemID id;
+    if (track.isValid())
+    {
+        te::AudioTrack* target = nullptr;
+        for (auto* candidate : channelTracks(*edit))
+            if (candidate->state == track) target = candidate;
+        if (!target || !trackRole::acceptsClips(trackRole::read(target->state)))
+            return juce::Result::fail("Chords play through an instrument track.");
+        id = target->itemID;
+    }
+    if (id == chordPlayViaID) return juce::Result::ok();
+    stopChordAudition();
+    chordPlayViaID = id;
+    modified = true;
+    refreshChordPlayback();
+    return juce::Result::ok();
+}
+
+// Voices the lane with the write settings and hands the notes to the target track's node; every
+// other track gets nothing. The audio thread only ever reads the published snapshot.
+void ProjectSession::refreshChordPlayback()
+{
+    auto& registry = chordPlayback::Registry::instance();
+    if (!edit) { registry.clear(); return; }
+    auto* target = chordPlayViaTrack();
+    std::shared_ptr<const chordPlayback::Snapshot> snapshot;
+    if (target)
+        if (const auto notes = chord::render(chords(), chordWrite); !notes.empty()) snapshot = chordPlayback::build(notes);
+    for (auto* track : channelTracks(*edit))
+        registry.publish(track->itemID.getRawID(), track == target ? snapshot : nullptr);
+    registry.sweep();
+}
+
+void ProjectSession::auditionChord(const chord::Chord& value)
+{
+    stopChordAudition();
+    if (!edit || isPlaying()) return;
+    auto* target = chordPlayViaTrack();
+    if (!target) return;
+    // The graph has to exist before a live note can travel through it, as for the keybed audition.
+    auto& transport = edit->getTransport();
+    if (transport.getCurrentPlaybackContext() == nullptr)
+    {
+        if (initialisePlayback().failed()) return;
+        transport.ensureContextAllocated();
+    }
+    const auto voiced = chord::voiceProgression({ { 0, 0.0, 1.0, value } }, chordWrite);
+    if (voiced.empty()) return;
+    for (const auto pitch : voiced.front().all)
+    {
+        target->injectLiveMidiMessage(juce::MidiMessage::noteOn(1, pitch, static_cast<juce::uint8>(chordWrite.velocity)), auditionSource);
+        chordAuditioned.push_back(pitch);
+    }
+    chordAuditionTrack = target->state;
+}
+
+void ProjectSession::stopChordAudition()
+{
+    if (chordAuditioned.empty()) return;
+    const auto pitches = std::exchange(chordAuditioned, {});
+    const auto state = std::exchange(chordAuditionTrack, {});
+    if (!edit) return;
+    for (auto* track : channelTracks(*edit))
+        if (track->state == state)
+            for (const auto pitch : pitches) track->injectLiveMidiMessage(juce::MidiMessage::noteOff(1, pitch), auditionSource);
+}
+
+ProjectSession::ChordWriteTarget ProjectSession::chordWriteTarget(const juce::ValueTree& trackState, double from, double to,
+                                                                 const juce::ValueTree& part) const
+{
+    ChordWriteTarget target;
+    if (!edit) return target;
+    for (auto* track : channelTracks(*edit))
+    {
+        if (track->state != trackState) continue;
+        te::MidiClip* chosen = nullptr;
+        double chosenStart = 0;
+        for (auto* item : track->getClips())
+        {
+            auto* midi = dynamic_cast<te::MidiClip*>(item);
+            if (!midi) continue;
+            const auto start = partStartInBeats(*midi);
+            const auto end = edit->tempoSequence.toBeats(midi->getPosition().time.getEnd()).inBeats();
+            target.notes += static_cast<int>(notesStartingIn(*midi, start, from, to).size());
+            const bool given = part.isValid() && midi->state == part;
+            const bool touches = !part.isValid() && start < to - chord::epsilon && end > from + chord::epsilon;
+            if (given || (touches && (!chosen || start < chosenStart)))
+            {
+                chosen = midi;
+                chosenStart = start;
+                target.extends = start > from + chord::epsilon || end < to - chord::epsilon;
+            }
+        }
+        if (chosen) { target.part = chosen->state; target.partName = chosen->getName(); }
+    }
+    return target;
+}
+
+juce::Result ProjectSession::writeChords(const juce::ValueTree& trackState, const std::vector<chord::Event>& events,
+                                         chord::Conflict conflict, const juce::ValueTree& part)
+{
+    if (!edit) return juce::Result::fail("No composition is open.");
+    te::AudioTrack* track = nullptr;
+    for (auto* candidate : channelTracks(*edit))
+        if (trackState.isValid() && candidate->state == trackState) track = candidate;
+    if (!track || !trackRole::acceptsClips(trackRole::read(track->state)))
+        return juce::Result::fail("Select a MIDI track to write the chords to.");
+    const auto ordered = chord::sorted(events);
+    const auto notes = chord::render(ordered, chordWrite);
+    if (notes.empty()) return juce::Result::fail("Select the chords to write first.");
+    const auto [from, to] = chord::span(ordered);
+    if (!std::isfinite(from) || !std::isfinite(to) || from < 0 || !beatIsReachable(to))
+        return juce::Result::fail("The chords lie outside the project range.");
+    const auto planned = chordWriteTarget(trackState, from, to, part);
+    auto* target = planned.part.isValid() ? findPart(planned.part) : nullptr;
+    if (part.isValid() && !target) return juce::Result::fail("Part no longer exists.");
+    auto& history = edit->getUndoManager();
+    std::optional<PartGrowth> growth;
+    if (target)
+    {
+        const auto start = partStartInBeats(*target);
+        // The part grows to cover the written range, on either side; its notes keep their place.
+        growth = planPartGrowth(*target, from - start, to - start);
+        if (!growth) return juce::Result::fail("Notes cannot start before the project start.");
+        if (growth->grow)
+        {
+            auto p = directions::describe(*target);
+            p.start = growth->start; p.end = growth->start + growth->length;
+            p.changes = directions::shifted(p.changes, growth->shift, false, 0, 0);
+            if (auto result = directions::preflight(*edit, { p }); result.failed()) return result;
+        }
+    }
+    // A take in the editor takes the write like any note edit (D66).
+    TakeFocus focus(*this, history, target);
+    focus.begin("Write chords to track");
+    if (conflict == chord::Conflict::replace)
+        for (auto* item : track->getClips())
+            if (auto* midi = dynamic_cast<te::MidiClip*>(item))
+                for (auto* note : notesStartingIn(*midi, partStartInBeats(*midi), from, to))
+                    midi->getSequence().removeNote(*note, &history);
+    if (!target)
+    {
+        auto added = te::insertMIDIClip(*track, "Chords",
+            edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(from), te::BeatPosition::fromBeats(to) }));
+        if (!added) return juce::Result::fail("Could not create the part.");
+        target = added.get();
+        clip = added;
+        setActiveTrack(track->state);
+    }
+    else if (growth->grow)
+        applyNoteDrivenPartGrowth(*target, growth->start, growth->length, growth->shift, history);
+    const auto origin = partStartInBeats(*target);
+    auto& sequence = target->getSequence();
+    for (const auto& note : notes)
+        sequence.addNote(note.pitch, te::BeatPosition::fromBeats(note.start - origin), te::BeatDuration::fromBeats(note.length),
+                         note.velocity, 0, &history);
+    modified = true;
+    return juce::Result::ok();
 }
 }

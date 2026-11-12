@@ -6,6 +6,7 @@
 #include "QuarantineChecks.h"
 #include "ChordLane.h"
 #include "ChordEditor.h"
+#include "ChordWriteDialog.h"
 
 namespace composer
 {
@@ -66,11 +67,29 @@ struct LibrarySnapshotChecks
             add(0, 8, "C"); add(8, 12, "Am7"); add(12, 16, "Dm9"); add(16, 20, "G7sus4"); add(20, 24, "G7");
             add(24, 32, "Cmaj7/E"); add(32, 40, "Am"); add(40, 44, "E7(b9)"); add(44, 48, "Am");
             session.addScaleChange(32, { 9, chord::Mode::harmonicMinor });
+            // D06.2: Play via the first track, as on board 1.
+            session.setChordPlayVia(session.trackIdentity(0));
             ChordLane lane(session, 15);
+            lane.setLookAndFeel(&main.getLookAndFeel());
             lane.setSize(1040, lane.totalHeight());
             lane.setView(300, 0);
             lane.select({ 3 });
             write(on(lane, palette::background, false), folder, "chord-lane.png");
+            lane.setLookAndFeel(nullptr);
+            {
+                // D06.2: Write chords to track with board 3's progression and settings.
+                auto settings = session.chordWriteSettings();
+                settings.spread = chord::Spread::drop2;
+                settings.separateBass = true;
+                session.setChordWriteSettings(settings);
+                std::vector<chord::Event> chosen;
+                for (const auto& e : session.chords()) if (e.id >= 3 && e.id <= 5) chosen.push_back(e);
+                ChordWritePanel panel(session, session.trackIdentity(0), chosen);
+                panel.setLookAndFeel(&main.getLookAndFeel());
+                write(on(panel, palette::surface, true), folder, "chord-write-dialog.png");
+                panel.setLookAndFeel(nullptr);
+                session.setChordWriteSettings({});
+            }
             ChordEditor editor(session, *chord::parse("G7(b9)/B"), {}, juce::String::fromUTF8("Chord · bar 5"));
             editor.setLookAndFeel(&main.getLookAndFeel());
             write(on(editor, palette::surface, true), folder, "chord-editor.png");

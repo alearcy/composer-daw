@@ -22,11 +22,128 @@ ChordLane::ChordLane(ProjectSession& s, double pixelsPerBeat) : session(s), scal
                    "The thin row above holds the scale changes: double-click it to add one, right-click a change for key and mode. "
                    "The record button arms the lane: recording then writes the chords played on any MIDI input. Escape cancels a gesture.");
     setWantsKeyboardFocus(true);
+    playViaButton.setTitle("Play via");
+    playViaButton.setTooltip("The instrument track the chords are heard through");
+    playViaButton.setWantsKeyboardFocus(false);
+    playViaButton.onClick = [this] { showPlayViaMenu(); };
+    addChildComponent(playViaButton);
     startTimerHz(15);
 }
 ChordLane::~ChordLane()
 {
+    session.stopChordAudition();
     if (callout) callout->dismiss();
+}
+
+void ChordLane::resized() { layoutPlayVia(); }
+// The second header line: the Play via menu button, with the scale at the playhead after it.
+void ChordLane::layoutPlayVia()
+{
+    const bool room = !session.chordLaneCollapsed() && totalHeight() >= 40;
+    playViaButton.setVisible(room);
+    if (!room) return;
+    const auto target = session.chordPlayVia();
+    playViaButton.setButtonText("Play via: " + (target.isValid() ? session.trackName(target) : juce::String("None")) + juce::String::fromUTF8(" \xe2\x96\xbe"));
+    playViaButton.setBounds(viewX + 24, 21, std::min(150, std::max(60, labelWidth - 32)), 18);
+}
+
+void ChordLane::beginAudition(const chord::Chord& value)
+{
+    session.auditionChord(value);
+    auditionHeld = true;
+    auditionReleaseAt = juce::Time::getMillisecondCounter() + 500;
+}
+
+std::vector<chord::Event> ChordLane::chordsToWrite() const
+{
+    std::vector<chord::Event> chosen;
+    const auto all = session.chords();
+    for (const auto& c : all) if (holds(selection, c.id)) chosen.push_back(c);
+    if (!chosen.empty() || !session.isLooping()) return chosen;
+    const auto loop = session.loopRangeInBeats();
+    for (const auto& c : all)
+        if (c.start < loop.endBeats - chord::epsilon && c.end > loop.startBeats + chord::epsilon) chosen.push_back(c);
+    return chosen;
+}
+
+bool ChordLane::selectionLocked() const
+{
+    bool any = false;
+    for (const auto& c : session.chords())
+        if (holds(selection, c.id)) { if (!c.lockInversion) return false; any = true; }
+    return any;
+}
+void ChordLane::toggleLockSelected()
+{
+    const bool lock = !selectionLocked();
+    std::vector<chord::Event> changed;
+    for (auto c : session.chords())
+        if (holds(selection, c.id) && c.lockInversion != lock) { c.lockInversion = lock; changed.push_back(c); }
+    if (changed.empty()) { if (onError) onError("Select a chord first."); return; }
+    commit(session.updateChords(changed, lock ? "Lock chord inversion" : "Unlock chord inversion"));
+}
+
+void ChordLane::setPlayVia(const juce::ValueTree& track)
+{
+    const auto result = session.setChordPlayVia(track);
+    if (result.failed()) { if (onError) onError(result.getErrorMessage()); return; }
+    layoutPlayVia();
+    repaint();
+    if (onChanged) onChanged();
+}
+void ChordLane::showPlayViaMenu()
+{
+    // None, then every instrument (MIDI) track; the chosen one is ticked.
+    juce::PopupMenu menu;
+    const auto current = session.chordPlayVia();
+    menu.addItem(1, "None", true, !current.isValid());
+    std::vector<juce::ValueTree> tracks;
+    const auto names = session.trackNames();
+    for (int i = 0; i < names.size(); ++i)
+        if (const auto track = session.trackIdentity(i); session.role(track) == ProjectSession::TrackRole::hybrid)
+        {
+            if (tracks.empty()) menu.addSeparator();
+            tracks.push_back(track);
+            menu.addItem(100 + static_cast<int>(tracks.size()) - 1, names[i], true, track == current);
+        }
+    juce::Component::SafePointer<ChordLane> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&playViaButton), [safe, tracks](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        safe->setPlayVia(choice == 1 ? juce::ValueTree() : tracks[static_cast<size_t>(choice - 100)]);
+    });
+}
+
+juce::var ChordLane::dragDescription(const std::vector<int>& ids, double grabOffset)
+{
+    juce::StringArray parts;
+    for (const auto id : ids) parts.add(juce::String(id));
+    return "composerChords:" + parts.joinIntoString(",") + "@" + juce::String(grabOffset, 6);
+}
+double ChordLane::dragGrabOffset(const juce::var& description)
+{
+    const auto text = description.toString();
+    if (!text.startsWith("composerChords:") || !text.contains("@")) return 0;
+    const double offset = text.fromLastOccurrenceOf("@", false, false).getDoubleValue();
+    return std::isfinite(offset) ? offset : 0;
+}
+std::vector<int> ChordLane::draggedChords(const juce::var& description)
+{
+    std::vector<int> ids;
+    const auto text = description.toString();
+    if (!text.startsWith("composerChords:")) return ids;
+    for (const auto& part : juce::StringArray::fromTokens(text.fromFirstOccurrenceOf(":", false, false).upToFirstOccurrenceOf("@", false, false), ",", {}))
+        if (const int id = part.getIntValue(); id > 0) ids.push_back(id);
+    return ids;
+}
+std::vector<chord::Event> ChordLane::movedTo(const ProjectSession& session, const std::vector<int>& ids, double beat)
+{
+    std::vector<chord::Event> moved;
+    for (const auto& c : session.chords()) if (holds(ids, c.id)) moved.push_back(c);
+    if (moved.empty()) return moved;
+    const double delta = std::max(0.0, beat) - moved.front().start;
+    for (auto& c : moved) { c.start += delta; c.end += delta; }
+    return moved;
 }
 
 int ChordLane::totalHeight() const
@@ -57,6 +174,7 @@ void ChordLane::setView(int width, int x)
     if (labelWidth == width && viewX == x) return;
     labelWidth = width;
     viewX = x;
+    layoutPlayVia();
     repaint();
 }
 void ChordLane::setPlayhead(double beat)
@@ -74,6 +192,7 @@ void ChordLane::refresh()
     cancelGesture();
     const auto all = session.chords();
     std::erase_if(selection, [&all](int id) { return std::none_of(all.begin(), all.end(), [id](const chord::Event& e) { return e.id == id; }); });
+    layoutPlayVia();
     repaint();
 }
 void ChordLane::select(std::vector<int> ids) { selection = std::move(ids); repaint(); }
@@ -144,6 +263,12 @@ void ChordLane::timerCallback()
     const auto heard = session.playedChord();
     const auto text = heard ? chord::name(*heard, session.scaleAt(playheadBeat)) : juce::String();
     if (text != played) { played = text; repaint(playedBox()); }
+    // A clicked chord sounds while the button is down, and at least half a second.
+    if (auditionReleaseAt != 0 && !auditionHeld && juce::Time::getMillisecondCounter() >= auditionReleaseAt)
+    {
+        auditionReleaseAt = 0;
+        session.stopChordAudition();
+    }
 }
 
 void ChordLane::paint(juce::Graphics& g)
@@ -209,7 +334,10 @@ void ChordLane::paint(juce::Graphics& g)
             {
                 g.setColour(selected ? palette::text : palette::secondary);
                 g.setFont(10.0f);
-                g.drawText(numeralOf(e), label.withTrimmedTop(15).withHeight(12), juce::Justification::centredLeft, true);
+                // A locked inversion says so beside the numeral.
+                auto second = numeralOf(e);
+                if (e.lockInversion) second = (second.isEmpty() ? juce::String() : second + juce::String::fromUTF8(" \xc2\xb7 ")) + "locked";
+                g.drawText(second, label.withTrimmedTop(15).withHeight(12), juce::Justification::centredLeft, true);
             }
         }
         drawPlayhead(g, xOf(playheadBeat), 0.0f, static_cast<float>(height), palette::accent);
@@ -238,7 +366,9 @@ void ChordLane::paint(juce::Graphics& g)
     {
         g.setColour(palette::secondary);
         g.setFont(10.0f);
-        g.drawText("Scale at playhead: " + chord::scaleName(session.scaleAt(playheadBeat)), viewX + 24, 22, labelWidth - 32, 14,
+        // After the Play via button: the scale in force at the playhead.
+        const int x = playViaButton.isVisible() ? playViaButton.getRight() + 8 : viewX + 24;
+        g.drawText(chord::scaleName(session.scaleAt(playheadBeat)), x, 22, std::max(0, viewX + labelWidth - 8 - x), 16,
                    juce::Justification::centredLeft, true);
     }
     g.setColour(palette::divider);
@@ -324,6 +454,7 @@ void ChordLane::mouseDown(const juce::MouseEvent& e)
         selection.push_back(hit->id);
     }
     grabbed = hit->id;
+    beginAudition(hit->chord);
     gesture = Gesture::move;
     if (std::abs(e.position.x - xOf(hit->start)) <= edgeGrab) gesture = Gesture::resizeStart;
     else if (std::abs(e.position.x - xOf(hit->end)) <= edgeGrab) gesture = Gesture::resizeEnd;
@@ -358,6 +489,34 @@ void ChordLane::mouseDrag(const juce::MouseEvent& e)
         {
             const auto g = grabbedChord();
             if (!g) return;
+            // Past the lane's lower edge the move becomes a drag: onto a track (the write dialog) or
+            // into the piano roll (written at once). The lane itself stays as it was.
+            if (e.position.y > totalHeight() + dragOutDistance)
+                if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this))
+                {
+                    std::vector<int> ids;
+                    juce::StringArray names;
+                    double first = 0;
+                    for (const auto& c : original)
+                        if (holds(selection, c.id)) { if (ids.empty()) first = c.start; ids.push_back(c.id); names.add(nameOf(c)); }
+                    // Where the pointer grabbed the dragged chords, measured from the earliest one.
+                    const double grabOffset = beatOf(down.x) - first;
+                    cancelGesture();
+                    const auto text = names.joinIntoString(juce::String::fromUTF8(" \xc2\xb7 "));
+                    const auto font = style::font(12.0f);
+                    const int w = juce::roundToInt(juce::TextLayout::getStringWidth(font, text)) + 16;
+                    juce::Image chip(juce::Image::ARGB, w, 22, true);
+                    {
+                        juce::Graphics cg(chip);
+                        cg.setColour(palette::field);
+                        cg.fillRoundedRectangle(chip.getBounds().toFloat(), 2.0f);
+                        cg.setColour(palette::text);
+                        cg.setFont(font);
+                        cg.drawText(text, 8, 0, w - 16, 22, juce::Justification::centredLeft, false);
+                    }
+                    container->startDragging(dragDescription(ids, grabOffset), this, juce::ScaledImage(chip), false);
+                    return;
+                }
             auto delta = snap(g->start + (e.position.x - down.x) / scale, bypass) - g->start;
             for (const auto& c : original)
                 if (holds(selection, c.id)) delta = std::max(delta, -c.start);
@@ -400,6 +559,7 @@ void ChordLane::mouseDrag(const juce::MouseEvent& e)
 
 void ChordLane::mouseUp(const juce::MouseEvent& e)
 {
+    auditionHeld = false;
     const auto finished = std::exchange(gesture, Gesture::none);
     const auto shownChords = preview;
     const auto doomed = std::exchange(erased, {});
@@ -530,6 +690,8 @@ void ChordLane::showChordMenu(double chordStart, juce::Point<int> screen)
 {
     juce::PopupMenu menu;
     addMenuItem(menu, command::editChord, juce::String::fromUTF8("Edit Chord…"), selection.size() == 1);
+    addMenuItem(menu, command::writeChordsToTrack, juce::String::fromUTF8("Write Chords to Track…"));
+    addMenuItem(menu, command::lockChordInversion, "Lock Inversion", true, selectionLocked());
     addMenuItem(menu, scaleHereAction, "Add Scale Change Here");
     menu.addSeparator();
     addMenuItem(menu, command::copy, "Copy");
@@ -595,6 +757,9 @@ void ChordLane::showHeaderMenu(juce::Point<int> screen)
     addMenuItem(menu, command::collapseChordLane, "Collapse", true, session.chordLaneCollapsed());
     addMenuItem(menu, command::showChordTrack, "Hide Chord Track");
     menu.addSeparator();
+    addMenuItem(menu, command::playChordsViaSelectedTrack, "Play Chords via Selected Track");
+    addMenuItem(menu, command::stopChordPlayback, "Stop Chord Playback (Play via None)", session.chordPlayVia().isValid());
+    menu.addSeparator();
     addMenuItem(menu, command::addChordAtPlayhead, "Add Chord at Playhead");
     addMenuItem(menu, command::addScaleChangeAtPlayhead, "Add Scale Change at Playhead");
     juce::Component::SafePointer<ChordLane> safe(this);
@@ -649,6 +814,7 @@ void ChordLane::toggleCollapsed()
 {
     session.setChordLaneCollapsed(!session.chordLaneCollapsed());
     if (onLayout) onLayout();
+    layoutPlayVia();
     repaint();
 }
 void ChordLane::copySelection(bool cut)

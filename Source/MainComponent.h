@@ -135,6 +135,8 @@ private:
     juce::PopupMenu settingsMenu(bool header = true) const;
     // D93: the Add Multiple Tracks dialog.
     void showAddTracksDialog();
+    void writeChordsIntoOpenPart(std::vector<chord::Event>);
+    void stampChord();
     void updateToolStates();
     void selectAllAudioChannels(bool inputs);
     void refreshAudioSettingsHints();

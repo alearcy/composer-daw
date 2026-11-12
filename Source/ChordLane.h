@@ -41,6 +41,24 @@ public:
     // Writes a new chord over the range (the chord played now, else the tonic) and selects it.
     void addChordAt(double start, double end);
     bool editorOpen() const;
+    // D06.2: the chords a write takes: the selection, else the chords inside the loop range.
+    std::vector<chord::Event> chordsToWrite() const;
+    // Locks (or frees) the selected chords' inversion: a locked chord is written in the explicit
+    // inversion of the write settings and the next chord leads from it.
+    void toggleLockSelected();
+    bool selectionLocked() const;
+    // Play via: the instrument track the lane is heard through.
+    void setPlayVia(const juce::ValueTree& track);
+    void showPlayViaMenu();
+    // Chords dragged out of the lane (onto a track or the piano roll) travel as their ids.
+    // `grabOffset`: how far (beats) into the earliest dragged chord the pointer grabbed it, so a
+    // ghost over a track sits under the chord's own segment, not to the right of the pointer.
+    static juce::var dragDescription(const std::vector<int>& ids, double grabOffset = 0);
+    static std::vector<int> draggedChords(const juce::var& description);
+    static double dragGrabOffset(const juce::var& description);
+    // The dragged chords moved so the earliest starts at `beat`.
+    static std::vector<chord::Event> movedTo(const ProjectSession&, const std::vector<int>& ids, double beat);
+    void resized() override;
     // The label a chord shows: name spelled by the scale at its start, and its numeral.
     juce::String nameOf(const chord::Event&) const;
     juce::String numeralOf(const chord::Event&) const;
@@ -62,6 +80,13 @@ public:
 private:
     friend struct ChordChecks;
     enum class Gesture { none, create, move, resizeStart, resizeEnd, erase, resizeLane, moveScale };
+    // Leaving the lane by this much while moving chords turns the move into a drag to a track or the piano roll.
+    static constexpr int dragOutDistance = 10;
+    void layoutPlayVia();
+    void beginAudition(const chord::Chord&);
+    juce::TextButton playViaButton;
+    juce::uint32 auditionReleaseAt = 0; // 0: nothing to release
+    bool auditionHeld = false;
     static constexpr int scaleRowHeight = 15, edgeGrab = 4;
     juce::Rectangle<int> chordRow() const;
     juce::Rectangle<int> scaleRow() const;

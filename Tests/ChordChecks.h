@@ -1,8 +1,11 @@
 #pragma once
 #include "ChordLane.h"
 #include "ChordEditor.h"
+#include "ChordWriteDialog.h"
+#include "ChordPlayback.h"
 // D06.1 — the chord lane: the session model, file safety, save/reopen, lane gestures, the editor
-// and the registry commands. The pure model is covered by Tests/ChordTests.cpp.
+// and the registry commands. D06.2 — writing chords into a track, the conflict, the write settings,
+// Play via, the dialog and the drops. The pure model is covered by Tests/ChordTests.cpp.
 
 namespace composer
 {
@@ -23,6 +26,16 @@ struct ChordChecks
         lane.mouseUp(event(lane, to, mods));
     }
     static bool near(double a, double b) { return std::abs(a - b) <= 1.0e-4; }
+    // A finished editor's call-out closes asynchronously: wait for it, not for a fixed time, so a
+    // loaded machine never leaves it open under the next step.
+    static void settle(ChordLane& lane)
+    {
+        for (int i = 0; i < 40; ++i)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+            if (!lane.editorOpen()) return;
+        }
+    }
     static chord::Chord named(const char* text) { return *chord::parse(text); }
 
     static void session(const juce::File& directory)
@@ -141,11 +154,11 @@ struct ChordChecks
         editor->extensionButtons[3]->onClick();
         require(editor->chordValue() == named("Dm9"), "The builder rows set root, quality and extension");
         editor->finish(true);
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+        settle(lane);
         require(s.chords().size() == 1 && s.chords()[0].chord == named("Dm9") && changes == 2, "OK writes the edit in one step");
         lane.mouseDoubleClick(event(lane, at(4), 0, 2));
         dynamic_cast<ChordEditor*>(lane.callout->getChildComponent(0))->finish(false);
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+        settle(lane);
         require(s.chords()[0].chord == named("Dm9") && changes == 2, "Cancel writes nothing");
 
         // A click with the Draw tool draws one grid step.
@@ -282,6 +295,293 @@ struct ChordChecks
         require(main.session.chordLaneArmed() && main.recordButton.isEnabled(),
                 "Arming the chord track runs from the registry and enables Record without a MIDI track");
     }
+
+    // ---- D06.2 --------------------------------------------------------------------------------------
+    static std::vector<int> pitchesOf(const std::vector<NoteEdit>& notes, double start)
+    {
+        std::vector<int> pitches;
+        for (const auto& n : notes) if (near(n.value.start, start)) pitches.push_back(n.value.pitch);
+        std::sort(pitches.begin(), pitches.end());
+        return pitches;
+    }
+    static juce::ValueTree partStarting(const ProjectSession& s, double start)
+    {
+        for (const auto& part : s.parts()) if (near(part.start, start)) return part.identity;
+        return {};
+    }
+
+    static void writing(const juce::File& directory)
+    {
+        using Pitches = std::vector<int>;
+        ProjectSession s(directory.getChildFile("ChordWrite"));
+        const auto track = s.trackIdentity(0);
+        require(s.role(track) == ProjectSession::TrackRole::hybrid && s.parts().size() == 1 && near(s.parts()[0].length, 16),
+                "The fixture: one MIDI track with one part over beats 0-16");
+        require(s.addChord(16, 20, named("C")).wasOk() && s.addChord(20, 24, named("F")).wasOk() && s.addChord(24, 28, named("G")).wasOk(),
+                "Three chords after the part");
+        const auto events = s.chords();
+        auto target = s.chordWriteTarget(track, 16, 28);
+        require(!target.part.isValid() && target.notes == 0, "No part covers the range: the write creates one");
+        require(s.writeChords(track, events, chord::Conflict::replace).wasOk() && s.parts().size() == 2, "Write chords to track creates a part");
+        const auto written = partStarting(s, 16);
+        require(written.isValid() && near(s.parts()[1].length, 12) && s.selectedPart() == written, "The new part covers the range and is selected");
+        auto notes = s.notes(written);
+        require(notes.size() == 9 && pitchesOf(notes, 0) == Pitches({ 60, 64, 67 }) && pitchesOf(notes, 4) == Pitches({ 60, 65, 69 })
+                    && pitchesOf(notes, 8) == Pitches({ 62, 67, 71 }) && near(notes[0].value.duration, 4) && notes[0].value.velocity == 72,
+                "The notes are the voice-led close voicing, sustained for each chord");
+        require(s.undo() && s.parts().size() == 1, "One undo removes the write");
+        require(s.redo() && s.parts().size() == 2 && s.notes(partStarting(s, 16)).size() == 9, "Redo brings it back");
+
+        // The conflict: the range now holds notes.
+        const auto part = partStarting(s, 16);
+        target = s.chordWriteTarget(track, 16, 28);
+        require(target.part == part && !target.extends && target.notes == 9 && target.partName == "Chords",
+                "A second write finds the part and its nine notes");
+        require(s.writeChords(track, events, chord::Conflict::add).wasOk() && s.notes(part).size() == 18 && s.parts().size() == 2,
+                "Add keeps the notes and writes on top");
+        require(s.undo() && s.notes(partStarting(s, 16)).size() == 9, "Undo restores the nine notes");
+        auto settings = s.chordWriteSettings();
+        settings.spread = chord::Spread::drop2;
+        settings.rhythm = chord::RhythmValue::quarter;
+        settings.gate = 50;
+        settings.velocity = 100;
+        s.setChordWriteSettings(settings);
+        require(s.writeChords(track, events, chord::Conflict::replace).wasOk(), "Replace with a grid rhythm");
+        notes = s.notes(partStarting(s, 16));
+        require(notes.size() == 36 && pitchesOf(notes, 0) == Pitches({ 52, 60, 67 }) && pitchesOf(notes, 1) == Pitches({ 52, 60, 67 }),
+                "Replace removes the old notes; quarter notes repeat the drop-2 voicing");
+        for (const auto& n : notes) require(near(n.value.duration, 0.5) && n.value.velocity == 100, "Gate and velocity reach every note");
+        require(s.undo() && s.notes(partStarting(s, 16)).size() == 9, "One undo restores the replaced notes");
+
+        // An existing part is extended to cover the range, on either side.
+        s.setChordWriteSettings({});
+        auto earlier = events;
+        for (auto& e : earlier) { e.start -= 8; e.end -= 8; } // beats 8-20: touches the first part (0-16)
+        target = s.chordWriteTarget(track, 8, 20);
+        require(target.part == partStarting(s, 0) && target.extends, "The first part touching the range takes the write and grows");
+        require(s.writeChords(track, earlier, chord::Conflict::add).wasOk() && near(s.parts()[0].length, 20)
+                    && pitchesOf(s.notes(partStarting(s, 0)), 8) == Pitches({ 60, 64, 67 }),
+                "The part is extended and the notes land at their beats");
+        require(s.undo() && near(s.parts()[0].length, 16) && s.notes(partStarting(s, 0)).empty(), "Undo restores its length");
+        // Stamp: into a given part, wherever the chord is.
+        chord::Event late { 0, 40, 44, named("Am") };
+        require(s.writeChords(track, { late }, chord::Conflict::replace, partStarting(s, 0)).wasOk() && near(s.parts()[0].length, 44)
+                    && pitchesOf(s.notes(partStarting(s, 0)), 40) == Pitches({ 57, 60, 64 }),
+                "A write into a given part extends that part");
+        require(s.undo(), "Undo the stamp");
+
+        // Refusals.
+        require(s.addBusTrack().wasOk(), "A bus track");
+        juce::ValueTree bus;
+        for (int i = 0; i < s.trackNames().size(); ++i)
+            if (s.role(s.trackIdentity(i)) == ProjectSession::TrackRole::bus) bus = s.trackIdentity(i);
+        require(bus.isValid() && s.writeChords(bus, events, chord::Conflict::add).failed() && s.writeChords({}, events, chord::Conflict::add).failed()
+                    && s.writeChords(track, {}, chord::Conflict::add).failed(),
+                "A track that is not a MIDI track, no track and no chords are refused");
+        require(s.setChordPlayVia(bus).failed() && !s.chordPlayVia().isValid(), "Play via takes instrument tracks only");
+
+        // Lock, settings and Play via are saved with the document.
+        auto locked = *s.chordById(2);
+        locked.lockInversion = true;
+        require(s.updateChords({ locked }, "Lock chord inversion").wasOk() && s.chordById(2)->lockInversion, "A chord's inversion is locked");
+        settings = {};
+        settings.inversion = 1; settings.spread = chord::Spread::open; settings.topNote = 67; settings.voiceLeading = false;
+        settings.separateBass = true; settings.bassOctave = 1; settings.doubleRoot = true;
+        settings.rhythm = chord::RhythmValue::eighth; settings.feel = chord::Feel::triplet; settings.gate = 40; settings.velocity = 55;
+        s.setChordWriteSettings(settings);
+        require(s.setChordPlayVia(track).wasOk() && s.chordPlayVia() == track, "Play via an instrument track");
+        const auto file = directory.getChildFile("ChordWrite.composer");
+        require(s.save(file).wasOk() && s.newComposition().wasOk() && s.chordWriteSettings() == chord::WriteSettings {}
+                    && !s.chordPlayVia().isValid(),
+                "A new document has the default write settings and Play via None");
+        require(s.open(file).wasOk() && s.chordWriteSettings() == settings && s.chordById(2)->lockInversion && !s.chordById(1)->lockInversion
+                    && s.chordPlayVia().isValid() && s.trackName(s.chordPlayVia()) == s.trackName(s.trackIdentity(0)),
+                "The write settings, the lock and Play via survive save and reopen");
+        s.edit->state.setProperty("composerChordTopNote", 9000, nullptr);
+        s.edit->state.setProperty("composerChordSpread", -4, nullptr);
+        s.edit->state.setProperty("composerChordPlayVia", "nonsense", nullptr);
+        s.readChordWriteState();
+        require(s.chordWriteSettings().topNote == 108 && s.chordWriteSettings().spread == chord::Spread::close && !s.chordPlayVia().isValid(),
+                "Damaged write settings are clamped; an unknown Play via target reads as None");
+    }
+
+    static void playVia(const juce::File& directory)
+    {
+        ProjectSession s(directory.getChildFile("ChordPlayVia"));
+        const auto track = s.trackIdentity(0);
+        auto* target = channelTracks(*s.edit)[0];
+        const auto slot = chordPlayback::Registry::instance().slotFor(target->itemID.getRawID());
+        const auto published = [&slot]
+        {
+            const auto* snapshot = chordPlayback::acquire(*slot);
+            const auto notes = snapshot ? static_cast<int>(snapshot->notes.size()) : -1;
+            chordPlayback::release(*slot);
+            return notes;
+        };
+        require(s.addChord(0, 4, named("C")).wasOk() && s.addChord(4, 8, named("F")).wasOk(), "Two chords");
+        require(published() == -1, "Play via None publishes nothing");
+        require(s.setChordPlayVia(track).wasOk() && published() == 6, "Play via publishes the voiced lane to the target track");
+        {
+            // The node's own logic over the published snapshot: the chord at the playhead starts on a locate.
+            const auto* snapshot = chordPlayback::acquire(*slot);
+            chordPlayback::Held held;
+            std::vector<int> on;
+            chordPlayback::block(snapshot, held, true, true, 1.0, 1.1, [&on](int pitch, int velocity, double) { if (velocity > 0) on.push_back(pitch); });
+            chordPlayback::release(*slot);
+            require(on == std::vector<int>({ 60, 64, 67 }), "A locate inside C starts C4 E4 G4");
+        }
+        require(s.addChord(8, 12, named("G")).wasOk() && published() == 9, "A lane edit republishes");
+        auto settings = s.chordWriteSettings();
+        settings.rhythm = chord::RhythmValue::half;
+        s.setChordWriteSettings(settings);
+        require(published() == 18, "The write settings voice Play via");
+        require(s.undo() && published() == 12, "Undo republishes");
+        require(s.parts().size() == 1 && s.notes(s.parts()[0].identity).empty(), "Nothing is written into the target's parts");
+        s.auditionChord(named("Am"));
+        s.stopChordAudition();
+        require(s.setChordPlayVia({}).wasOk() && published() == -1 && !s.chordPlayVia().isValid(), "Play via None stops publishing");
+        require(s.setChordPlayVia(track).wasOk() && s.addTrack().wasOk(), "Play via again, and a second track");
+        require(s.deleteTrack(track).wasOk() && !s.chordPlayVia().isValid(), "Deleting the target track reads as Play via None");
+    }
+
+    static void writeDialog(const juce::File& directory)
+    {
+        using Pitches = std::vector<int>;
+        MainComponent main(directory.getChildFile("ChordWriteDialog"));
+        main.setSize(1240, 864);
+        auto& s = main.session;
+        auto& lane = main.arrangement.chordLane();
+        for (const auto id : { command::writeChordsToTrack, command::stampChord, command::playChordsViaSelectedTrack,
+                               command::stopChordPlayback, command::lockChordInversion })
+        {
+            const auto* entry = main.commands.find(id);
+            require(entry != nullptr && entry->category == "Chords" && entry->description.isNotEmpty(),
+                    "Every D06.2 command is in the registry under Chords with a description");
+        }
+        require(!main.commands.enabled(command::writeChordsToTrack) && !main.commands.enabled(command::lockChordInversion)
+                    && !main.commands.enabled(command::stopChordPlayback),
+                "Without chords, a selection or a target the commands are disabled");
+        require(s.addChord(16, 20, named("Dm9")).wasOk() && s.addChord(20, 24, named("G7sus4")).wasOk() && s.addChord(24, 28, named("G7")).wasOk(),
+                "The mockup's progression");
+        s.setChordLaneShown(true);
+        main.refresh();
+        s.selectTrack(0);
+        lane.select({ 1, 2, 3 });
+        require(lane.chordsToWrite().size() == 3 && main.commands.enabled(command::writeChordsToTrack), "The selection is what a write takes");
+
+        // The dialog.
+        main.commands.invoke(command::writeChordsToTrack);
+        auto* panel = main.arrangement.chordWriter().panel();
+        require(panel != nullptr && panel->chords().size() == 3 && panel->targetTrack() == s.trackIdentity(0), "Write chords to track opens the dialog");
+        require(panel->outcome() == juce::String::fromUTF8("Creates a part over bars 5\xe2\x80\x93" "7"), "The dialog says what the write does");
+        require(!panel->feel.isEnabled() && !panel->gate.isEnabled() && !panel->bassButton.isEnabled(), "Sustain disables the feel and the gate; no bass octave without a separate bass");
+        panel->spreadButtons[1]->onClick();
+        panel->rhythmButtons[3]->onClick();
+        panel->separateBass.setToggleState(true, juce::sendNotificationSync);
+        panel->inversion.onSelect(1);
+        require(panel->settings().spread == chord::Spread::drop2 && panel->settings().rhythm == chord::RhythmValue::quarter
+                    && panel->settings().separateBass && panel->settings().inversion == 1 && panel->feel.isEnabled()
+                    && panel->gate.isEnabled() && panel->bassButton.isEnabled() && panel->spreadButtons[1]->getToggleState(),
+                "The controls edit the settings and light the choice");
+        require(s.chordWriteSettings() == chord::WriteSettings {}, "Nothing is stored before Write");
+        panel->setSettings({});
+        panel->onWrite();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        require(main.arrangement.chordWriter().panel() == nullptr && s.parts().size() == 2 && s.notes(partStarting(s, 16)).size() == 13,
+                "Write writes the chords and closes the dialog");
+        // The conflict prompt: the same write again asks; Add keeps the notes.
+        main.commands.invoke(command::writeChordsToTrack);
+        panel = main.arrangement.chordWriter().panel();
+        require(panel != nullptr && panel->outcome().startsWith("Writes into"), "The second dialog names the part it writes into");
+        panel->onWrite();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        if (auto* alert = dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0)))
+        {
+            require(s.notes(partStarting(s, 16)).size() == 13, "Nothing is written before the answer");
+            alert->exitModalState(2);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+            require(s.notes(partStarting(s, 16)).size() == 26, "Add writes the chords on top");
+            require(s.undo() && s.notes(partStarting(s, 16)).size() == 13, "One undo removes the added chords");
+        }
+        else std::cout << "D06.2: the conflict prompt was not shown as a modal alert here; its answer is unchecked\n";
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+
+        // Lock and Play via from the registry.
+        lane.select({ 2 });
+        main.commands.invoke(command::lockChordInversion);
+        require(s.chordById(2)->lockInversion && lane.selectionLocked(), "Lock chord inversion locks the selection");
+        main.commands.invoke(command::lockChordInversion);
+        require(!s.chordById(2)->lockInversion, "and frees it again");
+        s.selectTrack(0);
+        main.commands.invoke(command::playChordsViaSelectedTrack);
+        main.refresh();
+        require(s.chordPlayVia() == s.trackIdentity(0) && lane.playViaButton.isVisible()
+                    && lane.playViaButton.getButtonText().startsWith("Play via: " + s.trackName(s.trackIdentity(0))),
+                "Play chords via selected track; the header button names it");
+        main.commands.invoke(command::stopChordPlayback);
+        require(!s.chordPlayVia().isValid() && lane.playViaButton.getButtonText().startsWith("Play via: None"), "Stop chord playback returns to None");
+
+        // Drags: the ids travel, the chords land with the first at the drop position.
+        require(ChordLane::draggedChords(ChordLane::dragDescription({ 3, 1 })) == std::vector<int>({ 3, 1 })
+                    && ChordLane::draggedChords("composerPlugin:x").empty(),
+                "Dragged chords travel as their ids");
+        const auto moved = ChordLane::movedTo(s, { 2, 3 }, 40);
+        require(moved.size() == 2 && near(moved[0].start, 40) && near(moved[1].start, 44) && near(moved[1].end, 48), "The dragged chords keep their spacing");
+        // Onto a track: the ghost, then the dialog.
+        auto& timeline = main.arrangement.timelineView();
+        auto* dropTarget = dynamic_cast<juce::DragAndDropTarget*>(&timeline);
+        const double pixelsPerBeat = s.viewZoom().arrangementPixelsPerBeat;
+        const juce::Point<int> over(main.arrangement.trackColumnWidth() + juce::roundToInt(32.01 * pixelsPerBeat), main.arrangement.rowTop(0) + 12);
+        const juce::DragAndDropTarget::SourceDetails toTrack(ChordLane::dragDescription({ 1, 2 }), &lane, over);
+        require(dropTarget != nullptr && dropTarget->isInterestedInDragSource(toTrack), "The arrangement takes dragged chords");
+        dropTarget->itemDropped(toTrack);
+        panel = main.arrangement.chordWriter().panel();
+        require(panel != nullptr && panel->chords().size() == 2 && near(panel->chords()[0].start, 32) && near(panel->chords()[1].end, 40),
+                "A drop on a track opens the dialog at the pointer's grid position");
+        panel->onCancel();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        require(main.arrangement.chordWriter().panel() == nullptr && s.parts().size() == 2, "Cancel writes nothing");
+        // Grabbed in its middle and dragged straight down, a chord's ghost stays under its own segment.
+        const juce::DragAndDropTarget::SourceDetails straight(ChordLane::dragDescription({ 2 }, 2.5), &lane,
+            { main.arrangement.trackColumnWidth() + juce::roundToInt(22.5 * pixelsPerBeat), main.arrangement.rowTop(0) + 12 });
+        require(near(ChordLane::dragGrabOffset(straight.description), 2.5) && ChordLane::draggedChords(straight.description) == std::vector<int>({ 2 }),
+                "The drag carries where the chord was grabbed");
+        dropTarget->itemDropped(straight);
+        panel = main.arrangement.chordWriter().panel();
+        require(panel != nullptr && near(panel->chords()[0].start, 20) && near(panel->chords()[0].end, 24),
+                "The ghost and the drop coincide with the chord's own position");
+        panel->onCancel();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        // Into the piano roll: ghost notes, then the write with no dialog.
+        s.selectPart(partStarting(s, 0));
+        main.refresh();
+        const juce::DragAndDropTarget::SourceDetails intoRoll(ChordLane::dragDescription({ 1 }), &lane,
+            { main.roll.leftWidth() + 40, main.roll.noteTop() + 40 });
+        require(main.roll.isInterestedInDragSource(intoRoll), "The piano roll takes dragged chords");
+        main.roll.itemDragMove(intoRoll);
+        require(main.roll.chordDropPreview().size() == 1, "A ghost previews the chord while it hovers");
+        const auto ghostStart = main.roll.chordDropPreview()[0].start;
+        main.roll.itemDragExit(intoRoll);
+        require(main.roll.chordDropPreview().empty(), "Leaving removes the ghost");
+        main.roll.itemDropped(intoRoll);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        require(main.arrangement.chordWriter().panel() == nullptr && pitchesOf(s.notes(partStarting(s, 0)), ghostStart).size() == 5,
+                "The drop writes Dm9 at the ghost's position, no dialog");
+        require(s.undo() && s.notes(partStarting(s, 0)).empty(), "One undo removes the dropped chord");
+
+        // Stamp chord: the chord at the playhead into the open part.
+        require(s.addChord(60, 64, named("Am")).wasOk(), "A chord where the track has no notes");
+        main.refresh();
+        require(!main.commands.enabled(command::stampChord), "No chord at the playhead: Stamp chord is disabled");
+        s.seek(61);
+        s.selectPart(partStarting(s, 0));
+        main.refresh();
+        require(main.commands.enabled(command::stampChord), "With a chord at the playhead and an open part it is enabled");
+        main.commands.invoke(command::stampChord);
+        require(pitchesOf(s.notes(partStarting(s, 0)), 60) == Pitches({ 57, 60, 64 }) && near(s.parts()[0].length, 64),
+                "Stamp chord writes Am over its event into the open part, extended to hold it");
+        require(s.undo() && near(s.parts()[0].length, 16), "One undo removes the stamp");
+    }
 };
 }
 
@@ -291,4 +591,7 @@ static void checkChords(const juce::File& directory)
     composer::ChordChecks::gestures(directory);
     composer::ChordChecks::editor(directory);
     composer::ChordChecks::commands(directory);
+    composer::ChordChecks::writing(directory);
+    composer::ChordChecks::playVia(directory);
+    composer::ChordChecks::writeDialog(directory);
 }

@@ -8,9 +8,18 @@
 namespace composer
 {
 
-class PianoRoll : public juce::Component
+class PianoRoll : public juce::Component, public juce::DragAndDropTarget
 {
 public:
+    // D06.2: chords dragged from the chord lane. While they hover, ghost notes preview the voicing
+    // (the last write settings) at the pointer's grid position, Alt free; the drop hands the chords,
+    // moved there in project beats, to the host, which writes them.
+    std::function<void(std::vector<chord::Event>)> onChordsDropped;
+    bool isInterestedInDragSource(const SourceDetails&) override;
+    void itemDragMove(const SourceDetails&) override;
+    void itemDragExit(const SourceDetails&) override;
+    void itemDropped(const SourceDetails&) override;
+    const std::vector<chord::Event>& chordDropPreview() const { return chordDrop; }
     bool articulationsShown() const;
     bool articulationsFolded() const;
     bool articulationFocus() const;
@@ -159,6 +168,7 @@ public:
 
 private:
     friend struct CommandChecks;
+    friend struct ChordChecks;
     friend struct TimecodeChecks;
     friend struct MarkerChecks;
     friend struct MultiPartChecks;
@@ -266,6 +276,7 @@ private:
     struct ControllerClip { int type = 1; std::vector<controller::Point> points; };
     std::optional<ControllerClip> controllerClip;
 
+    std::vector<chord::Event> chordDrop; // project beats; empty outside a chord drag
     ProjectSession& session;
     std::unique_ptr<Canvas> canvas;
     std::unique_ptr<ScrollingViewport> viewport;

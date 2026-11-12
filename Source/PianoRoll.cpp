@@ -1,4 +1,5 @@
 #include "PianoRoll.h"
+#include "ChordLane.h"
 #include "VelocityEntry.h"
 #include "Playhead.h"
 #include "TimelineRows.h"
@@ -1823,8 +1824,51 @@ void PianoRoll::endAudition()
     session.auditionKeyUp(pitch);
     if (keyboard) keyboard->repaint();
 }
+bool PianoRoll::isInterestedInDragSource(const SourceDetails& details)
+{
+    return session.selectedPart().isValid() && !ChordLane::draggedChords(details.description).empty();
+}
+void PianoRoll::itemDragMove(const SourceDetails& details)
+{
+    const auto at = details.localPosition.toFloat();
+    chordDrop.clear();
+    if (at.x >= static_cast<float>(leftWidth()) && session.selectedPart().isValid())
+    {
+        // The pointer's beat in the editor frame, snapped like a drawn note, then in project beats.
+        const double local = (at.x - leftWidth() + viewport->getViewPositionX()) / pixelsPerQuarter - displayShiftInBeats();
+        const double beat = session.editorOriginInBeats() + quantise(local, juce::ModifierKeys::currentModifiers.isAltDown());
+        chordDrop = ChordLane::movedTo(session, ChordLane::draggedChords(details.description), beat);
+    }
+    repaint();
+}
+void PianoRoll::itemDragExit(const SourceDetails&)
+{
+    chordDrop.clear();
+    repaint();
+}
+void PianoRoll::itemDropped(const SourceDetails& details)
+{
+    itemDragMove(details);
+    auto dropped = std::exchange(chordDrop, {});
+    repaint();
+    if (!dropped.empty() && onChordsDropped) onChordsDropped(std::move(dropped));
+}
+
 void PianoRoll::paintOverChildren(juce::Graphics& g)
 {
+    if (!chordDrop.empty())
+    {
+        // The ghost of a chord drag: the notes the drop would write, over the grid only.
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(leftWidth(), noteTop(), viewport->getMaximumVisibleWidth(), viewport->getMaximumVisibleHeight());
+        const auto origin = session.editorOriginInBeats();
+        const auto colour = partTrackColour();
+        for (const auto& note : chord::render(chordDrop, session.chordWriteSettings()))
+            style::paintNote(g, noteBounds({ note.start - origin, note.length, note.pitch, note.velocity })
+                                    .translated(static_cast<float>(leftWidth() - viewport->getViewPositionX()),
+                                                static_cast<float>(noteTop() - viewport->getViewPositionY())),
+                             colour, style::NoteState::ghost);
+    }
     if (playheadBeat < 0 || playheadBeat > displayLengthInBeats()) return;
     g.reduceClipRegion(ruler->getX(), 0, ruler->getWidth(), getHeight());
     g.excludeClipRegion(scrollBars->horizontalStrip());

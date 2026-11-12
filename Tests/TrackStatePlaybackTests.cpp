@@ -557,6 +557,119 @@ static void checkControllerRampRender()
           "D28 a bent segment plays the value its curve paints");
 }
 
+// D06.2: Play via in the real track graph. The chord lane is voiced, published and played by the
+// target track's own graph: sample-accurate note ons and offs beside the track's parts, the chord in
+// force started on a locate, everything released on stop, the track's mute obeyed, and nothing
+// written into the parts.
+static void checkChordPlayViaRender()
+{
+    composer::ProjectSession session(juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("D062PlayVia-" + juce::Uuid().toString()));
+    auto& engine = *te::Engine::getEngines()[0];
+    auto& edit = *engine.getActiveEdits().getEdits()[0];
+    auto& track = *te::getAudioTracks(edit)[0];
+    for (auto* channel : te::getAudioTracks(edit)) channel->getOutput().setOutputToDefaultDevice(false);
+    const auto named = [](const char* text) { return *composer::chord::parse(text); };
+    check(session.addChord(2, 4, named("C")).wasOk() && session.addChord(4, 6, named("F")).wasOk(), "D06.2 two chords");
+    edit.dispatchPendingUpdatesSynchronously();
+    const double rate = 44100.0;
+    const int block = 256;
+    const auto samplesFor = [rate](double beats) { return static_cast<int64_t>(beats * 0.5 * rate); }; // 120 bpm
+    struct Heard { int64_t sample; int pitch; bool on; };
+    const auto run = [&](GraphRunner& runner, double untilBeat)
+    {
+        std::vector<Heard> heard;
+        while (runner.position < samplesFor(untilBeat))
+        {
+            const auto start = runner.position;
+            runner.step();
+            for (const auto& m : runner.midi)
+                if (m.isNoteOn() || m.isNoteOff())
+                    heard.push_back({ start + juce::roundToInt(m.getTimeStamp() * rate), m.getNoteNumber(), m.isNoteOn() });
+        }
+        return heard;
+    };
+    const auto locate = [&](GraphRunner& runner, double beats)
+    {
+        const auto target = samplesFor(beats);
+        runner.position = target;
+        runner.playHead.setReferenceSampleRange({target, target + 256});
+        runner.playHead.setUserIsDragging(false);
+    };
+    const auto pitches = [](const std::vector<Heard>& heard, bool on)
+    {
+        std::multiset<int> found;
+        for (const auto& h : heard) if (h.on == on) found.insert(h.pitch);
+        return found;
+    };
+    {
+        GraphRunner runner(track, rate, block);
+        check(run(runner, 7.0).empty(), "D06.2 with Play via None the chord track makes no sound");
+    }
+    check(session.setChordPlayVia(session.trackIdentity(0)).wasOk(), "D06.2 Play via the track");
+    {
+        GraphRunner runner(track, rate, block);
+        const auto heard = run(runner, 7.0);
+        check(heard.size() == 12, "D06.2 two triads: six note ons and six note offs");
+        const std::multiset<int> c { 60, 64, 67 }, f { 60, 65, 69 };
+        std::multiset<int> firstOn, secondOn, firstOff, secondOff;
+        bool accurate = true, offBeforeOn = true;
+        int lastOffAtChange = -1, firstOnAtChange = -1;
+        for (int i = 0; i < static_cast<int>(heard.size()); ++i)
+        {
+            const auto& h = heard[static_cast<size_t>(i)];
+            const auto at = [&h](int64_t sample) { return std::abs(h.sample - sample) <= 1; };
+            if (h.on && at(samplesFor(2))) firstOn.insert(h.pitch);
+            else if (!h.on && at(samplesFor(4))) { firstOff.insert(h.pitch); lastOffAtChange = i; }
+            else if (h.on && at(samplesFor(4))) { secondOn.insert(h.pitch); if (firstOnAtChange < 0) firstOnAtChange = i; }
+            else if (!h.on && at(samplesFor(6))) secondOff.insert(h.pitch);
+            else accurate = false;
+        }
+        offBeforeOn = lastOffAtChange >= 0 && firstOnAtChange >= 0 && lastOffAtChange < firstOnAtChange;
+        check(accurate && firstOn == c && firstOff == c && secondOn == f && secondOff == f,
+              "D06.2 each chord starts and ends on its beat, to the sample");
+        check(offBeforeOn, "D06.2 at a chord change the old chord is released before the new one starts");
+
+        locate(runner, 3.0);
+        runner.step();
+        std::multiset<int> located;
+        for (const auto& m : runner.midi) if (m.isNoteOn()) located.insert(m.getNoteNumber());
+        check(located == c, "D06.2 a locate inside a chord starts it at once");
+        runner.playHead.stop();
+        runner.step();
+        std::multiset<int> released;
+        for (const auto& m : runner.midi) if (m.isNoteOff()) released.insert(m.getNoteNumber());
+        // The D21 gate releases the notes it owns on a stop as well, so each release may arrive twice.
+        check(std::set<int>(released.begin(), released.end()) == std::set<int>(c.begin(), c.end())
+                  && !has(runner.midi, [](const auto& m) { return m.isNoteOn(); }),
+              "D06.2 stopping releases the chord");
+        runner.step();
+        check(!has(runner.midi, [](const auto& m) { return m.isNoteOn() || m.isNoteOff(); }), "D06.2 a stopped transport sends nothing more");
+    }
+    {
+        // The target's mute applies: the D21 gate sits after the chord node.
+        check(session.setTrackState({ track.state }, false, true).wasOk(), "D06.2 mute the target");
+        GraphRunner runner(track, rate, block);
+        check(pitches(run(runner, 7.0), true).empty(), "D06.2 a muted target plays no chord");
+        check(session.setTrackState({ track.state }, false, false).wasOk(), "D06.2 unmute the target");
+    }
+    {
+        // A lane edit while the graph exists is picked up: the snapshot is republished, not the graph rebuilt.
+        GraphRunner runner(track, rate, block);
+        check(session.addChord(0, 2, named("G")).wasOk(), "D06.2 a chord at the start");
+        const auto heard = run(runner, 1.0);
+        check(pitches(heard, true) == std::multiset<int>({ 55, 59, 62 }), "D06.2 the new chord plays in the same graph");
+        check(session.setChordPlayVia({}).wasOk(), "D06.2 Play via None");
+        runner.step();
+        std::multiset<int> released;
+        for (const auto& m : runner.midi) if (m.isNoteOff()) released.insert(m.getNoteNumber());
+        check(released == std::multiset<int>({ 55, 59, 62 }), "D06.2 Play via None releases what sounds");
+        check(pitches(run(runner, 7.0), true).empty(), "D06.2 and nothing plays afterwards");
+    }
+    for (const auto& part : session.parts())
+        check(session.notes(part.identity).empty(), "D06.2 nothing is written into the target's parts");
+}
+
 void checkTrackStatePlayback()
 {
     checkControllerRampRender();
@@ -567,8 +680,10 @@ void checkTrackStatePlayback()
         for (double rate : {44100.0, 48000.0, 96000.0})
             for (int block : {64, 512}) { runCase(solo, rate, block); ++cases; }
     checkMidiStateChaseRender();
+    checkChordPlayViaRender();
     std::cout << "D21 playback safety PASS: " << cases << " mute/solo rate/block cases\n"
               << "D31 MIDI state chase render PASS\n"
+              << "D06.2 chord Play via render PASS\n"
               << "D28 controller ramp render PASS\n";
 }
 

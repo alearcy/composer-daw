@@ -156,6 +156,23 @@ void MainComponent::initialiseCommands()
         arrange(command::collapseChordLane), [this, editable] { return editable() && session.chordLaneShown(); });
     add(command::showChordTrack, "Show chord track", "Chords", "Show or hide the chord track and its scale row under the marker tracks", {},
         arrange(command::showChordTrack), editable);
+    // D06.2: from chords to notes, Play via and the inversion lock.
+    const auto midiTrackSelected = [this] { return session.role(session.selectedTrackIdentity()) == ProjectSession::TrackRole::hybrid; };
+    add(command::writeChordsToTrack, juce::String::fromUTF8("Write chords to track…"), "Chords",
+        "Write the selected chords (else those in the loop range) into the selected MIDI track, with a voicing and a rhythm", {},
+        arrange(command::writeChordsToTrack), [this, editable] { return editable() && !arrangement.chordLane().chordsToWrite().empty(); });
+    add(command::stampChord, "Stamp chord", "Chords",
+        "Write the chord in force at the playhead into the open part, with the last voicing and rhythm", {},
+        [this] { stampChord(); },
+        [this, editable] { return editable() && session.selectedPart().isValid() && chord::at(session.chords(), session.positionInBeats()).has_value(); });
+    add(command::playChordsViaSelectedTrack, "Play chords via selected track", "Chords",
+        "Hear the chord track through the selected track's instrument, voiced with the last write settings", {},
+        arrange(command::playChordsViaSelectedTrack), [editable, midiTrackSelected] { return editable() && midiTrackSelected(); });
+    add(command::stopChordPlayback, "Stop chord playback (Play via None)", "Chords", "The chord track makes no sound again", {},
+        arrange(command::stopChordPlayback), [this, editable] { return editable() && session.chordPlayVia().isValid(); });
+    add(command::lockChordInversion, "Lock chord inversion", "Chords",
+        "Keep the selected chords in the inversion set in Write chords to track; voice leading leads the next chord from them", {},
+        arrange(command::lockChordInversion), chordSelection);
     add(command::resetMarkerColour, "Use marker track colour", "Markers", "The selected markers take their marker track's colour again", {},
         arrange(command::resetMarkerColour), markerSelection);
     // D90 locators: loop, punch and project ranges from the selection or the playhead.

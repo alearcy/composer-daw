@@ -465,6 +465,8 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     roll.onEdited = [this] { refresh(); showStatus(withShortcut("Edit applied", commands.shortcut(command::undo), " | Undo: ", {})); };
     roll.onStatus = [this](auto text) { showStatus(text, true); };
     roll.onPartsChanged = [this] { refresh(); };
+    // D06.2: chords dropped from the chord lane onto the open part are written at once, no dialog.
+    roll.onChordsDropped = [this](std::vector<chord::Event> events) { writeChordsIntoOpenPart(std::move(events)); };
     roll.onFocusInspector = [this] { if (fields[0].isEnabled()) fields[0].grabKeyboardFocus(); else arrangement.focusTimeline(); };
     roll.onAddControllerLane = [this] { showControllerLaneMenu(); };
     roll.onControllerLaneMenu = [this](int) { showControllerLaneContextMenu(); };
@@ -765,6 +767,8 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::addMarkerTrack, true); add(command::addMarkerAtPlayhead); add(command::showMarkerList);
         // D06.1: the chord track.
         add(command::showChordTrack, true); add(command::addChordAtPlayhead); add(command::addScaleChangeAtPlayhead); add(command::toggleChordLaneArm);
+        // D06.2: from chords to notes.
+        add(command::writeChordsToTrack); add(command::stampChord);
         // D53: the arrangement track.
         add(command::showArrangementTrack, true); add(command::addArrangementBlock); add(command::insertArrangementBlock);
         add(command::toggleArrangementWeld); add(command::togglePlaylistPlayback); add(command::flattenPlaylist);
@@ -1153,6 +1157,23 @@ void MainComponent::showAddTracksDialog()
     // Not modal: the shared colour picker opens beside it and must take clicks.
     addTracksWindow.reset(options.create());
     addTracksWindow->setVisible(true);
+}
+// D06.2: the open part's track takes the chords, voiced with the last write settings; the conflict
+// prompt asks first when the range already holds notes.
+void MainComponent::writeChordsIntoOpenPart(std::vector<chord::Event> events)
+{
+    const auto part = session.selectedPart();
+    juce::ValueTree track;
+    for (const auto& info : session.parts())
+        if (info.identity == part) track = session.trackIdentity(info.track);
+    if (!part.isValid() || !track.isValid()) { showStatus("Open a part to write the chords into.", true); return; }
+    arrangement.writeChords(track, std::move(events), part, false);
+}
+void MainComponent::stampChord()
+{
+    const auto chord = chord::at(session.chords(), session.positionInBeats());
+    if (!chord) { showStatus("There is no chord at the playhead.", true); return; }
+    writeChordsIntoOpenPart({ *chord });
 }
 void MainComponent::refreshAudioSettingsHints()
 {
