@@ -5,7 +5,7 @@ kit: composer::style::TrackStateButton
 status: kit
 tokens: [panel, field, oxblood, accent, text]
 used-in: [track-header, channel-strip, mixer]
-snapshot: snapshots/shared-controls.png
+snapshot: snapshots/shared-controls.png, snapshots/monitor-states.png
 ---
 
 # Track state button
@@ -33,3 +33,13 @@ only filled lamps. Implemented in UI10.3 (`TrackStateButton::glyphColour` gives 
 `setBadge(text, colour)` adds a second state as an 8-px bold mark in the glyph's lower-right corner,
 on a `panel` knock-out. The header monitor shows an `accent` **A** while audio input monitoring is
 on and a `danger` **A!** when that input is unavailable; `disabled` while the button is disabled.
+
+## Monitor Auto / On / Off (D67, approved 2026-11-12)
+`setMonitorMark(MonitorMark::automatic)` replaces the wave with a bold 9-px **A** after the speaker:
+`accent` while the Auto track monitors (toggle on), `secondary` while it waits. With the manual mark,
+On draws the wave and Off an **X** after the speaker (it was a slash). A recording take draws On.
+Disabled draws `disabled`: the wave when on, else the X, never the A, so it cannot read as Auto idle.
+The D24 badge stays in the lower-right corner. Hosts set lamp, mark and wording with
+`showMonitorState` (`Source/MonitorButtonState.h`). Approved board:
+[D67 Automatic Monitoring](https://claude.ai/artifact/QEHnZ665SSL5voPRhg1NHS); real render
+`snapshots/monitor-states.png` (Auto live, Auto idle, On, Off, recording, disabled).

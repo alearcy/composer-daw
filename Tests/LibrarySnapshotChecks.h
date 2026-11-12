@@ -34,6 +34,29 @@ struct LibrarySnapshotChecks
     {
         MainComponent main(directory.getChildFile("LibrarySnapshots"));
         auto& session = main.session;
+        {
+            // D67: the monitor's states, left to right: Auto live, Auto idle, On, Off, recording, disabled. x4.
+            using Button = style::TrackStateButton;
+            struct State { bool on, automatic, enabled; };
+            const State states[] { {true, true, true}, {false, true, true}, {true, false, true}, {false, false, true},
+                                   {true, false, true}, {false, true, false} };
+            constexpr int scale = 4, w = 22, h = 20, gap = 8;
+            juce::Image image(juce::Image::ARGB, (w * scale + gap) * 6 + gap, h * scale + 2 * gap, true);
+            juce::Graphics g(image);
+            g.fillAll(palette::surface);
+            int x = gap;
+            for (const auto& state : states)
+            {
+                Button button(Button::Kind::monitor);
+                button.setSize(w, h);
+                button.setToggleState(state.on, juce::dontSendNotification);
+                button.setMonitorMark(state.automatic ? Button::MonitorMark::automatic : Button::MonitorMark::manual);
+                button.setEnabled(state.enabled);
+                g.drawImageAt(button.createComponentSnapshot(button.getLocalBounds(), true, static_cast<float>(scale)), x, gap);
+                x += w * scale + gap;
+            }
+            write(image, folder, "monitor-states.png");
+        }
         auto& engine = *tracktion::Engine::getEngines()[0];
         engine.getPluginManager().createPluginInstance = [](const juce::PluginDescription& d, double, int, juce::String&)
             -> std::unique_ptr<juce::AudioPluginInstance> { return std::make_unique<quarantineFixture::Gain>(d); };

@@ -183,12 +183,18 @@ public:
     // input monitoring, danger "A!" when that input is missing). An empty text hides it.
     void setBadge(const juce::String& text, juce::Colour colour);
     const juce::String& badgeText() const { return badge; }
+    // D67: the monitor's mark after the speaker. On (toggle on) draws the wave, Off an X, Auto a bold A:
+    // accent while it monitors (toggle on), secondary while it waits. Disabled draws the wave when on, else the X.
+    enum class MonitorMark { manual, automatic };
+    void setMonitorMark(MonitorMark);
+    MonitorMark monitorMark() const { return mark; }
     void paintButton(juce::Graphics&, bool over, bool down) override;
     // The glyph's colour for a state, so hosts and tests read the same lamp.
     static juce::Colour glyphColour(Kind, bool on, bool enabled);
 private:
     Kind iconKind;
     bool capturing = false;
+    MonitorMark mark = MonitorMark::manual;
     juce::String badge;
     juce::Colour badgeColour { colours::accent };
 };

@@ -124,7 +124,9 @@ enum ID
     // Settings › General toggles.
     toggleFollowPlayhead, toggleOpenPluginOnLoad,
     // D88 plugin quarantine: the focused slot's plugin, or the Settings list's selected one.
-    pluginQuarantine, pluginRetryQuarantined, pluginReleaseQuarantined, showQuarantinedPlugins
+    pluginQuarantine, pluginRetryQuarantined, pluginReleaseQuarantined, showQuarantinedPlugins,
+    // D67: the automatic MIDI monitoring mode.
+    cycleAutoMonitoring
 };
 }
 

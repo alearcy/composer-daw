@@ -42,6 +42,7 @@ inline void checkAudioRecovery(const juce::File& directory)
     check(session.isPlaying() && edit.getTransport().getCurrentPlaybackContext()->getPosition().inSeconds() > 0,
         "Empty transport advances on audio clock");
     // Monitoring is a live MIDI route change: toggling it must not halt playback.
+    session.setAutoMonitoring(composer::ProjectSession::AutoMonitoring::manual); // D67: Auto behaves as Off
     check(!session.monitoring(), "Monitoring starts off");
     session.setMonitoring(true);
     check(session.monitoring() && session.isPlaying(), "Enabling monitoring keeps playback running");
@@ -51,6 +52,16 @@ inline void checkAudioRecovery(const juce::File& directory)
     check(!session.monitoring() && session.isPlaying(), "Disabling monitoring keeps playback running");
     session.undo();
     check(session.monitoring(), "Undoing a monitoring toggle restores the previous live route");
+    check(session.play().wasOk(), "D67 play again (undo stops the transport)");
+    session.setMonitorMode(composer::ProjectSession::MonitorMode::automatic);
+    check(!session.monitoring(), "D67 Auto under Manual is off");
+    check(session.isPlaying(), "D67 Auto under Manual keeps playback running");
+    check(session.selectTrack(0), "D67 select the first track");
+    session.setAutoMonitoring(composer::ProjectSession::AutoMonitoring::onArmOrSelection);
+    check(session.monitoring(session.trackIdentity(0)), "D67 the selected Auto track monitors");
+    render(8);
+    check(session.isPlaying(), "D67 automatic monitoring of the selected track keeps playback running");
+    session.setAutoMonitoring(composer::ProjectSession::AutoMonitoring::manual);
     // A send-level knob is a parameter edit, so it must not halt playback like a chain change.
     check(session.addFxTrack().wasOk(), "Create an FX return while stopped");
     const auto sendSource = session.trackIdentity(0);

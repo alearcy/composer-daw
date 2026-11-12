@@ -18,8 +18,7 @@ A spec in `Specs/` that this list does not link is done.
 
 **UI pass.** Done.
 
-**6 Recording and takes**
-- D67 — Automatic monitoring on arm or select
+**6 Recording and takes.** Done.
 
 **7 Chords and composition**
 - [D06 — Chords and composition](Specs/D06-Chords.md) — needs the workflow interview

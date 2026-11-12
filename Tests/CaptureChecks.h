@@ -80,6 +80,7 @@ static void checkNativeCapture(const juce::File& directory)
     for (auto d : session.midiInputs()) if (d.name == name + " source") inputID = d.identifier;
     for (auto d : session.midiOutputs()) if (d.name == name + " destination") outputID = d.identifier;
     require(inputID.isNotEmpty() && outputID.isNotEmpty(), "D65 discover ports");
+    session.setAutoMonitoring(ProjectSession::AutoMonitoring::manual); // D65 Monitor off semantics
     require(session.setMidiInput(inputID).wasOk() && session.setMidiOutput(outputID).wasOk() && !session.monitoring(), "D65 input, monitor off");
     session.updateMidiInputs(); pump(300);
     const auto tick = [&](int ms) { for (int t = 0; t < ms; t += 30) { pump(30); session.updateCaptureClock(); } };

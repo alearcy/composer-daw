@@ -1,5 +1,6 @@
 #include "ChannelStrip.h"
 #include "MenuAnchor.h"
+#include "MonitorButtonState.h"
 #include <cmath>
 
 namespace composer
@@ -190,7 +191,7 @@ ChannelStrip::ChannelStrip(ProjectSession& s) : session(s)
     monitorButton.onClick = [this]
     {
         if (!target.isValid() || session.isRecording()) return;
-        session.setMonitoring(!session.monitoring(target), target);
+        session.cycleMonitorMode(target);
         notifyChanged();
     };
 
@@ -505,7 +506,7 @@ void ChannelStrip::rebuild()
         armButton.setToggleState(armed || recording, juce::dontSendNotification);
         armButton.setEnabled(!session.isRecording());
         armButton.repaint();
-        monitorButton.setToggleState(session.monitoring(target) || recording, juce::dontSendNotification);
+        monitorButton.setTooltip(showMonitorState(monitorButton, session, target));
         monitorButton.setEnabled(!session.isRecording());
         pushRow({ { &nameLabel, 0 }, { &armButton, iconSize }, { &monitorButton, iconSize } }, 24, 4);
     }
@@ -939,7 +940,7 @@ juce::String ChannelStrip::modelSignature() const
         + "|ib" + juce::String(session.instrumentBypassed(identity) ? "1" : "0") + "|iq" + session.slotQuarantine(-1, identity)
         + "|" + session.midiInputID(identity) + "|" + session.audioInputID(identity) + session.audioInputName(identity)
         + "|arm" + juce::String(session.armedTrackIdentity() == identity ? "1" : "0")
-        + "|mon" + juce::String(session.monitoring(identity) ? "1" : "0")
+        + "|mon" + juce::String(session.monitoring(identity) ? "1" : "0") + juce::String(static_cast<int>(session.monitorMode(identity)))
         + "|rec" + juce::String(session.recordingOn(identity) ? "1" : "0")
         + "|busy" + juce::String(session.isRecording() ? "1" : "0");
     const auto effects = session.effectNames(identity);

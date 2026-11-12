@@ -468,6 +468,7 @@ int main(int argc, char** argv)
         checkPlaylistPlayback(directory);
         {
             ProjectSession session(directory);
+            session.setAutoMonitoring(ProjectSession::AutoMonitoring::manual); // D15 manual semantics below
             require(!session.isPlaying() && session.positionInBeats() == 0 && session.tempo() == 120, "Initial transport");
             require(session.midiInputID().isEmpty() && !session.monitoring() && !session.isRecording(), "Initial recording settings");
             require(session.record().failed() && session.setMidiInput("missing-input").failed(), "Reject missing recording input");
@@ -761,6 +762,26 @@ int main(int argc, char** argv)
                 source->sendMessageNow(juce::MidiMessage::noteOff(1, 62));
                 pump(120);
             };
+            // D67: the selected Auto track monitors; Off silences it; a take still forces monitoring.
+            session.setAutoMonitoring(ProjectSession::AutoMonitoring::onArmOrSelection);
+            session.updateMidiInputs(); pump(250);
+            send(); require(received() == 1, "D67 selected Auto track monitors live input");
+            session.setMonitorMode(ProjectSession::MonitorMode::off); pump(250);
+            send(); require(received() == 1, "D67 Off silences the selected track");
+            require(session.record().wasOk() && session.isRecording(), "D67 record an Off track");
+            send(); session.stop(); pump(200);
+            require(received() == 2 && session.monitorMode() == ProjectSession::MonitorMode::off, "D67 recording forces Off; Stop restores Off");
+            send(); require(received() == 2, "D67 Off stays silent after Stop");
+            require(session.undo() && session.notes().empty(), "D67 remove the probe take");
+            session.setMonitorMode(ProjectSession::MonitorMode::automatic);
+            session.setAutoMonitoring(ProjectSession::AutoMonitoring::onArm); pump(250);
+            send(); require(received() == 2, "D67 On arm: unarmed selected Auto track is silent");
+            require(session.toggleRecordArm(session.selectedTrackIdentity()).wasOk(), "D67 arm the track"); pump(250);
+            send(); require(received() == 3, "D67 On arm: arming starts Auto monitoring at once");
+            require(session.toggleRecordArm(session.selectedTrackIdentity()).wasOk(), "D67 disarm");
+            session.setMonitorMode(ProjectSession::MonitorMode::automatic);
+            session.setAutoMonitoring(ProjectSession::AutoMonitoring::manual); // D15 manual semantics below
+            { std::lock_guard lock(receiver.mutex); receiver.messages.clear(); }
             session.updateMidiInputs(); pump(250);
             send(); require(received() == 0, "Monitor off suppresses stopped live input");
             require(session.record().wasOk() && session.isRecording(), "Start selected-track MIDI capture");

@@ -1,6 +1,7 @@
 #pragma once
 #include "MainComponent.h"
 #include "AutomationControls.h"
+#include "MonitorButtonState.h"
 
 namespace composer
 {
@@ -10,6 +11,8 @@ struct CommandChecks
     {
         MainComponent main(directory.getChildFile("TrackControls"));
         main.setSize(1040, 740);
+        // D19/D15 manual semantics: with automatic monitoring Manual, Auto behaves as Off.
+        main.session.setAutoMonitoring(ProjectSession::AutoMonitoring::manual);
         require(main.playButton.isEnabled() && main.commands.enabled(command::playStop),
             "Play button and shared command remain available without a virtual instrument");
         require(!main.commands.find(command::trackMidiOutput)
@@ -271,10 +274,86 @@ struct CommandChecks
         require(!main.commands.enabled(command::chooseTrackColour) && !main.commands.enabled(command::resetTrackColour),
             "Colour commands disable without a valid target");
     }
+    // D67: Auto / On / Off per track, the application-wide automatic mode and both commands.
+    static void checkAutomaticMonitoring(const juce::File& directory)
+    {
+        using Mode = ProjectSession::MonitorMode;
+        using Auto = ProjectSession::AutoMonitoring;
+        const auto settings = directory.getChildFile("AutoMonitoring");
+        const auto file = settings.getChildFile("AutoMonitoring.composer");
+        {
+            MainComponent main(settings);
+            auto& session = main.session;
+            require(session.autoMonitoring() == Auto::onArmOrSelection, "D67 default mode is On arm or selection");
+            require(session.addTrack().wasOk() && session.addTrack().wasOk(), "D67 three tracks");
+            const auto a = session.trackIdentity(0), b = session.trackIdentity(1);
+            auto c = session.trackIdentity(2);
+            require(session.monitorMode(a) == Mode::automatic && session.monitorMode(c) == Mode::automatic, "D67 new tracks start on Auto");
+            session.selectTrack(0);
+            require(session.monitoring(a) && !session.monitoring(b) && !session.monitoring(c), "D67 selected Auto track monitors alone");
+            session.selectTrack(1);
+            require(!session.monitoring(a) && session.monitoring(b), "D67 selection moves Auto monitoring");
+            require(session.toggleRecordArm(c).wasOk(), "D67 arm third track");
+            require(session.monitoring(b) && session.monitoring(c) && !session.monitoring(a), "D67 arm or selection: both monitor");
+            const bool modifiedBefore = session.isModified();
+            session.setAutoMonitoring(Auto::onArm);
+            require(!session.monitoring(b) && session.monitoring(c), "D67 On arm ignores selection");
+            session.setAutoMonitoring(Auto::onSelection);
+            require(session.monitoring(b) && !session.monitoring(c), "D67 On selection ignores arm");
+            session.setAutoMonitoring(Auto::manual);
+            require(!session.monitoring(a) && !session.monitoring(b) && !session.monitoring(c), "D67 Manual silences Auto");
+            require(session.isModified() == modifiedBefore, "D67 mode change never dirties the document");
+            session.setAutoMonitoring(Auto::onArmOrSelection);
+            // Cycle on the selected track through the shared command: Auto -> On -> Off -> Auto.
+            require(main.commands.find(command::monitor) && main.commands.invoke(command::monitor)
+                && session.monitorMode(b) == Mode::on && session.monitoring(b), "D67 cycle Auto -> On");
+            session.selectTrack(0);
+            require(session.monitoring(b) && session.monitoring(a), "D67 On monitors whatever the selection");
+            session.selectTrack(1);
+            require(main.commands.invoke(command::monitor) && session.monitorMode(b) == Mode::off && !session.monitoring(b),
+                "D67 cycle On -> Off silences the selected track");
+            require(!static_cast<bool>(b["composerMonitor"]) && b["composerMonitorMode"].toString() == "off", "D67 Off writes the mode and the legacy boolean");
+            require(session.undo() && session.monitorMode(b) == Mode::on && static_cast<bool>(b["composerMonitor"]), "D67 undo restores On in one step");
+            require(session.redo() && session.monitorMode(b) == Mode::off, "D67 redo restores Off");
+            require(main.commands.invoke(command::monitor) && session.monitorMode(b) == Mode::automatic && session.monitoring(b), "D67 cycle Off -> Auto");
+            // Display: one reading for header, strip and mixer.
+            style::TrackStateButton button(style::TrackStateButton::Kind::monitor);
+            require(showMonitorState(button, session, b).contains("Auto (on") && button.getToggleState()
+                && button.monitorMark() == style::TrackStateButton::MonitorMark::automatic, "D67 live Auto shows the accent A");
+            require(showMonitorState(button, session, a).contains("Auto (off") && !button.getToggleState()
+                && button.monitorMark() == style::TrackStateButton::MonitorMark::automatic, "D67 idle Auto shows the secondary A");
+            session.setMonitorMode(Mode::off, a);
+            require(showMonitorState(button, session, a) == "MIDI Monitoring: Off" && !button.getToggleState()
+                && button.monitorMark() == style::TrackStateButton::MonitorMark::manual, "D67 Off shows the X");
+            // Legacy documents: composerMonitor alone maps on to On, anything else to Auto.
+            c.removeProperty("composerMonitorMode", nullptr);
+            c.setProperty("composerMonitor", true, nullptr);
+            require(session.monitorMode(c) == Mode::on, "D67 legacy monitor on reads as On");
+            c.setProperty("composerMonitor", false, nullptr);
+            require(session.monitorMode(c) == Mode::automatic, "D67 legacy monitor off reads as Auto");
+            // The global command, its discovery and an assignable key.
+            require(main.commands.find(command::cycleAutoMonitoring)
+                && !main.commands.search("Cycle Automatic MIDI Monitoring").empty(), "D67 mode command is discoverable");
+            const juce::KeyPress key(juce::KeyPress::F9Key);
+            main.commands.manager.getKeyMappings()->addKeyPress(command::cycleAutoMonitoring, key);
+            main.updateCommandHints();
+            require(main.commands.shortcut(command::cycleAutoMonitoring).isNotEmpty() && main.commands.dispatch(key)
+                && session.autoMonitoring() == Auto::manual, "D67 assigned key cycles to Manual");
+            require(main.commands.invoke(command::cycleAutoMonitoring) && session.autoMonitoring() == Auto::onArm, "D67 Manual -> On arm");
+            require(session.save(file).wasOk() && session.open(file).wasOk(), "D67 save and reopen");
+            require(session.monitorMode(session.trackIdentity(0)) == Mode::off && session.monitorMode(session.trackIdentity(1)) == Mode::automatic,
+                "D67 track modes survive save/reopen");
+        }
+        {
+            MainComponent main(settings);
+            require(main.session.autoMonitoring() == ProjectSession::AutoMonitoring::onArm, "D67 mode persists as an application preference");
+        }
+    }
     static void run(const juce::File& directory, const juce::File& renders = {})
     {
         checkInlineRenameCommand(directory);
         checkTrackControls(directory, renders);
+        checkAutomaticMonitoring(directory);
         checkColourCommands(directory);
         const auto cmdKey = [](int code, int extra = 0)
         { return juce::KeyPress(code, juce::ModifierKeys::commandModifier | extra, 0); };
@@ -368,7 +447,7 @@ struct CommandChecks
             // controller-lane actions, F03 the two play-start modes and D43 the time signature;
             // existing IDs are never renumbered. D39 appends the six grid actions, D42 the four tempo-track actions,
             // D45 the twenty-four marker actions.
-            require(ids.size() == 385, "All principal actions are registered, including the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
+            require(ids.size() == 386, "All principal actions are registered, including the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
             // D66: record modes and take actions are searchable, assignable, and act as their menus do.
             for (const auto id : { command::recordModeMerge, command::recordModeReplace, command::recordModeNewTake,
                                    command::trackRecordModeGlobal, command::trackRecordModeMerge, command::trackRecordModeReplace,

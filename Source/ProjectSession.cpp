@@ -741,6 +741,9 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
     // D31: chase is on until the composer turns it off; the preference belongs to the application.
     midiChaseEnabledState = engine->getPropertyStorage().getPropertiesFile()
         .getBoolValue("chaseMidiStateOnLocate", true);
+    // D67: the automatic monitoring mode is an application preference, default On arm or selection.
+    autoMonitoringState = static_cast<AutoMonitoring>(juce::jlimit(0, 3, engine->getPropertyStorage().getPropertiesFile()
+        .getIntValue("autoMidiMonitoring", static_cast<int>(AutoMonitoring::onArmOrSelection))));
     loadLatencySettings();
     {
         auto* surface = new TapSurface(engine->getExternalControllerManager(), *this);
@@ -1113,10 +1116,67 @@ juce::String ProjectSession::midiInputID(const juce::ValueTree& target) const
     auto* track = resolveTrack(target);
     return track ? track->state["composerMidiInput"].toString() : juce::String();
 }
+namespace
+{
+const juce::Identifier monitorModeID { "composerMonitorMode" }, legacyMonitorID { "composerMonitor" };
+constexpr auto autoMonitoringKey = "autoMidiMonitoring";
+// D67: documents without a mode map the D15 boolean: on stays On, anything else becomes Auto.
+ProjectSession::MonitorMode storedMonitorMode(const juce::ValueTree& state)
+{
+    const auto mode = state[monitorModeID].toString();
+    if (mode == "on") return ProjectSession::MonitorMode::on;
+    if (mode == "off") return ProjectSession::MonitorMode::off;
+    if (mode == "auto") return ProjectSession::MonitorMode::automatic;
+    return static_cast<bool>(state[legacyMonitorID]) ? ProjectSession::MonitorMode::on : ProjectSession::MonitorMode::automatic;
+}
+}
+juce::String ProjectSession::autoMonitoringName(AutoMonitoring mode)
+{
+    switch (mode)
+    {
+        case AutoMonitoring::manual: return "Manual";
+        case AutoMonitoring::onArm: return "On arm";
+        case AutoMonitoring::onSelection: return "On selection";
+        case AutoMonitoring::onArmOrSelection: return "On arm or selection";
+    }
+    return {};
+}
+void ProjectSession::setAutoMonitoring(AutoMonitoring mode)
+{
+    if (mode == autoMonitoringState) return;
+    autoMonitoringState = mode;
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
+    properties.setValue(autoMonitoringKey, static_cast<int>(mode));
+    properties.saveIfNeeded();
+    updateMidiInputs();
+}
+ProjectSession::MonitorMode ProjectSession::monitorMode(const juce::ValueTree& target) const
+{
+    auto* track = resolveTrack(target);
+    return track ? storedMonitorMode(track->state) : MonitorMode::automatic;
+}
+bool ProjectSession::autoMonitoringLive(const juce::ValueTree& target) const
+{
+    auto* track = resolveTrack(target);
+    if (!track || !trackRole::acceptsMidiRoute(trackRole::read(track->state))
+        || storedMonitorMode(track->state) != MonitorMode::automatic) return false;
+    const auto mode = autoMonitoringState;
+    const bool byArm = mode == AutoMonitoring::onArm || mode == AutoMonitoring::onArmOrSelection;
+    const bool bySelection = mode == AutoMonitoring::onSelection || mode == AutoMonitoring::onArmOrSelection;
+    if (byArm && static_cast<bool>(track->state["composerRecordArm"])) return true;
+    if (!bySelection) return false;
+    // A take keeps the selection it started with; selecting a folder leaves no active MIDI track.
+    if (isRecording()) return track->state == autoMonitorSelectionAtRecord;
+    return selectedFolderID.isEmpty() && track->state == selectedTrackIdentity();
+}
 bool ProjectSession::monitoring(const juce::ValueTree& target) const
 {
     auto* track = resolveTrack(target);
-    return track && static_cast<bool>(track->state["composerMonitor"]);
+    if (!track) return false;
+    const auto mode = storedMonitorMode(track->state);
+    // A track sharing its external MIDI destination never monitors (D21): ambiguous live routes stay off.
+    return (mode == MonitorMode::on || (mode == MonitorMode::automatic && autoMonitoringLive(track->state)))
+        && exclusiveMidiRoute(*track, channelTracks(*edit));
 }
 juce::Result ProjectSession::setMidiInput(const juce::String& id, const juce::ValueTree& target)
 {
@@ -1139,18 +1199,26 @@ juce::Result ProjectSession::setMidiInput(const juce::String& id, const juce::Va
     updateMidiInputs();
     return juce::Result::ok();
 }
-void ProjectSession::setMonitoring(bool enabled, const juce::ValueTree& target)
+void ProjectSession::setMonitorMode(MonitorMode mode, const juce::ValueTree& target)
 {
     auto* track = resolveTrack(target);
     if (!track || !trackRole::acceptsMidiRoute(trackRole::read(track->state))
-        || isRecording() || monitoring(target) == enabled) return;
-    if (enabled && !exclusiveMidiRoute(*track, channelTracks(*edit))) return;
+        || isRecording() || monitorMode(target) == mode) return;
+    if (mode == MonitorMode::on && !exclusiveMidiRoute(*track, channelTracks(*edit))) return;
     // Monitoring is a live route change: recording is already excluded above, so playback
     // must keep running while the selected input is forwarded or released.
-    edit->getUndoManager().beginNewTransaction("Change MIDI monitoring");
-    track->state.setProperty("composerMonitor", enabled, &edit->getUndoManager());
+    auto& undo = edit->getUndoManager();
+    undo.beginNewTransaction("Change MIDI monitoring");
+    track->state.setProperty(monitorModeID, mode == MonitorMode::on ? "on" : mode == MonitorMode::off ? "off" : "auto", &undo);
+    // Older builds read only the boolean: they see On as on and Auto/Off as their manual off.
+    track->state.setProperty(legacyMonitorID, mode == MonitorMode::on, &undo);
     modified = true;
     updateMidiInputs();
+}
+void ProjectSession::cycleMonitorMode(const juce::ValueTree& target)
+{
+    const auto mode = monitorMode(target);
+    setMonitorMode(mode == MonitorMode::automatic ? MonitorMode::on : mode == MonitorMode::on ? MonitorMode::off : MonitorMode::automatic, target);
 }
 bool ProjectSession::isRecording() const { return edit->getTransport().isRecording(); }
 void ProjectSession::updateMidiInputs()
@@ -1199,7 +1267,7 @@ void ProjectSession::updateMidiInputs()
             const bool wanted = track && (dynamic_cast<te::AudioTrack*>(track) == nullptr
                 || exclusiveMidiRoute(*static_cast<te::AudioTrack*>(track), tracks))
                 && track->state["composerMidiInput"].toString() == input->owner.getDeviceID()
-                && (static_cast<bool>(track->state["composerMonitor"]) || track->state == recordingTrack);
+                && (monitoring(track->state) || track->state == recordingTrack);
             if (!wanted) { const auto result = input->removeTarget(target, nullptr); juce::ignoreUnused(result); }
         }
         for (auto* track : tracks)
@@ -1207,7 +1275,7 @@ void ProjectSession::updateMidiInputs()
             const bool recording = track->state == recordingTrack;
             if (!exclusiveMidiRoute(*track, tracks)
                 || track->state["composerMidiInput"].toString() != input->owner.getDeviceID()
-                || (!static_cast<bool>(track->state["composerMonitor"]) && !recording)) continue;
+                || (!monitoring(track->state) && !recording)) continue;
             if (!input->getTargets().contains(track->itemID))
             {
                 const auto result = input->setTarget(track->itemID, false, nullptr, 0);
@@ -1324,6 +1392,7 @@ juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
     for (auto* track : channelTracks(*edit))
         track->state.setProperty("composerRecordArm", enable && track->state == target, &edit->getUndoManager());
     modified = true;
+    updateMidiInputs(); // D67: Auto tracks follow the arm
     return updateLowLatency();
 }
 juce::Result ProjectSession::record()
@@ -1366,6 +1435,7 @@ juce::Result ProjectSession::record()
     recordingOutputs = juce::MidiOutput::getAvailableDevices();
     engine->getDeviceManager().setMidiDeviceScanIntervalSeconds(0);
     recordingTrack = track->state;
+    autoMonitorSelectionAtRecord = selectedFolderID.isEmpty() ? selectedTrackIdentity() : juce::ValueTree();
     recordingStartBeat = positionInBeats();
     liveNotes.clear();
     updateMidiInputs();
@@ -2840,10 +2910,19 @@ juce::ValueTree ProjectSession::trackIdentity(int index) const
 }
 void ProjectSession::setActiveTrack(const juce::ValueTree& identity)
 {
+    const auto before = selectedTrackIdentity();
+    const bool folderBefore = selectedFolderID.isNotEmpty();
     selectedFolderID.clear();
     activeTrack = trackAnchor = identity;
     trackSelection.clear();
     if (identity.isValid()) trackSelection.push_back(identity);
+    refreshAutoMonitoringAfterSelection(before, folderBefore);
+}
+void ProjectSession::refreshAutoMonitoringAfterSelection(const juce::ValueTree& before, bool folderBefore)
+{
+    // D67: selection moves Auto monitoring at once; other selection changes cost nothing.
+    if (autoMonitoringState != AutoMonitoring::onSelection && autoMonitoringState != AutoMonitoring::onArmOrSelection) return;
+    if (before != selectedTrackIdentity() || folderBefore != selectedFolderID.isNotEmpty()) updateMidiInputs();
 }
 bool ProjectSession::selectTrack(int index, bool extend)
 {
@@ -6975,7 +7054,13 @@ void ProjectSession::setFolderCollapsed(const juce::String& id, bool collapsed)
     if (collapsed) collapsedFolders.insert(id);
     else collapsedFolders.erase(id);
 }
-void ProjectSession::selectFolder(const juce::String& id) { selectedFolderID = id; }
+void ProjectSession::selectFolder(const juce::String& id)
+{
+    const auto before = selectedTrackIdentity();
+    const bool folderBefore = selectedFolderID.isNotEmpty();
+    selectedFolderID = id;
+    refreshAutoMonitoringAfterSelection(before, folderBefore);
+}
 juce::String ProjectSession::folderTarget() const
 {
     if (selectedFolderID.isNotEmpty() && folder(selectedFolderID).id.isNotEmpty()) return selectedFolderID;
@@ -7479,7 +7564,7 @@ juce::ValueTree ProjectSession::trackPreset(const juce::ValueTree& identity, con
         for (int i = copy.getNumChildren(); --i >= 0;)
             if (te::Clip::isClipState(copy.getChild(i))) copy.removeChild(i, nullptr);
         for (const auto& property : { te::IDs::mute, te::IDs::solo, te::IDs::soloIsolate,
-                                      juce::Identifier("composerMonitor"), juce::Identifier("composerAudioMonitor"),
+                                      juce::Identifier("composerMonitor"), juce::Identifier("composerMonitorMode"), juce::Identifier("composerAudioMonitor"),
                                       trackFolder::trackPinnedTop, trackFolder::trackHidden })
             copy.removeProperty(property, nullptr);
         if (folderID.isEmpty()) copy.removeProperty(trackFolder::trackProperty, nullptr);

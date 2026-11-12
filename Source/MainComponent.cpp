@@ -908,7 +908,8 @@ void MainComponent::showSettings(int category)
         [safe]() -> std::unique_ptr<juce::Component> { return safe ? safe->makeAudioSettingsPanel() : nullptr; } });
     categories.push_back({ "MIDI", {
         Setting { "Chase MIDI state on locate", "Controllers, pitch bend and pressure before the play position", "chase controllers locate" },
-        Setting { "Tap tempo MIDI trigger", "Learn or clear the note or CC that taps", "tap tempo learn trigger" } },
+        Setting { "Tap tempo MIDI trigger", "Learn or clear the note or CC that taps", "tap tempo learn trigger" },
+        Setting { "Automatic MIDI monitoring", "Manual, on arm, on selection, on arm or selection", "monitor monitoring auto automatic arm selection speaker" } },
         [safe]() -> std::unique_ptr<juce::Component>
         {
             if (!safe) return nullptr;
@@ -927,6 +928,18 @@ void MainComponent::showSettings(int category)
             clear->setEnabled(safe->session.tapTrigger().has_value());
             clear->onClick = [safe] { if (safe) safe->commands.invoke(command::tapTempoClear); };
             rows->add("", std::move(clear));
+            // D67: up to four exclusive choices are a segmented control (UI library).
+            auto automatic = std::make_unique<style::SegmentedControl>(juce::StringArray { "Manual", "Arm", "Selection", "Arm or selection" });
+            auto* modes = automatic.get();
+            modes->setTitle("Automatic MIDI monitoring");
+            modes->setSelected(static_cast<int>(safe->session.autoMonitoring()));
+            modes->onSelect = [safe](int i)
+            {
+                if (safe) safe->session.setAutoMonitoring(static_cast<ProjectSession::AutoMonitoring>(juce::jlimit(0, 3, i)));
+                if (safe) safe->refresh();
+            };
+            rows->add("Automatic MIDI monitoring", std::move(automatic),
+                      "Tracks set to Auto monitor when this holds. Audio input monitoring is never automatic.");
             return rows;
         } });
     categories.push_back({ "Plugins", {

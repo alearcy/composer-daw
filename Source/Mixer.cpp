@@ -2,6 +2,7 @@
 #include "PresetList.h"
 #include "PluginList.h"
 #include "MenuAnchor.h"
+#include "MonitorButtonState.h"
 #include "PinnedMacros.h"
 #include "AutomationControls.h"
 
@@ -148,9 +149,12 @@ public:
         monitor.onClick = [this]
         {
             if (session.isRecording()) return;
-            const bool on = !session.monitoring(track);
+            // D67: the clicked strip's next state (Auto -> On -> Off) applies to every selected strip.
+            const auto mode = session.monitorMode(track);
+            const auto next = mode == ProjectSession::MonitorMode::automatic ? ProjectSession::MonitorMode::on
+                : mode == ProjectSession::MonitorMode::on ? ProjectSession::MonitorMode::off : ProjectSession::MonitorMode::automatic;
             for (const auto& target : targets(std::nullopt))
-                if (trackRole::acceptsMidiRoute(session.role(target))) session.setMonitoring(on, target);
+                if (trackRole::acceptsMidiRoute(session.role(target))) session.setMonitorMode(next, target);
             mixer.changed();
         };
         // D59.2: beside M/S, never scrolled away: opens and closes the macro column.
@@ -383,7 +387,7 @@ public:
         const bool recording = session.recordingOn(track);
         arm.setCapturing(recording);
         arm.setToggleState(session.armedTrackIdentity() == track || recording, juce::dontSendNotification);
-        monitor.setToggleState(session.monitoring(track) || recording, juce::dontSendNotification);
+        monitor.setTooltip(showMonitorState(monitor, session, track));
         arm.setEnabled(!session.isRecording());
         monitor.setEnabled(!session.isRecording());
         output.setButtonText(session.audioOutputName(track));

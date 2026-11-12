@@ -16,6 +16,7 @@
 #include "AutomationControls.h"
 #include "PresetList.h"
 #include "PluginList.h"
+#include "MonitorButtonState.h"
 #include <charconv>
 #include <iterator>
 #include <optional>
@@ -270,7 +271,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             arm.setCapturing(recording);
             arm.setToggleState(armed || recording, juce::dontSendNotification);
             arm.repaint();
-            monitor.setToggleState(s.monitoring(target) || recording, juce::dontSendNotification);
+            const auto monitorState = showMonitorState(monitor, s, target);
             arm.setEnabled(!s.isRecording()); monitor.setEnabled(!s.isRecording()); input.setEnabled(!s.isRecording());
             const auto hint = [&](juce::Button& b, int id, juce::String text)
             {
@@ -315,7 +316,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             mute.setDescription("Toggle Track Mute. Hold and sweep the M column to apply the same state.");
             solo.setDescription("Toggle Track Solo. Solo is additive. Hold and sweep the S column to apply the same state.");
             hint(arm, command::trackArm, recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
-            hint(monitor, command::monitor, juce::String(recording ? "Monitoring (recording override)" : s.monitoring(target) ? "Monitoring on" : "Monitoring off")
+            hint(monitor, command::monitor, monitorState
                  + (s.audioMonitoring(target) ? " | Audio input monitoring on: " + s.audioInputName(target) : juce::String()));
             notes.setToggleState(s.inlineEditing(target), juce::dontSendNotification);
             hint(notes, command::inlineEditing, s.inlineEditing(target) ? "Inline note editing on" : "Inline note editing off");

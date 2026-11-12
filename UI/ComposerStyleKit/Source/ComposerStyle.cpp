@@ -494,6 +494,12 @@ void TrackStateButton::setCapturing(bool value)
     capturing = value;
     repaint();
 }
+void TrackStateButton::setMonitorMark(MonitorMark value)
+{
+    if (mark == value) return;
+    mark = value;
+    repaint();
+}
 void TrackStateButton::setBadge(const juce::String& text, juce::Colour colour)
 {
     if (badge == text && badgeColour == colour) return;
@@ -510,7 +516,8 @@ void TrackStateButton::paintButton(juce::Graphics& g, bool over, bool down)
     const auto rect = getLocalBounds().toFloat().reduced(1);
     paintGlyphHover(g, getLocalBounds().toFloat(), over, down);
     const bool on = getToggleState() || (iconKind == Kind::record && capturing);
-    const auto ink = glyphColour(iconKind, on, isEnabled());
+    const bool automatic = iconKind == Kind::monitor && mark == MonitorMark::automatic && isEnabled();
+    const auto ink = automatic && !on ? colours::secondary : glyphColour(iconKind, on, isEnabled());
     g.setColour(ink);
     const auto cx = rect.getCentreX(), cy = rect.getCentreY();
     if (iconKind == Kind::record)
@@ -534,13 +541,24 @@ void TrackStateButton::paintButton(juce::Graphics& g, bool over, bool down)
         speaker.lineTo(cx, cy - 6); speaker.lineTo(cx, cy + 6);
         speaker.lineTo(cx - 4, cy + 3); speaker.lineTo(cx - 7, cy + 3); speaker.closeSubPath();
         g.fillPath(speaker);
-        if (getToggleState())
+        if (automatic)
+        {
+            // D67: Auto replaces the wave with a bold A after the speaker.
+            g.setFont(font(9.0f).boldened());
+            g.drawText("A", juce::Rectangle<float>(cx + 2, cy - 5, 8, 10), juce::Justification::centred, false);
+        }
+        else if (getToggleState())
         {
             juce::Path wave;
             wave.startNewSubPath(cx + 3, cy - 5); wave.quadraticTo(cx + 8, cy, cx + 3, cy + 5);
             g.strokePath(wave, juce::PathStrokeType(1.5f));
         }
-        else g.drawLine(cx + 3, cy - 4, cx + 7, cy + 4, 1.5f);
+        else
+        {
+            // D67: Off (and disabled) is an X after the speaker.
+            g.drawLine(cx + 3, cy - 3, cx + 8, cy + 3, 1.5f);
+            g.drawLine(cx + 8, cy - 3, cx + 3, cy + 3, 1.5f);
+        }
     }
     if (badge.isNotEmpty())
     {

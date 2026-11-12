@@ -371,10 +371,18 @@ void MainComponent::initialiseCommands()
             for (const auto& part : session.selectedParts()) if (session.partTakeCount(part) >= 2) return true;
             return takeReady();
         });
-    add(command::monitor, "Toggle Track MIDI Monitoring", "Track", "Forward selected MIDI input to the instrument; does not mute plugin audio return", {key('M')}, [this]
+    add(command::monitor, "Cycle Track MIDI Monitoring (Auto/On/Off)", "Track", "Auto follows the automatic monitoring mode; On always forwards the MIDI input to the instrument; Off never does (recording still monitors)", {key('M')}, [this]
     {
-        session.setMonitoring(!session.monitoring()); refresh();
+        session.cycleMonitorMode(); refresh();
     }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+    // D67: the application-wide condition under which Auto tracks monitor.
+    add(command::cycleAutoMonitoring, "Cycle Automatic MIDI Monitoring Mode", "Settings", "Manual, On arm, On selection, On arm or selection: when tracks set to Auto monitor their MIDI input", {}, [this]
+    {
+        const auto next = static_cast<ProjectSession::AutoMonitoring>((static_cast<int>(session.autoMonitoring()) + 1) % 4);
+        session.setAutoMonitoring(next);
+        showStatus("Automatic MIDI monitoring: " + ProjectSession::autoMonitoringName(next));
+        refresh();
+    }, [this] { return !session.isRecording(); });
     add(command::trackMute, "Toggle Track Mute", "Track", "Toggle selected track mute", {},
         arrange(command::trackMute), hasTrack);
     // D49: inline note editing per track; mixed selections turn it on everywhere.

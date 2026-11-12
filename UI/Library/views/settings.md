@@ -22,3 +22,8 @@ Between Preferred format and the scanned list: the 160-pixel `secondary` label w
 and **Release** [text buttons](../components/text-button.md), disabled with nothing selected, and an
 11-px caption. Empty: "No plugin is quarantined." in `disabled`. The selected row is the target of
 the Retry and Release commands the buttons run. Snapshot: `snapshots/quarantine-list.png`.
+
+## MIDI page: automatic monitoring (D67)
+Below Chase and the tap trigger, **Automatic MIDI monitoring** is a four-way segmented control
+(Manual · Arm · Selection · Arm or selection) with its caption. The D67 board drew a menu button; the
+segmented control wins because the library gives up to four exclusive choices to it.

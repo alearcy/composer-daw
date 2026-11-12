@@ -152,8 +152,22 @@ public:
     std::vector<juce::MidiDeviceInfo> midiInputs() const;
     juce::String midiInputID(const juce::ValueTree& target = {}) const;
     juce::Result setMidiInput(const juce::String&, const juce::ValueTree& target = {});
+    // D67: each track stores Auto, On or Off; Auto follows the application-wide automatic mode.
+    // monitoring() is the effective state outside a take (On, or Auto while its condition holds);
+    // a recording take forces monitoring on regardless.
+    enum class MonitorMode { automatic, on, off };
+    enum class AutoMonitoring { manual, onArm, onSelection, onArmOrSelection };
     bool monitoring(const juce::ValueTree& target = {}) const;
-    void setMonitoring(bool, const juce::ValueTree& target = {});
+    MonitorMode monitorMode(const juce::ValueTree& target = {}) const;
+    void setMonitorMode(MonitorMode, const juce::ValueTree& target = {});
+    void setMonitoring(bool enabled, const juce::ValueTree& target = {}) { setMonitorMode(enabled ? MonitorMode::on : MonitorMode::off, target); }
+    // Auto -> On -> Off -> Auto, one undoable step; refused while recording.
+    void cycleMonitorMode(const juce::ValueTree& target = {});
+    // True when an Auto track monitors because it is armed or selected.
+    bool autoMonitoringLive(const juce::ValueTree& target = {}) const;
+    AutoMonitoring autoMonitoring() const { return autoMonitoringState; }
+    void setAutoMonitoring(AutoMonitoring);
+    static juce::String autoMonitoringName(AutoMonitoring);
     juce::ValueTree armedTrackIdentity() const;
     juce::ValueTree recordingTarget() const;
     juce::Result toggleRecordArm(const juce::ValueTree&);
@@ -1528,8 +1542,11 @@ private:
     float metronomeGain = 0.5f;
     // D31: application setting, on by default, stored with the other session preferences.
     bool midiChaseEnabledState = true;
+    AutoMonitoring autoMonitoringState = AutoMonitoring::onArmOrSelection;
     juce::Array<juce::MidiDeviceInfo> recordingInputs, recordingOutputs;
     juce::ValueTree recordingTrack;
+    void refreshAutoMonitoringAfterSelection(const juce::ValueTree& before, bool folderBefore);
+    juce::ValueTree autoMonitorSelectionAtRecord; // D67: Auto keeps this selection during a take
     // D65: transport segments in stream time, and what is consumed or belongs to a take.
     std::vector<capture::Segment> captureSegments;
     double captureNotBefore = 0, captureLastSample = 0;

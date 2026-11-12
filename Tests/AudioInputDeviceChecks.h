@@ -127,12 +127,13 @@ inline void checkSparseAudioInputs(const juce::File& directory)
     const auto source = session.audioInputID();
     const auto midiSource = session.midiInputID();
     const auto canUndo = session.canUndo(), canRedo = session.canRedo();
+    const bool monitoredBefore = session.monitoring(); // D67: the selected Auto track may monitor
     const auto selectInputsResult = session.selectAllAudioChannels(true);
     check(selectInputsResult.wasOk() && state.active.countNumberOfSetBits() == 24
         && state.outputActive.countNumberOfSetBits() == 1, "Select all inputs preserves output selection");
     check(session.selectAllAudioChannels(false).wasOk() && state.outputActive.countNumberOfSetBits() == 2
         && state.active.countNumberOfSetBits() == 24, "Select all outputs preserves input selection");
-    check(!session.audioMonitoring() && !session.monitoring() && !session.isRecording() && session.audioInputID() == source
+    check(!session.audioMonitoring() && session.monitoring() == monitoredBefore && !session.isRecording() && session.audioInputID() == source
         && session.midiInputID() == midiSource && !session.isModified() && session.canUndo() == canUndo && session.canRedo() == canRedo,
         "Select-all channel enablement preserves track routes, monitoring, recording and musical history");
 
