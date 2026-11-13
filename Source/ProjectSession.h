@@ -1756,6 +1756,7 @@ private:
     void setPlaylistPlayback(bool);
     std::unique_ptr<juce::TimedCallback> playlistFollower;
     juce::Result preparePlayback();
+    juce::Result startPlayback(bool allowCountIn);
     void applyLoopRange();
     bool loopEnabled = false, punchOn = false;
     // D90: a playback that started before the project end stops there.

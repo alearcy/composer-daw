@@ -57,7 +57,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         setTitle("MIDI arrangement");
         setWantsKeyboardFocus(true);
         startTimerHz(25);
-        setDescription("Select, Draw, Paint and Erase tools. Draw creates one part per click; Paint continues the run of parts while dragging; Erase removes every part the pointer crosses in one undoable step. Drag a track lower edge to resize; Escape cancels. Track Height presets and Increase/Decrease Track Height commands are keyboard-accessible via Commands and Keyboard. Click or drag the ruler to move the playhead. Playback stops before seeking. Double-click a track name to edit inline; Enter commits, Escape cancels, Tab/Shift-Tab edits the next/previous track. Double-click empty track-column space to add a track. Shift-click headers to select a range; Delete removes selected tracks. Click a part for Copy, Rename Part, Open in Piano Roll, Duplicate and Delete shortcuts shown in its context menu. Rename Part edits the part name over its label; Enter commits, Escape cancels. Paste inserts on the selected track at the playhead.");
+        setDescription("Select, Draw, Paint and Erase tools. Draw creates one part per click; Paint continues the run of parts while dragging; Erase removes every part the pointer crosses in one undoable step. Drag a track lower edge to resize; Escape cancels. Track Height presets and Increase/Decrease Track Height commands are keyboard-accessible via Commands and Keyboard. Click or drag the ruler to move the playhead; playback continues from the new position. Double-click a track name to edit inline; Enter commits, Escape cancels, Tab/Shift-Tab edits the next/previous track. Double-click empty track-column space to add a track. Shift-click headers to select a range; Delete removes selected tracks. Click a part for Copy, Rename Part, Open in Piano Roll, Duplicate and Delete shortcuts shown in its context menu. Rename Part edits the part name over its label; Enter commits, Escape cancels. Paste inserts on the selected track at the playhead.");
         addAndMakeVisible(divider);
         addAndMakeVisible(lane);
         lane.paintRuler = [this](juce::Graphics& g) { paintRuler(g); };
@@ -2153,7 +2153,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     std::optional<locatorBand::Gesture> locatorGesture;
     void scrubTo(float x, bool press)
     {
-        // The press halts playback through seek(); later drag positions reuse the lighter scrub path.
+        // The press relocates through seek() (playback continues there); later drag positions use scrub().
         const auto beat = std::max(0.0, (x - labelWidth) / scale);
         const auto result = press ? owner.session.seek(beat) : owner.session.scrub(beat);
         if (result.failed()) { if (owner.onError) owner.onError(result.getErrorMessage()); }

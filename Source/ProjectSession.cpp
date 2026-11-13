@@ -1840,7 +1840,8 @@ juce::Result ProjectSession::preparePlayback()
     edit->getTransport().looping = loopEnabled;
     return juce::Result::ok();
 }
-juce::Result ProjectSession::play()
+juce::Result ProjectSession::play() { return startPlayback(true); }
+juce::Result ProjectSession::startPlayback(bool allowCountIn)
 {
     if (auto result = preparePlayback(); result.failed()) return result;
     // F03: in "last start" mode an anchored run replays the passage from the position it began at;
@@ -1854,7 +1855,7 @@ juce::Result ProjectSession::play()
             edit->getTransport().setPosition(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat)));
     }
     // shortcut: no Play count-in while the loop is on (Tracktion jumps a looped Play into the loop); a roll-in would allow it.
-    const int countBeats = countInOnPlay() && !loopEnabled ? edit->getNumCountInBeats() : 0;
+    const int countBeats = allowCountIn && countInOnPlay() && !loopEnabled ? edit->getNumCountInBeats() : 0;
     const auto startTime = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat));
     if (countBeats > 0) edit->getTransport().setPosition(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat - countBeats)));
     // D31: publish the state that is in force at the play position before the first block runs.
@@ -2154,7 +2155,7 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
     if (!description.isInstrument || (description.pluginFormatName != "VST3" && description.pluginFormatName != "AudioUnit"))
         return juce::Result::fail("Choose a VST3 or Audio Unit instrument.");
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
-    stop();
+    // Loading keeps the transport running: Tracktion rebuilds the graph and D31 chases held notes.
     engine->getPluginManager().knownPluginList.addType(description);
     pendingInstrument = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, description);
     if (!pendingInstrument) return juce::Result::fail("Instrument creation failed; the previous instrument is retained.");
@@ -2185,7 +2186,6 @@ void ProjectSession::timerCallback()
     for (auto* track : channelTracks(*edit))
         if (track->state == pendingTrack)
         {
-            stop();
             // D59.3a: a slot holding an instrument rack takes the new instrument inside the rack.
             if (auto* rack = instrumentRackOf(*track))
             {
@@ -2214,7 +2214,6 @@ void ProjectSession::timerCallback()
         }
     pendingInstrument = nullptr;
     pendingTrack = {};
-    stop();
     // D93: a multi-track load continues with the next track once this one has finished.
     while (!instrumentQueue.empty())
     {
@@ -2574,14 +2573,20 @@ juce::Result ProjectSession::seek(double beat)
 {
     if (!beatIsReachable(beat))
         return juce::Result::fail("Position is outside the project range.");
+    // A locate while playing keeps playing from the new position, without a count-in; the
+    // stop/start pair releases notes and closes/reopens the automation pass. Recording still stops.
+    const bool resume = isPlaying() && !isRecording();
     stop();
     auto result = moveTransport (beat);
-    if (result.wasOk()) refreshMidiChase();
+    if (result.failed()) return result;
+    if (resume) return startPlayback(false); // publishes the chase snapshot before the first block
+    refreshMidiChase();
     return result;
 }
 juce::Result ProjectSession::scrub(double beat)
 {
-    // A drag repeats this call on every mouse move: halt playback once, then move without re-stopping.
+    // A drag repeats this call on every mouse move: while playing each move relocates the running
+    // transport through seek(); a recording take is halted by the press's seek().
     if (isPlaying() || isRecording()) return seek(beat);
     // D31: the chase snapshot does not depend on the position; the press's seek() and play() publish it.
     return moveTransport (beat);
@@ -3836,7 +3841,7 @@ juce::Result ProjectSession::loadEffect(const juce::PluginDescription& descripti
     const auto existing = effectPlugins(*track);
     if (beforeSlot < -1 || beforeSlot > static_cast<int>(existing.size()))
         return juce::Result::fail("The insert slot no longer exists.");
-    stop();
+    // Loading keeps the transport running; Tracktion rebuilds the graph around the new insert.
     engine->getPluginManager().knownPluginList.addType(description);
     auto plugin = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, description);
     if (plugin == nullptr) return juce::Result::fail("Effect creation failed; the previous chain is retained.");

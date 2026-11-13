@@ -186,6 +186,15 @@ static void checkCountInAudio(const juce::File& directory)
     session.stop();
     require(std::abs(session.positionInBeats() - 4.0) < 1.0e-3, "D99 Stop in the count-in returns to the start");
 
+    // A locate while playing keeps playing from the new position, without a fresh count-in.
+    require(session.seek(4).wasOk() && session.play().wasOk(), "D99 Play before a live locate");
+    player->process(barSamples + beatSamples);
+    require(session.seek(0).wasOk() && session.isPlaying() && session.positionInBeats() < 0.1
+            && !std::isfinite(composer::countIn::silenceUntilSeconds.load()), "D99 a locate while playing continues from there");
+    auto relocated = player->process(beatSamples);
+    require(between(relocated, 0) > 0.05f, "D99 the music sounds at once after a live locate");
+    session.stop();
+
     // Record-only count-in: Play starts at the playhead and sounds at once.
     require(session.setCountInOnPlay(false).wasOk() && session.seek(0).wasOk() && session.play().wasOk()
             && session.positionInBeats() < 0.1, "D99 Record-only count-in leaves Play alone");
