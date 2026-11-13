@@ -96,6 +96,60 @@ struct LibrarySnapshotChecks
             editor.setLookAndFeel(nullptr);
         }
         {
+            // D102: the MIDI functions drawer beside the keybed, a Quantize preview pending; then collapsed.
+            MainComponent host(directory.getChildFile("LibrarySnapshotsFunctions"));
+            host.setSize(1500, 900);
+            auto& s = host.session;
+            s.setMidiFunctionSettings({});
+            s.selectPart(s.parts().front().identity);
+            std::vector<juce::ValueTree> added;
+            s.addNotes({ { 0.05, 1.5, 64, 96 }, { 1.58, 0.4, 62, 70 }, { 2.03, 1, 60, 84 }, { 2.94, 1, 62, 78 }, { 4.1, 2, 64, 100 },
+                         { 0, 4, 48, 80 }, { 0, 4, 55, 80 }, { 4, 4, 53, 80 }, { 4, 4, 57, 80 } }, added);
+            host.editorOpen = true;
+            MidiFunctionsDrawer::Settings settings;
+            settings.quantize.strength = 0.8;
+            settings.quantize.deadZone = 0.1;
+            host.functionsDrawer.setSettings(settings);
+            host.refresh();
+            host.resized();
+            host.roll.fitHeight();
+            host.roll.setSelectedNotes({ added.begin(), added.begin() + 5 });
+            host.previewFunction(ProjectSession::MidiFunction::quantize);
+            const auto area = host.functionsDrawer.getBounds().withTop(host.rollScaleButton.getY() - 8)
+                                  .withRight(host.closeEditorButton.getRight() + 8).withBottom(host.roll.getBottom());
+            write(host.createComponentSnapshot(area), folder, "midi-functions.png");
+            host.cancelFunctionPreview();
+            settings.open = { true, true, true, true, true, true };
+            settings.noteOperator.curve = 60; settings.noteOperator.count = 6; settings.noteOperator.velocityEnd = 0.6;
+            settings.transpose.inScale = true;
+            {
+                MidiFunctionsDrawer every;
+                every.setLookAndFeel(&host.getLookAndFeel());
+                every.setSettings(settings);
+                every.setTarget("All notes of 3 parts", true);
+                every.setSize(MidiFunctionsDrawer::expandedWidth, 1330);
+                write(every.createComponentSnapshot(every.getLocalBounds()), folder, "midi-functions-sections.png");
+                every.setLookAndFeel(nullptr);
+            }
+            // D103: step input on (started directly: no MIDI device here), a dotted eighth after a chord and a rest.
+            host.stepInput.settings = {};
+            host.stepInput.settings.feel = grid::Feel::dotted;
+            host.stepInput.start(2);
+            host.stepInput.note({ true, 60, 90 }); host.stepInput.note({ true, 64, 90 }); host.stepInput.note({ true, 67, 90 });
+            host.stepInput.note({ false, 60, 0 }); host.stepInput.note({ false, 64, 0 }); host.stepInput.note({ false, 67, 0 });
+            host.stepInput.rest();
+            host.refresh();
+            host.resized();
+            host.showStatus(host.stepStatus());
+            write(host.createComponentSnapshot(area.withBottom(host.getHeight())), folder, "step-input.png");
+            host.stepInput.stop();
+            host.refresh();
+            host.resized();
+            host.commands.invoke(command::midiFunctions);
+            write(host.createComponentSnapshot(area.withWidth(500)), folder, "midi-functions-collapsed.png");
+            s.setMidiFunctionSettings({});
+        }
+        {
             // D06.3: board 4 — the piano roll with the chord band, scale rows, an out-of-chord pair, the
             // Selection readout and the chips; then a build in progress and the scale fold.
             MainComponent rollHost(directory.getChildFile("LibrarySnapshotsRoll"));

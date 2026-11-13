@@ -61,6 +61,7 @@ bool Commands::perform(const InvocationInfo& info)
 {
     const auto* entry = find(info.commandID);
     if (!entry || !enabled(info.commandID)) return false;
+    if (onBeforePerform) onBeforePerform(info.commandID);
     entry->run();
     return true;
 }

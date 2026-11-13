@@ -19,7 +19,8 @@ stop, record, rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeig
 arrangement, chain, chainBroken, sendPre, sendPost, panelLeft, scissors, conductor, shape, capture,
 search, warning (D88: a triangle with its mark, drawn in `danger` for a quarantined plugin), chord
 (D06: three stacked note heads on a stem, the chord lane's header glyph), hidden (D101: an eye
-crossed out, a view-preset-hidden track shown by a search).
+crossed out, a view-preset-hidden track shown by a search), triplet and dotted (D102: a bracket over
+a 3, and a note with its dot — the feel toggles of the MIDI functions drawer and step input).
 `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
 
 ## Metrics

@@ -7,6 +7,8 @@
 #include "ChordMap.h"
 #include "ChordVoicing.h"
 #include "ChordNotes.h"
+#include "MidiFunctions.h"
+#include "StepQueue.h"
 #include "ArrangementTrack.h"
 #include "Locators.h"
 #include "TapTempo.h"
@@ -452,6 +454,51 @@ public:
     // scale in force at its start, ties downward; only pitch changes. One undo step; `moved` counts
     // the notes changed. Fails with the reason to show when there is nothing to change.
     juce::Result quantisePitchToScale(const std::vector<juce::ValueTree>& notes, int& moved);
+    // D102 MIDI functions on the given notes (note states: the selected notes, else every note of the
+    // selected MIDI parts). `fromSelection` limits Humanize's controllers to the selected notes' range.
+    enum class MidiFunction { quantize, humanize, transpose, noteOperator, strum, legato };
+    struct MidiFunctionRequest
+    {
+        MidiFunction function = MidiFunction::quantize;
+        midifn::QuantizeSettings quantize;
+        midifn::HumanizeSettings humanize;
+        midifn::TransposeSettings transpose;
+        midifn::OperatorSettings noteOperator;
+        midifn::StrumSettings strum;
+        int legatoOverlapTicks = 0; // D47: 0-960
+        juce::int64 seed = 1;
+        std::vector<juce::ValueTree> notes;
+        bool fromSelection = false;
+    };
+    static juce::String midiFunctionName(MidiFunction);
+    // One undo step named after the function; `changed` counts the notes (and points) changed, and
+    // `produced` (when given) receives every resulting note, the Note operator's repeats included.
+    // Fails with the reason to show when there is nothing to change; a pending preview is cancelled first.
+    juce::Result runMidiFunction(const MidiFunctionRequest&, int& changed, std::vector<juce::ValueTree>* produced = nullptr);
+    // Live preview: the first call opens one transaction (and holds back Tracktion's automatic
+    // transactions); every later call rolls that transaction back to the original notes and writes the
+    // new result, so a preview never accumulates. A different function cancels the pending one first.
+    // On failure the originals stay and the preview remains pending.
+    juce::Result previewMidiFunction(const MidiFunctionRequest&, int& changed, std::vector<juce::ValueTree>* produced = nullptr);
+    // Keeps the previewed result as one undo step.
+    void applyMidiPreview();
+    // Restores the original notes with no history; true when something was rolled back. If another edit
+    // has started its own transaction since, the preview is left as it is (never undoing foreign work).
+    bool cancelMidiPreview();
+    std::optional<MidiFunction> midiPreview() const;
+    // D103 step input: note events of the active part's track MIDI input (every input when it follows
+    // all), one lock-free queue per device. Fails without a MIDI part or a chosen input.
+    juce::Result startStepListening();
+    void stopStepListening();
+    bool stepListening() const { return !stepListeners.empty() || stepListeningOn; }
+    // Message thread: the events since the last call in arrival order; `missed` after a queue overflow.
+    // Devices that vanished are dropped and new matching ones attached.
+    std::vector<step::Event> takeStepEvents(bool& missed);
+    juce::String stepInputSettings() const;
+    void setStepInputSettings(const juce::String&);
+    // D102: the drawer's parameters and sections, an application setting (opaque JSON text).
+    juce::String midiFunctionSettings() const;
+    void setMidiFunctionSettings(const juce::String&);
     // Play via (rule 1a): the instrument track the lane is heard through; invalid = None. A deleted
     // target reads as None. Its notes are published to the playback graph, never written into parts.
     juce::ValueTree chordPlayVia() const;
@@ -1390,7 +1437,7 @@ public:
     // D06.3: the build and strum gestures name their own undo step.
     juce::Result addNotes(const std::vector<NoteValue>&, std::vector<juce::ValueTree>& added, const juce::String& undoName = "Insert notes");
     juce::Result editNotes(const std::vector<NoteEdit>&, const juce::String& undoName = "Edit notes");
-    juce::Result deleteNotes(const std::vector<juce::ValueTree>&);
+    juce::Result deleteNotes(const std::vector<juce::ValueTree>&, const juce::String& undoName = "Delete notes");
     // D92 scissors, one transaction each. Note cuts are editor-frame beats; part cuts are project beats.
     // A cut closer than one tick to an edge, or to another cut, is ignored.
     juce::Result splitNotes(const std::vector<juce::ValueTree>& notes, const std::vector<double>& beats);
@@ -1706,7 +1753,27 @@ private:
     friend struct ChordChecks; // D06.1: writes damaged chord items straight into the edit state
     friend struct TakesChecks; // D66: drives the Stop placement without a MIDI device
     friend struct StartupStorageChecks; // D98: seeds D97-era application properties
+    friend struct MidiFunctionChecks; // D102: reads the undo history the preview keeps
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;
+    // D102 preview state: the inhibitor keeps the preview's changes in one transaction.
+    struct MidiPreviewState
+    {
+        MidiFunction function = MidiFunction::quantize;
+        std::unique_ptr<tracktion::Edit::UndoTransactionInhibitor> inhibitor;
+        int depth = 0; // undo transactions once the preview has written
+        bool written = false;
+    };
+    std::optional<MidiPreviewState> midiPreviewState;
+    struct StepListener;
+    std::vector<std::pair<tracktion::PhysicalMidiInputDevice*, std::unique_ptr<StepListener>>> stepListeners;
+    // A vanished device is never touched again, so its listener is kept alive (never called by us) until
+    // the session goes: a device being torn down may still be delivering to it.
+    std::vector<std::unique_ptr<StepListener>> retiredStepListeners;
+    juce::String stepInputID;
+    bool stepListeningOn = false;
+    void syncStepListeners();
+    bool midiPreviewIsCurrent() const;
+    juce::Result writeMidiFunction(const MidiFunctionRequest&, int& changed, std::vector<juce::ValueTree>* produced);
     // D68: the given notes with their parts and project-beat spans; fails when they cannot be split.
     struct VoiceNote { juce::ValueTree note; tracktion::MidiClip* part = nullptr; chord::HeldNote held; };
     juce::Result voiceNotes(const std::vector<juce::ValueTree>& notes, std::vector<VoiceNote>&) const;

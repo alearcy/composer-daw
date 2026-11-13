@@ -5,8 +5,8 @@ kit: paintKeybed, keybedKeyBounds, paintPitchRows, pitchRowBounds, paintKeyRows,
 status: mixed
 source: [Source/PianoRoll.cpp, Source/PianoRoll.h]
 components: [note, range-overlay, shadows, scroll-zoom-bars]
-views: [timeline-rulers, controller-lanes, articulation-band, tool-row]
-snapshot: snapshots/piano-roll.png, snapshots/piano-roll-harmony.png, snapshots/piano-roll-build.png, snapshots/piano-roll-fold.png
+views: [timeline-rulers, controller-lanes, articulation-band, tool-row, midi-functions]
+snapshot: snapshots/piano-roll.png, snapshots/piano-roll-harmony.png, snapshots/piano-roll-build.png, snapshots/piano-roll-fold.png, snapshots/midi-functions.png, snapshots/step-input.png
 ---
 
 # Piano roll
@@ -55,12 +55,19 @@ Mockup: https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb, board 4.
   (its root keeps the selection fill); after letting go, Paint repeats the chord in every cell. ⌃⇧ steps by semitone and the ladder shows the interval. **Strum** (⌃⌥-drag) has no
   overlay: the notes move and the status bar reads "Up-strum: 24 ms per note".
 
+## MIDI functions and step input (D102, D103)
+- The [MIDI functions drawer](midi-functions.md) sits at the editor's left edge, before the parts
+  column and the keybed; collapsed it is a 24-pixel rail.
+- While step input is on, the playhead is the step cursor: a translucent `accent` band (12 %) one step
+  wide follows it from the note area down through the lanes.
+
 ## Note menu (D69)
 
 Right-click on a note opens the kit popup menu for the note selection: a note outside the selection
 becomes the selection first; right-click on empty grid opens it only while notes are selected.
 Entries, each a registry command with its live binding and availability: Quantise pitch to scale,
-Split chord into tracks…, Chord track from selection. On macOS ⌃-click stays the chord gesture.
+Split chord into tracks…, Chord track from selection, then (D102, after a separator) Quantize, Humanize,
+Transpose, Note operator and Strum with the drawer's values. On macOS ⌃-click stays the chord gesture.
 
 ## Rules
 Host owns zoom, scroll and quantization; the kit paints. Several open parts keep their colours,

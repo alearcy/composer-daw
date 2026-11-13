@@ -71,7 +71,7 @@ juce::Colour foregroundFor(juce::Colour opaqueBackground);
 
 enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
     rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
-    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden };
+    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden, triplet, dotted };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 // D58: a slot button outlined in `colours::sidechain` while its plugin hears a sidechain.
 void setSidechainOutline(juce::Button&, bool);
@@ -277,6 +277,24 @@ public:
 private:
     juce::Colour restColour;
     float height;
+};
+
+// D102 (composer, mockup review 2026-11-13): a compact value slider for parameter rows — the recessed
+// field groove, a peacock fill from the minimum (or from zero when bipolar), a 12-pixel satin cap and the
+// value with its unit as plain text to the right. Drag sets, double-click returns to `defaultValue`, a click on
+// the value types it, the wheel steps. The host sets the range and the value text.
+void makeValueSlider(juce::Slider&, double defaultValue, bool bipolar = false);
+inline constexpr int valueSliderTextWidth = 46;
+
+// D102: a glyph-only toggle on a raised field body (the triplet and dotted feels): lit is a peacock
+// body with a `text` glyph, at rest a `secondary` glyph. The host owns the state and any exclusivity.
+class GlyphToggle : public juce::Button
+{
+public:
+    GlyphToggle(Icon, const juce::String& accessibleName);
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    Icon icon;
 };
 
 // Two to four exclusive choices on one recessed field well: the lit segment is peacock, the others

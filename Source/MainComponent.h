@@ -1,5 +1,7 @@
 #pragma once
 #include "Arrangement.h"
+#include "MidiFunctionsDrawer.h"
+#include "StepInput.h"
 #include "ChannelStrip.h"
 #include "Mixer.h"
 #include "RackEditor.h"
@@ -46,6 +48,7 @@ private:
     friend struct TimecodeChecks;
     friend struct MarkerChecks;
     friend struct ChordChecks;
+    friend struct MidiFunctionChecks;
     friend struct MultiPartChecks;
     friend struct InlineEditingChecks;
     friend struct LocatorChecks;
@@ -143,6 +146,25 @@ private:
     void splitChordIntoTracks();
     std::vector<juce::ValueTree> splitSourceNotes() const; // D68: selected notes, else the notes of the selected parts
     void quantisePitchToScale();
+    // D102: the MIDI functions drawer. The request reads the drawer and the scope (selected notes in
+    // the open editor, else every note of the selected parts); a preview ends on any other edit.
+    ProjectSession::MidiFunctionRequest functionRequest(ProjectSession::MidiFunction) const;
+    juce::String functionScopeText(bool& any) const;
+    void previewFunction(ProjectSession::MidiFunction);
+    void applyFunction(ProjectSession::MidiFunction);
+    void transposeStep(int semitones, int octaves, bool inScale);
+    void cancelFunctionPreview();
+    void syncFunctionsDrawer();
+    static int functionCommand(ProjectSession::MidiFunction);
+    static bool keepsFunctionPreview(int commandID);
+    void toggleStepInput();
+    void stopStepInput(const juce::String& reason = {});
+    void updateStepInput();      // the UI timer: drains the keyboard, turns off on play, record or a part change
+    void syncStepControls();
+    void showStepVelocityMenu();
+    void setStepSettings(const StepInput::Settings&);
+    void stepAction(const std::function<juce::Result()>&);
+    juce::String stepStatus() const;
     void showNoteContextMenu(juce::Point<int> screen);
     // D06.3: the piano roll's Fold, SCALE and CHORD TONES controls follow the session's view state.
     void syncHarmonyControls();
@@ -259,6 +281,18 @@ private:
     int contentTop = 0, panelTop = 0;
     ProjectSession session;
     PianoRoll roll;
+    // D102: the drawer left of the keybed and the press watcher that ends its preview on any other click.
+    MidiFunctionsDrawer functionsDrawer;
+    struct PressWatcher final : juce::MouseListener
+    {
+        std::function<void(const juce::MouseEvent&)> onDown;
+        void mouseDown(const juce::MouseEvent& e) override { if (onDown) onDown(e); }
+    } pressWatcher;
+    // D103: step input and its tool-row controls (the chip; while on, length, feel and velocity).
+    StepInput stepInput { session };
+    juce::TextButton stepButton { "STEP" }, stepVelocityButton;
+    juce::ComboBox stepLengthBox;
+    style::GlyphToggle stepTriplet { style::Icon::triplet, "Triplet" }, stepDotted { style::Icon::dotted, "Dotted" };
     Arrangement arrangement;
     // D25: the selected channel's strip lives left of the sequencer in its own scrolling column.
     juce::Viewport inspectorViewport;
@@ -283,11 +317,8 @@ private:
     juce::ScopedMessageBox instrumentQuestion;
     void updateMonitorFx();
     bool inspectorVisible = true;
-    juce::Label subtitle, selectedCount, inspectorTitle, status, help, snapLabel, lengthLabel, legatoLabel;
-    juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" },
-        legatoButton { "Legato" };
-    // D47: the legato overlap in ticks, an application setting.
-    juce::TextEditor legatoField;
+    juce::Label subtitle, selectedCount, inspectorTitle, status, help, snapLabel, lengthLabel;
+    juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" };
     // D06.3: the piano roll's harmony controls: the Selection readout, the Fold menu and two chips.
     juce::Label rollHarmonyCaption, rollHarmony;
     juce::TextButton rollScaleButton { "SCALE" }, rollChordTonesButton { "CHORD TONES" };

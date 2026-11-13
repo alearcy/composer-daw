@@ -2069,6 +2069,13 @@ void PianoRoll::paintOverChildren(juce::Graphics& g)
     g.reduceClipRegion(ruler->getX(), 0, ruler->getWidth(), getHeight());
     g.excludeClipRegion(scrollBars->horizontalStrip());
     const auto x = static_cast<float>(leftWidth() + playheadBeat * pixelsPerQuarter - viewport->getViewPositionX());
+    // D103: while step input is on, a translucent accent band one step wide follows the cursor.
+    if (stepCursor)
+    {
+        g.setColour(palette::accent.withAlpha(0.12f));
+        g.fillRect(x, static_cast<float>(noteTop()), static_cast<float>(*stepCursor * pixelsPerQuarter),
+                   static_cast<float>(getHeight() - noteTop()));
+    }
     drawPlayhead(g, x, 0, static_cast<float>(getHeight()), palette::accent);
 }
 
@@ -2739,6 +2746,14 @@ double PianoRoll::cellStart(double value, bool bypass) const
 }
 int PianoRoll::gridValue() const { return session.gridValue(session.editorOriginInBeats(), pixelsPerQuarter); }
 double PianoRoll::gridStep() const { return session.gridStep(session.editorOriginInBeats(), pixelsPerQuarter); }
+int PianoRoll::gridValueInView() const { return session.gridValue(session.editorOriginInBeats(), pixelsPerQuarter); }
+double PianoRoll::snapDown(double beat) const { return session.snapToGrid(beat, pixelsPerQuarter, grid::Rounding::down); }
+void PianoRoll::setStepCursor(std::optional<double> length)
+{
+    if (stepCursor == length) return;
+    stepCursor = length;
+    repaint();
+}
 double PianoRoll::activeOffsetInBeats() const { return session.selectedPartStartInBeats() - session.editorOriginInBeats(); }
 double PianoRoll::partEndInBeats() const
 {
@@ -3083,32 +3098,6 @@ void PianoRoll::duplicateSelection()
     if (result.wasOk()) selection = std::move(added);
     refresh(); report(result);
 }
-void PianoRoll::legato(int overlapTicks)
-{
-    cancelGesture();
-    const auto selected = selectedNotes();
-    const auto all = session.notes();
-    std::vector<juce::ValueTree> parts;
-    for (const auto& note : selected)
-        if (const auto part = session.partOfNote(note.identity); std::find(parts.begin(), parts.end(), part) == parts.end())
-            parts.push_back(part);
-    std::vector<NoteEdit> changes;
-    for (const auto& part : parts)
-    {
-        const auto inPart = [&](const std::vector<NoteEdit>& notes)
-        {
-            std::vector<NoteEdit> result;
-            for (const auto& note : notes)
-                if (session.partOfNote(note.identity) == part) result.push_back(note);
-            return result;
-        };
-        for (auto& note : legatoNotes(inPart(selected), inPart(all), overlapTicks / 960.0))
-            changes.push_back(std::move(note));
-    }
-    if (changes.empty()) return;
-    report(session.editNotes(changes));
-    refresh();
-}
 void PianoRoll::addNote()
 {
     const auto length = proposedNoteLength();
@@ -3122,6 +3111,7 @@ bool PianoRoll::handleKey(const juce::KeyPress& key)
 {
     const auto code = key.getKeyCode();
     if (onCommandKey && onCommandKey(key)) return true;
+    if (onUserKey) onUserKey();
     if (code == juce::KeyPress::escapeKey) { cancelGesture(); return true; }
     if (!onCommandKey && code == juce::KeyPress::F6Key) { if (onFocusInspector) onFocusInspector(); return true; }
     if (!onCommandKey && key.getModifiers().isCommandDown())

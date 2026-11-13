@@ -670,7 +670,7 @@ struct ChordChecks
         require(main.roll.foldButton.isVisible() && main.roll.foldButton.getX() < main.roll.leftWidth()
                     && main.roll.foldButton.getBottom() <= main.roll.rulerHeight()
                     && main.rollScaleButton.getX() > main.rollShapeMenu.getRight() && main.rollChordTonesButton.getRight() < main.snapBox.getX()
-                    && main.rollScaleButton.getHeight() == style::metrics::controlHeight && main.legatoButton.getHeight() == style::metrics::controlHeight
+                    && main.rollScaleButton.getHeight() == style::metrics::controlHeight && main.lengthBox.getHeight() == style::metrics::controlHeight
                     && main.snapBox.getHeight() == style::metrics::controlHeight && main.rollShapeMenu.getHeight() == style::metrics::controlHeight
                     && main.arrangement.noteLengthBox.getHeight() == style::metrics::controlHeight
                     && main.rollScaleButton.getToggleState() && main.rollChordTonesButton.getToggleState()

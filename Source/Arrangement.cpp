@@ -5190,7 +5190,8 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         item.isEnabled = enabled;
         const int ids[] { 0, command::copy, command::openPart, command::duplicate, command::deleteSelection,
                           command::paste, command::renamePart, command::splitChordIntoTracks,
-                          command::quantisePitchToScale };
+                          command::quantisePitchToScale, command::midiQuantize, command::midiHumanize,
+                          command::midiTranspose, command::midiNoteOperator, command::midiStrum };
         item.shortcutKeyDescription = commandShortcut ? commandShortcut(ids[action]) : partShortcut(action).getTextDescriptionWithIcons();
         if (action == 4 && !commandShortcut)
             item.shortcutKeyDescription += " / " + juce::KeyPress(juce::KeyPress::deleteKey).getTextDescriptionWithIcons();
@@ -5205,6 +5206,13 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(7, juce::String::fromUTF8("Split chord into tracks…"),
                   !session.isRecording() && (!commandEnabled || commandEnabled(command::splitChordIntoTracks))); // D68
         addAction(8, "Quantise pitch to scale", !session.isRecording()); // D69
+        // D102: the drawer's functions with its current values, on the part selection.
+        menu.addSeparator();
+        addAction(9, "Quantize", !session.isRecording());
+        addAction(10, "Humanize", !session.isRecording());
+        addAction(11, "Transpose", !session.isRecording());
+        addAction(12, "Note operator", !session.isRecording());
+        addAction(13, "Strum", !session.isRecording());
         // D66: Takes (board "D66 · Comp gesture, menus and states"); the take's index is in the action.
         if (const int takes = session.partTakeCount(identity); takes >= 2)
         {
@@ -5285,6 +5293,9 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action == 6) renamePart(identity);
     if (action == 7 && onCommand) onCommand(command::splitChordIntoTracks); // D68: the selection showPartMenu made
     if (action == 8 && onCommand) onCommand(command::quantisePitchToScale); // D69
+    if (action >= 9 && action <= 13 && onCommand) // D102
+        onCommand(action == 9 ? command::midiQuantize : action == 10 ? command::midiHumanize
+                  : action == 11 ? command::midiTranspose : action == 12 ? command::midiNoteOperator : command::midiStrum);
     // D66: the part menu's Takes entries act on that part alone.
     if (action == takeActionLanes) { session.setTakeLanesShown(track, !session.takeLanesShown(track)); refresh(); }
     if (action == takeActionFlatten) apply(session.flattenComp({ identity }));

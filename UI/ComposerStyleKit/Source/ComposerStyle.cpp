@@ -156,6 +156,14 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             // D101: an eye crossed out: a track hidden by a view preset, shown because it matches a search.
             p.startNewSubPath(2, 10); p.quadraticTo(10, 2.5f, 18, 10); p.quadraticTo(10, 17.5f, 2, 10);
             p.addEllipse(7.5f, 7.5f, 5, 5); p.startNewSubPath(3.5f, 17); p.lineTo(16.5f, 3); break;
+        // D102: the feel toggles. Triplet: a bracket over a 3. Dotted: a note head and stem with its dot.
+        case Icon::triplet:
+            p.startNewSubPath(3, 7); p.lineTo(3, 3); p.lineTo(17, 3); p.lineTo(17, 7);
+            p.startNewSubPath(7.5f, 9); p.quadraticTo(10, 7, 12.5f, 9); p.quadraticTo(13, 12, 10, 12.5f);
+            p.quadraticTo(13.5f, 13, 12.5f, 16.5f); p.quadraticTo(10, 18.5f, 7.5f, 16.5f); break;
+        case Icon::dotted:
+            solid.addEllipse(3, 13, 7, 5); solid.addEllipse(14, 14, 3, 3);
+            p.startNewSubPath(9.5f, 15); p.lineTo(9.5f, 3); break;
         case Icon::chord:
             solid.addEllipse(4, 13, 6, 4); solid.addEllipse(4, 8.5f, 6, 4); solid.addEllipse(4, 4, 6, 4);
             p.startNewSubPath(10, 15); p.lineTo(10, 2); break;
@@ -710,6 +718,32 @@ void MuteSoloButton::paintButton(juce::Graphics& g, bool over, bool down)
     if (showsFocusRing(*this, true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
 }
 
+void makeValueSlider(juce::Slider& slider, double defaultValue, bool bipolar)
+{
+    slider.setSliderStyle(juce::Slider::LinearHorizontal);
+    slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, valueSliderTextWidth, 22);
+    slider.setDoubleClickReturnValue(true, defaultValue);
+    slider.setScrollWheelEnabled(true);
+    // The value reads as plain text beside the travel (the mockup), not as a second raised box; a click edits it.
+    slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    slider.setColour(juce::Slider::textBoxTextColourId, colours::text);
+    slider.getProperties().set("composerValueSlider", true);
+    slider.getProperties().set("composerBipolar", bipolar);
+}
+
+GlyphToggle::GlyphToggle(Icon i, const juce::String& accessibleName) : juce::Button(accessibleName), icon(i)
+{
+    setTitle(accessibleName);
+    setTooltip(accessibleName);
+}
+void GlyphToggle::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const bool lit = getToggleState();
+    paintControlBody(g, getLocalBounds(), lit ? colours::peacock : colours::field, ControlDepth::raised, isEnabled(), over, lit || down);
+    const auto c = !isEnabled() ? colours::disabled : lit ? colours::text : over ? colours::text : colours::secondary;
+    drawIcon(g, icon, getLocalBounds().toFloat().withSizeKeepingCentre(14, 14).translated(0, -1), c);
+}
+
 void ModChip::paintButton(juce::Graphics& g, bool over, bool down)
 {
     g.setColour(down ? colours::accent.darker(0.2f) : over ? colours::accent.brighter(0.15f) : colours::accent);
@@ -1126,6 +1160,31 @@ void LookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h
         juce::LookAndFeel_V4::drawLinearSlider(g, x, y, w, h, pos, lo, hi, style, s); return;
     }
     if (w <= 0 || h <= 0) return;
+    if (style == juce::Slider::LinearHorizontal && static_cast<bool>(s.getProperties()["composerValueSlider"]))
+    {
+        // D102 value slider: groove, peacock fill from its origin, round satin cap.
+        const juce::Rectangle<float> slot((float) x, y + h * 0.5f - 3, (float) w, 6);
+        g.setColour(colours::field);
+        g.fillRoundedRectangle(slot, 3);
+        g.setColour(colours::divider);
+        g.drawRoundedRectangle(slot.reduced(0.5f), 3, 1.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillRect(slot.reduced(1.0f, 1.0f).withHeight(1.0f));
+        const auto at = juce::jlimit((float) x, (float) (x + w), std::isfinite(pos) ? pos : (float) x);
+        const bool bipolar = static_cast<bool>(s.getProperties()["composerBipolar"]);
+        const auto origin = bipolar ? (float) x + (float) w * (float) s.valueToProportionOfLength(0.0) : (float) x;
+        g.setColour(s.isEnabled() ? colours::peacock : colours::divider);
+        g.fillRoundedRectangle(juce::Rectangle<float>(std::min(origin, at), slot.getY() + 1, std::abs(at - origin), slot.getHeight() - 2), 2);
+        const auto cap = juce::Rectangle<float>(at - 6, y + h * 0.5f - 6, 12, 12);
+        juce::Path round;
+        round.addEllipse(cap);
+        paintCapShadow(g, round, CapShape::knob);
+        const auto light = s.isEnabled() ? colours::capLight : colours::disabled, dark = s.isEnabled() ? colours::capDark : colours::disabled;
+        g.setGradientFill(juce::ColourGradient(light, cap.getX(), cap.getY(), dark, cap.getX(), cap.getBottom(), false));
+        g.fillEllipse(cap);
+        if (showsFocusRing(s, true)) { g.setColour(colours::accent); g.drawEllipse(cap.expanded(1.5f), 1); }
+        return;
+    }
     const auto vertical = style == juce::Slider::LinearVertical;
     const juce::Rectangle<float> slot = vertical ? juce::Rectangle<float>(x + w * 0.5f - 3, (float) y, 6, (float) h)
                                                 : juce::Rectangle<float>((float) x, y + h * 0.5f - 3, (float) w, 6);

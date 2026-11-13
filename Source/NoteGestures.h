@@ -32,28 +32,6 @@ inline std::vector<NoteEdit> movedNotes(std::vector<NoteEdit> notes, double clip
     return notes;
 }
 
-// D47: call once per part. Each selected note ends at the next later attack of the part (partNotes,
-// selected or not) plus the overlap, never past the next start of the same pitch. Notes with no later
-// attack keep their length.
-inline std::vector<NoteEdit> legatoNotes(std::vector<NoteEdit> selected, const std::vector<NoteEdit>& partNotes,
-                                         double overlap)
-{
-    constexpr double epsilon = 1.0e-9;
-    for (auto& note : selected)
-    {
-        auto next = std::numeric_limits<double>::max();
-        for (const auto& other : partNotes)
-            if (other.value.start > note.value.start + epsilon) next = std::min(next, other.value.start);
-        if (next == std::numeric_limits<double>::max()) continue;
-        auto end = next + overlap;
-        for (const auto& other : partNotes)
-            if (other.value.pitch == note.value.pitch && other.value.start > note.value.start + epsilon)
-                end = std::min(end, other.value.start);
-        note.value.duration = end - note.value.start;
-    }
-    return selected;
-}
-
 inline std::vector<NoteEdit> resizedNotes(std::vector<NoteEdit> notes, double clipLength, double delta)
 {
     if (notes.empty() || !std::isfinite(delta)) return notes;

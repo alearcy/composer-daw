@@ -360,9 +360,39 @@ int main(int argc, char** argv)
         check(headerHeight == 22 && headerHeight < rowHeight && headerWidth <= rowWidth,
               "A menu section header is a compact caption row, never taller or wider than an item");
     }
+    // D102: the value slider: peacock fill from the minimum, or from zero when bipolar.
+    {
+        LookAndFeel sliderLook;
+        juce::Slider unipolar, bipolar;
+        for (auto* s : { &unipolar, &bipolar }) { s->setLookAndFeel(&sliderLook); s->setSize(160, 24); }
+        unipolar.setRange(0, 100, 1); makeValueSlider(unipolar, 100); unipolar.setValue(80, juce::dontSendNotification);
+        bipolar.setRange(-48, 48, 1); makeValueSlider(bipolar, 0, true); bipolar.setValue(24, juce::dontSendNotification);
+        juce::Label* valueBox = nullptr;
+        for (auto* child : unipolar.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(child)) valueBox = l;
+        check(valueBox != nullptr && valueBox->findColour(juce::Label::backgroundColourId).isTransparent()
+                  && valueBox->getWidth() == valueSliderTextWidth, "The value is plain text beside the travel");
+        check(unipolar.getTextBoxPosition() == juce::Slider::TextBoxRight && unipolar.isDoubleClickReturnEnabled()
+                  && unipolar.getDoubleClickReturnValue() == 100, "A value slider: value box right, double-click resets");
+        const auto u = unipolar.createComponentSnapshot(unipolar.getLocalBounds(), true, 1.0f);
+        const auto b = bipolar.createComponentSnapshot(bipolar.getLocalBounds(), true, 1.0f);
+        check(u.getPixelAt(16, 12) == colours::peacock && b.getPixelAt(16, 12) != colours::peacock,
+              "Unipolar fills from the minimum; bipolar does not fill below zero");
+        for (auto* s : { &unipolar, &bipolar }) s->setLookAndFeel(nullptr);
+    }
+    // D102: the feel glyph toggles: a raised field body at rest, a peacock body while lit.
+    {
+        GlyphToggle feel(Icon::triplet, "Triplet");
+        feel.setSize(24, 22);
+        const auto rest = feel.createComponentSnapshot(feel.getLocalBounds(), true, 1.0f);
+        feel.setToggleState(true, juce::dontSendNotification);
+        const auto lit = feel.createComponentSnapshot(feel.getLocalBounds(), true, 1.0f);
+        check(feel.getTitle() == "Triplet" && feel.getTooltip() == "Triplet", "A glyph toggle names itself for accessibility");
+        check(lit.getPixelAt(3, 10) == colours::peacock && rest.getPixelAt(3, 10) == colours::field,
+              "A lit glyph toggle is peacock, at rest field");
+    }
     // Chrome glyphs: each icon paints inside its target and leaves the border untouched, so no
     // transport or settings control becomes a tile.
-    for (const auto icon : { Icon::rewind, Icon::loop, Icon::metronome, Icon::punch, Icon::minus, Icon::fitWidth, Icon::fitHeight, Icon::settings, Icon::play, Icon::stop, Icon::record, Icon::marker, Icon::arrangement, Icon::chain, Icon::chainBroken, Icon::sendPre, Icon::sendPost, Icon::shape, Icon::capture, Icon::search, Icon::warning, Icon::chord })
+    for (const auto icon : { Icon::rewind, Icon::loop, Icon::metronome, Icon::punch, Icon::minus, Icon::fitWidth, Icon::fitHeight, Icon::settings, Icon::play, Icon::stop, Icon::record, Icon::marker, Icon::arrangement, Icon::chain, Icon::chainBroken, Icon::sendPre, Icon::sendPost, Icon::shape, Icon::capture, Icon::search, Icon::warning, Icon::chord, Icon::triplet, Icon::dotted })
     {
         juce::Image glyphImage(juce::Image::ARGB, metrics::toolTarget, metrics::toolTarget, true);
         {

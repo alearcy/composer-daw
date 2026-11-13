@@ -94,6 +94,7 @@ Code. Omit a section only when it would be empty.
 | [checkbox](components/checkbox.md) | Toggle with label | kit |
 | [menu-button](components/menu-button.md) | Combo box and "Name: value ▾" prefixed menu button | kit |
 | [segmented-control](components/segmented-control.md) | Row of 2–4 exclusive segments | mixed |
+| [glyph-toggle](components/glyph-toggle.md) | Glyph-only raised toggle: triplet and dotted feels | kit |
 | [text-field](components/text-field.md) | Native text field, inline rename, typed value | mixed |
 | [search-field](components/search-field.md) | Filter field: search glyph, live hint, clear button, match wash | kit |
 | [fader](components/fader.md) | Linear slider with satin cap and recessed travel | kit |
@@ -137,6 +138,7 @@ Code. Omit a section only when it would be empty.
 | [chord-lane](views/chord-lane.md) | D06 Chords lane, scale row, chord editor and Write chords to track |
 | [track-lanes](views/track-lanes.md) | Automation, take and macro lanes under a track |
 | [piano-roll](views/piano-roll.md) | Keybed, grid, notes, part column |
+| [midi-functions](views/midi-functions.md) | D102 drawer: Quantize, Humanize, Transpose, Note operator; collapsed rail |
 | [controller-lanes](views/controller-lanes.md) | Velocity, CC and region lanes |
 | [articulation-band](views/articulation-band.md) | Articulation directions in the roll |
 | [channel-strip](views/channel-strip.md) | Inspector channel strip |
