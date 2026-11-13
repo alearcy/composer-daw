@@ -1,8 +1,7 @@
 # D05 — Audio editing
 
-Status: IMPLEMENTED 2026-11-13 — automated checks, rendered checks and real-component snapshots pass; listening,
-hand-driven gestures (Finder drags, the native file choosers, Finder showing the package as one file) are open
-(see Validation). Spec and mockup approved 2026-11-13 ("Approvo, fai il mockup"; "Approvo tutto"). Interview 2026-11-13. Builds on [D100](D100-MIDI-And-Audio-Tracks.md)
+Status: CLOSED 2026-11-13 — user acceptance after listening and hand-driven checks: "Ho già verificato, chiudi
+D05". Spec and mockup approved 2026-11-13 ("Approvo, fai il mockup"; "Approvo tutto"). Interview 2026-11-13. Builds on [D100](D100-MIDI-And-Audio-Tracks.md)
 (track kinds; audio parts on MIDI tracks bypass the instrument), [D03](D03-Arrangement.md) (parts in the
 arrangement), [D34](D34-Part-Resize.md) (edge resize), [D92](D92-Scissors.md) (split), [D16](D16-Part-Context-Menu.md)
 (part menu), [D94](D94-Browser.md) (Browser panel) and [D17](D17-Commands-And-Keybindings.md) (commands).
@@ -306,10 +305,9 @@ two channels, cleaning up unused media, and exporting the project as a single-fi
   with boards 1–3; the differences are listed above.
 - **App:** the Debug app built with the merged `Info.plist` (`LSTypeIsPackage` true, `com.apple.package`) and
   launched with `open -n`; its process was verified. No gesture was driven by hand.
-- **Not yet verified:** listening (the reference in sync with MIDI parts, an audio part on a MIDI track beside
-  the instrument); Finder showing, copying and double-click-opening a package; the native Open and Save
-  dialogs with packages; Finder and Browser drags by hand; the MP3 and M4A paths (the checks convert FLAC; MP3
-  and M4A decode through macOS's Core Audio reader).
+- **Listening / hardware and hand-driven GUI (user, 2026-11-13):** "Ho già verificato, chiudi D05" — covering
+  the reference in sync with MIDI parts, an audio part on a MIDI track beside the instrument, the package in
+  Finder, the native Open and Save dialogs, Finder and Browser drags, and the MP3 and M4A paths.
 
 ## Risks
 

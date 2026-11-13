@@ -88,6 +88,7 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
     view.offsetSeconds = position.getOffset().inSeconds();
     view.missing = mediaMissing(view.reference);
     view.sourceSeconds = view.missing ? 0 : wave->getSourceLength().inSeconds();
+    describeFades(view, *wave);
     return view;
 }
 std::vector<juce::ValueTree> ProjectSession::selectedArrangementParts() const
@@ -119,6 +120,7 @@ juce::Result ProjectSession::trimPartStart(const juce::ValueTree& identity, doub
     if (std::abs((start - position.getStart()).inSeconds()) < 1.0e-9) return juce::Result::ok();
     edit->getUndoManager().beginNewTransaction("Trim audio part");
     wave->setPosition({ { start, position.getEnd() }, position.getOffset() + (start - position.getStart()) });
+    reconcileCrossfades(); // D70
     modified = true;
     return juce::Result::ok();
 }
@@ -300,6 +302,7 @@ ProjectSession::ImportReport ProjectSession::completeAudioImport()
         last = wave.get();
         ++report.imported;
     }
+    reconcileCrossfades(); // D70: an import over a part crossfades with it
     if (last)
     {
         partSelection = { last->state };

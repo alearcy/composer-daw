@@ -126,8 +126,10 @@ struct AudioEditingUIChecks
             juce::StringArray rows;
             for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
                 if (!it.getItem().isSeparator) rows.add(it.getItem().text);
-            require(rows == juce::StringArray { "Copy", "Rename Part...", "Duplicate", "Delete", "Paste" },
-                    "D05 UI: an audio part's menu: Copy, Rename, Duplicate, Delete, Paste");
+            require(rows == juce::StringArray { "Copy", "Rename Part...", "Duplicate", "Delete",
+                                                "Fade In to Playhead", "Fade Out from Playhead", "Crossfade Selected Parts", "Remove Fades",
+                                                "Fade In Shape", "Fade Out Shape", "Crossfade Shape", "Paste" },
+                    "D05 UI: an audio part's menu: Copy, Rename, Duplicate, Delete, the D70 fade rows, Paste");
         }
         int opened = 0;
         const auto previousOpen = main.arrangement.onOpenEditor;

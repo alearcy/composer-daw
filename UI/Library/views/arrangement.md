@@ -65,7 +65,7 @@ Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYY
   imported", how many did, FILE (`danger`) and REASON (`secondary`) rows and the primary OK.
 - **Missing audio on open**: the kit [notice box](../components/notice-box.md) lists FILE, PARTS and LAST
   LOCATION with Later and the primary Relink… (Return); the status row keeps the one-line form.
-- An audio part's menu has Copy, Rename Part..., Duplicate, Delete and Paste only; double-click selects it and
+- An audio part's menu has Copy, Rename Part..., Duplicate, Delete, the D70 fade rows (below) and Paste; double-click selects it and
   opens no editor.
 - **Waveform zoom** (D05 refinement, board 4, `snapshots/waveform-zoom.png`, `waveform-zoom-callout.png`): one
   drawing scale, ×1 to ×16, for every audio part's waveform (the trim preview too; never a gain, never missing
@@ -75,6 +75,40 @@ Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYY
   [call-out](../components/callout.md) (`WaveformZoomView`, 112 × 236): bold "Waveform", a vertical kit
   [fader](../components/fader.md) on a log₂ scale with ×1 … ×16 marks in 9-px `secondary`, and the ×-readout
   (12 px). It follows the fader live; double-click or Option-click resets to ×1.
+
+## Fades and crossfades (D70)
+Approved boards: [Fades and Crossfades (D70)](https://claude.ai/artifact/8cNxVaNrXFtBMAjsB4rSW2). Snapshots:
+`snapshots/fade-drag.png`, `fade-shape.png`, `crossfades.png`, `crossfade-move.png`, `settings-anti-click.png`.
+- **Name**: an audio part's name starts 12 px in (D05: 7 px), clear of the corner handle; a fade in or a
+  crossfade at the start pushes it to 6 px past its end, so the name never sits under a curve.
+- **Fade**: a curve from the edge to the fade's length across the part's full height, in `foregroundFor(fill)`
+  at 1.5 px; the audio outside it is dimmed with `canvas` at 45 %. The curve is Tracktion's own fade curve
+  (`AudioFadeCurve::alphaToGainForType`), so the drawing is what plays. Shapes: Linear, Convex (a new fade),
+  Concave, S-curve.
+- **Handles**: a 7-px square in each top corner (fill the part's ink, 1-px `capLight` edge), on hover and on a
+  selected part, at the fade's end once it has one; while dragged, `capLight` with an ink edge. The top 10 px
+  of the edge band are the handle; the rest of the D05 trim band still trims. No handle on a part narrower than
+  24 px or on a crossfaded edge.
+- **Drag**: the fade's end follows the pointer's travel, free; with Cmd it snaps to the grid and the grid line
+  lights in `accent` (1 px, the row's height). A `peacock` readout chip (the D05 trim chip) reads
+  "Fade in 1.400 s", "· grid" when snapped.
+- **Option + vertical drag** on a curve (within 8 px of it, or in the handle's 10-px band) steps through the
+  shapes every 12 px, around the list; a `field` chip with a `divider` edge and the lift shadow shows a 16-px
+  slot per shape (12-px glyph, the current one on `peacock`) and "Fade in · Concave" ("Crossfade · Equal gain"
+  on a crossfade, two slots). Every fade chip sits above the part, or 3 px inside its top on the first visible
+  row, where above would be under the band.
+- **Crossfade**: across exactly the overlap of two audio parts on one track, the later part on top: the two
+  curves cross in the part's ink, the overlap shaded with `canvas` at 18 %, the earlier part's end a 1-px ink
+  line at 50 %. Hover shows the chip "Crossfade · Equal power · 0.800 s". Option-drag toggles Equal power /
+  Equal gain. A removed crossfade sums: only the earlier part's hidden end, as a dashed 1-px ink line at 50 %.
+  The overlap paints over both parts, so neither the earlier part nor a part being dragged hides it.
+- **While parts are dragged** every audio part draws the fades the move would leave: the X forms as two parts
+  meet, follows the overlap and disappears once they part, before the release (`crossfade-move.png`).
+- A **missing** part keeps its fades: the curves in the track colour, no dimming. The waveform zoom never
+  scales the curves. Anti-click fades (Settings › Editing) are not drawn.
+- The audio part menu adds Fade In to Playhead, Fade Out from Playhead, Crossfade Selected Parts, Remove Fades
+  (`danger`), then the Fade In Shape, Fade Out Shape and Crossfade Shape submenus, each row a registry command
+  with its live binding, ticked on the shape the selection shares; a submenu is disabled without that fade.
 
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse

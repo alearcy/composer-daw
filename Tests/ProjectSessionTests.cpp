@@ -82,6 +82,8 @@ void require(bool condition, const char* message)
 #include "FileImportChecks.h"
 #include "AudioEditingChecks.h"
 #include "AudioEditingUIChecks.h"
+#include "AudioFadeChecks.h"
+#include "AudioFadeUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
 
@@ -109,6 +111,18 @@ int main(int argc, char** argv)
         {
             composer::AudioEditingChecks::run(directory);
             directory.getChildFile("Locked").setReadOnly(false);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-fades")
+        {
+            composer::AudioFadeChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-fades-ui")
+        {
+            composer::AudioFadeUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }

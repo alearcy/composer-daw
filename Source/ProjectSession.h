@@ -1428,8 +1428,18 @@ public:
         juce::File file;         // resolved against the media root
         double startSeconds = 0, lengthSeconds = 0, offsetSeconds = 0, sourceSeconds = 0;
         bool missing = false;
+        // D70: the fades as they play (seconds, Tracktion's curves), and the overlap with the audio part that
+        // crossfades into this one's start (overlapIn) or out of its end (overlapOut); 0 when that edge is
+        // free. An overlapped edge whose fade is 0 is a removed crossfade: the two parts sum there.
+        double fadeInSeconds = 0, fadeOutSeconds = 0, overlapInSeconds = 0, overlapOutSeconds = 0;
+        tracktion::AudioFadeCurve::Type fadeInShape = tracktion::AudioFadeCurve::convex, fadeOutShape = tracktion::AudioFadeCurve::convex;
     };
     std::optional<AudioPartView> audioPart(const juce::ValueTree&) const;
+    // D70: an audio part's view as moving `moving` by trackOffset tracks and beatOffset beats would leave it: its
+    // start and the crossfades the move forms, changes or ends, as the move's reconciliation will write them. A
+    // drag preview: the move itself is not validated.
+    std::optional<AudioPartView> audioPartMoved(const juce::ValueTree& part, const std::vector<juce::ValueTree>& moving,
+                                                int trackOffset, double beatOffset) const;
     bool isAudioPart(const juce::ValueTree& identity) const { return audioPart(identity).has_value(); }
     // Every selected part, MIDI and audio, in arrangement order. selectedParts() keeps the MIDI ones.
     std::vector<juce::ValueTree> selectedArrangementParts() const;
@@ -1438,6 +1448,32 @@ public:
     // D05 trim of an audio part's left edge: the start moves and the offset into the file follows, so the
     // audio stays where it is in time. Never before the file's start, never past the part's end.
     juce::Result trimPartStart(const juce::ValueTree&, double startBeat);
+    // D70 fades and crossfades. A fade's length is clamped so the two fades never exceed the part; an edge
+    // that is part of a crossfade has no fade of its own (its length is the overlap). One undo step each.
+    juce::Result setAudioFade(const juce::ValueTree& part, bool fadeIn, double seconds);
+    enum class FadeEdge { in, out, crossfade };
+    // The shape of the fade in, fade out or crossfade of the given audio parts that have one; a crossfade
+    // takes Convex (Equal power) or Linear (Equal gain) and sets both of its sides.
+    juce::Result setAudioFadeShape(const std::vector<juce::ValueTree>& parts, FadeEdge, tracktion::AudioFadeCurve::Type);
+    bool hasAudioFade(const std::vector<juce::ValueTree>& parts, FadeEdge) const;
+    // The one crossfade into the start of `part` (the arrangement's Option-drag on it), both of its sides.
+    juce::Result setCrossfadeShape(const juce::ValueTree& part, tracktion::AudioFadeCurve::Type);
+    // The shape the given parts share on that edge, for the menu's ticks; none when they differ or have none.
+    std::optional<tracktion::AudioFadeCurve::Type> audioFadeShape(const std::vector<juce::ValueTree>& parts, FadeEdge) const;
+    // Fade In to Playhead / Fade Out from Playhead on the selected audio parts the playhead is inside.
+    juce::Result fadeToPlayhead(bool fadeIn);
+    bool canFadeToPlayhead(bool fadeIn) const;
+    // Removes the fades and crossfades of the given audio parts; a removed crossfade's overlap sums.
+    juce::Result removeAudioFades(const std::vector<juce::ValueTree>& parts);
+    bool canRemoveAudioFades(const std::vector<juce::ValueTree>& parts) const;
+    // Crossfades each pair of the given audio parts that touch or overlap on one track; touching parts are
+    // extended over each other by half of crossfadeSelectedSeconds each way, as far as their files allow.
+    static constexpr double crossfadeSelectedSeconds = 0.020;
+    juce::Result crossfadeAudioParts(const std::vector<juce::ValueTree>& parts);
+    // D70 Settings › Editing: a 5 ms fade on every audio part edge that has none, in playback and render.
+    // An application setting: never in the document or its undo history.
+    bool antiClickFades() const;
+    juce::Result setAntiClickFades(bool);
     // The folder whose Audio/ holds this document's media: its package, or the untitled media folder.
     juce::File mediaRoot() const;
     // D05 import: copies or converts the files off the message thread, then adds one part per file in
@@ -1906,6 +1942,12 @@ private:
     ImportReport completeAudioImport();
     tracktion::Clip* findAnyPart(const juce::ValueTree&) const;
     tracktion::WaveAudioClip* findAudioPart(const juce::ValueTree&) const;
+    // D70: after an edit that can change where audio parts overlap, each overlap gets its crossfade, a
+    // changed overlap turns it on again and an ended one takes its fades away (inside the edit's undo
+    // step). adoptCrossfades marks the overlaps a document opens with as summed, as they played before D70.
+    void reconcileCrossfades();
+    void adoptCrossfades(tracktion::Edit&);
+    void describeFades(AudioPartView&, const tracktion::WaveAudioClip&) const;
     // D05: tempo and meter edits keep audio parts in real time; restores what Tracktion's remap moved.
     struct AudioTimeLock
     {

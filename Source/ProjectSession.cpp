@@ -18,6 +18,7 @@
 #include "PluginQuarantine.h"
 #include "DocumentXml.h"
 #include "ProjectPackage.h"
+#include "AudioFades.h"
 #include <array>
 #include <map>
 #include <cmath>
@@ -847,6 +848,8 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
     // D31: chase is on until the composer turns it off; the preference belongs to the application.
     midiChaseEnabledState = engine->getPropertyStorage().getPropertiesFile()
         .getBoolValue("chaseMidiStateOnLocate", true);
+    // D70: the anti-click edge fades, an application preference read when the playback graph is built.
+    audioFades::antiClick = engine->getPropertyStorage().getPropertiesFile().getBoolValue(audioFades::settingKey, false);
     // D67: the automatic monitoring mode is an application preference, default On arm or selection.
     autoMonitoringState = static_cast<AutoMonitoring>(juce::jlimit(0, 3, engine->getPropertyStorage().getPropertiesFile()
         .getIntValue("autoMidiMonitoring", static_cast<int>(AutoMonitoring::onArmOrSelection))));
@@ -3027,6 +3030,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     forgetUntitledMedia();
     edit = std::move(candidate);
     installMediaResolver(*edit);
+    adoptCrossfades(*edit); // D70: older overlaps keep summing
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -3315,6 +3319,7 @@ juce::Result ProjectSession::moveParts(const std::vector<juce::ValueTree>& ident
             return juce::Result::fail("Could not move the part.");
         move.part->setPosition({ range, move.part->getPosition().offset });
     }
+    if (anyAudio) reconcileCrossfades(); // D70
     if (clip) setActiveTrack(clip->getTrack()->state);
     modified = true;
     return juce::Result::ok();
@@ -5120,6 +5125,7 @@ juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double 
         if (std::abs((end - position.getEnd()).inSeconds()) < 1.0e-9) return juce::Result::ok();
         edit->getUndoManager().beginNewTransaction("Resize audio part");
         audio->setPosition({ { position.getStart(), end }, position.getOffset() });
+        reconcileCrossfades(); // D70
         modified = true;
         return juce::Result::ok();
     }
@@ -5198,6 +5204,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
         const auto seconds = te::TimeDuration::fromSeconds(static_cast<double>(partClipboard->getState()[te::IDs::length]));
         const auto at = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(start));
         added->setPosition({ { at, at + seconds }, added->getPosition().offset });
+        reconcileCrossfades(); // D70
         partSelection = { added->state };
         clip = nullptr;
         setActiveTrack(added->getTrack()->state);
@@ -5237,6 +5244,7 @@ juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
         if (!added) return juce::Result::fail("Could not duplicate the part.");
         added->setName(audio->getName() + " copy");
         added->setPosition({ { position.getEnd(), position.getEnd() + position.getLength() }, position.getOffset() });
+        reconcileCrossfades(); // D70
         partSelection = { added->state };
         clip = nullptr;
         setActiveTrack(added->getTrack()->state);
@@ -5271,7 +5279,9 @@ juce::Result ProjectSession::deletePart(const juce::ValueTree& identity)
     auto* target = findAnyPart(identity);
     if (!target) return juce::Result::fail("Part no longer exists.");
     edit->getUndoManager().beginNewTransaction(dynamic_cast<te::WaveAudioClip*>(target) ? "Delete audio part" : "Delete MIDI part");
+    const bool audio = dynamic_cast<te::WaveAudioClip*>(target) != nullptr;
     target->removeFromParent();
+    if (audio) reconcileCrossfades(); // D70: a crossfade with the deleted part ends
     restoreSelection();
     modified = true;
     return juce::Result::ok();
@@ -5295,6 +5305,7 @@ juce::Result ProjectSession::deleteParts(const std::vector<juce::ValueTree>& ide
     const bool anyMidi = std::any_of(targets.begin(), targets.end(), [](auto* t) { return dynamic_cast<te::MidiClip*>(t) != nullptr; });
     edit->getUndoManager().beginNewTransaction(anyAudio && anyMidi ? "Delete parts" : anyAudio ? "Delete audio parts" : "Delete MIDI parts");
     for (auto* target : targets) target->removeFromParent();
+    if (anyAudio) reconcileCrossfades(); // D70
     restoreSelection();
     modified = true;
     return juce::Result::ok();
@@ -5981,6 +5992,8 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
             if (!piece) return juce::Result::fail("Could not split the part.");
         }
     }
+    // D70: Tracktion gives the cut edges no fade; a crossfade at the outer edges stays with its piece.
+    if (!audioJobs.empty()) reconcileCrossfades();
     for (const auto& job : jobs)
     {
         auto* track = job.part->getClipTrack();
@@ -6293,6 +6306,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     forgetUntitledMedia();
     edit = std::move(candidate);
     installMediaResolver(*edit);
+    adoptCrossfades(*edit); // D70: older overlaps keep summing
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -6509,6 +6523,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     forgetUntitledMedia();
     edit = std::move(candidate);
     installMediaResolver(*edit);
+    adoptCrossfades(*edit); // D70: older overlaps keep summing
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;

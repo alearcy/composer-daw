@@ -1078,7 +1078,7 @@ struct ChromeChecks
                 panel->setSearch("latency");
             }
             panel->setSearch("click");
-            require(panel->matches() == juce::StringArray { "Audio/Metronome click level" }, "D96: keywords find a setting");
+            require(panel->matches() == juce::StringArray { "Audio/Metronome click level", "Editing/Anti-click fades" }, "D96: keywords find a setting (D70: the anti-click fades too)");
             panel->setSearch("glide");
             panel->openMatch(0);
             require(panel->category() == MainComponent::settingsAutomation && panel->page()->isVisible(),

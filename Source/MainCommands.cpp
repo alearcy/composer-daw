@@ -1200,6 +1200,39 @@ void MainComponent::initialiseCommands()
     add(command::waveformZoomReset, "Reset Waveform Zoom", "View", juce::String::fromUTF8("Draw every audio part's waveform at its real size (×1)"), {},
         [this] { arrangement.setWaveformZoom(ProjectSession::minWaveformZoom); },
         [this, arrangementTools] { return arrangementTools() && session.waveformZoom() > ProjectSession::minWaveformZoom; });
+    // D70: fades and crossfades act on the selected audio parts; the shapes on those that have that fade.
+    const auto fades = [this](juce::Result result) { showResult(result); refresh(); };
+    const auto audioEditable = [this, editable] { return editable() && !session.isRecording(); };
+    add(command::fadeInToPlayhead, "Fade In to Playhead", "Arrangement", "Fade the selected audio parts in from their start to the playhead", {},
+        [this, fades] { fades(session.fadeToPlayhead(true)); }, [this, audioEditable] { return audioEditable() && session.canFadeToPlayhead(true); });
+    add(command::fadeOutFromPlayhead, "Fade Out from Playhead", "Arrangement", "Fade the selected audio parts out from the playhead to their end", {},
+        [this, fades] { fades(session.fadeToPlayhead(false)); }, [this, audioEditable] { return audioEditable() && session.canFadeToPlayhead(false); });
+    add(command::removeFades, "Remove Fades", "Arrangement", "Remove the fades and crossfades of the selected audio parts; an overlap then sums", {},
+        [this, fades] { fades(session.removeAudioFades(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canRemoveAudioFades(session.selectedArrangementParts()); });
+    add(command::crossfadeSelectedParts, "Crossfade Selected Parts", "Arrangement",
+        "Crossfade selected audio parts that touch or overlap on a track; touching parts overlap by 20 ms", {},
+        [this, fades] { fades(session.crossfadeAudioParts(session.selectedArrangementParts())); },
+        [this, audioEditable] { const auto parts = session.selectedArrangementParts();
+            return audioEditable() && std::count_if(parts.begin(), parts.end(), [this](const auto& p) { return session.isAudioPart(p); }) >= 2; });
+    using Fade = ProjectSession::FadeEdge;
+    for (const auto& [id, edge, shape, name] : { std::tuple { command::fadeInLinear, Fade::in, tracktion::AudioFadeCurve::linear, "Fade In Shape: Linear" },
+                                                 std::tuple { command::fadeInConvex, Fade::in, tracktion::AudioFadeCurve::convex, "Fade In Shape: Convex" },
+                                                 std::tuple { command::fadeInConcave, Fade::in, tracktion::AudioFadeCurve::concave, "Fade In Shape: Concave" },
+                                                 std::tuple { command::fadeInSCurve, Fade::in, tracktion::AudioFadeCurve::sCurve, "Fade In Shape: S-curve" },
+                                                 std::tuple { command::fadeOutLinear, Fade::out, tracktion::AudioFadeCurve::linear, "Fade Out Shape: Linear" },
+                                                 std::tuple { command::fadeOutConvex, Fade::out, tracktion::AudioFadeCurve::convex, "Fade Out Shape: Convex" },
+                                                 std::tuple { command::fadeOutConcave, Fade::out, tracktion::AudioFadeCurve::concave, "Fade Out Shape: Concave" },
+                                                 std::tuple { command::fadeOutSCurve, Fade::out, tracktion::AudioFadeCurve::sCurve, "Fade Out Shape: S-curve" },
+                                                 std::tuple { command::crossfadeEqualPower, Fade::crossfade, tracktion::AudioFadeCurve::convex, "Crossfade Shape: Equal Power" },
+                                                 std::tuple { command::crossfadeEqualGain, Fade::crossfade, tracktion::AudioFadeCurve::linear, "Crossfade Shape: Equal Gain" } })
+        add(id, name, "Arrangement", juce::String("Give the selected audio parts' ")
+                + (edge == Fade::in ? "fade in" : edge == Fade::out ? "fade out" : "crossfades") + " this shape", {},
+            [this, fades, edge = edge, shape = shape] { fades(session.setAudioFadeShape(session.selectedArrangementParts(), edge, shape)); },
+            [this, audioEditable, edge = edge] { return audioEditable() && session.hasAudioFade(session.selectedArrangementParts(), edge); });
+    // An application setting, as Chase: never in the document or its undo history.
+    add(command::antiClickFades, "Anti-click Fades", "Settings", "Add a 5 ms fade to every audio part edge that has no fade, in playback and render", {},
+        [this] { showResult(session.setAntiClickFades(!session.antiClickFades())); refresh(); });
     add(command::legato, "Legato", "Piano Roll", "Extend each selected note to the next attack of its part plus the overlap ticks; same pitches never overlap; applies a pending preview", {},
         [this] { applyFunction(ProjectSession::MidiFunction::legato); },
         [this, hasPart]

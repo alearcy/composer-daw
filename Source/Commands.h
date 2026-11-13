@@ -155,7 +155,12 @@ enum ID
     importAudio, relinkMissingAudio, cancelAudioImport,
     browserAudio, browserAddAudioFolder, browserRemoveAudioFolder, browserRescanAudioFolder, browserShowAudioFolder,
     // D05 refinement: the arrangement's waveform zoom (a drawing scale, never a gain).
-    waveformZoom, waveformZoomIn, waveformZoomOut, waveformZoomReset
+    waveformZoom, waveformZoomIn, waveformZoomOut, waveformZoomReset,
+    // D70: fades and crossfades on audio parts, and the anti-click setting.
+    fadeInToPlayhead, fadeOutFromPlayhead, removeFades, crossfadeSelectedParts,
+    fadeInLinear, fadeInConvex, fadeInConcave, fadeInSCurve,
+    fadeOutLinear, fadeOutConvex, fadeOutConcave, fadeOutSCurve,
+    crossfadeEqualPower, crossfadeEqualGain, antiClickFades
 };
 }
 

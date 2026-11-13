@@ -2107,10 +2107,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     void mouseExit(const juce::MouseEvent&) override
     {
         if (hoverCut && !draggingCut) { hoverCut.reset(); repaint(); }
+        if (hoverAudio.isValid() || hoverCrossfade.isValid()) { hoverAudio = hoverCrossfade = {}; repaint(); } // D70
     }
     void mouseMove(const juce::MouseEvent& e) override
     {
         hoverVelocity(e.position);
+        updateFadeHover(e.position); // D70: handles and the crossfade chip of the part under the pointer
         if (owner.tool == Arrangement::Tool::cut) repaint();
         const bool partEnd = resizingPart.isValid() || trimmingPart.isValid() || (owner.tool != Arrangement::Tool::paint
             && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut
@@ -2120,6 +2122,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             setMouseCursor(locatorBand::cursor(owner.session, locatorRow(e.position), e.position.x,
                                                [this](double beat) { return xOfBeat(beat); }));
             return;
+        }
+        // D70: the fade handles and, with Option, the fade curves.
+        if (owner.tool != Arrangement::Tool::paint && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut)
+        {
+            if (e.mods.isAltDown() && fadeShapeAt(e.position)) { setMouseCursor(juce::MouseCursor::UpDownResizeCursor); return; }
+            if (fadeHandleAt(e.position)) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
         }
         const bool noteEdge = !partEnd && inlineEdgeAt(e.position);
         if (const auto cut = takeEdgeAt(e.position) < 0 ? compCutAt(e.position) : std::nullopt;
@@ -2296,6 +2304,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         { return dragging && (part.identity == moving.identity || (groupDrag && contains(selection, part.identity))); };
         const auto firstLifted = std::stable_partition(parts.begin(), parts.end(),
                                                        [&](const auto& part) { return !(lifting && isMoving(part)); });
+        struct Painted { PartInfo part; juce::Rectangle<float> rect; juce::Colour colour; };
+        std::vector<Painted> audioPainted; // D70: their overlaps paint over every part
         for (auto it = parts.begin(); it != parts.end(); ++it)
         {
             auto part = *it;
@@ -2346,7 +2356,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
                 continue;
             }
-            if (part.audio) { paintAudioPart(g, part, rect, colour); continue; }
+            if (part.audio)
+            {
+                paintAudioPart(g, part, rect, colour);
+                audioPainted.push_back({ part, rect, colour });
+                continue;
+            }
             g.setFont(11.0f);
             g.drawText(part.name, juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2,
                        std::max(0.0f, rect.getWidth() - 14), 13).toNearestInt(), juce::Justification::centredLeft);
@@ -2358,6 +2373,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 g.fillRect(mark);
             paintCompMarks(g, part.identity, it->start, rect, foregroundOn(colour));
         }
+        for (const auto& painted : audioPainted) paintOverlap(g, painted.part, painted.rect, painted.colour);
         paintFolderThumbnails(g, parts, area);
         if (const auto recording = owner.session.recordingPreview())
         {
@@ -3068,6 +3084,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             repaint();
             return;
         }
+        // D70: Option + vertical drag on a fade's curve steps its shape; a corner handle drags a fade.
+        if (e.mods.isAltDown())
+            if (const auto hit = fadeShapeAt(e.position)) { beginShapeDrag(*hit, e.position.y); return; }
+        if (const auto hit = fadeHandleAt(e.position)) { beginFadeDrag(*hit, e.position.x); return; }
         if (const auto start = partStartAt(e.position))
         {
             // D05: an audio part's left edge trims: the start moves and the file offset follows.
@@ -3261,6 +3281,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             lane.repaint();
             return;
         }
+        if (fadeDrag || shapeDrag) { dragFade(e); return; } // D70
         if (trimmingPart.isValid())
         {
             auto start = trimOriginal + (e.position.x - trimDownX) / scale;
@@ -3428,6 +3449,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             else if (!painted.empty()) owner.apply(owner.session.addParts(painted));
             return;
         }
+        if (fadeDrag || shapeDrag) { endFadeGesture(); return; } // D70
         if (trimmingPart.isValid())
         {
             const auto target = std::exchange(trimmingPart, {});
@@ -3519,6 +3541,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         resizingPart = {};
         partResizePreview = 0;
         if (trimmingPart.isValid()) { trimmingPart = {}; repaint(); } // D05
+        if (fadeDrag || shapeDrag) { fadeDrag.reset(); shapeDrag.reset(); repaint(); } // D70
         if (resizingTrack.isValid() || resizingFolder.isNotEmpty())
         {
             resizingTrack = {};
@@ -4498,6 +4521,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         paintPendingImport(g);
         paintAudioDrop(g);
         paintTrimReadout(g);
+        paintFadeOverlay(g); // D70
     }
     void paintTrimReadout(juce::Graphics& g)
     {
@@ -4553,7 +4577,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         const juce::Graphics::ScopedSaveState saved(g);
         g.reduceClipRegion(rect.toNearestInt());
-        const auto caption = juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2, std::max(0.0f, rect.getWidth() - 14), 13);
+        // D70: the name starts 12 px in, clear of the corner handle, or just past a fade in or crossfade.
+        const auto layout = fadeLayout(part, rect);
+        const float lead = layout ? std::max(12.0f, (layout->overlapIn > 0 ? layout->overlapEnd : layout->fadeIn > 0 ? layout->inEnd : rect.getX()) - rect.getX() + 6.0f) : 12.0f;
+        const auto caption = juce::Rectangle<float>(rect.getX() + lead, rect.getY() + 2, std::max(0.0f, rect.getWidth() - lead - 7), 13);
         g.setFont(11.0f);
         if (part.missing)
         {
@@ -4574,6 +4601,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                            juce::Rectangle<float>(rect.getX() + 7, rect.getBottom() - 15, rect.getWidth() - 14, 12).toNearestInt(),
                            juce::Justification::centredLeft, true);
             }
+            paintFades(g, part, rect, colour);
             return;
         }
         g.setColour(foregroundOn(colour));
@@ -4587,6 +4615,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const int row = rowOfTrack(part.track);
         paintWaveform(g, previewBounds(rect), view->file, from, to, foregroundOn(colour).withAlpha(0.75f),
                       row >= 0 && height(row) >= trackHeight::presets[3]);
+        paintFades(g, part, rect, colour);
     }
     void paintTrimmedAway(juce::Graphics& g, const PartInfo& part, juce::Colour colour)
     {
@@ -4609,6 +4638,392 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     float trimDownX = 0;
     juce::String trimReadout;
     std::optional<std::pair<double, double>> partResizeLimits; // D05: an audio end's (minimum, maximum) length
+
+    // D70 fades and crossfades (board 1 of the D70 mockup). A fade's curve runs from the edge to its length
+    // across the part's height in the part's ink; the audio outside it is dimmed with the canvas. Handles sit
+    // in the top corners (the top 10 px of the edge; the rest still trims); Option + vertical drag on a curve
+    // steps its shape. The curves are Tracktion's own, so the drawing is what plays.
+    using FadeShape = tracktion::AudioFadeCurve::Type;
+    static constexpr float fadeHandleSize = 7.0f, fadeHandleZone = 10.0f, fadeMinimumWidth = 24.0f;
+    struct FadeDrag
+    {
+        juce::ValueTree part;
+        bool fadeIn = true;
+        double original = 0, preview = 0, limit = 0, start = 0, end = 0;
+        float downX = 0, originX = 0;   // the press and the fade's end then: the end follows the pointer's travel
+        std::optional<double> snapBeat; // Cmd: the grid line the fade's end snapped to
+    };
+    std::optional<FadeDrag> fadeDrag;
+    struct ShapeDrag
+    {
+        juce::ValueTree part;
+        ProjectSession::FadeEdge edge = ProjectSession::FadeEdge::in;
+        std::vector<FadeShape> choices;
+        int original = 0, preview = 0;
+        float downY = 0;
+    };
+    std::optional<ShapeDrag> shapeDrag;
+    juce::ValueTree hoverAudio, hoverCrossfade;
+    struct FadeLayout
+    {
+        juce::Rectangle<float> rect;
+        double fadeIn = 0, fadeOut = 0, overlapIn = 0, overlapOut = 0;
+        FadeShape inShape = FadeShape::convex, outShape = FadeShape::convex;
+        float inEnd = 0, outStart = 0, overlapEnd = 0;
+        bool crossfadeOn() const { return overlapIn > 0 && fadeIn > 0; }
+        float handleInX() const { return fadeIn > 0 ? inEnd : rect.getX() + fadeHandleSize / 2 + 0.5f; }
+        float handleOutX() const { return fadeOut > 0 ? outStart : rect.getRight() - fadeHandleSize / 2 - 0.5f; }
+    };
+    static juce::String shapeName(ProjectSession::FadeEdge edge, FadeShape shape)
+    {
+        if (edge == ProjectSession::FadeEdge::crossfade) return shape == FadeShape::linear ? "Equal gain" : "Equal power";
+        return shape == FadeShape::linear ? "Linear" : shape == FadeShape::concave ? "Concave" : shape == FadeShape::sCurve ? "S-curve" : "Convex";
+    }
+    // While parts are dragged, every audio part shows the fades the move would leave: a crossfade forms as two
+    // parts meet, follows the overlap and goes once they part, before the mouse is released.
+    std::optional<ProjectSession::AudioPartView> fadeView(const juce::ValueTree& identity) const
+    {
+        if (!dragging || (previewStart == moving.start && previewTrack == moving.track)) return owner.session.audioPart(identity);
+        const auto moved = groupDrag ? owner.session.selectedArrangementParts() : std::vector<juce::ValueTree> { moving.identity };
+        return owner.session.audioPartMoved(identity, moved, previewTrack - moving.track, previewStart - moving.start);
+    }
+    std::optional<FadeLayout> fadeLayout(const PartInfo& part, juce::Rectangle<float> rect) const
+    {
+        const auto view = fadeView(part.identity);
+        if (!view) return {};
+        FadeLayout l;
+        l.rect = rect;
+        l.fadeIn = view->fadeInSeconds; l.fadeOut = view->fadeOutSeconds;
+        l.overlapIn = view->overlapInSeconds; l.overlapOut = view->overlapOutSeconds;
+        l.inShape = view->fadeInShape; l.outShape = view->fadeOutShape;
+        if (fadeDrag && fadeDrag->part == part.identity) (fadeDrag->fadeIn ? l.fadeIn : l.fadeOut) = fadeDrag->preview;
+        if (shapeDrag && shapeDrag->part == part.identity)
+            (shapeDrag->edge == ProjectSession::FadeEdge::out ? l.outShape : l.inShape) = shapeDrag->choices[(size_t) shapeDrag->preview];
+        // Seconds to pixels from the part's own start (its fade in) and end (its fade out), so a trim or resize
+        // preview keeps each fade on its edge.
+        const auto width = [&](double from, double seconds)
+        {
+            return static_cast<float>((owner.session.beatAtSeconds(from + seconds) - owner.session.beatAtSeconds(from)) * scale);
+        };
+        const auto end = view->startSeconds + view->lengthSeconds;
+        l.inEnd = rect.getX() + width(view->startSeconds, l.fadeIn);
+        l.overlapEnd = rect.getX() + width(view->startSeconds, l.overlapIn);
+        l.outStart = rect.getRight() - width(end - l.fadeOut, l.fadeOut);
+        return l;
+    }
+    // A fade's curve from x0 to x1 (rising: a fade in); closed over the top it is the dimmed area outside it.
+    static juce::Path fadePath(juce::Rectangle<float> rect, float x0, float x1, FadeShape shape, bool rising, bool area)
+    {
+        juce::Path path;
+        constexpr int steps = 32;
+        if (area) path.startNewSubPath(x0, rect.getY());
+        for (int i = 0; i <= steps; ++i)
+        {
+            const auto a = static_cast<float>(i) / steps;
+            const auto gain = tracktion::AudioFadeCurve::alphaToGainForType(shape, rising ? a : 1.0f - a);
+            const juce::Point<float> point { x0 + a * (x1 - x0), rect.getBottom() - gain * rect.getHeight() };
+            if (i == 0 && !area) path.startNewSubPath(point); else path.lineTo(point);
+        }
+        if (area) { path.lineTo(x1, rect.getY()); path.closeSubPath(); }
+        return path;
+    }
+    void paintFades(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect, juce::Colour colour)
+    {
+        const auto layout = fadeLayout(part, rect);
+        if (!layout) return;
+        const auto& l = *layout;
+        // A missing part keeps its fades, drawn in the track colour on its outline look.
+        const auto ink = part.missing ? colour : foregroundOn(colour);
+        const auto curve = [&](float x0, float x1, FadeShape shape, bool rising)
+        {
+            if (!part.missing)
+            {
+                g.setColour(palette::canvas.withAlpha(0.45f));
+                g.fillPath(fadePath(rect, x0, x1, shape, rising, true));
+            }
+            g.setColour(ink);
+            g.strokePath(fadePath(rect, x0, x1, shape, rising, false), juce::PathStrokeType(1.5f));
+        };
+        // An overlap at the start (a crossfade or a summed overlap) is drawn by paintOverlap, over both parts.
+        if (l.overlapIn <= 0 && l.fadeIn > 0) curve(rect.getX(), l.inEnd, l.inShape, true);
+        if (l.overlapOut <= 0 && l.fadeOut > 0) curve(l.outStart, rect.getRight(), l.outShape, false);
+        const bool dragging = fadeDrag && fadeDrag->part == part.identity;
+        if (rect.getWidth() < fadeMinimumWidth || !(dragging || hoverAudio == part.identity || owner.session.isPartSelected(part.identity))) return;
+        const auto handle = [&](float centre, bool active)
+        {
+            auto box = juce::Rectangle<float>(fadeHandleSize, fadeHandleSize).withCentre({ centre, rect.getY() + 0.5f + fadeHandleSize / 2 });
+            box.setX(std::clamp(box.getX(), rect.getX() + 0.5f, rect.getRight() - 0.5f - fadeHandleSize));
+            g.setColour(active ? style::colours::capLight : ink);
+            g.fillRect(box);
+            g.setColour(active ? ink : style::colours::capLight);
+            g.drawRect(box, 1.0f);
+        };
+        if (l.overlapIn <= 0) handle(l.handleInX(), dragging && fadeDrag->fadeIn);
+        if (l.overlapOut <= 0) handle(l.handleOutX(), dragging && !fadeDrag->fadeIn);
+    }
+    // The overlap at an audio part's start, painted after every part so the earlier part (or a lifted one being
+    // dragged over it) never hides it: the X of the two curves across exactly the overlap with the earlier part's
+    // end a 1-px line, or, with the crossfade removed, that hidden end dashed (the overlap sums).
+    void paintOverlap(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect, juce::Colour colour)
+    {
+        const auto layout = fadeLayout(part, rect);
+        if (!layout || layout->overlapIn <= 0) return;
+        const auto& l = *layout;
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(rect.toNearestInt());
+        const auto ink = part.missing ? colour : foregroundOn(colour);
+        if (l.crossfadeOn())
+        {
+            g.setColour(palette::canvas.withAlpha(0.18f));
+            g.fillRect(rect.withRight(l.overlapEnd));
+            g.setColour(ink);
+            g.strokePath(fadePath(rect, rect.getX(), l.overlapEnd, l.inShape, false, false), juce::PathStrokeType(1.5f));
+            g.strokePath(fadePath(rect, rect.getX(), l.overlapEnd, l.inShape, true, false), juce::PathStrokeType(1.5f));
+            g.setColour(ink.withAlpha(0.5f));
+            g.fillRect(l.overlapEnd - 0.5f, rect.getY(), 1.0f, rect.getHeight());
+            return;
+        }
+        g.setColour(ink.withAlpha(0.5f));
+        for (float y = rect.getY(); y < rect.getBottom(); y += 6.0f)
+            g.fillRect(l.overlapEnd - 0.5f, y, 1.0f, std::min(3.0f, rect.getBottom() - y));
+    }
+    struct FadeHit { PartInfo part; bool fadeIn = true; };
+    std::optional<FadeHit> fadeHandleAt(juce::Point<float> position) const
+    {
+        if (position.y < bodyTop()) return {};
+        const auto parts = owner.session.parts();
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+        {
+            if (!it->audio) continue;
+            const auto rect = bounds(*it);
+            if (rect.getWidth() < fadeMinimumWidth || position.y < rect.getY() - 2.0f || position.y > rect.getY() + fadeHandleZone
+                || position.x < rect.getX() - 3.0f || position.x > rect.getRight() + 3.0f) continue;
+            const auto l = fadeLayout(*it, rect);
+            if (!l) continue;
+            const auto in = l->overlapIn <= 0 ? std::abs(position.x - l->handleInX()) : 1.0e9f;
+            const auto out = l->overlapOut <= 0 ? std::abs(position.x - l->handleOutX()) : 1.0e9f;
+            if (std::min(in, out) <= 5.0f) return FadeHit { *it, in <= out };
+        }
+        return {};
+    }
+    struct ShapeHit { PartInfo part; ProjectSession::FadeEdge edge = ProjectSession::FadeEdge::in; };
+    std::optional<ShapeHit> fadeShapeAt(juce::Point<float> position) const
+    {
+        // In an overlap both parts are under the pointer, in either order: the crossfade (on the later part) wins.
+        std::optional<ShapeHit> fade;
+        for (const auto& part : owner.session.parts())
+        {
+            if (!part.audio || !bounds(part).expanded(0, 2).contains(position)) continue;
+            if (auto hit = fadeShapeOn(part, position))
+            {
+                if (hit->edge == ProjectSession::FadeEdge::crossfade) return hit;
+                fade = hit;
+            }
+        }
+        return fade;
+    }
+    // The fade curve of one audio part under the pointer (8 px either side of it, or the top 10 px over it).
+    std::optional<ShapeHit> fadeShapeOn(const PartInfo& part, juce::Point<float> position) const
+    {
+        if (position.y < bodyTop()) return {};
+        const auto rect = bounds(part);
+        const auto l = fadeLayout(part, rect);
+        if (!l) return {};
+        const auto near = [&](float x0, float x1, FadeShape shape, bool rising)
+        {
+            if (x1 - x0 < 1.0f || position.x < x0 || position.x > x1) return false;
+            const auto a = juce::jlimit(0.0f, 1.0f, (position.x - x0) / (x1 - x0));
+            const auto gain = tracktion::AudioFadeCurve::alphaToGainForType(shape, rising ? a : 1.0f - a);
+            return std::abs(position.y - (rect.getBottom() - gain * rect.getHeight())) <= 8.0f || position.y <= rect.getY() + fadeHandleZone;
+        };
+        using Edge = ProjectSession::FadeEdge;
+        if (l->crossfadeOn() && (near(rect.getX(), l->overlapEnd, l->inShape, true) || near(rect.getX(), l->overlapEnd, l->inShape, false)))
+            return ShapeHit { part, Edge::crossfade };
+        if (l->overlapIn <= 0 && l->fadeIn > 0 && near(rect.getX(), l->inEnd, l->inShape, true)) return ShapeHit { part, Edge::in };
+        if (l->overlapOut <= 0 && l->fadeOut > 0 && near(l->outStart, rect.getRight(), l->outShape, false)) return ShapeHit { part, Edge::out };
+        return {};
+    }
+    void beginFadeDrag(const FadeHit& hit, float x)
+    {
+        partKeyboardTarget = true;
+        owner.session.selectPart(hit.part.identity);
+        if (owner.onChanged) owner.onChanged();
+        const auto view = owner.session.audioPart(hit.part.identity);
+        if (!view) return;
+        // Armed after the selection's refresh, which cancels gestures.
+        FadeDrag drag;
+        drag.part = hit.part.identity;
+        drag.fadeIn = hit.fadeIn;
+        drag.original = drag.preview = hit.fadeIn ? view->fadeInSeconds : view->fadeOutSeconds;
+        drag.limit = std::max(0.0, view->lengthSeconds - (hit.fadeIn ? view->fadeOutSeconds : view->fadeInSeconds));
+        drag.start = view->startSeconds;
+        drag.end = view->startSeconds + view->lengthSeconds;
+        drag.downX = x;
+        if (const auto layout = fadeLayout(hit.part, bounds(hit.part))) drag.originX = hit.fadeIn ? layout->inEnd : layout->outStart;
+        fadeDrag = drag;
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        repaint();
+    }
+    void beginShapeDrag(const ShapeHit& hit, float y)
+    {
+        partKeyboardTarget = true;
+        owner.session.selectPart(hit.part.identity);
+        if (owner.onChanged) owner.onChanged();
+        const auto view = owner.session.audioPart(hit.part.identity);
+        if (!view) return;
+        using Edge = ProjectSession::FadeEdge;
+        ShapeDrag drag;
+        drag.part = hit.part.identity;
+        drag.edge = hit.edge;
+        drag.choices = hit.edge == Edge::crossfade ? std::vector<FadeShape> { FadeShape::convex, FadeShape::linear }
+                                                   : std::vector<FadeShape> { FadeShape::linear, FadeShape::convex, FadeShape::concave, FadeShape::sCurve };
+        auto current = hit.edge == Edge::out ? view->fadeOutShape : view->fadeInShape;
+        if (hit.edge == Edge::crossfade && current != FadeShape::linear) current = FadeShape::convex;
+        const auto found = std::find(drag.choices.begin(), drag.choices.end(), current);
+        drag.original = drag.preview = found == drag.choices.end() ? 0 : static_cast<int>(found - drag.choices.begin());
+        drag.downY = y;
+        shapeDrag = drag;
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+        repaint();
+    }
+    void dragFade(const juce::MouseEvent& e)
+    {
+        if (fadeDrag)
+        {
+            // Free by default (audio parts are in real time); Cmd snaps the fade's end to the grid.
+            auto beat = beatAt(fadeDrag->originX + e.position.x - fadeDrag->downX);
+            fadeDrag->snapBeat.reset();
+            if (e.mods.isCommandDown()) fadeDrag->snapBeat = beat = owner.session.snapToGrid(beat, scale);
+            const auto at = owner.session.secondsAtBeat(beat);
+            fadeDrag->preview = std::clamp(fadeDrag->fadeIn ? at - fadeDrag->start : fadeDrag->end - at, 0.0, fadeDrag->limit);
+        }
+        if (shapeDrag)
+        {
+            // Each 12 px up is the next shape, down the previous, around the list.
+            const int count = static_cast<int>(shapeDrag->choices.size());
+            const int steps = juce::roundToInt((shapeDrag->downY - e.position.y) / 12.0f);
+            shapeDrag->preview = ((shapeDrag->original + steps) % count + count) % count;
+        }
+        repaint();
+    }
+    void endFadeGesture()
+    {
+        using Edge = ProjectSession::FadeEdge;
+        if (fadeDrag)
+        {
+            const auto drag = *std::exchange(fadeDrag, std::nullopt);
+            repaint();
+            if (std::abs(drag.preview - drag.original) > 1.0e-9) owner.apply(owner.session.setAudioFade(drag.part, drag.fadeIn, drag.preview));
+        }
+        if (shapeDrag)
+        {
+            const auto drag = *std::exchange(shapeDrag, std::nullopt);
+            repaint();
+            if (drag.preview == drag.original) return;
+            const auto shape = drag.choices[(size_t) drag.preview];
+            owner.apply(drag.edge == Edge::crossfade ? owner.session.setCrossfadeShape(drag.part, shape)
+                                                     : owner.session.setAudioFadeShape({ drag.part }, drag.edge, shape));
+        }
+    }
+    void updateFadeHover(juce::Point<float> position)
+    {
+        juce::ValueTree audio, crossfade;
+        if (position.y >= bodyTop())
+        {
+            if (const auto part = partAt(position); part && part->audio) audio = part->identity;
+            for (const auto& part : owner.session.parts())
+                if (part.audio && bounds(part).contains(position))
+                    if (const auto l = fadeLayout(part, bounds(part)); l && l->crossfadeOn() && position.x <= l->overlapEnd) crossfade = part.identity;
+        }
+        if (audio != hoverAudio || crossfade != hoverCrossfade)
+        {
+            hoverAudio = audio;
+            hoverCrossfade = crossfade;
+            repaint();
+        }
+    }
+    // A chip's top: `above` px over the part, or just inside its top edge when that would be under the band.
+    float chipTop(const juce::Rectangle<float>& part, float above) const
+    {
+        const auto y = part.getY() - above;
+        return y >= static_cast<float>(bodyTop()) + 1.0f ? y : part.getY() + 3.0f;
+    }
+    void paintFadeChip(juce::Graphics& g, float x, float y, const juce::String& text)
+    {
+        g.setFont(style::font(10.0f));
+        const int w = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text)) + 12;
+        const auto chip = juce::Rectangle<float>(std::max(x, static_cast<float>(owner.viewport.getViewPositionX() + labelWidth)), y, static_cast<float>(w), 18.0f);
+        g.setColour(palette::content);
+        g.fillRoundedRectangle(chip, 2.0f);
+        g.setColour(foregroundOn(palette::content));
+        g.drawText(text, chip.toNearestInt(), juce::Justification::centred, false);
+    }
+    // The Option-drag chip: the edge's shapes, the previewed one lit, and its name; above the part (inside its
+    // top on the first visible row). Fades and crossfades alike.
+    struct ShapeChip { juce::Rectangle<float> box; FadeShape shape; juce::String label; };
+    std::optional<ShapeChip> shapeChip() const
+    {
+        if (!shapeDrag) return {};
+        const auto part = findPartInfo(shapeDrag->part);
+        const auto layout = part ? fadeLayout(*part, bounds(*part)) : std::nullopt;
+        if (!layout) return {};
+        using Edge = ProjectSession::FadeEdge;
+        const auto shape = shapeDrag->choices[(size_t) shapeDrag->preview];
+        const auto label = (shapeDrag->edge == Edge::crossfade ? juce::String("Crossfade") : shapeDrag->edge == Edge::in ? juce::String("Fade in") : juce::String("Fade out"))
+                         + juce::String::fromUTF8(" · ") + shapeName(shapeDrag->edge, shape);
+        const auto slots = static_cast<float>(shapeDrag->choices.size()) * 18.0f;
+        const auto width = 3.0f + slots + 4.0f + juce::GlyphArrangement::getStringWidth(style::font(10.0f), label) + 6.0f;
+        const auto x = shapeDrag->edge == Edge::out ? layout->outStart : layout->rect.getX() + 6.0f;
+        return ShapeChip { { std::max(x, static_cast<float>(owner.viewport.getViewPositionX() + labelWidth)), chipTop(layout->rect, 24.0f), width, 22.0f },
+                           shape, label };
+    }
+    void paintFadeOverlay(juce::Graphics& g)
+    {
+        const auto find = [&](const juce::ValueTree& identity) { return findPartInfo(identity); };
+        if (fadeDrag)
+        {
+            const auto part = find(fadeDrag->part);
+            const auto layout = part ? fadeLayout(*part, bounds(*part)) : std::nullopt;
+            if (!layout) return;
+            if (fadeDrag->snapBeat)
+            {
+                g.setColour(palette::accent);
+                g.fillRect(xOfBeat(*fadeDrag->snapBeat) - 0.5f, layout->rect.getY() - 3.0f, 1.0f, layout->rect.getHeight() + 6.0f);
+            }
+            const auto text = juce::String(fadeDrag->fadeIn ? "Fade in " : "Fade out ") + juce::String(fadeDrag->preview, 3) + " s"
+                            + (fadeDrag->snapBeat ? juce::String::fromUTF8(" · grid") : juce::String());
+            paintFadeChip(g, (fadeDrag->fadeIn ? layout->inEnd : layout->outStart) - 22.0f, chipTop(layout->rect, 21.0f), text);
+            return;
+        }
+        if (const auto chip = shapeChip())
+        {
+            const auto box = chip->box;
+            style::paintLiftShadow(g, [&] { juce::Path p; p.addRoundedRectangle(box, 2.0f); return p; }());
+            g.setColour(palette::field);
+            g.fillRoundedRectangle(box, 2.0f);
+            g.setColour(palette::divider);
+            g.drawRoundedRectangle(box.reduced(0.5f), 2.0f, 1.0f);
+            auto slot = juce::Rectangle<float>(box.getX() + 3.0f, box.getY() + 3.0f, 16.0f, 16.0f);
+            for (const auto choice : shapeDrag->choices)
+            {
+                if (choice == chip->shape) { g.setColour(palette::content); g.fillRoundedRectangle(slot, 2.0f); }
+                g.setColour(palette::text);
+                g.strokePath(fadePath(slot.reduced(2.0f), slot.getX() + 2.0f, slot.getRight() - 2.0f, choice, true, false), juce::PathStrokeType(1.2f));
+                slot.translate(18.0f, 0.0f);
+            }
+            g.setFont(style::font(10.0f));
+            g.setColour(palette::text);
+            g.drawText(chip->label, juce::Rectangle<float>(slot.getX() + 2.0f, box.getY(), box.getRight() - slot.getX() - 2.0f, box.getHeight()).toNearestInt(),
+                       juce::Justification::centredLeft, false);
+            return;
+        }
+        if (hoverCrossfade.isValid() && !trimmingPart.isValid() && !resizingPart.isValid())
+            if (const auto part = find(hoverCrossfade))
+                if (const auto layout = fadeLayout(*part, bounds(*part)); layout && layout->crossfadeOn())
+                    paintFadeChip(g, layout->rect.getX() - 24.0f, chipTop(layout->rect, 21.0f),
+                                  juce::String::fromUTF8("Crossfade · ") + shapeName(ProjectSession::FadeEdge::crossfade, layout->inShape)
+                                  + juce::String::fromUTF8(" · ") + juce::String(layout->overlapIn, 3) + " s");
+    }
     std::optional<PartInfo> partStartAt(juce::Point<float> position) const
     {
         if (position.y < bodyTop()) return {};
@@ -5736,6 +6151,23 @@ void Arrangement::showMeterMenuAtPlayhead()
 }
 juce::Rectangle<float> Arrangement::partBounds(const PartInfo& part) const { return timeline->bounds(part); }
 bool Arrangement::audioTrimBandAt(juce::Point<float> at) const { return timeline->partStartAt(at).has_value(); }
+bool Arrangement::fadeHandleAt(juce::Point<float> point) const { return timeline->fadeHandleAt(point).has_value(); }
+bool Arrangement::fadeShapeAt(juce::Point<float> point) const { return timeline->fadeShapeAt(point).has_value(); }
+std::optional<double> Arrangement::fadeDragPreview() const
+{
+    return timeline->fadeDrag ? std::optional<double>(timeline->fadeDrag->preview) : std::nullopt;
+}
+std::optional<juce::Rectangle<float>> Arrangement::fadeShapeChip() const
+{
+    const auto chip = timeline->shapeChip();
+    return chip ? std::optional<juce::Rectangle<float>>(chip->box) : std::nullopt;
+}
+double Arrangement::crossfadeShown(const juce::ValueTree& identity) const
+{
+    const auto part = timeline->findPartInfo(identity);
+    const auto layout = part ? timeline->fadeLayout(*part, timeline->bounds(*part)) : std::nullopt;
+    return layout && layout->crossfadeOn() ? layout->overlapIn : 0.0;
+}
 juce::ValueTree Arrangement::trimmingAudioPart() const { return timeline->trimmingPart; }
 double Arrangement::audioTrimPreview() const { return timeline->trimPreview; }
 juce::String Arrangement::audioTrimReadout() const { return timeline->trimReadout; }
@@ -5787,6 +6219,41 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(3, "Duplicate");
         menu.addSeparator();
         addAction(4, "Delete");
+        menu.addSeparator();
+        // D70: the fade commands under their registry ids, with their live bindings and availability.
+        const auto addCommand = [&](juce::PopupMenu& into, int id, const juce::String& label, bool ticked = false)
+        {
+            juce::PopupMenu::Item item(label);
+            item.itemID = id;
+            item.isTicked = ticked;
+            item.isEnabled = !commandEnabled || commandEnabled(id);
+            if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+            into.addItem(std::move(item));
+        };
+        addCommand(menu, command::fadeInToPlayhead, "Fade In to Playhead");
+        addCommand(menu, command::fadeOutFromPlayhead, "Fade Out from Playhead");
+        addCommand(menu, command::crossfadeSelectedParts, "Crossfade Selected Parts");
+        addCommand(menu, command::removeFades, "Remove Fades");
+        menu.addSeparator();
+        using Edge = ProjectSession::FadeEdge;
+        using Shape = tracktion::AudioFadeCurve::Type;
+        const auto selection = session.selectedArrangementParts();
+        const auto shapes = [&](Edge edge, std::initializer_list<std::tuple<int, Shape, const char*>> rows)
+        {
+            juce::PopupMenu sub;
+            const auto shared = session.audioFadeShape(selection, edge);
+            for (const auto& [id, shape, name] : rows) addCommand(sub, id, name, shared == shape);
+            return sub;
+        };
+        menu.addSubMenu("Fade In Shape", shapes(Edge::in, { { command::fadeInLinear, Shape::linear, "Linear" }, { command::fadeInConvex, Shape::convex, "Convex" },
+                                                             { command::fadeInConcave, Shape::concave, "Concave" }, { command::fadeInSCurve, Shape::sCurve, "S-curve" } }),
+                        session.hasAudioFade(selection, Edge::in));
+        menu.addSubMenu("Fade Out Shape", shapes(Edge::out, { { command::fadeOutLinear, Shape::linear, "Linear" }, { command::fadeOutConvex, Shape::convex, "Convex" },
+                                                               { command::fadeOutConcave, Shape::concave, "Concave" }, { command::fadeOutSCurve, Shape::sCurve, "S-curve" } }),
+                        session.hasAudioFade(selection, Edge::out));
+        menu.addSubMenu("Crossfade Shape", shapes(Edge::crossfade, { { command::crossfadeEqualPower, Shape::convex, "Equal Power" },
+                                                                     { command::crossfadeEqualGain, Shape::linear, "Equal Gain" } }),
+                        session.hasAudioFade(selection, Edge::crossfade));
         menu.addSeparator();
     }
     else if (identity.isValid())
@@ -5885,6 +6352,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action == 6) renamePart(identity);
     if (action == 7 && onCommand) onCommand(command::splitChordIntoTracks); // D68: the selection showPartMenu made
     if (action == 8 && onCommand) onCommand(command::quantisePitchToScale); // D69
+    if (action >= command::fadeInToPlayhead && action <= command::antiClickFades && onCommand) { onCommand(action); return; } // D70
     if (action >= 9 && action <= 13 && onCommand) // D102
         onCommand(action == 9 ? command::midiQuantize : action == 10 ? command::midiHumanize
                   : action == 11 ? command::midiTranspose : action == 12 ? command::midiNoteOperator : command::midiStrum);

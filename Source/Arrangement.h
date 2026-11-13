@@ -189,6 +189,7 @@ private:
     friend struct ChordChecks; // D06.2: the timeline as a drop target for chords
     friend struct TrackKindChecks; // D100: empty-space gestures and the track menu
     friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
+    friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
     bool audioTrimBandAt(juce::Point<float>) const;
@@ -202,6 +203,14 @@ private:
     double timelineScale() const;
     float timelineX(double beat) const;
     bool audioThumbnailsReady() const;
+    // D70 check hooks: the handle and Option-drag targets under a point, and the dragged fade's length.
+    bool fadeHandleAt(juce::Point<float>) const;
+    bool fadeShapeAt(juce::Point<float>) const;
+    std::optional<double> fadeDragPreview() const;
+    // The Option-drag shape chip's bounds, and the crossfade drawn at a part's start now (seconds; 0 for none),
+    // a move drag's preview included.
+    std::optional<juce::Rectangle<float>> fadeShapeChip() const;
+    double crossfadeShown(const juce::ValueTree& part) const;
     // D61 check hooks: the timeline component and its automation geometry, read only.
     juce::Component& timelineView() const;
     int automationRow(const juce::ValueTree& track, const juce::String& key) const;

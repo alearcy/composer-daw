@@ -1079,7 +1079,8 @@ void MainComponent::showSettings(int category)
     categories.push_back({ "Editing", {
         Setting { "Legato overlap", "ticks, 960 per quarter", "legato overlap ticks" },
         Setting { "Chord gestures", "Control or Command builds a chord from a note; with Option it strums",
-                  "keyboard gestures chord build strum modifier control command" } },
+                  "keyboard gestures chord build strum modifier control command" },
+        Setting { "Anti-click fades", "5 ms on every audio part edge that has no fade", "anti click fade audio edge declick" } },
         [safe]() -> std::unique_ptr<juce::Component>
         {
             if (!safe) return nullptr;
@@ -1110,6 +1111,15 @@ void MainComponent::showSettings(int category)
             modifier->onChange = [safe, box] { if (safe) safe->session.setChordGesturesUseCommand(box->getSelectedId() == 2); };
             rows->add("Chord gestures", std::move(modifier),
                       juce::String::fromUTF8("Drag up from a note to stack thirds (⇧ by semitone); with ⌥ drag on a chord to strum it"));
+            // D70: the checkbox runs the Anti-click Fades command, so it can be bound to a key.
+            auto antiClick = std::make_unique<juce::ToggleButton>("On");
+            antiClick->setTitle("Anti-click fades on audio parts");
+            antiClick->setToggleState(safe->session.antiClickFades(), juce::dontSendNotification);
+            antiClick->setTooltip(withShortcut("Anti-click fades", safe->commands.shortcut(command::antiClickFades), "  ("));
+            auto* toggle = antiClick.get();
+            antiClick->onClick = [safe, toggle] { if (safe) { safe->commands.invoke(command::antiClickFades); toggle->setToggleState(safe->session.antiClickFades(), juce::dontSendNotification); } };
+            rows->add("Anti-click fades", std::move(antiClick),
+                      "Adds a 5 ms fade to every audio part edge that has no fade. Not drawn; playback and render follow it at once.");
             return rows;
         } });
     categories.push_back({ "Automation", {
