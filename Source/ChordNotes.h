@@ -161,16 +161,6 @@ inline std::vector<int> foldedPitches(Fold fold, const std::vector<Scale>& scale
     return rows;
 }
 
-// A note is out of the chord when a chord is in force at its start and its pitch class is none of
-// the chord's tones (the slash bass counts).
-inline bool outOfChord(const std::vector<Event>& events, double beat, int pitch)
-{
-    const auto c = at(events, beat);
-    if (!c) return false;
-    const auto tones = pitchClasses(c->chord);
-    return std::find(tones.begin(), tones.end(), wrap(pitch)) == tones.end();
-}
-
 // ---- D68: split a chord into one track per note -------------------------------------------------
 
 // The voice (0 = top) of each note, in the order given, and how many voices there are: the most notes
@@ -225,16 +215,23 @@ inline VoiceSplit splitVoices(const std::vector<HeldNote>& notes)
 }
 // ---- D69: scale-constrained pitch quantisation --------------------------------------------------
 
+// D102 addition (2026-11-13): where an out-of-scale note moves.
+enum class ScaleDirection { nearest, up, down };
+
 // The pitch on the scale nearest to `pitch` (itself when in the scale); at equal distance the lower
-// one. Only MIDI pitches 0-127 are candidates, so an edge pitch takes the nearest in-range degree.
-inline int toScale(const Scale& scale, int pitch)
+// one. Up and Down take the next scale pitch in that direction. Only MIDI pitches 0-127 are
+// candidates, so an edge pitch takes the nearest in-range degree.
+inline int toScale(const Scale& scale, int pitch, ScaleDirection direction = ScaleDirection::nearest)
 {
     if (inScale(scale, pitch)) return pitch;
     for (int distance = 1; distance < 12; ++distance)
     {
-        if (pitch - distance >= 0 && inScale(scale, pitch - distance)) return pitch - distance;
-        if (pitch + distance <= 127 && inScale(scale, pitch + distance)) return pitch + distance;
+        const bool down = pitch - distance >= 0 && inScale(scale, pitch - distance);
+        const bool up = pitch + distance <= 127 && inScale(scale, pitch + distance);
+        if (direction == ScaleDirection::up ? up : direction == ScaleDirection::down ? down : (down || up))
+            return direction == ScaleDirection::up || (direction == ScaleDirection::nearest && !down) ? pitch + distance : pitch - distance;
     }
-    return pitch; // unreachable: every scale has a degree within an octave
+    // Up above 127 or down below 0 found nothing that way: the nearest in-range degree.
+    return direction == ScaleDirection::nearest ? pitch : toScale(scale, pitch, ScaleDirection::nearest);
 }
 }

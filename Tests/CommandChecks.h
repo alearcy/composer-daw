@@ -188,7 +188,7 @@ struct CommandChecks
         require(visibleSlots == 2, "Large rows show independent VI slots on their second line");
         for (auto* child : main.getChildren())
         {
-            require(dynamic_cast<juce::ComboBox*>(child) == nullptr || child == &main.snapBox || child == &main.feelBox || child == &main.lengthBox,
+            require(dynamic_cast<juce::ComboBox*>(child) == nullptr || child == &main.snapBox || child == &main.feelBox || child == &main.lengthBox || child == &main.stepLengthBox,
                 "Track selectors no longer occupy app header");
             if (auto* b = dynamic_cast<juce::Button*>(child))
                 require(b->getButtonText() != "Monitor" && !b->getButtonText().startsWith("Instrument"),
@@ -447,7 +447,7 @@ struct CommandChecks
             // controller-lane actions, F03 the two play-start modes and D43 the time signature;
             // existing IDs are never renumbered. D39 appends the six grid actions, D42 the four tempo-track actions,
             // D45 the twenty-four marker actions.
-            require(ids.size() == 408, "All principal actions are registered, including the D68 split, the D69 pitch quantise, the two D101 track-band actions, the seven D06.1, five D06.2 and six D06.3 chord actions, the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
+            require(ids.size() == 432, "All principal actions are registered (Toggle out-of-chord notes retired), including the twelve D102 MIDI function actions, the thirteen D103 step input actions, the D68 split, the D69 pitch quantise, the two D101 track-band actions, the seven D06.1, five D06.2 and five D06.3 chord actions, the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
             // D66: record modes and take actions are searchable, assignable, and act as their menus do.
             for (const auto id : { command::recordModeMerge, command::recordModeReplace, command::recordModeNewTake,
                                    command::trackRecordModeGlobal, command::trackRecordModeMerge, command::trackRecordModeReplace,

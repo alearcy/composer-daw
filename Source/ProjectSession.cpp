@@ -478,6 +478,105 @@ void ProjectSession::syncLiveInputFeedback()
     }
 }
 
+// ---- D103: step input listening ------------------------------------------------------------------
+struct ProjectSession::StepListener : te::PhysicalMidiInputDevice::Listener
+{
+    // MIDI thread: push only (no allocation, no locking, no GUI work).
+    void handleIncomingMidiMessage (const juce::MidiMessage& message) override
+    {
+        if (message.isNoteOn())
+            queue.push ({ true, message.getNoteNumber(), message.getVelocity() });
+        else if (message.isNoteOff())
+            queue.push ({ false, message.getNoteNumber(), 0 });
+    }
+    step::Queue queue;
+};
+
+juce::Result ProjectSession::startStepListening()
+{
+    if (!edit || !clip) return juce::Result::fail ("Select a MIDI part before step input.");
+    auto* track = dynamic_cast<te::AudioTrack*> (clip->getTrack());
+    const auto id = track ? midiInputID (track->state) : juce::String();
+    if (id.isEmpty()) return juce::Result::fail ("Choose a MIDI input for the track before step input.");
+    stopStepListening();
+    stepInputID = id;
+    stepListeningOn = true;
+    syncStepListeners();
+    return juce::Result::ok();
+}
+
+void ProjectSession::syncStepListeners()
+{
+    std::vector<te::PhysicalMidiInputDevice*> available;
+    juce::String anyID;
+    for (const auto& device : engine->getDeviceManager().getMidiInDevices())
+        if (allMidiInputs (*device)) anyID = device->getDeviceID();
+        else if (auto* physical = dynamic_cast<te::PhysicalMidiInputDevice*> (device.get()))
+            available.push_back (physical);
+    // A vanished device is never touched again; its listener is retired, not destroyed.
+    std::erase_if (stepListeners, [&] (auto& entry)
+    {
+        if (std::find (available.begin(), available.end(), entry.first) != available.end()) return false;
+        retiredStepListeners.push_back (std::move (entry.second));
+        return true;
+    });
+    if (!stepListeningOn) return;
+    for (auto* device : available)
+        if (stepInputID == anyID || device->getDeviceID() == stepInputID)
+            if (std::none_of (stepListeners.begin(), stepListeners.end(), [device] (const auto& e) { return e.first == device; }))
+            {
+                auto listener = std::make_unique<StepListener>();
+                device->addListener (listener.get());
+                stepListeners.emplace_back (device, std::move (listener));
+            }
+}
+
+void ProjectSession::stopStepListening()
+{
+    stepListeningOn = false;
+    if ((stepListeners.empty() && retiredStepListeners.empty()) || !engine) return;
+    std::vector<te::PhysicalMidiInputDevice*> available;
+    for (const auto& device : engine->getDeviceManager().getMidiInDevices())
+        if (auto* physical = dynamic_cast<te::PhysicalMidiInputDevice*> (device.get())) available.push_back (physical);
+    for (auto& [device, listener] : stepListeners)
+        if (std::find (available.begin(), available.end(), device) != available.end()) device->removeListener (listener.get());
+        else retiredStepListeners.push_back (std::move (listener));
+    stepListeners.clear();
+    // A device that came back as the same object may still hold a retired listener: unhook it from every
+    // live device (removing an absent listener is harmless).
+    for (auto* device : available)
+        for (auto& retired : retiredStepListeners) device->removeListener (retired.get());
+}
+
+std::vector<step::Event> ProjectSession::takeStepEvents (bool& missed)
+{
+    missed = false;
+    std::vector<step::Event> events;
+    if (!stepListeningOn) return events;
+    syncStepListeners();
+    for (auto& [device, listener] : stepListeners)
+    {
+        bool lost = false;
+        auto more = listener->queue.pop (lost);
+        missed |= lost;
+        events.insert (events.end(), more.begin(), more.end());
+    }
+    return events;
+}
+
+juce::String ProjectSession::stepInputSettings() const
+{
+    return engine->getPropertyStorage().getPropertiesFile().getValue ("stepInput");
+}
+
+void ProjectSession::setStepInputSettings (const juce::String& text)
+{
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
+    if (properties.getValue ("stepInput") == text) return;
+    properties.setValue ("stepInput", text);
+    properties.saveIfNeeded();
+}
+
 void ProjectSession::detachLiveInputFeedback()
 {
     detachChordInput();
@@ -786,6 +885,8 @@ ProjectSession::~ProjectSession()
     resetMeterClient();
     endTrackStateGesture(); cancelInstrumentLoad(); detachLiveInputFeedback(); stop();
     tapInhibitor.reset(); // declared before `edit`, so it would outlive it
+    midiPreviewState.reset(); // D102: its undo hold must not outlive the edit
+    stopStepListening(); // D103: no device may keep calling a listener that is about to go
     tapLearn.reset();
     releaseMacroListeners();
     automationTouch.reset();
@@ -1406,6 +1507,7 @@ juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
 juce::Result ProjectSession::record()
 {
     if (isRecording()) return juce::Result::ok();
+    cancelMidiPreview(); // D102: recording ends a pending MIDI function preview
     monitor->applyCompensation(); // D60: the master's route may have changed since the last publish.
     const auto target = recordingTarget();
     auto* track = resolveTrack(target);
@@ -1926,7 +2028,6 @@ void ProjectSession::restoreDocumentViewState()
     chordRollState = {};
     chordRollState.fold = static_cast<chord::Fold>(std::clamp(static_cast<int>(edit->state["composerRollFold"]), 0, 2));
     chordRollState.scaleRows = edit->state.getProperty("composerRollScaleRows", true);
-    chordRollState.chordTones = edit->state.getProperty("composerRollChordTones", true);
     readChordWriteState();
     // D45: each marker lane keeps its height and collapsed state on its own list entry.
     markerLaneViews.clear();
@@ -2878,6 +2979,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
+    midiPreviewState.reset(); // D102: the preview's undo hold belongs to the old edit
     edit = std::move(candidate);
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
@@ -5552,7 +5654,7 @@ juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes, con
     return juce::Result::ok();
 }
 
-juce::Result ProjectSession::deleteNotes(const std::vector<juce::ValueTree>& identities)
+juce::Result ProjectSession::deleteNotes(const std::vector<juce::ValueTree>& identities, const juce::String& undoName)
 {
     if (!clip) return juce::Result::fail("Select a MIDI part before editing notes.");
     auto& history = edit->getUndoManager();
@@ -5572,7 +5674,7 @@ juce::Result ProjectSession::deleteNotes(const std::vector<juce::ValueTree>& ide
     }
     if (targets.empty())
         return juce::Result::ok();
-    focus.begin("Delete notes");
+    focus.begin(undoName);
     for (auto [part, note] : targets)
         part->getSequence().removeNote(*note, &history);
     modified = true;
@@ -5821,7 +5923,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerChordLaneShown", chordLaneView.shown, nullptr);
     edit->state.setProperty("composerRollFold", static_cast<int>(chordRollState.fold), nullptr);
     edit->state.setProperty("composerRollScaleRows", chordRollState.scaleRows, nullptr);
-    edit->state.setProperty("composerRollChordTones", chordRollState.chordTones, nullptr);
+    edit->state.removeProperty("composerRollChordTones", nullptr); // CHORD TONES retired (2026-11-13).
     writeChordWriteState();
     for (auto lane : edit->state.getChildWithName(markerLaneList))
     {
@@ -5980,6 +6082,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
+    midiPreviewState.reset(); // D102: the preview's undo hold belongs to the old edit
     edit = std::move(candidate);
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
@@ -6191,6 +6294,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
+    midiPreviewState.reset(); // D102: the preview's undo hold belongs to the old edit
     edit = std::move(candidate);
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();

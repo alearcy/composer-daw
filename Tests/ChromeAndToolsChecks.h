@@ -597,7 +597,7 @@ struct ChromeChecks
         const auto sample = [&roll, canvas](double beat, int pitch)
         {
             const auto area = roll.getLocalArea(canvas, juce::Rectangle<int>(
-                juce::roundToInt(beat * 88.0) + 4, (127 - pitch) * 18 + 2, 1, 1));
+                juce::roundToInt(beat * 88.0) + 4, (127 - pitch) * 18 + 1, 1, 1)); // the note's top pixel row
             return roll.createComponentSnapshot(area).getPixelAt(0, 0);
         };
         const auto click = [canvas, &rowOf](double beat, int pitch, bool shift)
@@ -614,9 +614,10 @@ struct ChromeChecks
         canvas->mouseDown(click(3.0, 64, true));
         canvas->mouseUp(click(3.0, 64, true));
         require(roll.selectedNotes().size() == 2, "Shift-click extends the note selection");
-        require(colourCloseTo(sample(1.0, 60), composer::style::colours::oxblood)
-                && colourCloseTo(sample(3.0, 64), composer::style::colours::oxblood),
-                "Every selected note takes the selection fill, not just the primary");
+        // Composer, 2026-11-13: selection is a white outline over the track colour, never a red fill.
+        require(colourCloseTo(sample(1.0, 60), composer::style::colours::capLight)
+                && colourCloseTo(sample(3.0, 64), composer::style::colours::capLight),
+                "Every selected note takes the white outline, not just the primary");
         require(colourCloseTo(sample(5.0, 67), juce::Colour(0xff4a6ba8)),
                 "An unselected note keeps its track colour");
     }

@@ -31,8 +31,9 @@ inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canva
     sidechain { 0xffa98bd0 },
     // D59: MIDI pins and cables in a rack graph; audio stays accent, so the two never mix.
     midi { 0xffc08a4e },
-    // D06.3: a piano-roll row outside the scale in force, darker than the canvas.
-    outOfScale { 0xff0a1214 },
+    // D06.3 (revised 2026-11-13): a piano-roll row outside the scale in force: a 3-pixel edge in this
+    // red at the visible left of the grid (and at each scale change), the row tinted with it at 5 %.
+    outOfScale { 0xffc75a50 },
     // D101: the track band's "+" (create a track), orange so it never reads as a global lane's "+".
     create { 0xffe0913a };
 // The field control's hover edge (and the checkbox box), in the bar-line tone: 1.8:1 on panel.
@@ -71,7 +72,7 @@ juce::Colour foregroundFor(juce::Colour opaqueBackground);
 
 enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
     rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
-    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden };
+    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden, triplet, dotted };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 // D58: a slot button outlined in `colours::sidechain` while its plugin hears a sidechain.
 void setSidechainOutline(juce::Button&, bool);
@@ -279,6 +280,25 @@ private:
     float height;
 };
 
+// D102 (composer, mockup review 2026-11-13): a compact value slider for parameter rows — the recessed
+// field groove, a peacock fill from the minimum (or from zero when bipolar), a 12-pixel satin cap and the
+// value with its unit as plain text to the right. Drag sets it, ⇧-drag moves it finely, a double-click on the
+// travel returns to `defaultValue`, a double-click on the value types it (composer, 2026-11-13), the wheel
+// steps. The host sets the range and the value text.
+void makeValueSlider(juce::Slider&, double defaultValue, bool bipolar = false);
+inline constexpr int valueSliderTextWidth = 46;
+
+// D102: a glyph-only toggle on a raised field body (the triplet and dotted feels): lit is a peacock
+// body with a `text` glyph, at rest a `secondary` glyph. The host owns the state and any exclusivity.
+class GlyphToggle : public juce::Button
+{
+public:
+    GlyphToggle(Icon, const juce::String& accessibleName);
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    Icon icon;
+};
+
 // Two to four exclusive choices on one recessed field well: the lit segment is peacock, the others
 // secondary text. The host maps a click (onSelect) to its command or session edit and reports the
 // value back with setSelected; segments stay real TextButtons for titles, tooltips and focus.
@@ -355,6 +375,8 @@ public:
     void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
     void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool, bool) override;
     void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+    // D102 value sliders: their value box opens its editor on a double-click.
+    juce::Label* createSliderTextBox(juce::Slider&) override;
     void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
                           juce::Slider::SliderStyle, juce::Slider&) override;
     void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;

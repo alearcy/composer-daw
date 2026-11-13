@@ -52,6 +52,25 @@ void MainComponent::initialiseCommands()
                          juce::Array<juce::KeyPress> defaults, std::function<void()> run,
                          std::function<bool()> enabled = {})
     { entries.push_back({id, std::move(name), std::move(category), std::move(description), std::move(defaults), std::move(run), std::move(enabled)}); };
+    // D103: the step keys come first, so while step input is on they win over the commands that share
+    // their keys (D48); off, they are unavailable and those commands run as usual.
+    const auto stepOn = [this] { return stepInput.active(); };
+    add(command::stepRest, "Step input: rest", "Piano Roll", "Advance the step cursor one step without a note", {key(juce::KeyPress::rightKey)},
+        [this] { stepAction([this] { return stepInput.rest(); }); }, stepOn);
+    add(command::stepTie, "Step input: tie", "Piano Roll", "Lengthen the last step's notes by one step and advance", {key(juce::KeyPress::rightKey, shift)},
+        [this] { stepAction([this] { return stepInput.tie(); }); }, stepOn);
+    add(command::stepBack, "Step input: back", "Piano Roll", "Remove the last step's notes (or rest) and move the cursor back to its start",
+        {key(juce::KeyPress::backspaceKey)}, [this] { stepAction([this] { return stepInput.back(); }); }, stepOn);
+    add(command::stepDotted, "Step input: dotted", "Piano Roll", "Toggle the dotted step length", {key('.')},
+        [this] { auto s = stepInput.settings; s.feel = s.feel == grid::Feel::dotted ? grid::Feel::straight : grid::Feel::dotted; setStepSettings(s); resized(); }, stepOn);
+    add(command::stepTriplet, "Step input: triplet", "Piano Roll", "Toggle the triplet step length", {key('T')},
+        [this] { auto s = stepInput.settings; s.feel = s.feel == grid::Feel::triplet ? grid::Feel::straight : grid::Feel::triplet; setStepSettings(s); resized(); }, stepOn);
+    for (int i = 0; i < 7; ++i)
+    {
+        const int value = 1 << i;
+        add(command::stepLength1 + i, "Step input: length 1/" + juce::String(value), "Piano Roll", "Set the step length to 1/" + juce::String(value),
+            {key('1' + i)}, [this, value] { auto s = stepInput.settings; s.value = value; setStepSettings(s); }, stepOn);
+    }
     add(command::palette, "Search actions", "Application", "Quick command palette Spotlight search", {key('P', cmd | shift)}, [this] { showCommandPalette(); });
     add(command::keybindings, "Configure keyboard shortcuts", "Application", "Edit keybindings and reset defaults", {key('K', cmd | alt)}, [this] { showKeybindings(); });
     add(command::newDocument, "New", "File", "Create a document", {key('N', cmd)}, [this] { this->newDocument(); });
@@ -192,6 +211,57 @@ void MainComponent::initialiseCommands()
         "Move each out-of-scale note of the selected notes (else of the selected MIDI parts) to the nearest pitch of the scale in force, ties downward", {},
         [this] { quantisePitchToScale(); },
         [this, editable] { return editable() && !session.isRecording() && (!roll.selectedNotes().empty() || !session.selectedParts().empty()); });
+    // D103: step input from a MIDI keyboard at the playhead, transport stopped.
+    add(command::stepInput, "Step input", "Piano Roll", "Enter notes and chords from a MIDI keyboard at the playhead, one step at a time", {},
+        [this] { toggleStepInput(); },
+        [this, editable]
+        {
+            return stepInput.active() || (editable() && editorOpen && !session.mixerShown() && !session.racksShown()
+                                          && session.selectedPart().isValid() && !session.isPlaying() && !session.isRecording());
+        });
+    // D102: the MIDI functions drawer. A function applies its pending preview, else runs at once.
+    add(command::midiFunctions, "MIDI functions", "Piano Roll", "Expand or collapse the MIDI functions drawer at the left of the MIDI editor", {},
+        [this]
+        {
+            auto settings = functionsDrawer.settings();
+            settings.collapsed = !settings.collapsed;
+            functionsDrawer.setSettings(settings);
+            session.setMidiFunctionSettings(MidiFunctionsDrawer::toJson(settings));
+            syncFunctionsDrawer();
+            resized();
+        },
+        [this, editable] { return editable() && editorOpen && !session.mixerShown() && !session.racksShown(); });
+    const auto functionAvailable = [this, editable]
+    { return editable() && !session.isRecording() && ((editorOpen && !roll.selectedNotes().empty()) || !session.selectedParts().empty()); };
+    add(command::midiQuantize, "Quantize", "Piano Roll",
+        "Quantize the selected notes (else every note of the selected MIDI parts) with the drawer's grid, strength, swing, window and length; applies a pending preview", {},
+        [this] { applyFunction(ProjectSession::MidiFunction::quantize); }, functionAvailable);
+    add(command::midiHumanize, "Humanize", "Piano Roll",
+        "Randomise timing, velocity and controllers of the selected notes (else of the selected MIDI parts) by the drawer's amounts; applies a pending preview", {},
+        [this] { applyFunction(ProjectSession::MidiFunction::humanize); }, functionAvailable);
+    add(command::midiTranspose, "Transpose", "Piano Roll",
+        "Transpose the selected notes (else the selected MIDI parts) by the drawer's semitones (or scale degrees) and octaves; applies a pending preview", {},
+        [this] { applyFunction(ProjectSession::MidiFunction::transpose); }, functionAvailable);
+    add(command::midiNoteOperator, "Note operator", "Piano Roll",
+        "Split each selected note (else every note of the selected MIDI parts) into repeats: a count with a curve, or a grid; applies a pending preview", {},
+        [this] { applyFunction(ProjectSession::MidiFunction::noteOperator); }, functionAvailable);
+    add(command::midiStrum, "Strum", "Piano Roll",
+        "Stagger each chord of the selected notes (else of the selected MIDI parts) by the drawer's direction and milliseconds per note; ends stay; applies a pending preview", {},
+        [this] { applyFunction(ProjectSession::MidiFunction::strum); }, functionAvailable);
+    add(command::transposeUpSemitone, "Transpose up a semitone", "Piano Roll", "The selected notes (else the selected MIDI parts) up one semitone", {},
+        [this] { transposeStep(1, 0, false); }, functionAvailable);
+    add(command::transposeDownSemitone, "Transpose down a semitone", "Piano Roll", "The selected notes (else the selected MIDI parts) down one semitone", {},
+        [this] { transposeStep(-1, 0, false); }, functionAvailable);
+    add(command::transposeUpOctave, "Transpose up an octave", "Piano Roll", "The selected notes (else the selected MIDI parts) up one octave", {},
+        [this] { transposeStep(0, 1, false); }, functionAvailable);
+    add(command::transposeDownOctave, "Transpose down an octave", "Piano Roll", "The selected notes (else the selected MIDI parts) down one octave", {},
+        [this] { transposeStep(0, -1, false); }, functionAvailable);
+    add(command::transposeUpDegree, "Transpose up a scale degree", "Piano Roll",
+        "The selected notes (else the selected MIDI parts) up one degree of the scale in force at each note", {},
+        [this] { transposeStep(1, 0, true); }, functionAvailable);
+    add(command::transposeDownDegree, "Transpose down a scale degree", "Piano Roll",
+        "The selected notes (else the selected MIDI parts) down one degree of the scale in force at each note", {},
+        [this] { transposeStep(-1, 0, true); }, functionAvailable);
     const auto rollView = [this](std::function<void()> change) { return [this, change] { change(); syncHarmonyControls(); }; };
     add(command::toggleScaleRows, "Toggle scale rows", "Chords",
         "Shade the piano-roll rows outside the scale in force and mark the in-scale keys on the keybed", {},
@@ -202,9 +272,6 @@ void MainComponent::initialiseCommands()
         rollView([this] { roll.setFold(chord::Fold::scale); }), editable);
     add(command::foldToUsedNotes, "Fold to used notes", "Chords", "Show only the pitches the open parts hold", {},
         rollView([this] { roll.setFold(chord::Fold::used); }), editable);
-    add(command::toggleOutOfChordNotes, "Toggle out-of-chord notes", "Chords",
-        "Mark the notes that are not in the chord in force with a danger outline", {},
-        rollView([this] { roll.toggleChordTones(); }), editable);
     add(command::resetMarkerColour, "Use marker track colour", "Markers", "The selected markers take their marker track's colour again", {},
         arrange(command::resetMarkerColour), markerSelection);
     // D90 locators: loop, punch and project ranges from the selection or the playhead.
@@ -1086,9 +1153,14 @@ void MainComponent::initialiseCommands()
     add(command::rollZoomOutVertically, "Zoom piano roll vertically out", "View", "Shorter pitch rows", verticalOut, [this] { roll.zoomRows(false); }, rollTools);
     add(command::arrangementZoomInVertically, "Zoom arrangement vertically in", "View", "Every track one step taller, proportions kept", verticalIn, [this] { arrangement.zoomTracks(true); }, arrangementTools);
     add(command::arrangementZoomOutVertically, "Zoom arrangement vertically out", "View", "Every track one step shorter, proportions kept", verticalOut, [this] { arrangement.zoomTracks(false); }, arrangementTools);
-    add(command::legato, "Legato", "Piano Roll", "Extend each selected note to the next attack of its part plus the overlap ticks; same pitches never overlap", {},
-        [this] { roll.legato(session.legatoOverlapTicks()); },
-        [this, hasPart] { return hasPart() && (editorOpen || commandContext() == CommandContext::inlineNotes) && !roll.selectedNotes().empty(); });
+    add(command::legato, "Legato", "Piano Roll", "Extend each selected note to the next attack of its part plus the overlap ticks; same pitches never overlap; applies a pending preview", {},
+        [this] { applyFunction(ProjectSession::MidiFunction::legato); },
+        [this, hasPart]
+        {
+            // A Legato preview on whole parts (no selection) is applied by this command too.
+            return session.midiPreview() == ProjectSession::MidiFunction::legato
+                || (hasPart() && (editorOpen || commandContext() == CommandContext::inlineNotes) && !roll.selectedNotes().empty());
+        });
     add(command::editVelocity, juce::String::fromUTF8("Edit velocity value…"), "Piano Roll", "Type the velocity of the selected notes (1–127) over the dot; Enter applies, Escape cancels", {},
         [this]
         {
@@ -1264,7 +1336,6 @@ void MainComponent::updateCommandHints()
     hint(rollSelectButton, command::noteSelect); hint(rollDrawButton, command::noteDraw);
     hint(rollPaintButton, command::notePaint); hint(rollEraseButton, command::noteErase); hint(rollCutButton, command::noteCut);
     hint(rollShapeButton, command::noteShape);
-    hint(legatoButton, command::legato);
     hint(duplicateButton, command::duplicate); hint(deleteButton, command::deleteSelection);
     hint(rollFitWidthButton, command::fitRollWidth); hint(rollFitHeightButton, command::fitRollHeight);
     {

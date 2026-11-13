@@ -636,13 +636,13 @@ struct ChordChecks
         require(!s.recordingChordLane().has_value(), "No take, no live lane");
 
         // The piano roll's harmony view is saved with the document; missing state is the default.
-        require(s.chordRollView() == ProjectSession::ChordRollView {}, "Fold off, scale rows and chord tones on by default");
-        const ProjectSession::ChordRollView view { chord::Fold::used, false, false };
+        require(s.chordRollView() == ProjectSession::ChordRollView {}, "Fold off and scale rows on by default");
+        const ProjectSession::ChordRollView view { chord::Fold::used, false };
         s.setChordRollView(view);
         const auto file = directory.getChildFile("ChordRollView.composer");
         require(s.save(file).wasOk() && s.newComposition().wasOk() && s.chordRollView() == ProjectSession::ChordRollView {},
                 "A new document is back at the defaults");
-        require(s.open(file).wasOk() && s.chordRollView() == view, "Fold and the two toggles survive save and reopen");
+        require(s.open(file).wasOk() && s.chordRollView() == view, "Fold and scale rows survive save and reopen");
         s.edit->state.setProperty("composerRollFold", 9, nullptr);
         s.restoreDocumentViewState();
         require(s.chordRollView().fold == chord::Fold::used, "A damaged fold value is clamped");
@@ -655,7 +655,7 @@ struct ChordChecks
         auto& s = main.session;
         auto& roll = main.roll;
         for (const auto id : { command::chordTrackFromSelection, command::toggleScaleRows, command::foldOff, command::foldToScale,
-                               command::foldToUsedNotes, command::toggleOutOfChordNotes })
+                               command::foldToUsedNotes })
         {
             const auto* entry = main.commands.find(id);
             require(entry != nullptr && entry->category == "Chords" && entry->description.isNotEmpty(),
@@ -669,13 +669,13 @@ struct ChordChecks
         main.refresh();
         require(main.roll.foldButton.isVisible() && main.roll.foldButton.getX() < main.roll.leftWidth()
                     && main.roll.foldButton.getBottom() <= main.roll.rulerHeight()
-                    && main.rollScaleButton.getX() > main.rollShapeMenu.getRight() && main.rollChordTonesButton.getRight() < main.snapBox.getX()
-                    && main.rollScaleButton.getHeight() == style::metrics::controlHeight && main.legatoButton.getHeight() == style::metrics::controlHeight
+                    && main.rollScaleButton.getX() > main.rollShapeMenu.getRight() && main.rollScaleButton.getRight() < main.snapBox.getX()
+                    && main.rollScaleButton.getHeight() == style::metrics::controlHeight && main.lengthBox.getHeight() == style::metrics::controlHeight
                     && main.snapBox.getHeight() == style::metrics::controlHeight && main.rollShapeMenu.getHeight() == style::metrics::controlHeight
                     && main.arrangement.noteLengthBox.getHeight() == style::metrics::controlHeight
-                    && main.rollScaleButton.getToggleState() && main.rollChordTonesButton.getToggleState()
+                    && main.rollScaleButton.getToggleState() && main.commands.find(command::toggleOutOfChordNotes) == nullptr
                     && main.roll.foldButton.getButtonText().startsWith("Fold: Off"),
-                "Fold sits beside the ruler by the keys; SCALE and CHORD TONES follow the tools; all at the defaults");
+                "Fold sits beside the ruler by the keys; SCALE follows the tools; all at the defaults; CHORD TONES is retired");
 
         // Selection readout: the selected notes, else the notes under the playhead.
         roll.setSelectedNotes(chordNotes);
@@ -709,22 +709,22 @@ struct ChordChecks
         main.commands.invoke(command::foldOff);
         require(roll.shownPitches().size() == 128 && roll.rowOf(60) == 67, "Fold off returns every row");
 
-        // Scale rows and chord tones toggles.
+        // Scale rows toggle.
         main.commands.invoke(command::toggleScaleRows);
         require(!s.chordRollView().scaleRows && !main.rollScaleButton.getToggleState(), "Toggle scale rows turns them off; the chip follows");
         main.rollScaleButton.onClick();
         require(s.chordRollView().scaleRows, "The chip invokes the same command");
-        main.commands.invoke(command::toggleOutOfChordNotes);
-        require(!s.chordRollView().chordTones && !main.rollChordTonesButton.getToggleState(), "Toggle out-of-chord notes");
-        main.commands.invoke(command::toggleOutOfChordNotes);
 
         // The chord band: present while there are chords, a click locates to a chord.
         const auto withoutBand = roll.locatorTop();
+        // With no chords the scale row follows the scale changes; the chords add it otherwise.
+        require(roll.hasScaleRow() == !s.scaleChanges().empty(), "With no chords, the scale row follows the scale changes");
+        const int rowsAdded = roll.hasScaleRow() ? 1 : 2;
         require(s.addChord(0, 4, named("G7")).wasOk() && s.addChord(4, 8, named("Dm")).wasOk(), "Two chords");
         main.refresh();
-        require(roll.locatorTop() == withoutBand + PianoRoll::chordRowHeight && roll.chordRowTop() == withoutBand && roll.bandChords.size() == 2,
-                "The chord band opens above the locator band");
-        require(chord::outOfChord(roll.bandChords, 0, 60) && !chord::outOfChord(roll.bandChords, 0, 67), "C is outside G7, G is inside");
+        require(roll.hasScaleRow() && roll.chordRowTop() == roll.scaleRowTop() + PianoRoll::chordRowHeight
+                    && roll.locatorTop() == withoutBand + rowsAdded * PianoRoll::chordRowHeight && roll.bandChords.size() == 2,
+                "The scale row and the chord band open above the locator band, the scale above the chords (2026-11-13)");
         juce::Component* rulerComponent = nullptr;
         juce::Viewport* rollViewport = nullptr;
         for (auto* child : roll.getChildren())

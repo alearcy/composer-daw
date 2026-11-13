@@ -78,6 +78,8 @@ void require(bool condition, const char* message)
 #include "ArticulationLaneChecks.h"
 #include "TakesChecks.h"
 #include "FileImportChecks.h"
+#include "StepInput.h"
+#include "MidiFunctionChecks.h"
 
 int main(int argc, char** argv)
 {
@@ -111,6 +113,13 @@ int main(int argc, char** argv)
             checkChords(directory);
             directory.deleteRecursively();
             std::cout << "Chord checks passed\n";
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--midi-functions")
+        {
+            composer::MidiFunctionChecks::run(directory);
+            directory.deleteRecursively();
+            std::cout << "MIDI function checks passed\n";
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--takes")
@@ -306,11 +315,12 @@ int main(int argc, char** argv)
                 if (!it.getItem().isSeparator)
                 {
                     labels.add(it.getItem().text);
-                    // D68's split and D69's quantise have no default key: they show their live binding once one is assigned.
-                    require(it.getItem().shortcutKeyDescription.isNotEmpty() || it.getItem().itemID == 7 || it.getItem().itemID == 8,
+                    // D68's split, D69's quantise and D102's four functions have no default key: they show their
+                    // live binding once one is assigned.
+                    require(it.getItem().shortcutKeyDescription.isNotEmpty() || (it.getItem().itemID >= 7 && it.getItem().itemID <= 13),
                             "Every part menu action displays its shortcut");
                 }
-            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Delete", "Paste"},
+            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
                 "Part menu exposes the requested actions and Paste");
             require(!session.canPastePart() && session.pastePart(0, 0).failed(), "Empty clipboard cannot paste");
             ArrangementChecks::act(arrangement, 1, source);
@@ -1378,13 +1388,17 @@ int main(int argc, char** argv)
                     "Piano-roll keybed paints white and black keys from the shared kit");
             // The editor grid carries the pitch class: a white key's row is lighter than a black key's.
             const auto gridRowPixel = [&image, &keybed](int pitch)
-            { return image.getPixelAt(keybed.getRight() + 5, keybed.getY() + (72 - pitch) * 18 + 9); };
+            { return image.getPixelAt(keybed.getRight() + 12, keybed.getY() + (72 - pitch) * 18 + 9); }; // past the 3-pixel out-of-scale edge
             const auto gridRowTopPixel = [&image, &keybed](int pitch)
             { return image.getPixelAt(keybed.getRight() + 5, keybed.getY() + (72 - pitch) * 18); };
-            // D06.3: with the scale rows on (the default), C#, outside C major, is the darker out-of-scale row.
+            // D06.3: with the scale rows on (the default), C#, outside C major, takes the faint red tint.
             require(gridRowPixel(62) != gridRowPixel(61) && gridRowPixel(62) != style::colours::canvas
-                    && gridRowPixel(61) == style::colours::outOfScale,
-                    "Piano-roll rows are dark for black keys and light for white keys");
+                    && gridRowPixel(61) != style::colours::canvas && gridRowPixel(61).getRed() > style::colours::canvas.getRed()
+                    && gridRowPixel(61).getRed() > gridRowPixel(61).getGreen() - 8,
+                    "Piano-roll rows are dark for black keys and light for white keys; out-of-scale rows take the faint red");
+            require(image.getPixelAt(keybed.getRight() + 2, keybed.getY() + (72 - 61) * 18 + 9) == style::colours::outOfScale
+                        && image.getPixelAt(keybed.getRight() + 2, keybed.getY() + (72 - 62) * 18 + 9) == gridRowPixel(62),
+                    "An out-of-scale row carries the red edge at the grid's visible left; an in-scale row does not");
             // The C-B seal sits on the B row's top edge; the C#-C edge above C stays plain.
             require(gridRowTopPixel(59) == style::colours::background.darker(0.6f)
                     && gridRowTopPixel(64) == style::colours::canvas
@@ -1396,7 +1410,7 @@ int main(int argc, char** argv)
             require(session.addPart(0, 0).wasOk(), "Keybed audition part");
             const auto beforeUndo = session.canUndo(), beforeModified = session.isModified();
             // The samples read the key bodies: the D06.3 scale marks are off here.
-            session.setChordRollView({ chord::Fold::off, false, true });
+            session.setChordRollView({ chord::Fold::off, false });
             PianoRoll roll(session);
             roll.setSize(900, 520);
             roll.refresh();

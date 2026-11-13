@@ -37,3 +37,13 @@ application owns the gain law, automation and history; one drag is one undo step
 
 ## Do / Don't
 - Don't draw a fader by hand; use a `juce::Slider` with the kit `LookAndFeel`.
+
+## Value slider
+
+`style::makeValueSlider(slider, default, bipolar)` (D102): a compact horizontal slider for parameter
+rows in drawers — the same recessed field groove as a fader travel, a `peacock` fill from the minimum
+(or from zero when bipolar), a 12-pixel round satin cap (`capLight` → `capDark`, cap shadow) and the
+value with its unit as plain `text` to the right (46 wide). A double-click on the value types it, a
+double-click on the travel returns to the default, ⇧-drag moves it finely (relative, slow), the wheel
+steps (composer, 2026-11-13). Disabled: `divider` fill and a flat `disabled` cap. Used in the MIDI
+functions drawer. Snapshot: `snapshots/midi-functions-sections.png`.

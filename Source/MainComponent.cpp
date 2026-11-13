@@ -392,8 +392,6 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     inspectorTitle.setText("Selected notes", juce::dontSendNotification);
     snapLabel.setText("Snap", juce::dontSendNotification);
     lengthLabel.setText("Length", juce::dontSendNotification);
-    legatoLabel.setText("Overlap (tick)", juce::dontSendNotification);
-    addAndMakeVisible(legatoLabel);
     const auto changeSetting = [this](std::function<void(grid::Setting&)> change) { changeGrid(change); };
     gridControls::setup(snapBox, feelBox, changeSetting);
     // D61.3: the arrangement's tool row shows the same project grid.
@@ -422,26 +420,8 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     roll.onReadout = [this](juce::String text) { showStatus(text); };
     arrangement.onDrawLength = [this](double beats) { roll.rememberDrawLength(beats); };
     duplicateButton.onClick = [this] { roll.duplicateSelection(); };
-    addAndMakeVisible(legatoButton);
-    addAndMakeVisible(legatoField);
-    for (auto* c : std::initializer_list<juce::Component*> { &rollHarmonyCaption, &rollHarmony, &rollScaleButton, &rollChordTonesButton })
+    for (auto* c : std::initializer_list<juce::Component*> { &rollHarmonyCaption, &rollHarmony, &rollScaleButton })
         addAndMakeVisible(*c);
-    legatoButton.onClick = [this] { commands.invoke(command::legato); };
-    legatoField.setTitle("Legato overlap (ticks)");
-    legatoField.setTooltip("Legato overlap in ticks (960 per quarter), 0-960");
-    legatoField.setInputRestrictions(3, "0123456789");
-    legatoField.setText(juce::String(session.legatoOverlapTicks()), juce::dontSendNotification);
-    // Invalid text is refused: the field returns to the saved value.
-    const auto commitLegato = [this]
-    {
-        const auto text = legatoField.getText().trim();
-        if (text.isNotEmpty())
-            if (const auto result = session.setLegatoOverlapTicks(text.getIntValue()); result.failed())
-                showStatus(result.getErrorMessage(), true);
-        legatoField.setText(juce::String(session.legatoOverlapTicks()), juce::dontSendNotification);
-    };
-    legatoField.onReturnKey = commitLegato;
-    legatoField.onFocusLost = commitLegato;
     // D06.3: the harmony controls; the chips and the menu only invoke registry commands.
     rollHarmonyCaption.setText("Selection", juce::dontSendNotification);
     rollHarmonyCaption.setFont(style::font(10.0f));
@@ -453,13 +433,9 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     rollHarmony.setColour(juce::Label::backgroundColourId, palette::canvas);
     rollHarmony.setJustificationType(juce::Justification::centred);
     roll.onHarmonyChanged = [this] { if (const auto text = roll.harmonyReadout(); text != rollHarmony.getText()) rollHarmony.setText(text, juce::dontSendNotification); };
-    for (auto* chip : { &rollScaleButton, &rollChordTonesButton })
-    {
-        chip->setClickingTogglesState(false);
-        chip->setColour(juce::TextButton::buttonOnColourId, palette::content);
-    }
+    rollScaleButton.setClickingTogglesState(false);
+    rollScaleButton.setColour(juce::TextButton::buttonOnColourId, palette::content);
     rollScaleButton.onClick = [this] { commands.invoke(command::toggleScaleRows); };
-    rollChordTonesButton.onClick = [this] { commands.invoke(command::toggleOutOfChordNotes); };
     roll.onFoldMenu = [this](juce::Component& button)
     {
         juce::PopupMenu menu;
@@ -487,7 +463,49 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
         rollFitWidthButton.setToggleState(roll.fitActive(true), juce::dontSendNotification);
         rollFitHeightButton.setToggleState(roll.fitActive(false), juce::dontSendNotification);
     };
-    roll.onSelectionChanged = [this] { updateInspector(); arrangement.repaint(); };
+    roll.onSelectionChanged = [this] { updateInspector(); arrangement.repaint(); syncFunctionsDrawer(); };
+    // D102: the MIDI functions drawer.
+    functionsDrawer.setSettings(MidiFunctionsDrawer::fromJson(session.midiFunctionSettings()));
+    functionsDrawer.setLegatoOverlap(session.legatoOverlapTicks());
+    functionsDrawer.onLegatoOverlap = [this](int ticks) { showResult(session.setLegatoOverlapTicks(ticks)); };
+    addChildComponent(functionsDrawer);
+    functionsDrawer.onSettingsChanged = [this] { session.setMidiFunctionSettings(MidiFunctionsDrawer::toJson(functionsDrawer.settings())); };
+    functionsDrawer.onChanged = [this](ProjectSession::MidiFunction f) { previewFunction(f); };
+    functionsDrawer.onApply = [this](ProjectSession::MidiFunction f) { commands.invoke(functionCommand(f)); };
+    functionsDrawer.onCancel = [this] { cancelFunctionPreview(); };
+    functionsDrawer.onToggleCollapsed = [this] { commands.invoke(command::midiFunctions); };
+    commands.onBeforePerform = [this](int id) { if (!keepsFunctionPreview(id)) cancelFunctionPreview(); };
+    roll.onUserKey = [this] { cancelFunctionPreview(); };
+    pressWatcher.onDown = [this](const juce::MouseEvent& e)
+    {
+        // Clicks inside the drawer and on the transport bar keep the preview (play it, change it).
+        if (!session.midiPreview()) return;
+        auto* c = e.originalComponent;
+        if (c == &functionsDrawer || functionsDrawer.isParentOf(c)) return;
+        if (transportBounds.contains(e.getEventRelativeTo(this).getPosition())) return;
+        cancelFunctionPreview();
+    };
+    addMouseListener(&pressWatcher, true);
+    // D103: step input controls in the piano roll tool row.
+    stepInput.settings = StepInput::fromJson(session.stepInputSettings());
+    stepButton.setClickingTogglesState(false);
+    stepButton.setColour(juce::TextButton::buttonOnColourId, palette::content);
+    stepButton.setTitle("Step input");
+    stepButton.onClick = [this] { commands.invoke(command::stepInput); };
+    for (int i = 0, v = 1; v <= 64; ++i, v *= 2) stepLengthBox.addItem("1/" + juce::String(v), i + 1);
+    stepLengthBox.setTitle("Step length");
+    stepLengthBox.onChange = [this]
+    {
+        auto s = stepInput.settings;
+        s.value = 1 << std::max(0, stepLengthBox.getSelectedItemIndex());
+        setStepSettings(s);
+    };
+    stepTriplet.onClick = [this] { commands.invoke(command::stepTriplet); };
+    stepDotted.onClick = [this] { commands.invoke(command::stepDotted); };
+    stepVelocityButton.setTitle("Step input velocity");
+    stepVelocityButton.onClick = [this] { showStepVelocityMenu(); };
+    for (auto* c : std::initializer_list<juce::Component*> { &stepButton, &stepLengthBox, &stepTriplet, &stepDotted, &stepVelocityButton })
+        addChildComponent(c);
     // D49: the inline parts share the editor's note selection and its Draw/Paint lengths.
     arrangement.selectedNotes = [this]
     {
@@ -659,6 +677,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
 MainComponent::~MainComponent()
 {
     loadHandle.reset(); // cancels an open in flight and joins its thread while the session still exists
+    removeMouseListener(&pressWatcher);
     // Nothing may hold keyboard focus while members are destroyed: JUCE would hand it to a surviving child
     // (the articulation band), whose focus callback reaches the inspector after its fields are gone.
     if (hasKeyboardFocus(true)) juce::Component::unfocusAllComponents();
@@ -1054,11 +1073,11 @@ void MainComponent::showSettings(int category)
                 if (const auto text = raw->getText().trim(); text.isNotEmpty())
                     safe->showResult(safe->session.setLegatoOverlapTicks(text.getIntValue()));
                 raw->setText(juce::String(safe->session.legatoOverlapTicks()), juce::dontSendNotification);
-                safe->legatoField.setText(raw->getText(), juce::dontSendNotification);
+                safe->functionsDrawer.setLegatoOverlap(safe->session.legatoOverlapTicks());
             };
             field->onReturnKey = commit;
             field->onFocusLost = commit;
-            rows->add("Legato overlap (tick)", std::move(field), "0-960 ticks, 960 per quarter; the same value as the piano roll's field");
+            rows->add("Legato overlap (tick)", std::move(field), "0-960 ticks, 960 per quarter; the same value as the Legato section of the MIDI functions drawer");
             // D06.3 (Keyboard › Gestures in the spec): the modifier of the build and strum gestures.
             auto modifier = std::make_unique<juce::ComboBox>();
             modifier->setTitle("Chord gestures modifier");
@@ -1223,8 +1242,6 @@ void MainComponent::syncHarmonyControls()
     roll.foldButton.setTooltip(withShortcut("Fold the pitch rows: Off, Scale or Used notes", commands.shortcut(command::foldToScale), " (Scale ", ")"));
     rollScaleButton.setToggleState(view.scaleRows, juce::dontSendNotification);
     rollScaleButton.setTooltip(withShortcut("Shade rows outside the scale and mark in-scale keys", commands.shortcut(command::toggleScaleRows)));
-    rollChordTonesButton.setToggleState(view.chordTones, juce::dontSendNotification);
-    rollChordTonesButton.setTooltip(withShortcut("Mark notes outside the chord in force", commands.shortcut(command::toggleOutOfChordNotes)));
     rollHarmony.setText(roll.harmonyReadout(), juce::dontSendNotification);
 }
 void MainComponent::chordTrackFromSelection()
@@ -1294,18 +1311,276 @@ void MainComponent::splitChordIntoTracks()
             safe->refresh();
         });
 }
-// D69: one undo step; the status says how many notes moved.
+// D69: one undo step; the status says how many notes moved. Since 2026-11-13 it is the drawer's Scale
+// quantize function: it applies a pending preview, else runs with the drawer's direction.
 void MainComponent::quantisePitchToScale()
 {
-    std::vector<juce::ValueTree> notes;
-    for (const auto& n : roll.selectedNotes()) notes.push_back(n.identity);
-    if (notes.empty())
-        for (const auto& part : session.selectedParts())
-            for (const auto& n : session.notes(part)) notes.push_back(n.identity);
+    if (session.midiPreview() == ProjectSession::MidiFunction::scaleQuantize) { applyFunction(ProjectSession::MidiFunction::scaleQuantize); return; }
+    const auto request = functionRequest(ProjectSession::MidiFunction::scaleQuantize);
     int moved = 0;
-    if (showResult(session.quantisePitchToScale(notes, moved)))
+    if (showResult(session.quantisePitchToScale(request.notes, moved, request.scaleDirection)))
         showStatus(juce::String(moved) + (moved == 1 ? " note" : " notes") + " moved to the scale.");
     refresh();
+}
+// ---- D102: MIDI functions ----------------------------------------------------------------------
+int MainComponent::functionCommand(ProjectSession::MidiFunction f)
+{
+    switch (f)
+    {
+        case ProjectSession::MidiFunction::quantize: return command::midiQuantize;
+        case ProjectSession::MidiFunction::humanize: return command::midiHumanize;
+        case ProjectSession::MidiFunction::transpose: return command::midiTranspose;
+        case ProjectSession::MidiFunction::noteOperator: return command::midiNoteOperator;
+        case ProjectSession::MidiFunction::strum: return command::midiStrum;
+        case ProjectSession::MidiFunction::legato: return command::legato;
+        case ProjectSession::MidiFunction::scaleQuantize: return command::quantisePitchToScale;
+    }
+    return command::midiQuantize;
+}
+bool MainComponent::keepsFunctionPreview(int id)
+{
+    // The functions themselves (Apply), the transport and the view keep a pending preview.
+    switch (id)
+    {
+        case command::midiQuantize: case command::midiHumanize: case command::midiTranspose: case command::midiNoteOperator: case command::midiStrum: case command::legato:
+        case command::quantisePitchToScale:
+        case command::playStop: case command::stop: case command::start: case command::loopTransport: case command::metronome:
+        case command::zoomIn: case command::zoomOut: case command::fitRollWidth: case command::fitRollHeight:
+        case command::rollZoomInVertically: case command::rollZoomOutVertically: case command::palette:
+            return true;
+        default:
+            return false;
+    }
+}
+ProjectSession::MidiFunctionRequest MainComponent::functionRequest(ProjectSession::MidiFunction f) const
+{
+    ProjectSession::MidiFunctionRequest r;
+    r.function = f;
+    const auto& s = functionsDrawer.settings();
+    r.quantize = s.quantize;
+    if (s.quantizeFollowsSnap)
+    {
+        const auto g = session.gridSetting();
+        r.quantize.value = g.mode == grid::Mode::free ? 16 : roll.gridValueInView();
+        r.quantize.feel = g.mode == grid::Mode::free ? grid::Feel::straight : g.feel;
+    }
+    r.humanize = s.humanize;
+    r.transpose = s.transpose;
+    r.noteOperator = s.noteOperator;
+    r.strum = s.strum;
+    r.legatoOverlapTicks = session.legatoOverlapTicks();
+    r.scaleDirection = s.scaleDirection;
+    r.seed = functionsDrawer.seed();
+    // The arrangement's inline notes (D49) share the editor's selection.
+    r.fromSelection = !roll.selectedNotes().empty() && (editorOpen || commandContext() == CommandContext::inlineNotes);
+    if (r.fromSelection)
+        for (const auto& n : roll.selectedNotes()) r.notes.push_back(n.identity);
+    else
+        for (const auto& part : session.selectedParts())
+            for (const auto& n : session.notes(part)) r.notes.push_back(n.identity);
+    return r;
+}
+juce::String MainComponent::functionScopeText(bool& any) const
+{
+    any = false;
+    if (editorOpen && !roll.selectedNotes().empty())
+    {
+        std::vector<juce::ValueTree> parts;
+        const auto notes = roll.selectedNotes();
+        for (const auto& n : notes)
+            if (const auto p = session.partOfNote(n.identity); std::find(parts.begin(), parts.end(), p) == parts.end()) parts.push_back(p);
+        any = true;
+        return juce::String(notes.size()) + (notes.size() == 1 ? " note" : " notes") + juce::String::fromUTF8(" \xc2\xb7 ")
+            + juce::String(parts.size()) + (parts.size() == 1 ? " part" : " parts");
+    }
+    int parts = 0;
+    for (const auto& part : session.selectedParts()) if (!session.notes(part).empty()) ++parts;
+    if (parts == 0) return "Nothing to process";
+    any = true;
+    return "All notes of " + juce::String(parts) + (parts == 1 ? " part" : " parts");
+}
+void MainComponent::syncFunctionsDrawer()
+{
+    bool any = false;
+    const auto text = functionScopeText(any);
+    functionsDrawer.setTarget(text, any && !session.isRecording());
+    functionsDrawer.setPreview(session.midiPreview());
+    if (functionsDrawer.settings().open[static_cast<size_t>(ProjectSession::MidiFunction::scaleQuantize)] && any)
+    {
+        const auto notes = functionRequest(ProjectSession::MidiFunction::scaleQuantize).notes;
+        const auto outside = session.notesOutsideScale(notes);
+        functionsDrawer.setScaleReadout(juce::String(outside) + " of " + juce::String(notes.size()) + (notes.size() == 1 ? " note" : " notes")
+                                        + " outside the scale");
+    }
+    else functionsDrawer.setScaleReadout({});
+    const auto g = session.gridSetting();
+    functionsDrawer.setSnapName("Snap (" + (g.mode == grid::Mode::free ? juce::String("1/16") : grid::name(roll.gridValueInView(), g.feel)) + ")");
+    functionsDrawer.setCollapseHint(withShortcut(functionsDrawer.settings().collapsed ? "Expand MIDI functions" : "Collapse MIDI functions",
+                                                 commands.shortcut(command::midiFunctions)));
+}
+void MainComponent::previewFunction(ProjectSession::MidiFunction f)
+{
+    const auto request = functionRequest(f);
+    if (request.notes.empty()) { showStatus("Select notes or MIDI parts first.", true); return; }
+    // Another function's preview is cancelled first, and its values go back with its notes.
+    if (const auto other = session.midiPreview(); other && *other != f)
+    {
+        functionsDrawer.restore(*other);
+        session.cancelMidiPreview();
+    }
+    int changed = 0;
+    std::vector<juce::ValueTree> produced;
+    const auto result = session.previewMidiFunction(request, changed, &produced);
+    if (result.wasOk() && f == ProjectSession::MidiFunction::noteOperator && request.fromSelection) roll.setSelectedNotes(produced);
+    if (result.failed()) showStatus(result.getErrorMessage(), true);
+    else showStatus(ProjectSession::midiFunctionName(f) + " preview: " + juce::String(changed) + (changed == 1 ? " change" : " changes")
+                    + ". Return applies, Esc cancels.");
+    refresh();
+}
+void MainComponent::applyFunction(ProjectSession::MidiFunction f)
+{
+    const auto name = ProjectSession::midiFunctionName(f);
+    if (session.midiPreview() == f)
+    {
+        session.applyMidiPreview();
+        showStatus(name + " applied.");
+        refresh();
+        return;
+    }
+    const auto request = functionRequest(f);
+    int changed = 0;
+    std::vector<juce::ValueTree> produced;
+    if (showResult(session.runMidiFunction(request, changed, &produced)))
+    {
+        if (f == ProjectSession::MidiFunction::noteOperator && request.fromSelection) roll.setSelectedNotes(produced);
+        showStatus(name + ": " + juce::String(changed) + (changed == 1 ? " change." : " changes."));
+    }
+    refresh();
+}
+void MainComponent::transposeStep(int semitones, int octaves, bool inScale)
+{
+    auto request = functionRequest(ProjectSession::MidiFunction::transpose);
+    request.transpose = { semitones, octaves, inScale };
+    int changed = 0;
+    if (showResult(session.runMidiFunction(request, changed)))
+        showStatus("Transposed " + juce::String(changed) + (changed == 1 ? " note." : " notes."));
+    refresh();
+}
+void MainComponent::cancelFunctionPreview()
+{
+    const auto pending = session.midiPreview();
+    if (!pending) return;
+    functionsDrawer.restore(*pending);
+    session.cancelMidiPreview();
+    showStatus("Preview cancelled.");
+    refresh();
+}
+// ---- D103: step input ----------------------------------------------------------------------------
+juce::String MainComponent::stepStatus() const
+{
+    const auto& s = stepInput.settings;
+    const auto key = [this](int id, const char* fallback) { const auto k = commands.shortcut(id); return k.isEmpty() ? juce::String(fallback) : k; };
+    const auto dot = juce::String::fromUTF8(" \xc2\xb7 ");
+    return "Step input" + dot + "1/" + juce::String(s.value) + (s.feel == grid::Feel::triplet ? " triplet" : s.feel == grid::Feel::dotted ? " dotted" : "")
+        + dot + (s.fixedVelocity ? "velocity " + juce::String(s.velocity) : juce::String("keyboard velocity"))
+        + dot + key(command::stepRest, "-") + " rest" + dot + key(command::stepTie, "-") + " tie" + dot + key(command::stepBack, "-") + " back";
+}
+void MainComponent::syncStepControls()
+{
+    const auto& s = stepInput.settings;
+    stepButton.setToggleState(stepInput.active(), juce::dontSendNotification);
+    stepButton.setTooltip(withShortcut("Step input: enter notes and chords from a MIDI keyboard at the playhead", commands.shortcut(command::stepInput)));
+    int index = 0;
+    for (int v = s.value; v > 1; v /= 2) ++index;
+    stepLengthBox.setSelectedItemIndex(index, juce::dontSendNotification);
+    stepTriplet.setToggleState(s.feel == grid::Feel::triplet, juce::dontSendNotification);
+    stepDotted.setToggleState(s.feel == grid::Feel::dotted, juce::dontSendNotification);
+    stepTriplet.setTooltip(withShortcut("Triplet", commands.shortcut(command::stepTriplet)));
+    stepDotted.setTooltip(withShortcut("Dotted", commands.shortcut(command::stepDotted)));
+    stepVelocityButton.setButtonText((s.fixedVelocity ? "Velocity: " + juce::String(s.velocity) : juce::String("Velocity: Keyboard"))
+                                     + juce::String::fromUTF8(" \xe2\x96\xbe"));
+    roll.setStepCursor(stepInput.active() ? std::optional<double>(stepInput.stepLength()) : std::nullopt);
+}
+void MainComponent::setStepSettings(const StepInput::Settings& settings)
+{
+    stepInput.settings = settings;
+    session.setStepInputSettings(StepInput::toJson(settings));
+    syncStepControls();
+    if (stepInput.active()) showStatus(stepStatus());
+}
+void MainComponent::toggleStepInput()
+{
+    if (stepInput.active()) { stopStepInput("Step input off."); return; }
+    if (auto listening = session.startStepListening(); !showResult(listening)) return;
+    if (!showResult(stepInput.start(roll.snapDown(session.positionInBeats())))) { session.stopStepListening(); return; }
+    showStatus(stepStatus());
+    refresh();
+    resized();
+}
+void MainComponent::stopStepInput(const juce::String& reason)
+{
+    if (!stepInput.active()) return;
+    stepInput.stop();
+    session.stopStepListening();
+    if (reason.isNotEmpty()) showStatus(reason);
+    refresh();
+    resized();
+}
+void MainComponent::stepAction(const std::function<juce::Result()>& action)
+{
+    if (showResult(action())) showStatus(stepStatus());
+    refresh();
+}
+void MainComponent::updateStepInput()
+{
+    if (!stepInput.active()) return;
+    if (session.isPlaying() || session.isRecording()) { stopStepInput("Step input off: the transport started."); return; }
+    if (!editorOpen || session.selectedPart() != stepInput.part()) { stopStepInput("Step input off."); return; }
+    bool missed = false;
+    const auto events = session.takeStepEvents(missed);
+    bool wrote = false;
+    for (const auto& e : events)
+    {
+        const auto before = session.positionInBeats();
+        if (auto result = stepInput.note(e); result.failed()) { showStatus(result.getErrorMessage(), true); break; }
+        wrote |= session.positionInBeats() != before;
+    }
+    if (missed) showStatus("Step input missed notes.", true);
+    if (wrote) { showStatus(stepStatus()); refresh(); }
+}
+void MainComponent::showStepVelocityMenu()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&look);
+    const auto& s = stepInput.settings;
+    menu.addItem(juce::PopupMenu::Item("From keyboard").setID(1).setTicked(!s.fixedVelocity));
+    menu.addSectionHeader("Fixed");
+    for (const int v : { 127, 112, 100, 96, 80, 64, 48, 32 })
+        menu.addItem(juce::PopupMenu::Item(juce::String(v)).setID(1000 + v).setTicked(s.fixedVelocity && s.velocity == v));
+    menu.addItem(juce::PopupMenu::Item(juce::String::fromUTF8("Other…")).setID(2));
+    juce::Component::SafePointer<MainComponent> safe(this);
+    menu.showMenuAsync(menuOptions(&stepVelocityButton, {}), [safe](int id)
+    {
+        if (!safe || id == 0) return;
+        auto settings = safe->stepInput.settings;
+        if (id == 1) { settings.fixedVelocity = false; safe->setStepSettings(settings); return; }
+        if (id > 1000) { settings.fixedVelocity = true; settings.velocity = id - 1000; safe->setStepSettings(settings); return; }
+        auto* window = new juce::AlertWindow("Step input velocity", "A fixed velocity for every step, 1-127.", juce::MessageBoxIconType::NoIcon, safe.getComponent());
+        window->addTextEditor("velocity", juce::String(settings.velocity), "Velocity");
+        window->addButton("Set", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
+        {
+            if (!safe || result != 1) return;
+            const auto text = window->getTextEditorContents("velocity").trim();
+            const auto value = text.getIntValue();
+            if (!text.containsOnly("0123456789") || value < 1 || value > 127) { safe->showStatus("Velocity: 1-127.", true); return; }
+            auto settings = safe->stepInput.settings;
+            settings.fixedVelocity = true;
+            settings.velocity = value;
+            safe->setStepSettings(settings);
+        }), true);
+    });
 }
 void MainComponent::stampChord()
 {
@@ -1517,8 +1792,10 @@ void MainComponent::showNoteContextMenu(juce::Point<int> screen)
 {
     juce::PopupMenu menu;
     menu.setLookAndFeel(&look);
-    for (const auto id : { command::quantisePitchToScale, command::splitChordIntoTracks, command::chordTrackFromSelection })
-        if (const auto* entry = commands.find(id))
+    for (const int id : std::initializer_list<int> { command::quantisePitchToScale, command::splitChordIntoTracks, command::chordTrackFromSelection, 0,
+                           command::midiQuantize, command::midiHumanize, command::midiTranspose, command::midiNoteOperator, command::midiStrum })
+        if (id == 0) menu.addSeparator(); // D102: the drawer's functions with its current values
+        else if (const auto* entry = commands.find(id))
         {
             juce::PopupMenu::Item item(entry->name);
             item.itemID = id;
@@ -2356,21 +2633,32 @@ void MainComponent::resized()
     // The board: the shape menu beside the Shape tool, part of its drawing.
     rollShapeMenu.setBounds(x, controlY, 150, style::metrics::controlHeight);
     x += 150 + 8;
-    // D06.3: SCALE and CHORD TONES follow the tools, past a divider: they are view toggles, not tools.
+    // D06.3: SCALE follows the tools, past a divider: they are view toggles, not tools.
     rollToolDivider = { x, toolbarY + 4, 1, style::metrics::toolTarget - 8 };
     x += 9;
-    rollScaleButton.setBounds(x, controlY, 60, style::metrics::controlHeight); x += 60 + 6;
-    rollChordTonesButton.setBounds(x, controlY, 104, style::metrics::controlHeight); x += 104 + 8;
+    rollScaleButton.setBounds(x, controlY, 60, style::metrics::controlHeight); x += 60 + 8;
     auto place = [&](juce::Component& component, int width)
     { component.setBounds(x, controlY, width, style::metrics::controlHeight); x += width + 8; };
     place(snapLabel, 40); place(snapBox, 112); place(feelBox, 92);
-    place(lengthLabel, 52); place(lengthBox, 108); place(legatoButton, 64); place(legatoLabel, 92); place(legatoField, 44);
+    // D103: STEP follows Length. While it is on, its length, feel and velocity take the place of Length,
+    // which step entry does not use, so the row still fits beside the fits. (Legato lives in the drawer.)
+    const bool stepping = stepInput.active();
+    if (!stepping) { place(lengthLabel, 52); place(lengthBox, 108); }
+    place(stepButton, 52);
+    if (stepping)
+    {
+        place(stepLengthBox, 64);
+        stepTriplet.setBounds(x - 4, controlY, 24, style::metrics::controlHeight); x += 24;
+        stepDotted.setBounds(x, controlY, 24, style::metrics::controlHeight); x += 24 + 8;
+        place(stepVelocityButton, 140);
+    }
+    const int toolRowEnd = x;
     closeEditorButton.setBounds(lowerRight - 28, toolbarY, 28, 28);
     rollFitHeightButton.setBounds(closeEditorButton.getX() - 40, toolbarY, 28, 28);
     rollFitWidthButton.setBounds(rollFitHeightButton.getX() - 32, toolbarY, 28, 28);
     {
         // D06.3: the Selection readout sits right-aligned before the fits; on a short row it yields.
-        const int right = rollFitWidthButton.getX() - 12, floor = legatoField.getRight() + 12;
+        const int right = rollFitWidthButton.getX() - 12, floor = toolRowEnd + 4;
         const bool room = right - 52 - 6 - 104 >= floor;
         rollHarmony.setBounds(room ? juce::Rectangle<int>(right - 104, controlY, 104, style::metrics::controlHeight) : juce::Rectangle<int>());
         rollHarmonyCaption.setBounds(room ? juce::Rectangle<int>(right - 104 - 6 - 52, controlY, 52, style::metrics::controlHeight) : juce::Rectangle<int>());
@@ -2430,7 +2718,10 @@ void MainComponent::resized()
     rackEditor.setBounds(mixer.getBounds());
     // The note inspector column keeps the roll's right edge, inside the shared width.
     const int inspectorX = seqX + centreWidth - 218;
-    roll.setBounds(seqX, rollY, std::max(0, centreWidth - 248), getHeight() - rollY - 44);
+    // D102: the drawer takes the editor's left edge, from below the tool row; the roll keeps the rest.
+    const int drawerWidth = functionsDrawer.preferredWidth();
+    functionsDrawer.setBounds(seqX, rollY, drawerWidth, std::max(0, getHeight() - rollY - 44));
+    roll.setBounds(seqX + drawerWidth + 8, rollY, std::max(0, centreWidth - 248 - drawerWidth - 8), getHeight() - rollY - 44);
     if (!visible) return;
     inspectorTitle.setBounds(inspectorX, rollY, 204, 26);
     selectedCount.setBounds(inspectorX, rollY + 27, 204, 26);
@@ -2454,6 +2745,7 @@ void MainComponent::followPlayhead(double beat)
 }
 void MainComponent::timerCallback()
 {
+    updateStepInput();
     session.updateRecordingPreview();
     session.updateChordRecording();
     session.updateCaptureClock();
@@ -3024,6 +3316,7 @@ void MainComponent::syncGridControls()
 void MainComponent::refresh()
 {
     roll.refresh();
+    syncFunctionsDrawer();
     syncHarmonyControls();
     if (markerListWindow)
         if (auto* list = dynamic_cast<MarkerList*>(markerListWindow->getContentComponent()))
@@ -3044,12 +3337,17 @@ void MainComponent::refresh()
     racksButton.setToggleState(visible && racksTab, juce::dontSendNotification);
     editorDivider.setVisible(visible);
     for (auto* control : std::initializer_list<juce::Component*> {
-            &roll, &inspectorTitle, &selectedCount, &help, &duplicateButton, &deleteButton,
+            &roll, &functionsDrawer, &inspectorTitle, &selectedCount, &help, &duplicateButton, &deleteButton,
             &rollSelectButton, &rollDrawButton, &rollPaintButton, &rollEraseButton, &rollCutButton, &rollShapeButton, &rollShapeMenu,
-            &snapLabel, &snapBox, &feelBox, &lengthLabel, &lengthBox, &legatoButton, &legatoLabel, &legatoField,
+            &snapLabel, &snapBox, &feelBox, &lengthLabel, &lengthBox,
             &rollFitWidthButton, &rollFitHeightButton,
-            &rollHarmonyCaption, &rollHarmony, &rollScaleButton, &rollChordTonesButton })
+            &rollHarmonyCaption, &rollHarmony, &rollScaleButton, &stepButton })
         control->setVisible(rollShown);
+    for (auto* control : std::initializer_list<juce::Component*> { &stepLengthBox, &stepTriplet, &stepDotted, &stepVelocityButton })
+        control->setVisible(rollShown && stepInput.active());
+    for (auto* control : std::initializer_list<juce::Component*> { &lengthLabel, &lengthBox })
+        control->setVisible(rollShown && !stepInput.active());
+    syncStepControls();
     for (auto& field : fields) field.setVisible(rollShown);
     for (auto& label : fieldLabels) label.setVisible(rollShown);
     closeEditorButton.setVisible(visible);

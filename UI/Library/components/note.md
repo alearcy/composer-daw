@@ -3,7 +3,7 @@ name: Note
 kind: component
 kit: composer::style::paintNote, NoteState
 status: kit
-tokens: [oxblood, danger, text]
+tokens: [capLight, oxblood, danger, text]
 used-in: [piano-roll, arrangement]
 snapshot: snapshots/kit-gallery.png
 ---
@@ -23,15 +23,13 @@ and the label does not shift when selection changes.
 | --- | --- |
 | normal | Track colour |
 | hovered | Fill lift only |
-| selected | Oxblood selection fill, foreground outline |
+| selected | Roll: track colour with a 1.5-pixel `capLight` (white) outline inside the bounds. Inline in arrangement parts: a `capLight` fill, the other notes in the part's ink at 60 %; no red fill (composer, 2026-11-13: red belongs to out-of-scale rows and danger marks) |
 | primary | Selected plus a 3-pixel resize handle at each end (one note only) |
 | muted | 35 % fill, dimmed label |
 | recordingPreview | Transient oxblood fill with a `danger` outline, replaced by committed notes |
 | ghost | 30 % fill, faint track-colour outline (proposed note under the pointer) |
 
-Extras: outside the chord in force at its start (D06.3, CHORD TONES on), a 45 % fill with a
-1.5-pixel solid `danger` outline (never a new fill colour; selected notes keep the selection);
-outside its track's first Range Guard, a 1.5-pixel dashed `danger` edge; erase target, a
+Extras: outside its track's first Range Guard, a 1.5-pixel dashed `danger` edge; erase target, a
 solid `danger` edge; notes of non-active parts at 70 %; ghost parts at 22 % with no label, never
 hit-tested; take notes the comp doesn't play at 35 %.
 

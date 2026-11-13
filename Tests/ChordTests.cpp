@@ -360,12 +360,6 @@ void pianoRoll()
     require(std::find(union_.begin(), union_.end(), 68) != union_.end(), "Every scale in force over the range counts");
     require(foldedPitches(Fold::used, { cMajor }, { 64, 60, 60 }) == std::vector<int> { 64, 60 }, "Used: the pitches with notes, top first");
     require(foldedPitches(Fold::used, { cMajor }, {}).size() == 128, "Used with no note: every row");
-
-    // Out-of-chord: against the chord in force at the note's start; no chord, nothing is marked.
-    const std::vector<Event> lane { { 1, 0, 4, *parse("G7") } };
-    require(!outOfChord(lane, 1, 65) && outOfChord(lane, 1, 64) && outOfChord(lane, 1, 66), "E and F# are outside G7, F is inside");
-    require(!outOfChord(lane, 5, 64), "After the last chord nothing is outside");
-    require(!outOfChord({ { 1, 0, 4, *parse("C/D") } }, 0, 62), "A slash bass is a chord tone");
 }
 
 // D68: one track per voice, top-down by polyphony.
@@ -423,6 +417,13 @@ void scaleQuantise()
     require(toScale(dMajor, 65) == 64 && toScale(dMajor, 60) == 59 && toScale(dMajor, 62) == 62, "D major: ties go down, degrees stay");
     // A harmonic minor's augmented second (F to G#) leaves G two semitones from F and one from G#.
     require(toScale(aHarmonic, 67) == 68 && toScale(aHarmonic, 66) == 65, "Harmonic minor: the nearest degree, not the lower");
+    // D102 Scale quantize (2026-11-13): Up and Down take the next degree that way, at the edges the nearest.
+    require(toScale(cMajor, 61, ScaleDirection::up) == 62 && toScale(cMajor, 61, ScaleDirection::down) == 60
+                && toScale(aHarmonic, 66, ScaleDirection::up) == 68 && toScale(aHarmonic, 67, ScaleDirection::down) == 65
+                && toScale(cMajor, 62, ScaleDirection::up) == 62 && toScale(cMajor, 61, ScaleDirection::nearest) == 60,
+            "Up and Down move to the next scale pitch; in-scale notes stay");
+    require(toScale(aHarmonic, 127, ScaleDirection::up) == 125 && toScale(dMajor, 0, ScaleDirection::down) == 1,
+            "Past 127 or below 0 the nearest in-range degree is used");
     for (int m = 0; m < modeCount; ++m)
         for (int key = 0; key < 12; ++key)
             for (int p = 0; p < 128; ++p)

@@ -96,6 +96,11 @@ public:
     // The grid value in force at this zoom (Auto resolved), and its step at the part start; 0 = Free.
     int gridValue() const;
     double gridStep() const;
+    // D102: the grid value the roll draws now (Auto resolved at the current zoom).
+    int gridValueInView() const;
+    // D103: the playhead rounded down to the snap grid; and the step cursor's band (none hides it).
+    double snapDown(double absoluteBeat) const;
+    void setStepCursor(std::optional<double> lengthInBeats);
     // Fired when the grid setting or, in Auto, the zoom changes the value in force.
     std::function<void()> onGridChanged;
     // Explicit Durata: re-seeds the proposal the next inserted note will use.
@@ -134,8 +139,6 @@ public:
     void selectAll();
     void deleteSelection();
     void duplicateSelection();
-    // D47: legato on the selected notes, part by part, in one undo step.
-    void legato(int overlapTicks);
     void addNote();
     std::vector<NoteEdit> selectedNotes() const;
     // D49: the note selection is shared with the arrangement's inline parts; it fires onSelectionChanged.
@@ -155,6 +158,8 @@ public:
     // becomes the selection first); the host shows the note commands there.
     std::function<void(juce::Point<int>)> onNoteMenu;
     std::function<bool(const juce::KeyPress&)> onCommandKey;
+    // D102: a key the roll handles itself (not a command) is about to act.
+    std::function<void()> onUserKey;
     // D46: the open-part column and the part commands. The column shows while more than one part
     // is open, unless the composer hid it.
     bool isPartColumnShown() const;
@@ -180,7 +185,6 @@ public:
     std::function<void(juce::Component&)> onFoldMenu;
     void syncFoldButton();
     void toggleScaleRows();
-    void toggleChordTones();
     // The rows shown, top to bottom (all 128 with no fold).
     const std::vector<int>& shownPitches() const { return rowPitches; }
     // D06.3 build (⌃-drag up from a note) and strum (⌃⌥-drag on a chord): the ghosts of a build in
@@ -257,6 +261,10 @@ private:
     std::vector<chord::Event> bandChords;
     static constexpr int chordRowHeight = 16;
     int chordRowTop() const;
+    // D06.3 addition (composer, 2026-11-13): the scale row above the chord band, while the project has
+    // chords or scale changes.
+    bool hasScaleRow() const;
+    int scaleRowTop() const;
     std::vector<NoteEdit> visibleNotes() const;
     double displayLengthInBeats() const;
     // D37: while a preview moves notes left of the part, display them after the new boundary.
@@ -368,6 +376,7 @@ private:
     bool pointerInside = false, pointerAlt = false;
     // noteLength is the visible Durata seed; drawLastLength is Draw's session-local memory.
     double pixelsPerQuarter = 88, noteLength = 1;
+    std::optional<double> stepCursor;
     int rowHeight = 18;
     struct Fit
     {

@@ -52,7 +52,8 @@ struct PianoRoll::Canvas : juce::Component
         const auto shift = owner.displayShiftInBeats();
         const auto project = [partStart, shift](double canvasBeat) { return canvasBeat - shift + partStart; };
         const auto canvas = [partStart, shift](double projectBeat) { return projectBeat + shift - partStart; };
-        // D06.3: rows outside the scale in force are darker, segment by segment along the scale changes.
+        // D06.3: rows outside the scale in force, segment by segment along the scale changes: a faint
+        // red tint and a 3-pixel red edge at the segment's visible left (revised 2026-11-13, option C).
         if (owner.session.chordRollView().scaleRows)
         {
             std::vector<std::pair<double, chord::Scale>> segments { { 0.0, owner.session.scaleAt(0.0) } };
@@ -60,16 +61,28 @@ struct PianoRoll::Canvas : juce::Component
                 if (change.start > chord::epsilon) segments.push_back({ change.start, change.scale });
             const int firstRow = std::max(0, clip.getY() / owner.rowHeight);
             const int lastRow = std::min(owner.rowCount() - 1, clip.getBottom() / owner.rowHeight);
-            g.setColour(style::colours::outOfScale);
+            const auto tint = style::colours::outOfScale.withAlpha(0.05f);
+            const auto visibleLeft = (float) owner.viewport->getViewPositionX();
             for (size_t i = 0; i < segments.size(); ++i)
             {
-                const auto left = std::max((float) clip.getX(), (float) (canvas(segments[i].first) * owner.pixelsPerQuarter));
-                const auto right = i + 1 < segments.size() ? std::min((float) clip.getRight(), (float) (canvas(segments[i + 1].first) * owner.pixelsPerQuarter))
-                                                           : (float) clip.getRight();
+                const auto start = std::max(visibleLeft, (float) (canvas(segments[i].first) * owner.pixelsPerQuarter));
+                const auto end = i + 1 < segments.size() ? (float) (canvas(segments[i + 1].first) * owner.pixelsPerQuarter) : (float) getWidth();
+                const auto left = std::max((float) clip.getX(), start);
+                const auto right = std::min((float) clip.getRight(), end);
                 if (right <= left) continue;
+                const auto edgeRight = std::min(right, std::min(end, start + 3.0f));
                 for (int row = firstRow; row <= lastRow; ++row)
                     if (!chord::inScale(segments[i].second, owner.rowPitches[(size_t) row]))
-                        g.fillRect(left, (float) (row * owner.rowHeight), right - left, (float) owner.rowHeight);
+                    {
+                        const auto y = (float) (row * owner.rowHeight);
+                        g.setColour(tint);
+                        g.fillRect(left, y, right - left, (float) owner.rowHeight);
+                        if (edgeRight > left)
+                        {
+                            g.setColour(style::colours::outOfScale);
+                            g.fillRect(left, y + 1.0f, edgeRight - left, (float) owner.rowHeight - 2.0f);
+                        }
+                    }
             }
         }
         // D39: grid lines restart at every bar; a grid finer than 4 px is left undrawn but still snaps.
@@ -116,8 +129,6 @@ struct PianoRoll::Canvas : juce::Component
         }
         auto notes = owner.visibleNotes();
         const auto partColour = owner.partTrackColour();
-        // D06.3: notes not in the chord in force at their start are marked, the chord band's chords.
-        const bool markOutside = owner.session.chordRollView().chordTones && !owner.bandChords.empty();
         // UI09: notes displaced by a move drag lift: they paint last, over one shared shadow.
         const bool lifting = owner.gesture == Gesture::move && owner.preview.size() == owner.starting.size()
             && !std::equal(owner.preview.begin(), owner.preview.end(), owner.starting.begin(),
@@ -151,9 +162,9 @@ struct PianoRoll::Canvas : juce::Component
             const auto noteColour = owner.noteColour(note.identity);
             auto bounds = owner.noteBounds(note.value).reduced(0.5f, 1.0f);
             if (!bounds.intersects(clip.toFloat())) continue;
-            // Unselected committed notes inherit the part's track colour; selected notes take the
-            // shared selection colour, and transient notes keep their preview role. Only the primary
-            // selected note carries the two handles.
+            // Every note keeps its part's track colour; selected and transient notes add a white
+            // outline (composer, 2026-11-13: no red selection). Only the primary selected note carries
+            // the two handles.
             const bool selected = note.identity.isValid() && owner.isSelected(note.identity);
             const bool primary = selected && note.identity == owner.primaryNote;
             if (note.identity.isValid() && owner.isEraseTarget(note.identity))
@@ -165,27 +176,17 @@ struct PianoRoll::Canvas : juce::Component
                 g.drawRoundedRectangle(bounds, 2, 1.0f);
                 continue;
             }
-            // Selection replaces the track hue on every selected note, not just the primary;
-            // the unselected notes keep their track colour. The primary keeps the two handles.
-            auto fill = (!note.identity.isValid() || selected) ? palette::selection : noteColour;
-            // D66 addition: a note of the edited take that the comp does not play is dimmed (selected: oxblood at 50 %).
+            const bool outlined = !note.identity.isValid() || selected;
+            auto fill = noteColour;
+            // D66 addition: a note of the edited take that the comp does not play is dimmed (selected: 50 %).
             if (note.identity.isValid() && !owner.session.notePlays(note.identity)) fill = fill.withMultipliedAlpha(selected ? 0.5f : 0.35f);
-            const bool outside = markOutside && note.identity.isValid() && !selected
-                && chord::outOfChord(owner.bandChords, partStart + note.value.start, note.value.pitch);
-            if (outside) fill = fill.withMultipliedAlpha(0.45f);
             const auto fg = foregroundOn(fill.isOpaque() ? fill : palette::surface.interpolatedWith(fill.withAlpha(1.0f), fill.getFloatAlpha()));
             g.setColour(fill);
             g.fillRoundedRectangle(bounds, 2);
-            if (outside)
+            if (outlined)
             {
-                // Never a new fill colour (oxblood stays the selection): a faded fill and a danger outline.
-                g.setColour(palette::danger);
+                g.setColour(style::colours::capLight);
                 g.drawRoundedRectangle(bounds.reduced(0.75f), 2.0f, 1.5f);
-            }
-            if (selected)
-            {
-                g.setColour(fg.withAlpha(0.9f));
-                g.drawRoundedRectangle(bounds, 2, 1.0f);
             }
             if (outOfRange(note))
             {
@@ -668,6 +669,29 @@ struct PianoRoll::Ruler : juce::Component
             g.setColour(foregroundOn(colour));
             g.drawText(text, box.reduced(4, 0), juce::Justification::centredLeft, false);
             markerLabels.push_back({ box, m.start });
+        }
+        // The scale row above the chord band (2026-11-13): the scale in force from each change, read-only.
+        if (owner.hasScaleRow())
+        {
+            const auto top = static_cast<float>(owner.scaleRowTop());
+            g.setColour(palette::globalLane);
+            g.fillRect(0.0f, top, static_cast<float>(getWidth()), static_cast<float>(PianoRoll::chordRowHeight));
+            std::vector<std::pair<double, chord::Scale>> segments { { 0.0, owner.session.scaleAt(0.0) } };
+            for (const auto& change : owner.session.scaleChanges())
+                if (change.start > chord::epsilon) segments.push_back({ change.start, change.scale });
+            g.setFont(style::font(10.0f));
+            for (size_t i = 0; i < segments.size(); ++i)
+            {
+                const auto left = static_cast<float>(canvas(segments[i].first) * owner.pixelsPerQuarter - offset);
+                const auto right = i + 1 < segments.size() ? static_cast<float>(canvas(segments[i + 1].first) * owner.pixelsPerQuarter - offset)
+                                                           : static_cast<float>(getWidth());
+                if (right < 0 || left > getWidth()) continue;
+                const juce::Rectangle<float> box(left, top, std::max(2.0f, right - left - 1.0f), static_cast<float>(PianoRoll::chordRowHeight));
+                g.setColour(palette::accent);
+                g.fillRect(box.withWidth(2.0f));
+                g.setColour(palette::secondary);
+                g.drawText(chord::scaleName(segments[i].second), box.withTrimmedLeft(5.0f), juce::Justification::centredLeft, true);
+            }
         }
         // D06.3: the chord band, read-only like the markers: name and numeral over each chord's range.
         if (!owner.bandChords.empty())
@@ -1804,8 +1828,10 @@ void PianoRoll::paint(juce::Graphics& g)
             g.drawText(juce::String(meter.numerator) + "/" + juce::String(meter.denominator),
                        0, row.top, keyWidth - 8, row.height, juce::Justification::centredRight);
     timelineRows::paintCaptions(g, session, rulerBase, { 0, 0, keyWidth, rulerHeight() });
-    if (chordRowTop() > markerRowTop())
+    if (scaleRowTop() > markerRowTop())
         g.drawText("Markers", 8, markerRowTop(), keyWidth - 14, markerRowHeight, juce::Justification::centredRight);
+    if (hasScaleRow())
+        g.drawText("Scale", 8, scaleRowTop(), keyWidth - 14, chordRowHeight, juce::Justification::centredRight);
     if (locatorTop() > chordRowTop())
         g.drawText("Chords", 8, chordRowTop(), keyWidth - 14, chordRowHeight, juce::Justification::centredRight);
     locatorBand::paintCaptions(g, { 0, locatorTop(), keyWidth, locator::bandHeight });
@@ -1941,13 +1967,6 @@ void PianoRoll::toggleScaleRows()
     session.setChordRollView(view);
     repaintAll();
 }
-void PianoRoll::toggleChordTones()
-{
-    auto view = session.chordRollView();
-    view.chordTones = !view.chordTones;
-    session.setChordRollView(view);
-    repaintAll();
-}
 int PianoRoll::pitchNear(float canvasY) const
 {
     if (rowPitches.empty() || !std::isfinite(canvasY)) return 60;
@@ -2069,11 +2088,20 @@ void PianoRoll::paintOverChildren(juce::Graphics& g)
     g.reduceClipRegion(ruler->getX(), 0, ruler->getWidth(), getHeight());
     g.excludeClipRegion(scrollBars->horizontalStrip());
     const auto x = static_cast<float>(leftWidth() + playheadBeat * pixelsPerQuarter - viewport->getViewPositionX());
+    // D103: while step input is on, a translucent accent band one step wide follows the cursor.
+    if (stepCursor)
+    {
+        g.setColour(palette::accent.withAlpha(0.12f));
+        g.fillRect(x, static_cast<float>(noteTop()), static_cast<float>(*stepCursor * pixelsPerQuarter),
+                   static_cast<float>(getHeight() - noteTop()));
+    }
     drawPlayhead(g, x, 0, static_cast<float>(getHeight()), palette::accent);
 }
 
 int PianoRoll::markerRowTop() const { return timecode::rulerHeight(session.rulerRows(), rulerBase); }
-int PianoRoll::chordRowTop() const { return markerRowTop() + (session.markers().empty() ? 0 : markerRowHeight); }
+int PianoRoll::scaleRowTop() const { return markerRowTop() + (session.markers().empty() ? 0 : markerRowHeight); }
+bool PianoRoll::hasScaleRow() const { return !bandChords.empty() || !session.scaleChanges().empty(); }
+int PianoRoll::chordRowTop() const { return scaleRowTop() + (hasScaleRow() ? chordRowHeight : 0); }
 // D06.3: the chord band sits under the marker row while the project has chords.
 int PianoRoll::locatorTop() const { return chordRowTop() + (bandChords.empty() ? 0 : chordRowHeight); }
 int PianoRoll::rulerHeight() const { return locatorTop() + locator::bandHeight; }
@@ -2739,6 +2767,14 @@ double PianoRoll::cellStart(double value, bool bypass) const
 }
 int PianoRoll::gridValue() const { return session.gridValue(session.editorOriginInBeats(), pixelsPerQuarter); }
 double PianoRoll::gridStep() const { return session.gridStep(session.editorOriginInBeats(), pixelsPerQuarter); }
+int PianoRoll::gridValueInView() const { return session.gridValue(session.editorOriginInBeats(), pixelsPerQuarter); }
+double PianoRoll::snapDown(double beat) const { return session.snapToGrid(beat, pixelsPerQuarter, grid::Rounding::down); }
+void PianoRoll::setStepCursor(std::optional<double> length)
+{
+    if (stepCursor == length) return;
+    stepCursor = length;
+    repaint();
+}
 double PianoRoll::activeOffsetInBeats() const { return session.selectedPartStartInBeats() - session.editorOriginInBeats(); }
 double PianoRoll::partEndInBeats() const
 {
@@ -3083,32 +3119,6 @@ void PianoRoll::duplicateSelection()
     if (result.wasOk()) selection = std::move(added);
     refresh(); report(result);
 }
-void PianoRoll::legato(int overlapTicks)
-{
-    cancelGesture();
-    const auto selected = selectedNotes();
-    const auto all = session.notes();
-    std::vector<juce::ValueTree> parts;
-    for (const auto& note : selected)
-        if (const auto part = session.partOfNote(note.identity); std::find(parts.begin(), parts.end(), part) == parts.end())
-            parts.push_back(part);
-    std::vector<NoteEdit> changes;
-    for (const auto& part : parts)
-    {
-        const auto inPart = [&](const std::vector<NoteEdit>& notes)
-        {
-            std::vector<NoteEdit> result;
-            for (const auto& note : notes)
-                if (session.partOfNote(note.identity) == part) result.push_back(note);
-            return result;
-        };
-        for (auto& note : legatoNotes(inPart(selected), inPart(all), overlapTicks / 960.0))
-            changes.push_back(std::move(note));
-    }
-    if (changes.empty()) return;
-    report(session.editNotes(changes));
-    refresh();
-}
 void PianoRoll::addNote()
 {
     const auto length = proposedNoteLength();
@@ -3122,6 +3132,7 @@ bool PianoRoll::handleKey(const juce::KeyPress& key)
 {
     const auto code = key.getKeyCode();
     if (onCommandKey && onCommandKey(key)) return true;
+    if (onUserKey) onUserKey();
     if (code == juce::KeyPress::escapeKey) { cancelGesture(); return true; }
     if (!onCommandKey && code == juce::KeyPress::F6Key) { if (onFocusInspector) onFocusInspector(); return true; }
     if (!onCommandKey && key.getModifiers().isCommandDown())
@@ -3398,9 +3409,11 @@ void PianoRoll::paintBuild(juce::Graphics& g) const
         const auto bounds = noteBounds(built[i]).reduced(0.5f, 1.0f);
         if (built[i].pitch == builtSource[i])
         {
-            // A drawn root: the stroke's own transient note.
-            g.setColour(palette::selection);
+            // A drawn root: the stroke's own transient note (track colour, white outline).
+            g.setColour(partTrackColour());
             g.fillRoundedRectangle(bounds, 2.0f);
+            g.setColour(style::colours::capLight);
+            g.drawRoundedRectangle(bounds.reduced(0.75f), 2.0f, 1.5f);
             continue;
         }
         g.setColour(palette::accent);

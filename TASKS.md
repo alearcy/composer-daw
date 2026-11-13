@@ -22,6 +22,8 @@ A spec in `Specs/` that this list does not link is done.
 
 **7 Chords and composition.** Done.
 
+**7b MIDI functions.** Done.
+
 **8 Audio** — needs its own `UI/` pass before implementation
 - [D05 — Audio editing](Specs/D05-Audio-Editing.md) — import, waveform, move, split, trim
 - [D100 — MIDI tracks and audio tracks](Specs/D100-MIDI-And-Audio-Tracks.md) — two kinds; audio parts play beside the instrument on MIDI tracks; spec and mockup approved

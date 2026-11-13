@@ -25,6 +25,12 @@ Specified 2026-10-30 from the composer interview; implemented 2026-10-30; accept
 9. **Persistence.** The overlap is an application setting: same for every project, kept across
    restarts.
 
+## Revision 2026-11-13 (D102)
+
+Legato moved from the MIDI editor toolbar into the MIDI functions drawer (D102): an Overlap slider and
+Apply with a live preview. The rule, the setting and the command are unchanged; the toolbar button,
+label and field below are retired.
+
 ## Command
 
 **Legato** (Piano Roll), through the registry, the Actions list, Commands search and the Edit menu,

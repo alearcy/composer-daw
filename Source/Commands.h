@@ -132,13 +132,23 @@ enum ID
     // D06.2: from chords to notes, Play via and the inversion lock.
     writeChordsToTrack, stampChord, playChordsViaSelectedTrack, stopChordPlayback, lockChordInversion,
     // D06.3: the piano roll's harmony and the chord track from notes.
-    chordTrackFromSelection, toggleScaleRows, foldOff, foldToScale, foldToUsedNotes, toggleOutOfChordNotes,
+    chordTrackFromSelection, toggleScaleRows, foldOff, foldToScale, foldToUsedNotes,
+    toggleOutOfChordNotes, // Retired (CHORD TONES removed, 2026-11-13): reserve its persisted ID; never register or reuse it.
     // D101: the track band's search (arrangement or mixer) and its "+" creation menu.
     findTrack, showAddTrackMenu,
     // D68: split a chord into one track per note.
     splitChordIntoTracks,
     // D69: scale-constrained pitch quantisation.
-    quantisePitchToScale
+    quantisePitchToScale,
+    // D102: the MIDI functions drawer and its functions.
+    midiFunctions, midiQuantize, midiHumanize, midiTranspose, midiNoteOperator,
+    transposeUpSemitone, transposeDownSemitone, transposeUpOctave, transposeDownOctave,
+    transposeUpDegree, transposeDownDegree,
+    // D103: step input.
+    stepInput, stepRest, stepBack, stepTie, stepDotted, stepTriplet,
+    stepLength1, stepLength2, stepLength4, stepLength8, stepLength16, stepLength32, stepLength64,
+    // D102 addition: the drawer's Strum.
+    midiStrum
 };
 }
 
@@ -173,6 +183,8 @@ public:
     // loading screen); menus grey out and keys do nothing.
     std::function<bool()> suspended;
     std::function<void(juce::String)> onError;
+    // D102: runs before every command (a pending MIDI function preview ends unless the command keeps it).
+    std::function<void(int)> onBeforePerform;
 
 private:
     juce::ApplicationCommandTarget* getNextCommandTarget() override { return nullptr; }

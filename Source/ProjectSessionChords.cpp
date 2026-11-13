@@ -816,33 +816,27 @@ juce::Result ProjectSession::writeChordsToVoiceTracks(const juce::ValueTree& bel
 
 namespace composer
 {
-juce::Result ProjectSession::quantisePitchToScale(const std::vector<juce::ValueTree>& notes, int& moved)
+juce::Result ProjectSession::quantisePitchToScale(const std::vector<juce::ValueTree>& notes, int& moved, chord::ScaleDirection direction)
 {
-    moved = 0;
-    if (!edit) return juce::Result::fail("No composition is open.");
-    if (isRecording()) return juce::Result::fail("Stop recording before quantising pitch.");
-    std::vector<std::pair<te::MidiNote*, int>> changes;
-    bool any = false;
+    MidiFunctionRequest request;
+    request.function = MidiFunction::scaleQuantize;
+    request.scaleDirection = direction;
+    request.notes = notes;
+    return runMidiFunction(request, moved);
+}
+
+int ProjectSession::notesOutsideScale(const std::vector<juce::ValueTree>& notes) const
+{
+    int outside = 0;
     for (const auto& state : notes)
     {
         if (!state.isValid() || !state.hasType(te::IDs::NOTE)) continue;
         auto* part = findPart(partOfNote(state));
         if (!part) continue;
-        auto* note = part->getSequence().getNoteFor(state);
-        if (!note) continue;
-        any = true;
-        const auto scale = scaleAt(part->getContentStartBeat().inBeats() + note->getStartBeat().inBeats());
-        if (const auto pitch = chord::toScale(scale, note->getNoteNumber()); pitch != note->getNoteNumber())
-            if (std::none_of(changes.begin(), changes.end(), [note](const auto& c) { return c.first == note; }))
-                changes.emplace_back(note, pitch);
+        if (auto* note = part->getSequence().getNoteFor(state))
+            if (!chord::inScale(scaleAt(part->getContentStartBeat().inBeats() + note->getStartBeat().inBeats()), note->getNoteNumber()))
+                ++outside;
     }
-    if (!any) return juce::Result::fail("Select notes or MIDI parts to quantise to the scale.");
-    if (changes.empty()) return juce::Result::fail("Every note is already in the scale.");
-    auto& history = edit->getUndoManager();
-    history.beginNewTransaction("Quantise pitch to scale");
-    for (const auto& [note, pitch] : changes) note->setNoteNumber(pitch, &history);
-    moved = static_cast<int>(changes.size());
-    modified = true;
-    return juce::Result::ok();
+    return outside;
 }
 }
