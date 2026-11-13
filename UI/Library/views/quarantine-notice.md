@@ -3,7 +3,7 @@ name: Quarantine notice
 kind: view
 status: app-local
 source: [Source/QuarantineViews.h (QuarantineNotice), Source/MainComponent.cpp (showQuarantineNotice)]
-components: [text-button, icons, caption-and-heading]
+components: [notice-box, text-button, icons, caption-and-heading]
 snapshot: snapshots/quarantine-notice.png
 ---
 
@@ -27,4 +27,5 @@ keeps the one-line form ("2 slots hold quarantined plugins in this project."), w
 report when a plugin is quarantined while the project is open.
 
 ## Do / Don't
-- Don't reuse the box for other warnings without a mockup: it is not a general dialog.
+- The box is the kit [notice box](../components/notice-box.md) since D05, which reuses it for missing audio
+  (approved board). Don't reuse it for other warnings without a mockup: it is not a general dialog.

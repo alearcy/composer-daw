@@ -456,7 +456,7 @@ static void runSingleSplit(const juce::File& directory)
     require(session.loadTrackPreset(validTrack, 0).wasOk(), "D63: a Split on a different imported track is allowed");
     const auto document = directory.getChildFile("D63SingleSplit.composer");
     require(session.save(document).wasOk(), "D63: save valid document");
-    auto xml = juce::XmlDocument::parse(document);
+    auto xml = juce::XmlDocument::parse(projectPackage::editFile(document));
     auto state = juce::ValueTree::fromXml(*xml);
     auto savedTrack = state.getChildWithName(te::IDs::TRACK);
     for (auto plugin : savedTrack)
@@ -467,7 +467,7 @@ static void runSingleSplit(const juce::File& directory)
             savedTrack.appendChild(copy, nullptr);
             break;
         }
-    require(state.createXml()->writeTo(document), "D63: malformed project fixture");
+    require(state.createXml()->writeTo(projectPackage::editFile(document)), "D63: malformed project fixture");
     const auto retained = session.trackIdentity(0);
     require(session.open(document).failed() && session.trackIdentity(0) == retained, "D63: reject invalid project without replacing the current edit");
     require(session.removeRackNodes(newID, { newArt }).wasOk() && session.canAddArticulationSplit(newID),

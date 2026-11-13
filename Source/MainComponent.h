@@ -30,8 +30,11 @@ public:
     void refresh();
     // The piano roll when it shows, else the arrangement timeline: never left on whichever control JUCE picks.
     void focusEditor() { if (roll.isShowing()) roll.focusEditor(); else arrangement.focusTimeline(); }
+    // D05: a document Finder asks to open (double-click, Open With), after the unsaved-changes prompt.
+    void openFromFinder(const juce::File&);
 
 private:
+    friend struct AudioEditingUIChecks;
     friend struct CommandChecks;
     friend struct QuarantineUIChecks;
     friend struct LibrarySnapshotChecks;
@@ -120,6 +123,15 @@ private:
     void retryQuarantinedPlugin();
     void releaseQuarantinedPlugin();
     void showQuarantineNotice();
+    // D05: audio import (the command's file chooser, Browser and Finder drops), its completion report, the
+    // missing-audio notice a project opens with, relinking, and the Browser's audio folders.
+    void chooseAudioToImport();
+    void importAudioFiles(const juce::Array<juce::File>&, const juce::ValueTree& track, double beat);
+    void updateAudioImport();
+    void showRefusedFiles(const ProjectSession::ImportReport&);
+    void showMissingAudioNotice();
+    void relinkMissingAudio();
+    void addAudioFolder();
     void addQuarantineItems(juce::PopupMenu&, const juce::String& pluginIdentifier, int firstItemID);
     void newDocument();
     // D98: the chooser, opening a document through the D97 loading screen, and the recent list's menu.
@@ -399,6 +411,8 @@ private:
     struct PluginFocus { juce::String plugin; juce::ValueTree track; bool anyTrack = false; };
     PluginFocus pluginFocus;
     std::unique_ptr<QuarantineNotice> quarantineNotice;
+    std::unique_ptr<style::NoticeBox> missingAudioNotice;
+    juce::Component::SafePointer<juce::CallOutBox> refusedCallout;
     juce::Component::SafePointer<QuarantineList> quarantineList;
     int statusTicks = 0;
     bool awaitingDecision = false;

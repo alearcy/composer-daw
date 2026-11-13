@@ -33,7 +33,18 @@ public:
     }
     void shutdown() override { window.reset(); }
     void systemRequestedQuit() override { if (window) window->requestClose(); else quit(); }
-    void anotherInstanceStarted(const juce::String&) override { if (window) window->toFront(true); }
+    void anotherInstanceStarted(const juce::String& commandLine) override
+    {
+        if (!window) return;
+        window->toFront(true);
+        // D05: Finder hands over the documents it opens (a package is one document) as quoted paths.
+        for (const auto& path : juce::StringArray::fromTokens(commandLine, true))
+            if (const auto unquoted = path.unquoted(); juce::File::isAbsolutePath(unquoted) && unquoted.endsWithIgnoreCase(".composer"))
+            {
+                window->editor->openFromFinder(juce::File(unquoted));
+                break;
+            }
+    }
 
 private:
     struct Window : juce::DocumentWindow

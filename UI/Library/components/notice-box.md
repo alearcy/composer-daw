@@ -1,0 +1,36 @@
+---
+name: Notice box
+kind: component
+kit: composer::style::NoticeBox, composer::style::NoticeContent
+status: kit
+tokens: [panel, divider, text, secondary, danger, peacock]
+used-in: [quarantine-notice, arrangement]
+snapshot: snapshots/audio-missing-notice.png
+---
+
+# Notice box
+
+## Purpose
+The notice shown once over the workspace when a project opens with something the composer must know about:
+quarantined plugins (D88) and missing audio files (D05). It is not a general dialog.
+
+## Anatomy
+A solid `panel` box, 560 wide and centred, with a 1-pixel `divider` edge and no shadow, padded 16: the
+`warning` glyph (16, `danger`) and the heading at 16 bold; two lines of `secondary` body text; 11-px uppercase
+column captions; one 22-pixel row per entry (first column `danger`, second `text`, third `secondary`), at most
+twelve, then "… and N more"; bottom right a secondary text button and the primary `peacock` button.
+
+## Behaviour
+Return runs the primary button; Escape, a click outside the box or the secondary button closes it (the
+secondary button runs its action first). While it shows it takes the keyboard. The owner keeps the one-line
+form in the status row.
+
+## Code
+```cpp
+style::NoticeContent content;
+content.heading = "1 audio file is missing";
+content.captions = { "File", "Parts", "Last location" };
+content.rows.push_back({ "Room take 2.wav", "Room mics · 1 part", "Audio/ in this project" });
+content.secondary = "Later"; content.primary = juce::String::fromUTF8("Relink… ↩");
+auto box = std::make_unique<style::NoticeBox>(content, nullptr, relink, close);
+```

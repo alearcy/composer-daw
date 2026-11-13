@@ -319,6 +319,37 @@ private:
     int selected = -1;
 };
 
+// D88/D05: the notice shown once over the workspace when a project opens with something the composer must
+// know about (quarantined plugins, missing audio). A solid panel box, 560 wide and centred, with a divider
+// edge and no shadow: the warning glyph and heading, two lines of secondary text, three captioned columns
+// (the first in danger, the second in text, the third in secondary), at most twelve rows then "… and N
+// more", and a secondary and a primary button bottom right. Return runs the primary button; Escape, a click
+// outside the box or the secondary button closes it. While it shows it takes the keyboard.
+struct NoticeContent
+{
+    juce::String title, heading, body, secondary, primary;
+    std::array<juce::String, 3> captions;
+    std::vector<std::array<juce::String, 3>> rows;
+};
+class NoticeBox final : public juce::Component
+{
+public:
+    NoticeBox(NoticeContent, std::function<void()> onSecondary, std::function<void()> onPrimary, std::function<void()> onDismiss);
+    static constexpr int shownRows = 12, width = 560;
+    juce::Rectangle<int> box() const;
+    juce::TextButton& secondaryButton() { return secondary; }
+    juce::TextButton& primaryButton() { return primary; }
+    const NoticeContent& content() const { return notice; }
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
+    bool keyPressed(const juce::KeyPress&) override;
+private:
+    NoticeContent notice;
+    juce::TextButton secondary, primary;
+    std::function<void()> runPrimary, dismiss;
+};
+
 // UI10.6: a menu row that toggles without closing its menu, so several toggles take one visit.
 // Click, Return or Space calls onToggle; the tick reads isTicked on every paint. Escape, a click
 // outside or the menu's own button close the menu as usual. It is painted as every kit menu row.

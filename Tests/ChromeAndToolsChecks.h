@@ -113,10 +113,10 @@ struct ChromeChecks
         main.chooserView->list.selectRow(0);
         require(main.commands.invoke(command::removeRecentSession), "D98: remove the selected entry");
         for (int i = 0; i < 20 && !main.session.recentDocuments().empty(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
-        require(main.session.recentDocuments().empty() && file.existsAsFile() && main.chooserView != nullptr
+        require(main.session.recentDocuments().empty() && projectPackage::exists(file) && main.chooserView != nullptr
                     && main.chooserView->list.getListBoxModel()->getNumRows() == 0, "D98: removal empties the list and keeps the file");
         main.chooserView.reset();
-        require(main.session.save(file).wasOk() && file.deleteFile(), "D97: remember, then remove the document");
+        require(main.session.save(file).wasOk() && file.deleteRecursively(), "D97: remember, then remove the document");
         main.startup();
         require(main.chooserView != nullptr && !main.chooserView->canOpenSelected(), "D98: a missing file is listed but cannot be opened");
         main.chooserView.reset();
@@ -962,6 +962,7 @@ struct ChromeChecks
         const std::vector<int> fileIDs { command::newDocument, command::openDocument,
                                          0, // D98: the Open Recent submenu
                                          command::save, command::saveAs, command::closeDocument, // D99
+                                         command::importAudio, command::relinkMissingAudio, // D05
                                          command::importMidi, command::exportMidi };
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.
         const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,

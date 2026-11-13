@@ -1,4 +1,6 @@
 #include "MainComponent.h"
+#include "ProjectPackage.h"
+#include "AudioImportViews.h"
 #include "GridControls.h"
 #include "AudioInputPermission.h"
 #include "TrackCreationMenu.h"
@@ -256,6 +258,15 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     browser.rackPresets().onInsert = [this](const juce::ValueTree& preset, const juce::String& name) { rackEditor.insertPreset(preset, name); refresh(); };
     browser.pluginList().onInsert = [this](const juce::PluginDescription& plugin) { insertPlugin(plugin); };
     browser.pluginList().onRescan = [this] { commands.invoke(command::discoverPlugins); };
+    // D05: Return or a double-click in the Audio segment imports onto the selected track at the playhead.
+    browser.audioFiles().onImport = [this](const juce::Array<juce::File>& files)
+    {
+        const auto track = session.selectedTrackIdentity();
+        const bool holds = track.isValid() && session.role(track) == ProjectSession::TrackRole::hybrid;
+        importAudioFiles(files, holds ? track : juce::ValueTree(), session.positionInBeats());
+    };
+    browser.audioFiles().onCommand = [this](int id) { commands.invoke(id); };
+    browser.audioFiles().commandShortcut = [this](int id) { return commands.shortcut(id); };
     trackSaver.onResult = [this](const juce::Result& result) { showResult(result); };
     trackSaver.onSaved = [this] { browser.trackPresets().rescan(); };
     session.monitorFx().onChanged = [this] { updateMonitorFx(); };
@@ -349,6 +360,10 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     arrangement.onEmptySpaceMenu = [this](juce::Point<int> screen) { showTrackCreationMenu(screen); };
     arrangement.onTrackPresetDropped = [this](const juce::ValueTree& preset, int index, const juce::String& folder) { insertTrackPreset(preset, index, folder); };
     arrangement.onInstrumentDropped = [this](const juce::ValueTree& track, const juce::PluginDescription& plugin) { dropInstrument(track, plugin); };
+    // D05: Finder and Browser drops of audio files; the progress call-out's Cancel.
+    arrangement.onAudioDropped = [this](const juce::Array<juce::File>& files, const juce::ValueTree& track, double beat)
+    { importAudioFiles(files, track, beat); };
+    arrangement.onCancelImport = [this] { commands.invoke(command::cancelAudioImport); };
     arrangement.onRackPresetDropped = [this](const juce::ValueTree& preset, const juce::String& name, const juce::ValueTree& track, int index, const juce::String& folder)
     { dropRackPreset(preset, name, track, index, folder); };
     mixer.onRackPresetDropped = arrangement.onRackPresetDropped;
@@ -782,6 +797,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         menu.addSubMenu("Open Recent", owner.recentMenu());
         add(command::save); add(command::saveAs);
         add(command::closeDocument, true);
+        add(command::importAudio, true); add(command::relinkMissingAudio); // D05
         add(command::importMidi, true); add(command::exportMidi);
        #if !JUCE_MAC
         // macOS keeps the settings in the app menu; elsewhere File is their menu-bar home.
@@ -2180,7 +2196,7 @@ void MainComponent::showQuarantineNotice()
     // Closed on the next message: a button of the notice is still inside its own click.
     const auto close = [safe]
     {
-        juce::MessageManager::callAsync([safe] { if (safe) { safe->quarantineNotice.reset(); safe->focusEditor(); } });
+        juce::MessageManager::callAsync([safe] { if (safe) { safe->quarantineNotice.reset(); safe->showMissingAudioNotice(); safe->focusEditor(); } });
     };
     quarantineNotice = std::make_unique<QuarantineNotice>(std::move(slots),
         [safe] { if (safe) safe->commands.invoke(command::showQuarantinedPlugins); }, close);
@@ -2190,6 +2206,106 @@ void MainComponent::showQuarantineNotice()
     // After the open's own focus move: Return and Escape belong to the notice while it shows.
     juce::MessageManager::callAsync([safe] { if (safe && safe->quarantineNotice && safe->quarantineNotice->isShowing()) safe->quarantineNotice->grabKeyboardFocus(); });
     showStatus(juce::String(count) + (count == 1 ? " slot holds a quarantined plugin in this project." : " slots hold quarantined plugins in this project."), true);
+}
+void MainComponent::openFromFinder(const juce::File& file) { openRecent(file); }
+// D05: the audio files the File menu's Import Audio… chooses go to the selected audio or MIDI track at the
+// playhead; with no such track selected, each file gets a new audio track.
+void MainComponent::chooseAudioToImport()
+{
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser = std::make_unique<juce::FileChooser>("Import audio", juce::File(), "*.wav;*.aif;*.aiff;*.caf;*.mp3;*.m4a;*.aac;*.flac;*.ogg", true, false, this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                         | juce::FileBrowserComponent::canSelectMultipleItems,
+        [safe](const juce::FileChooser& chosen)
+        {
+            if (!safe || chosen.getResults().isEmpty()) return;
+            const auto track = safe->session.selectedTrackIdentity();
+            const bool holds = track.isValid() && safe->session.role(track) == ProjectSession::TrackRole::hybrid;
+            safe->importAudioFiles(chosen.getResults(), holds ? track : juce::ValueTree(), safe->session.positionInBeats());
+        });
+}
+void MainComponent::importAudioFiles(const juce::Array<juce::File>& files, const juce::ValueTree& track, double beat)
+{
+    if (!showResult(session.importAudio(files, track, std::max(0.0, beat)))) return;
+    arrangement.updatePendingImport();
+}
+void MainComponent::updateAudioImport()
+{
+    if (!session.importing()) return;
+    arrangement.updatePendingImport();
+    const auto report = session.updateAudioImport();
+    if (!report) return;
+    arrangement.updatePendingImport();
+    refresh();
+    showStatus(report->message, !report->refused.empty() || report->message.contains("shorter"));
+    if (!report->refused.empty()) showRefusedFiles(*report);
+}
+void MainComponent::showRefusedFiles(const ProjectSession::ImportReport& report)
+{
+    if (refusedCallout) refusedCallout->dismiss();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    auto view = std::make_unique<RefusedFilesView>(report.refused, report.imported, [safe]
+    { juce::MessageManager::callAsync([safe] { if (safe && safe->refusedCallout) safe->refusedCallout->dismiss(); }); });
+    const auto anchor = arrangement.importAnchor();
+    refusedCallout = &juce::CallOutBox::launchAsynchronously(std::move(view),
+        anchor.isEmpty() ? arrangement.getScreenBounds().withSizeKeepingCentre(1, 1) : anchor, nullptr);
+}
+// D05 board 2: once on open, the notice in the D88 box lists the missing files; Relink… runs the command.
+void MainComponent::showMissingAudioNotice()
+{
+    missingAudioNotice.reset();
+    const auto missing = session.missingAudio();
+    if (missing.empty()) return;
+    style::NoticeContent content;
+    const auto count = static_cast<int>(missing.size());
+    content.title = "Missing audio";
+    content.heading = juce::String(count) + (count == 1 ? " audio file is missing" : " audio files are missing");
+    content.body = "Their parts stay in place and play silence. Relink asks for one file, then looks in the same folder for the "
+                   "others by name. Relinked files are copied into the project.";
+    content.captions = { "File", "Parts", "Last location" };
+    for (const auto& entry : missing)
+        content.rows.push_back({ entry.fileName,
+            entry.tracks.joinIntoString(", ") + juce::String::fromUTF8(" · ") + juce::String(entry.parts) + (entry.parts == 1 ? " part" : " parts"),
+            juce::File::isAbsolutePath(entry.reference) ? juce::File(entry.reference).getParentDirectory().getFullPathName()
+                                                        : entry.reference.upToLastOccurrenceOf("/", true, false) + " in this project" });
+    content.secondary = "Later";
+    content.primary = juce::String::fromUTF8("Relink… ↩");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe]
+    { juce::MessageManager::callAsync([safe] { if (safe) { safe->missingAudioNotice.reset(); safe->focusEditor(); } }); };
+    missingAudioNotice = std::make_unique<style::NoticeBox>(std::move(content), nullptr,
+        [safe] { juce::MessageManager::callAsync([safe] { if (safe) safe->commands.invoke(command::relinkMissingAudio); }); }, close);
+    addAndMakeVisible(*missingAudioNotice);
+    missingAudioNotice->setBounds(getLocalBounds());
+    missingAudioNotice->toFront(true);
+    juce::MessageManager::callAsync([safe] { if (safe && safe->missingAudioNotice && safe->missingAudioNotice->isShowing()) safe->missingAudioNotice->grabKeyboardFocus(); });
+    showStatus(juce::String(count) + (count == 1 ? " audio file is missing in this project." : " audio files are missing in this project."), true);
+}
+void MainComponent::relinkMissingAudio()
+{
+    const auto missing = session.missingAudio();
+    if (missing.empty()) { showStatus("No audio file is missing."); return; }
+    const auto reference = missing.front().reference;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser = std::make_unique<juce::FileChooser>("Locate " + missing.front().fileName, juce::File(),
+                                                  "*.wav;*.aif;*.aiff;*.caf;*.mp3;*.m4a;*.aac;*.flac;*.ogg", true, false, this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe, reference](const juce::FileChooser& chosen)
+        {
+            if (!safe || chosen.getResult() == juce::File()) return;
+            if (safe->showResult(safe->session.relinkMissingAudio(reference, chosen.getResult()))) safe->arrangement.updatePendingImport();
+        });
+}
+void MainComponent::addAudioFolder()
+{
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser = std::make_unique<juce::FileChooser>("Add a folder to the Browser", juce::File(), juce::String(), true, false, this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [safe](const juce::FileChooser& chosen)
+        {
+            if (!safe || chosen.getResult() == juce::File()) return;
+            if (safe->showResult(safe->session.addAudioFolder(chosen.getResult()))) safe->browser.audioFiles().rescan();
+        });
 }
 void MainComponent::openEffectEditor(int slot)
 {
@@ -2535,6 +2651,7 @@ void MainComponent::resized()
     if (commandPalette) commandPalette->setBounds(getLocalBounds());
     if (chooserView) chooserView->setBounds(getLocalBounds());
     if (quarantineNotice) quarantineNotice->setBounds(getLocalBounds());
+    if (missingAudioNotice) missingAudioNotice->setBounds(getLocalBounds());
     if (loadingView) { loadingView->setBounds(getLocalBounds()); loadingView->toFront(false); }
     // One chrome order for every surface: menu row, transport bar, then the editing area.
     const int pad = style::metrics::workspacePadding;
@@ -2745,6 +2862,7 @@ void MainComponent::timerCallback()
     // D65: about 4 Hz; the session copies the input buffer only when it changed.
     if (++captureTicks >= 8) { captureTicks = 0; updateCaptureButton(); }
     session.updateTapState(juce::Time::getMillisecondCounterHiRes() * 0.001);
+    updateAudioImport(); // D05
     if (wasRecording && !session.isRecording()) { wasRecording = false; refresh(); }
     if (session.stopAtProjectEnd()) { refresh(); showStatus("Stopped at the project end"); }
     // 4 ticks at 30 Hz: the 120 ms tap flash.
@@ -3555,6 +3673,7 @@ void MainComponent::documentOpened()
     if (session.pluginWarnings().isNotEmpty()) status.add(session.pluginWarnings());
     showStatus(status.isEmpty() ? "Composition reopened." : status.joinIntoString("\n"), !status.isEmpty());
     showQuarantineNotice();
+    if (!quarantineNotice) showMissingAudioNotice(); // D05: after the quarantine notice when both apply
     // An opened document starts in its editor, with no control selected.
     focusEditor();
 }
@@ -3646,7 +3765,7 @@ void MainComponent::startup()
     const auto crashed = session.interruptedStartupDocument();
     if (crashed != juce::File()) session.markStartupLoad({});
     const auto last = session.lastDocument();
-    if (mode == Mode::reopenLast && crashed == juce::File() && last.existsAsFile())
+    if (mode == Mode::reopenLast && crashed == juce::File() && projectPackage::exists(last))
     {
         openWithLoadingScreen(last, false);
         return;
@@ -3723,7 +3842,7 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
 }
 void MainComponent::openRecent(const juce::File& file)
 {
-    if (!file.existsAsFile()) { showStatus("Not found: " + file.getFullPathName(), true); return; }
+    if (!projectPackage::exists(file)) { showStatus("Not found: " + file.getFullPathName(), true); return; }
     // From the chooser the session behind is the empty launch one; from the menu it may hold work.
     if (chooserView) { openWithLoadingScreen(file, true); return; }
     juce::Component::SafePointer<MainComponent> safe(this);
@@ -3760,7 +3879,7 @@ juce::PopupMenu MainComponent::recentMenu()
     {
         juce::PopupMenu::Item item(recent.file.getFileNameWithoutExtension());
         item.itemID = -1; // JUCE: an action item needs no ID; recent files are data, not registry commands
-        item.isEnabled = recent.file.existsAsFile();
+        item.isEnabled = projectPackage::exists(recent.file);
         item.action = [safe, file = recent.file] { if (safe) safe->openRecent(file); };
         menu.addItem(std::move(item));
     }
@@ -3812,7 +3931,7 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
                 if (saved) { safe->refresh(); safe->showStatus("Composition saved."); }
                 if (completion) completion(saved);
             };
-            if (file != original && file.existsAsFile())
+            if (file != original && file.exists())
                 safe->messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
                     .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Replace the document?")
                     .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())

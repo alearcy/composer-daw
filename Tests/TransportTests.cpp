@@ -35,6 +35,7 @@ static void pump(int milliseconds)
 void checkTrackStatePlayback();
 void checkLatencyPlayback();
 void checkTrackKindPlayback();
+void checkAudioEditingPlayback();
 void checkPlaybackStartup();
 #include "TapTempoChecks.h"
 #include "ConductorChecks.h"
@@ -442,6 +443,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--play-startup")
         {
             checkPlaybackStartup();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-editing")
+        {
+            checkAudioEditingPlayback();
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--track-kinds")

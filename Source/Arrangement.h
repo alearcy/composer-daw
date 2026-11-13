@@ -4,6 +4,7 @@
 #include "ZoomScrollBars.h"
 #include "AutomationLane.h"
 #include "AutomationControls.h"
+#include "AudioImportViews.h"
 
 namespace composer
 {
@@ -145,6 +146,13 @@ public:
     // D94: a track preset dropped between rows (at that index, in that folder) and an instrument dropped on a channel's header.
     std::function<void(const juce::ValueTree& preset, int beforeTrackIndex, const juce::String& folder)> onTrackPresetDropped;
     std::function<void(const juce::ValueTree& track, const juce::PluginDescription&)> onInstrumentDropped;
+    // D05: audio files dropped from Finder or the Browser: the first on `track` (invalid: new tracks at the
+    // end), at `beat`; and the progress call-out's Cancel.
+    std::function<void(const juce::Array<juce::File>&, const juce::ValueTree& track, double beat)> onAudioDropped;
+    std::function<void()> onCancelImport;
+    // D05: follows the session's pending import (parts, progress call-out); the screen area of its first part.
+    void updatePendingImport();
+    juce::Rectangle<int> importAnchor() const;
     // A rack template or preset: dropped on a channel (valid track) it joins its chain, else it makes a track
     // at that index and folder.
     std::function<void(const juce::ValueTree& preset, const juce::String& name, const juce::ValueTree& track, int beforeTrackIndex, const juce::String& folder)> onRackPresetDropped;
@@ -173,6 +181,20 @@ private:
     friend struct TakesChecks;
     friend struct ChordChecks; // D06.2: the timeline as a drop target for chords
     friend struct TrackKindChecks; // D100: empty-space gestures and the track menu
+    friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
+    // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
+    juce::Rectangle<float> partBounds(const PartInfo&) const;
+    bool audioTrimBandAt(juce::Point<float>) const;
+    juce::ValueTree trimmingAudioPart() const;
+    double audioTrimPreview() const;
+    juce::String audioTrimReadout() const;
+    struct AudioDropState { bool active = false; juce::ValueTree track; size_t files = 0; double beat = 0; juce::String refusal; };
+    AudioDropState audioDropState() const;
+    juce::FileDragAndDropTarget& fileDropTarget();
+    ImportProgressView& importProgressView() { return importProgress; }
+    double timelineScale() const;
+    float timelineX(double beat) const;
+    bool audioThumbnailsReady() const;
     // D61 check hooks: the timeline component and its automation geometry, read only.
     juce::Component& timelineView() const;
     int automationRow(const juce::ValueTree& track, const juce::String& key) const;
@@ -256,6 +278,8 @@ private:
     };
     ScrollingViewport viewport;
     std::unique_ptr<Timeline> timeline;
+    // D05: the import call-out, above the timeline (and its ghost rows), hung from the first pending part.
+    ImportProgressView importProgress;
     // Declared after the timeline: it listens to it, so it goes first.
     ZoomScrollBars scrollBars { *this, viewport, "arrangement" };
     std::vector<PartInfo> displayed;

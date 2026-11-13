@@ -25,8 +25,7 @@ A spec in `Specs/` that this list does not link is done.
 **7b MIDI functions.** Done.
 
 **8 Audio** — needs its own `UI/` pass before implementation
-- [D05 — Audio editing](Specs/D05-Audio-Editing.md) — import, waveform, move, split, trim
-- [D100 — MIDI tracks and audio tracks](Specs/D100-MIDI-And-Audio-Tracks.md) — two kinds; audio parts play beside the instrument on MIDI tracks; implemented, listening and hand-driven GUI acceptance open
+- [D05 — Audio editing](Specs/D05-Audio-Editing.md) — project package, import, waveform, move, split, trim; implemented, listening and hand-driven gestures open
 - D70 — Fades and crossfades: edge drag, modifier curve, equal gain/power
 - D71 — Part-edge time stretch for MIDI and audio
 - D72 — Strip silence, normalise, reverse

@@ -34,6 +34,8 @@ void MainComponent::initialiseCommands()
     const auto key = [](int code, int modifiers = 0) { return juce::KeyPress(code, modifiers, 0); };
     const auto editable = [this] { return commandContext() != CommandContext::text; };
     const auto hasPart = [this, editable] { return editable() && session.selectedPart().isValid(); };
+    // D05: the arrangement's part actions (copy, duplicate, delete, rename) also act on audio parts.
+    const auto hasArrangementPart = [this, editable] { return editable() && session.activeArrangementPart().isValid(); };
     const auto hasTrack = [this, editable] { return editable() && session.selectedTrackIdentity().isValid(); };
     // D100: MIDI-track actions (instrument, MIDI input, MIDI parts) and audio-track actions (audio input);
     // FX returns, buses and the master are neither.
@@ -45,9 +47,9 @@ void MainComponent::initialiseCommands()
         const auto context = commandContext();
         return hasPart() && ((editorOpen && context == CommandContext::notes) || context == CommandContext::inlineNotes);
     };
-    const auto selection = [this, hasPart, notes]
+    const auto selection = [this, hasArrangementPart, notes]
     {
-        return notes() ? !roll.selectedNotes().empty() : hasPart() && commandContext() == CommandContext::parts;
+        return notes() ? !roll.selectedNotes().empty() : hasArrangementPart() && commandContext() == CommandContext::parts;
     };
     const auto arrange = [this](int id) { return [this, id] { arrangement.performCommand(id); }; };
     std::vector<Commands::Entry> entries;
@@ -581,6 +583,16 @@ void MainComponent::initialiseCommands()
         [] { if (auto* header = SidechainHeader::front()) header->toggle(); },
         [] { auto* header = SidechainHeader::front(); return header != nullptr && header->canToggle(); });
     add(command::removeInstrument, "Remove track instrument", "Instrument", "Remove selected track plugin", {key(juce::KeyPress::backspaceKey, cmd | alt)}, [this] { showResult(session.removeInstrument()); refresh(); }, [this, midiTrack] { return midiTrack() && session.instrumentName() != "None"; });
+    // D05: audio import and missing media.
+    add(command::importAudio, juce::String::fromUTF8("Import Audio…"), "File",
+        "Import audio files (WAV, AIFF, CAF, MP3, M4A, FLAC, Ogg) onto the selected track at the playhead; with no audio or MIDI track selected, each file gets a new audio track",
+        {}, [this] { chooseAudioToImport(); }, [this, editable] { return editable() && !session.importing() && !session.isRecording(); });
+    add(command::relinkMissingAudio, juce::String::fromUTF8("Relink Missing Audio…"), "File",
+        "Locate a missing audio file; the other missing files are looked for by name in the same folder and copied into the project",
+        {}, [this] { relinkMissingAudio(); }, [this, editable] { return editable() && !session.importing() && !session.missingAudio().empty(); });
+    add(command::cancelAudioImport, "Cancel audio import", "File", "Stop the running audio import or relink and remove what it wrote", {},
+        [this] { session.cancelAudioImport(); arrangement.updatePendingImport(); refresh(); showStatus("Audio import cancelled."); },
+        [this] { return session.importing(); });
     add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); });
     add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
     add(command::addTrack, "New MIDI Track", "Track", "Create a MIDI track: an instrument slot, a MIDI input, MIDI parts and audio parts beside the instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
@@ -795,7 +807,7 @@ void MainComponent::initialiseCommands()
                                              || (commandContext() == CommandContext::markers && arrangement.markerHasSelection())
                                              || (commandContext() == CommandContext::chords && arrangement.chordHasSelection()); });
     add(command::renamePart, "Rename selected part", "Arrangement", "Edit the selected part name inline; Enter commits, Escape cancels",
-        {key(juce::KeyPress::F2Key, shift)}, arrange(command::renamePart), hasPart);
+        {key(juce::KeyPress::F2Key, shift)}, arrange(command::renamePart), hasArrangementPart);
     add(command::paste, "Paste at playhead", "Edit", "Paste the copied part onto the selected track, or copied controller or automation points into the focused lane",
         {key('V', cmd)}, [this]
     {
@@ -1035,6 +1047,24 @@ void MainComponent::initialiseCommands()
         [this] { showBrowser(Browser::racks); }, editable);
     add(command::browserPlugins, "Browser: Plugins", "View", "Show the Browser on the installed plugins", {},
         [this] { showBrowser(Browser::plugins); }, editable);
+    add(command::browserAudio, "Browser: Audio", "View", "Show the Browser on the audio files of the folders you added", {},
+        [this] { showBrowser(Browser::audio); }, editable);
+    add(command::browserAddAudioFolder, juce::String::fromUTF8("Browser: Add audio folder…"), "View",
+        "Add a folder to the Browser's Audio segment; folders are yours and stay in every project", {},
+        [this] { addAudioFolder(); }, editable);
+    add(command::browserRemoveAudioFolder, "Browser: Remove audio folder", "View",
+        "Remove the selected top-level folder from the Audio segment; no file is touched", {},
+        [this]
+        {
+            const auto folder = browser.audioFiles().targetFolder();
+            if (showResult(session.removeAudioFolder(folder))) { browser.audioFiles().rescan(); showStatus("Removed " + folder.getFileName() + " from the Browser; no file was touched."); }
+        },
+        [this, editable] { return editable() && browser.audioFiles().targetFolder() != juce::File(); });
+    add(command::browserRescanAudioFolder, "Browser: Rescan audio folder", "View", "Read the selected folder's audio files again", {},
+        [this] { browser.audioFiles().rescan(); }, [this, editable] { return editable() && browser.audioFiles().targetFolder() != juce::File(); });
+    add(command::browserShowAudioFolder, "Browser: Show audio folder in Finder", "View", "Reveal the selected folder in Finder", {},
+        [this] { browser.audioFiles().targetFolder().revealToUser(); },
+        [this, editable] { return editable() && browser.audioFiles().targetFolder().isDirectory(); });
     add(command::saveTrackPreset, juce::String::fromUTF8("Tracks: Save track as preset…"), "Tracks",
         "Save the selected track, or the selected folder with its tracks, to a category of the track library", {},
         [this] { saveTrackPreset(); }, [this, editable] { return editable() && canSaveTrackPreset(); });

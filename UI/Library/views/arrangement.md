@@ -3,8 +3,8 @@ name: Arrangement
 kind: view
 kit: paintFolderPreview, folderPartBounds, paintGlobalHeader, trackBandHeight, SearchField, paintMatchHighlight, paintRangeOverlay, paintLiftShadow, paintNote
 status: mixed
-source: [Source/Arrangement.cpp, Source/ArrangementLane.cpp, Source/MarkerLanes.cpp, Source/ChordLane.cpp, Source/TempoLane.h]
-components: [note, range-overlay, shadows, chip, colour-picker, scroll-zoom-bars, search-field, menus]
+source: [Source/Arrangement.cpp, Source/ArrangementLane.cpp, Source/MarkerLanes.cpp, Source/ChordLane.cpp, Source/TempoLane.h, Source/AudioImportViews.h]
+components: [note, range-overlay, shadows, chip, colour-picker, scroll-zoom-bars, search-field, menus, notice-box, callout]
 views: [track-header, timeline-rulers, track-lanes, tool-row, chord-lane]
 snapshot: snapshots/arrangement.png
 ---
@@ -34,6 +34,39 @@ from a 6-pixel end band in whole beats (Alt free); a trim that would cut a note 
 status message. Folder stripes carry members' parts as dimmed miniatures (45 %), one band per
 member, clipped to the stripe, never editable. A Select drag from empty space draws the
 [range overlay](../components/range-overlay.md). Parts lift with a shadow while dragged.
+
+## Audio parts (D05)
+Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYYRVLAejvM). Snapshots:
+`snapshots/audio-parts.png`, `audio-trim.png`, `audio-drop.png`, `audio-import-progress.png`, `audio-refused.png`,
+`audio-missing-notice.png`.
+- An audio part keeps the part grammar: track-colour fill, the 11-px name top left in `foregroundFor(fill)`,
+  the same 1-pixel selection outline as a MIDI part. The waveform replaces the notes, in `foregroundFor(fill)`
+  at 75 %, in the area under the name. From the Big height (76) upward a stereo file shows each channel in
+  its own half with a faint seam (the same ink at 25 %); below that every channel draws over one area.
+- **Missing file**: the track colour at 20 % with a 1-pixel outline in the track colour, no waveform, the
+  `warning` glyph (11 px, `danger`), the name in `text` and " · Not found" in `danger`; from 34 px of height
+  a second line "Plays silence · Relink Missing Audio…" in 10-px `secondary`.
+- **Trim**: the left and right 6-pixel bands of an audio part resize it (Alt free). While the left edge drags,
+  the audio being cut away shows at 22 % of the track colour with its waveform at 55 %, and a `peacock` readout
+  chip (10 px, 18 high, 21 px above the part) reads "Start h:mm:ss.mmm · offset +s.sss s". Neither edge passes
+  the file's start or end.
+- **Drops** (Finder, Browser Audio): the target lane gets a 1.5-pixel `accent` outline; a 2-pixel `accent` bar
+  marks the start from the first ghost to the last; each file is a dashed `accent` ghost (10 % fill) as long as
+  its audio, captioned name · h:mm:ss.s. Files beyond the first sit on "New audio track" ghost rows (Normal
+  height, `background`, a dashed `barLine` header with the audio glyph) directly below the target, or below the
+  last track over empty space. With several files a `field` badge by the pointer reads "N files · bar B". Over a
+  track that refuses audio there is no ghost: a `field` chip by the pointer gives the reason in `danger`, which
+  the status line repeats on drop.
+- **Pending import**: each file waits at its place with the track colour at 30 % and a 55 % progress fill.
+  After half a second the import call-out (`ImportProgressView`, 380 wide, panel with a divider edge and an
+  arrow at the first pending part, kept inside the visible timeline, above the timeline in the arrangement)
+  lists each file with its state and a groove for the running one, and Cancel import (Escape).
+- **Refused files** after an import: a call-out (`RefusedFilesView`) with the warning glyph, "N files were not
+  imported", how many did, FILE (`danger`) and REASON (`secondary`) rows and the primary OK.
+- **Missing audio on open**: the kit [notice box](../components/notice-box.md) lists FILE, PARTS and LAST
+  LOCATION with Later and the primary Relink… (Return); the status row keeps the one-line form.
+- An audio part's menu has Copy, Rename Part..., Duplicate, Delete and Paste only; double-click selects it and
+  opens no editor.
 
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse

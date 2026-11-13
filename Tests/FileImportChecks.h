@@ -60,11 +60,11 @@ inline void checkXmlFileImports(const juce::File& directory)
     const auto original = directory.getChildFile("XmlOriginal.composer");
     require(session.save(original).wasOk(), "XML safety: save original");
     const auto part = session.selectedPart();
-    const auto originalBytes = original.loadFileAsString();
+    const auto originalBytes = projectPackage::editFile(original).loadFileAsString();
     const auto unchanged = [&]
     {
         require(session.selectedPart() == part && session.file() == original && !session.isModified()
-            && original.loadFileAsString() == originalBytes, "Rejected XML preserves the current and saved document");
+            && projectPackage::editFile(original).loadFileAsString() == originalBytes, "Rejected XML preserves the current and saved document");
     };
     const auto writeXml = [](const juce::File& file, const juce::String& text, int encoding)
     {

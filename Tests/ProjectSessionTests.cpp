@@ -1,3 +1,4 @@
+#include "ProjectPackage.h"
 #include "NoteGestures.h"
 #include "NotePreview.h"
 #include "InlineNotes.h"
@@ -79,6 +80,8 @@ void require(bool condition, const char* message)
 #include "ArticulationLaneChecks.h"
 #include "TakesChecks.h"
 #include "FileImportChecks.h"
+#include "AudioEditingChecks.h"
+#include "AudioEditingUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
 
@@ -99,6 +102,19 @@ int main(int argc, char** argv)
         if (argc > 2 && juce::String(argv[1]) == "--library-snapshots")
         {
             composer::LibrarySnapshotChecks::run(directory, juce::File(argv[2]));
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-editing")
+        {
+            composer::AudioEditingChecks::run(directory);
+            directory.getChildFile("Locked").setReadOnly(false);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-editing-ui")
+        {
+            composer::AudioEditingUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }
@@ -520,7 +536,7 @@ int main(int argc, char** argv)
             require(session.editNotes({session.notes()[0], session.notes()[0]}).failed(), "Reject repeated identity");
             auto beforeSave = session.notes();
             const auto file = directory.getChildFile("Phrase.composer");
-            require(session.save(file).wasOk() && file.existsAsFile() && !session.isModified(), "Atomic save");
+            require(session.save(file).wasOk() && projectPackage::exists(file) && !session.isModified(), "Atomic save");
             // D97: the saved document is the one launch reopens; the setting and the crash mark are per computer.
             using Mode = ProjectSession::StartupMode;
             require(session.lastDocument() == file && session.startupMode() == Mode::chooser,
@@ -553,7 +569,7 @@ int main(int argc, char** argv)
                             && std::none_of(recents.begin(), recents.end(), [&](const auto& r) { return r.file == file; }),
                         "D98: reopening moves an entry to the top without duplicating it; the oldest drop off");
                 require(session.removeRecentDocument(extra[11]).wasOk() && session.recentDocuments().size() == 9
-                            && extra[11].existsAsFile() && session.removeRecentDocument(extra[11]).failed(),
+                            && projectPackage::exists(extra[11]) && session.removeRecentDocument(extra[11]).failed(),
                         "D98: removing an entry keeps the file and a second removal fails");
                 require(session.clearRecentDocuments().wasOk() && session.recentDocuments().empty()
                             && session.lastDocument() == juce::File(), "D98: clearing empties the list");
@@ -586,7 +602,7 @@ int main(int argc, char** argv)
                 require(ProjectSession::activePlugins(directory.getChildFile("Missing.composer")).empty(), "D97: a missing file lists nothing");
             }
             juce::MemoryBlock savedBytes;
-            require(file.loadFileAsData(savedBytes), "Read saved bytes");
+            require(projectPackage::editFile(file).loadFileAsData(savedBytes), "Read saved bytes");
             require(session.newComposition(false).wasOk() && session.parts().empty() && session.musicalTrackCount() == 0,
                     "A new document has no track and no part");
             require(session.newComposition().wasOk() && session.notes().empty(), "Replace with empty document");
@@ -602,7 +618,7 @@ int main(int argc, char** argv)
             require(session.save(directory.getChildFile("missing/sub/No.composer")).failed()
                         && session.file() == file, "Failed save preserves current path");
             juce::MemoryBlock afterFailure;
-            require(file.loadFileAsData(afterFailure) && afterFailure == savedBytes, "Failed save preserves existing file");
+            require(projectPackage::editFile(file).loadFileAsData(afterFailure) && afterFailure == savedBytes, "Failed save preserves existing file");
             for (auto bad : std::vector<NoteValue> { {-1,1,60,80}, {0,0,60,80}, {0,1,-1,80},
                                                     {0,1,60,0}, {0,1,60,128} })
                 require(session.addNotes({bad}, identities).failed(), "Reject invalid note input");
@@ -867,7 +883,7 @@ int main(int argc, char** argv)
             require(session.exportMidi(directory.getChildFile("missing/sub/No.mid")).failed()
                         && session.selectedPart() == identity, "Failed MIDI export preserves project");
             // A schema-1 document must remain readable, while future schemas must not replace the current edit.
-            auto xml = juce::XmlDocument::parse(project);
+            auto xml = juce::XmlDocument::parse(projectPackage::editFile(project));
             require(xml != nullptr, "Read project XML");
             xml->setAttribute("composerSchemaVersion", 1);
             const auto legacy = directory.getChildFile("Legacy.composer");
@@ -952,7 +968,7 @@ int main(int argc, char** argv)
             ProjectSession session(directory);
             const auto file = directory.getChildFile("Hybrid.composer");
             require(session.save(file).wasOk(), "Save hybrid base");
-            auto xml = juce::XmlDocument::parse(file);
+            auto xml = juce::XmlDocument::parse(projectPackage::editFile(file));
             auto* track = xml->getChildByName("TRACK");
             require(track != nullptr, "Native audio track");
             auto* audio = track->createNewChildElement("AUDIOCLIP");
@@ -968,11 +984,15 @@ int main(int argc, char** argv)
             plugin->setAttribute("filename", "/missing/Absent.vst3");
             plugin->setAttribute("composerInstrument", 1);
             plugin->setAttribute("state", "opaque-preset-state");
-            require(xml->writeTo(file) && session.open(file).wasOk(), "Open mixed MIDI/audio with missing instrument");
-            require(session.parts().size() == 1 && session.instrumentName().contains("missing")
+            require(xml->writeTo(projectPackage::editFile(file)) && session.open(file).wasOk(), "Open mixed MIDI/audio with missing instrument");
+            const auto listed = session.parts();
+            // D05: the audio clip is listed as an audio part, marked missing; the MIDI part stays the only MIDI one.
+            require(listed.size() == 2 && std::count_if(listed.begin(), listed.end(), [](const auto& p) { return !p.audio; }) == 1
+                && std::any_of(listed.begin(), listed.end(), [](const auto& p) { return p.audio && p.missing; })
+                && session.instrumentName().contains("missing")
                 && session.pluginWarnings().contains("Absent"), "Missing instrument visible with recovery guidance");
             require(session.save(file).wasOk(), "Resave missing instrument and audio");
-            xml = juce::XmlDocument::parse(file);
+            xml = juce::XmlDocument::parse(projectPackage::editFile(file));
             track = xml->getChildByName("TRACK");
             audio = track->getChildByName("AUDIOCLIP");
             require(audio && audio->getDoubleAttribute("start") == 2 && audio->getDoubleAttribute("length") == 1.5
@@ -997,7 +1017,7 @@ int main(int argc, char** argv)
                 && tracktion::getAudioTracks(fixtureEdit)[0]->getOutput().getOutputDeviceID() == "D11 preserved route",
                 "Restore hybrid audio, routing and instrument");
             require(session.save(file).wasOk(), "Save restored hybrid track");
-            xml = juce::XmlDocument::parse(file);
+            xml = juce::XmlDocument::parse(projectPackage::editFile(file));
             retained = false;
             for (auto* child : xml->getChildByName("TRACK")->getChildIterator())
                 if (child->hasTagName("PLUGIN") && child->getStringAttribute("name") == "Absent instrument fixture")
@@ -1006,7 +1026,7 @@ int main(int argc, char** argv)
             require(session.removeInstrument().wasOk() && session.instrumentName() == "None", "Remove missing instrument");
             require(session.undo() && session.instrumentName().contains("Absent"), "Undo restores missing instrument");
             require(session.redo() && session.instrumentName() == "None", "Redo removes instrument");
-            xml = juce::XmlDocument::parse(file);
+            xml = juce::XmlDocument::parse(projectPackage::editFile(file));
             xml->getChildByName("TRACK")->getChildByName("AUDIOCLIP")->setAttribute("length", -1.0);
             const auto invalid = directory.getChildFile("InvalidAudio.composer");
             require(xml->writeTo(invalid) && session.open(invalid).failed() && session.selectedPart() == identity,

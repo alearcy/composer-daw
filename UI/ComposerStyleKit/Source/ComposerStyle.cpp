@@ -839,6 +839,92 @@ bool ToggleMenuItem::keyPressed(const juce::KeyPress& key)
     return false;
 }
 
+NoticeBox::NoticeBox(NoticeContent content, std::function<void()> onSecondary, std::function<void()> onPrimary, std::function<void()> onDismiss)
+    : notice(std::move(content)), runPrimary(std::move(onPrimary)), dismiss(std::move(onDismiss))
+{
+    setTitle(notice.title);
+    setWantsKeyboardFocus(true);
+    secondary.setButtonText(notice.secondary);
+    secondary.onClick = [this, run = std::move(onSecondary)] { const auto done = dismiss; if (run) run(); if (done) done(); };
+    primary.setButtonText(notice.primary);
+    primary.setColour(juce::TextButton::buttonColourId, colours::peacock);
+    primary.onClick = [this] { const auto run = runPrimary; const auto done = dismiss; if (run) run(); if (done) done(); };
+    for (auto* button : { &secondary, &primary }) { button->setWantsKeyboardFocus(false); addAndMakeVisible(*button); }
+}
+juce::Rectangle<int> NoticeBox::box() const
+{
+    const int count = static_cast<int>(notice.rows.size());
+    const int rows = std::min(count, shownRows) + (count > shownRows ? 1 : 0);
+    return getLocalBounds().withSizeKeepingCentre(std::min(width, getWidth() - 24), 16 + 24 + 8 + 40 + 12 + 18 + rows * 22 + 16 + 24 + 16);
+}
+void NoticeBox::resized()
+{
+    auto buttons = box().reduced(16).removeFromBottom(24);
+    const auto widthOf = [](const juce::TextButton& b)
+    { return std::max(96, juce::roundToInt(juce::GlyphArrangement::getStringWidth(font(), b.getButtonText())) + 40); };
+    primary.setBounds(buttons.removeFromRight(widthOf(primary)));
+    buttons.removeFromRight(8);
+    secondary.setBounds(buttons.removeFromRight(widthOf(secondary)));
+}
+void NoticeBox::paint(juce::Graphics& g)
+{
+    const auto frame = box();
+    g.setColour(colours::panel);
+    g.fillRect(frame);
+    g.setColour(colours::divider);
+    g.drawRect(frame, 1);
+    auto area = frame.reduced(16);
+    auto title = area.removeFromTop(24);
+    drawIcon(g, Icon::warning, title.removeFromLeft(16).withSizeKeepingCentre(16, 16).toFloat(), colours::danger);
+    title.removeFromLeft(8);
+    g.setColour(colours::text);
+    g.setFont(font(metrics::heading).boldened());
+    g.drawText(notice.heading, title, juce::Justification::centredLeft, true);
+    area.removeFromTop(8);
+    g.setColour(colours::secondary);
+    g.setFont(font());
+    g.drawFittedText(notice.body, area.removeFromTop(40), juce::Justification::topLeft, 2, 1.0f);
+    area.removeFromTop(12);
+    const auto columns = [](juce::Rectangle<int> row)
+    {
+        row = row.reduced(8, 0);
+        std::array<juce::Rectangle<int>, 3> cells;
+        cells[0] = row.removeFromLeft(150); row.removeFromLeft(12);
+        cells[1] = row.removeFromLeft(170); row.removeFromLeft(12);
+        cells[2] = row;
+        return cells;
+    };
+    g.setFont(font(metrics::small));
+    const auto heads = columns(area.removeFromTop(18));
+    for (size_t i = 0; i < 3; ++i) g.drawText(notice.captions[i].toUpperCase(), heads[i], juce::Justification::centredLeft, true);
+    g.setFont(font());
+    const int count = static_cast<int>(notice.rows.size());
+    for (int i = 0; i < std::min(count, shownRows); ++i)
+    {
+        const auto cells = columns(area.removeFromTop(22));
+        const auto& row = notice.rows[static_cast<size_t>(i)];
+        g.setColour(colours::danger);    g.drawText(row[0], cells[0], juce::Justification::centredLeft, true);
+        g.setColour(colours::text);      g.drawText(row[1], cells[1], juce::Justification::centredLeft, true);
+        g.setColour(colours::secondary); g.drawText(row[2], cells[2], juce::Justification::centredLeft, true);
+    }
+    if (count > shownRows)
+    {
+        g.setColour(colours::secondary);
+        g.drawText(juce::String::fromUTF8("\xe2\x80\xa6 and ") + juce::String(count - shownRows) + " more",
+                   area.removeFromTop(22).reduced(8, 0), juce::Justification::centredLeft, true);
+    }
+}
+void NoticeBox::mouseDown(const juce::MouseEvent& event)
+{
+    if (!box().contains(event.getPosition())) { const auto done = dismiss; if (done) done(); }
+}
+bool NoticeBox::keyPressed(const juce::KeyPress& key)
+{
+    if (key.getKeyCode() == juce::KeyPress::returnKey) { if (primary.onClick) primary.onClick(); return true; }
+    if (key.getKeyCode() == juce::KeyPress::escapeKey) { const auto done = dismiss; if (done) done(); }
+    return true; // modal while shown
+}
+
 SegmentedControl::SegmentedControl(const juce::StringArray& labels)
 {
     const int count = labels.size();

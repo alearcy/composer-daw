@@ -107,7 +107,7 @@ struct TrackKindChecks
             state.setProperty("composerAudioMonitor", true, nullptr);
         }
         const auto legacyFile = directory.getChildFile("TrackKindsLegacy.composer");
-        require(session.save(legacyFile).wasOk() && !legacyFile.loadFileAsString().contains(trackKind::property),
+        require(session.save(legacyFile).wasOk() && !projectPackage::editFile(legacyFile).loadFileAsString().contains(trackKind::property),
                 "The fixture is a document saved before track kinds");
         require(session.open(legacyFile).wasOk(), "Open the older document");
         const int count = session.trackNames().size();
@@ -180,8 +180,9 @@ struct TrackKindChecks
         const std::vector<std::pair<int, juce::String>> expected {
             { command::addTrack, "New MIDI Track" }, { command::addAudioTrack, "New Audio Track" }, { command::addFxTrack, "New FX Track" },
             { command::addBusTrack, "New Bus Track" }, { command::newFolder, "New Folder" },
-            { command::addMultipleTracks, juce::String::fromUTF8("Add Multiple Tracks\xe2\x80\xa6") } };
-        require(rows == expected, "The empty-space menu lists the six creation rows in the approved order");
+            { command::addMultipleTracks, juce::String::fromUTF8("Add Multiple Tracks\xe2\x80\xa6") },
+            { command::importAudio, juce::String::fromUTF8("Import Audio\xe2\x80\xa6") } }; // D05
+        require(rows == expected, "The empty-space menu lists the six creation rows in the approved order, then D05's Import Audio");
         for (juce::PopupMenu::MenuItemIterator it(creation); it.next();)
             if (!it.getItem().isSeparator)
                 require(it.getItem().shortcutKeyDescription == main.commands.shortcut(it.getItem().itemID), "Each row shows its live binding");

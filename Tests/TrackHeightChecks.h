@@ -129,7 +129,7 @@ static void checkTrackHeights(const juce::File& directory)
         && juce::File("/tmp/d18-heights.png").replaceWithData(out.getData(), out.getDataSize()),
         "Render all five heights");
     require(session.notes(part).empty(), "Reopening invalidates old clip identity safely");
-    auto xml = juce::XmlDocument::parse(file);
+    auto xml = juce::XmlDocument::parse(projectPackage::editFile(file));
     require(xml != nullptr, "Read legacy height fixture");
     xml->setAttribute("composerSchemaVersion", 1);
     int index = 0;

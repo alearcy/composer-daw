@@ -2470,7 +2470,7 @@ ProjectSession::BrowserView ProjectSession::browserView() const
     auto& properties = engine->getPropertyStorage().getPropertiesFile();
     BrowserView view;
     view.width = juce::jlimit(200, 400, properties.getIntValue("browserWidth", view.width));
-    view.segment = juce::jlimit(0, 2, properties.getIntValue("browserSegment", view.segment));
+    view.segment = juce::jlimit(0, 3, properties.getIntValue("browserSegment", view.segment));
     return view;
 }
 
@@ -2478,7 +2478,7 @@ void ProjectSession::setBrowserView(BrowserView view)
 {
     auto& properties = engine->getPropertyStorage().getPropertiesFile();
     properties.setValue("browserWidth", juce::jlimit(200, 400, view.width));
-    properties.setValue("browserSegment", juce::jlimit(0, 2, view.segment));
+    properties.setValue("browserSegment", juce::jlimit(0, 3, view.segment));
 }
 
 juce::StringArray ProjectSession::favouritePlugins() const

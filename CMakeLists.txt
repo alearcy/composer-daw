@@ -37,7 +37,7 @@ set(TRACKTION_ENGINE_SOURCE_DIR "" CACHE PATH "Path to a Tracktion Engine checko
 if(TRACKTION_ENGINE_SOURCE_DIR)
     add_subdirectory(Research/TracktionProbe)
     include(cmake/TracktionMidiSafety.cmake)
-    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp)
+    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/AudioMedia.cpp)
     if(APPLE)
         target_sources(ComposerSession PRIVATE Source/AudioInputPermission.mm)
         target_link_libraries(ComposerSession PUBLIC "-framework AVFoundation")
@@ -52,12 +52,30 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     juce_add_gui_app(ComposerDAWApp PRODUCT_NAME "Composer DAW"
         BUNDLE_ID "com.arcidiaco.composerdaw" COMPANY_NAME "Alessandro Arcidiaco"
         MICROPHONE_PERMISSION_ENABLED TRUE
-        MICROPHONE_PERMISSION_TEXT "Monitor explicitly selected audio-interface inputs on your tracks.")
-    target_sources(ComposerDAWApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp)
+        MICROPHONE_PERMISSION_TEXT "Monitor explicitly selected audio-interface inputs on your tracks."
+        # D05: a .composer document is a package (a folder Finder shows as one file).
+        PLIST_TO_MERGE [[<plist><dict>
+            <key>CFBundleDocumentTypes</key><array><dict>
+                <key>CFBundleTypeName</key><string>Composer Project</string>
+                <key>CFBundleTypeRole</key><string>Editor</string>
+                <key>LSHandlerRank</key><string>Owner</string>
+                <key>LSTypeIsPackage</key><true/>
+                <key>LSItemContentTypes</key><array><string>com.arcidiaco.composerdaw.project</string></array>
+            </dict></array>
+            <key>UTExportedTypeDeclarations</key><array><dict>
+                <key>UTTypeIdentifier</key><string>com.arcidiaco.composerdaw.project</string>
+                <key>UTTypeDescription</key><string>Composer Project</string>
+                <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.composite-content</string></array>
+                <key>UTTypeTagSpecification</key><dict>
+                    <key>public.filename-extension</key><array><string>composer</string></array>
+                </dict>
+            </dict></array>
+        </dict></plist>]])
+    target_sources(ComposerDAWApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp)
     target_link_libraries(ComposerDAWApp PRIVATE ComposerSession Composer::Style)
     if(BUILD_TESTING)
         juce_add_console_app(ProjectSessionTests PRODUCT_NAME "Composer Session Tests")
-        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp)
+        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp)
         target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style)
         add_test(NAME ProjectSession COMMAND ProjectSessionTests)
         set_tests_properties(ProjectSession PROPERTIES TIMEOUT 90)
@@ -67,6 +85,11 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         add_test(NAME Quarantine COMMAND ProjectSessionTests --quarantine)
         add_test(NAME TrackKindsSession COMMAND ProjectSessionTests --track-kinds)
         set_tests_properties(TrackKindsSession PROPERTIES TIMEOUT 60)
+        add_test(NAME AudioEditingSession COMMAND ProjectSessionTests --audio-editing)
+        set_tests_properties(AudioEditingSession PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
+        # The window checks share the app's existing construction-time assertions, like the ProjectSession test.
+        add_test(NAME AudioEditingUI COMMAND ProjectSessionTests --audio-editing-ui)
+        set_tests_properties(AudioEditingUI PROPERTIES TIMEOUT 90)
         add_test(NAME FileImports COMMAND ProjectSessionTests --file-imports)
         set_tests_properties(FileImports PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         add_test(NAME D63Provenance COMMAND ProjectSessionTests --d63-provenance)
@@ -83,6 +106,8 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         add_test(NAME Transport COMMAND TransportTests)
         add_test(NAME PlaybackStartup COMMAND TransportTests --play-startup)
         add_test(NAME TrackKinds COMMAND TransportTests --track-kinds)
+        add_test(NAME AudioEditingPlayback COMMAND TransportTests --audio-editing)
+        set_tests_properties(AudioEditingPlayback PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         set_tests_properties(TrackKinds PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         # F06: ~27 s alone, so 60 s leaves room under ctest -j; any JUCE/Tracktion assertion fails the run.
         set_tests_properties(Transport PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")

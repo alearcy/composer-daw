@@ -5,7 +5,7 @@ Importable C++/JUCE rendering kit for the Composer DAW dark direction developed 
 ## Contents
 
 - `Source/ComposerStyle.h/.cpp`: semantic colours, muted track palette, exact layout metrics, vector icons (tools, transport and settings), tool-glyph mouse cursors, borderless glyph buttons (Select/Draw/Paint/Erase and back-to-start/play/stop/record/loop), a drawn transport bar, a flat in-window menu bar in the custom LookAndFeel, tactile faders and pan knobs, track/folder/note/channel/meter painters.
-- UI10 shared controls in the same files: `PowerButton`, `TapButton`, `SlotButton`, `TrackStateButton` (glyph lamps), `MuteSoloButton`, `ModChip`, `DetachButton`, `TextToggle`, `SegmentedControl` and `WidthKnob`; the `LookAndFeel` honours a button's own text colour. See `../Library/`.
+- UI10 shared controls in the same files: `PowerButton`, `TapButton`, `SlotButton`, `TrackStateButton` (glyph lamps), `MuteSoloButton`, `ModChip`, `DetachButton`, `TextToggle`, `SegmentedControl` and `WidthKnob`; the `LookAndFeel` honours a button's own text colour. D05 adds `NoticeBox` (the once-on-open notice of D88 and of missing audio). See `../Library/`.
 - Piano-roll pack in the same files: semitone keybed, tiered grid and ruler, playhead, six note states, velocity lane, user-addable MIDI controller lanes with continuous/switch shapes, lane headers and lane-stack geometry.
 - `tokens.json`: portable palette and metrics, checked against compiled C++.
 - The UI library lives one level up, in `../Library/`; the kit is not a second copy of it.

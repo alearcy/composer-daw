@@ -150,7 +150,10 @@ enum ID
     // D102 addition: the drawer's Strum.
     midiStrum,
     // D100: two track kinds; addTrack (above) creates the MIDI track.
-    addAudioTrack
+    addAudioTrack,
+    // D05: audio import, missing media and the Browser's Audio segment.
+    importAudio, relinkMissingAudio, cancelAudioImport,
+    browserAudio, browserAddAudioFolder, browserRemoveAudioFolder, browserRescanAudioFolder, browserShowAudioFolder
 };
 }
 

@@ -20,6 +20,7 @@
 #include "MonitorFx.h"
 #include "ArticulationDirections.h"
 #include "RetrospectiveCapture.h"
+#include "AudioMedia.h"
 #include "MidiTakes.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <vector>
@@ -59,6 +60,8 @@ struct PartInfo
     juce::String name;
     int track = 0;
     double start = 0, length = 16;
+    // D05: an audio part (a Tracktion wave clip, locked to real time); missing when its file is not found.
+    bool audio = false, missing = false;
 };
 
 struct NoteEdit
@@ -1409,6 +1412,73 @@ public:
     juce::Result duplicatePart(const juce::ValueTree&);
     juce::Result deletePart(const juce::ValueTree&);
     juce::Result renamePart(const juce::ValueTree&, const juce::String&);
+    // D05 audio parts. They share the arrangement's part operations above (select, move, resize, split,
+    // copy, paste, duplicate, delete, rename); only the MIDI editor and note operations skip them.
+    struct AudioPartView
+    {
+        juce::String reference;  // as stored: "Audio/<file>" inside the package
+        juce::File file;         // resolved against the media root
+        double startSeconds = 0, lengthSeconds = 0, offsetSeconds = 0, sourceSeconds = 0;
+        bool missing = false;
+    };
+    std::optional<AudioPartView> audioPart(const juce::ValueTree&) const;
+    bool isAudioPart(const juce::ValueTree& identity) const { return audioPart(identity).has_value(); }
+    // Every selected part, MIDI and audio, in arrangement order. selectedParts() keeps the MIDI ones.
+    std::vector<juce::ValueTree> selectedArrangementParts() const;
+    // The part the arrangement's part keys act on: the active MIDI part, else the first selected audio part.
+    juce::ValueTree activeArrangementPart() const;
+    // D05 trim of an audio part's left edge: the start moves and the offset into the file follows, so the
+    // audio stays where it is in time. Never before the file's start, never past the part's end.
+    juce::Result trimPartStart(const juce::ValueTree&, double startBeat);
+    // The folder whose Audio/ holds this document's media: its package, or the untitled media folder.
+    juce::File mediaRoot() const;
+    // D05 import: copies or converts the files off the message thread, then adds one part per file in
+    // one undo step. The first file goes on `track` (an audio or MIDI track), the others on new audio
+    // tracks directly below it; with no track every file gets a new audio track at the end. Refused files
+    // are reported when the import completes; it fails at once only when nothing can be imported.
+    juce::Result importAudio(const juce::Array<juce::File>&, const juce::ValueTree& track, double startBeat);
+    struct PendingImport
+    {
+        struct Item
+        {
+            juce::String name;
+            double seconds = 0;
+            int row = 0;  // 0: the target track, k: the k-th new track below it
+            audioMedia::ImportJob::Stage stage = audioMedia::ImportJob::Stage::waiting;
+            float progress = 0;
+        };
+        juce::ValueTree track; // invalid: every item on a new track after the last one
+        double startBeat = 0, startedMs = 0;
+        bool relink = false;
+        std::vector<Item> items;
+    };
+    std::optional<PendingImport> pendingImport() const;
+    bool importing() const { return audioImportJob != nullptr; }
+    void cancelAudioImport();
+    struct ImportReport
+    {
+        std::vector<std::pair<juce::String, juce::String>> refused; // file name, reason
+        int imported = 0;
+        bool relink = false, cancelled = false;
+        juce::String message; // the status line
+    };
+    // Message thread, polled: finishes a completed import (its parts, one undo step) and reports it once.
+    std::optional<ImportReport> updateAudioImport();
+    // D05 missing media: one entry per stored reference no file answers to.
+    struct MissingAudio
+    {
+        juce::String reference, fileName;
+        int parts = 0;
+        juce::StringArray tracks;
+    };
+    std::vector<MissingAudio> missingAudio() const;
+    // Locates `reference` at `replacement`, then the other missing files by name in the same folder; the
+    // found files are copied into the project like an import and every part using them is relinked.
+    juce::Result relinkMissingAudio(const juce::String& reference, const juce::File& replacement);
+    // D05: the Browser's Audio segment folders: per-user settings, never project data.
+    juce::Array<juce::File> audioFolders() const;
+    juce::Result addAudioFolder(const juce::File&);
+    juce::Result removeAudioFolder(const juce::File&);
     std::vector<directions::Direction> articulationDirections(const juce::ValueTree& part) const;
     std::optional<directions::Part> articulationPart(const juce::ValueTree&) const;
     double articulationSourceOrigin(const juce::ValueTree&) const;
@@ -1809,6 +1879,32 @@ private:
     juce::ValueTree activeTrack, trackAnchor;
     std::vector<juce::ValueTree> trackSelection;
     juce::File documentFile;
+    // D05: media of a document that has no package yet (untitled or legacy flat); moved into the
+    // package by the first save and removed with the session or the next document.
+    mutable juce::File untitledMedia;
+    void installMediaResolver(tracktion::Edit&);
+    void adoptMediaRoot(const juce::File& previousRoot);
+    void forgetUntitledMedia();
+    // parts() runs on every paint and pointer move: whether a stored reference has a file is checked at most
+    // twice a second per reference, and at once after an import, a relink or a change of media root.
+    bool mediaMissing(const juce::String& reference) const;
+    mutable std::map<juce::String, std::pair<bool, double>> mediaPresence;
+    juce::File audioClipboardFile; // D05: the file the copied audio part plays, so a paste never picks another
+    std::unique_ptr<audioMedia::ImportJob> audioImportJob;
+    std::optional<PendingImport> audioImportPlan;
+    std::vector<std::pair<juce::String, juce::String>> audioImportRefused;
+    std::vector<juce::String> audioImportReplaces; // relink: the stored reference each file answers to
+    ImportReport completeAudioImport();
+    tracktion::Clip* findAnyPart(const juce::ValueTree&) const;
+    tracktion::WaveAudioClip* findAudioPart(const juce::ValueTree&) const;
+    // D05: tempo and meter edits keep audio parts in real time; restores what Tracktion's remap moved.
+    struct AudioTimeLock
+    {
+        explicit AudioTimeLock(tracktion::Edit&);
+        ~AudioTimeLock();
+        tracktion::Edit& edit;
+        std::vector<std::pair<tracktion::Clip::Ptr, tracktion::ClipPosition>> positions;
+    };
     bool modified = false, playbackInitialised = false;
     // Plugins whose editor window was created since the last save, open or new document: only their flushed
     // state can differ because of the composer.

@@ -177,7 +177,7 @@ static void checkTrackRouting(const juce::File& directory, const juce::File& ren
 
     // ---- Missing destination stays visibly unresolved ----------------------
     const auto broken = directory.getChildFile("RoutingMissingBus.composer");
-    auto xml = juce::XmlDocument::parse(file);
+    auto xml = juce::XmlDocument::parse(projectPackage::editFile(file));
     require(xml != nullptr, "Parse saved routing document");
     for (int i = xml->getNumChildElements(); --i >= 0;)
         if (auto* child = xml->getChildElement(i); child->hasTagName("TRACK")

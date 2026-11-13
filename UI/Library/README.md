@@ -112,6 +112,7 @@ Code. Omit a section only when it would be empty.
 | [menus](components/menus.md) | Context, pop-up and menu-bar menus | kit |
 | [list-row](components/list-row.md) | Rows in browser, playlist, pickers, chooser | app-local |
 | [callout](components/callout.md) | Anchored editing pop-over | app-local |
+| [notice-box](components/notice-box.md) | Once-on-open notice: quarantined plugins, missing audio | kit |
 | [colour-picker](components/colour-picker.md) | The one colour chooser | app-local |
 | [scroll-zoom-bars](components/scroll-zoom-bars.md) | Scroll bars with zoom buttons | mixed |
 | [tabs](components/tabs.md) | Tab buttons | kit |
@@ -133,7 +134,7 @@ Code. Omit a section only when it would be empty.
 | [transport-bar](views/transport-bar.md) | Global transport |
 | [tool-row](views/tool-row.md) | Editing tools, snap, fit buttons |
 | [track-header](views/track-header.md) | Track, folder, bus, FX and master rows |
-| [arrangement](views/arrangement.md) | Timeline, parts, folders, pinned and global bands |
+| [arrangement](views/arrangement.md) | Timeline, MIDI and audio parts, drops, folders, pinned and global bands |
 | [timeline-rulers](views/timeline-rulers.md) | Timeline rows and locator band |
 | [chord-lane](views/chord-lane.md) | D06 Chords lane, scale row, chord editor and Write chords to track |
 | [track-lanes](views/track-lanes.md) | Automation, take and macro lanes under a track |
@@ -145,7 +146,7 @@ Code. Omit a section only when it would be empty.
 | [mixer](views/mixer.md) | Mixer bank and strips |
 | [fx-rack](views/fx-rack.md) | FX Racks tab: boxes, nodes, cables, macros, modulators |
 | [plugin-window](views/plugin-window.md) | Plugin editor host and sidechain bar |
-| [side-drawers](views/side-drawers.md) | Browser, Playlist, Monitor FX |
+| [side-drawers](views/side-drawers.md) | Browser (Tracks, Racks, Plugins, Audio), Playlist, Monitor FX |
 | [settings](views/settings.md) | Settings window |
 | [startup](views/startup.md) | Session chooser and loading screen |
 | [command-palette](views/command-palette.md) | Commands search |

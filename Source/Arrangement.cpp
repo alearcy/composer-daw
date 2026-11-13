@@ -19,6 +19,9 @@
 #include "AutomationControls.h"
 #include "PresetList.h"
 #include "PluginList.h"
+#include "AudioFileList.h"
+#include "AudioImportViews.h"
+#include "AudioMedia.h"
 #include "MonitorButtonState.h"
 #include "TrackFilter.h"
 #include <charconv>
@@ -43,7 +46,7 @@ juce::KeyPress partShortcut(int action)
     }
 }
 }
-struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTarget
+struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTarget, juce::FileDragAndDropTarget, juce::ChangeListener
 {
     explicit Timeline(Arrangement& a)
         : lane(a.session, a.session.viewZoom().arrangementPixelsPerBeat, rulerBase),
@@ -2109,9 +2112,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         hoverVelocity(e.position);
         if (owner.tool == Arrangement::Tool::cut) repaint();
-        const bool partEnd = resizingPart.isValid() || (owner.tool != Arrangement::Tool::paint
-            && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut && partEndAt(e.position).has_value()
-            && !inlineAreaAt(e.position));
+        const bool partEnd = resizingPart.isValid() || trimmingPart.isValid() || (owner.tool != Arrangement::Tool::paint
+            && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut
+            && (partEndAt(e.position).has_value() || partStartAt(e.position).has_value()) && !inlineAreaAt(e.position));
         if (inLocatorBand(e.position))
         {
             setMouseCursor(locatorBand::cursor(owner.session, locatorRow(e.position), e.position.x,
@@ -2283,7 +2286,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         paintAutomationLanes(g, area);
         paintTakeLanes(g, area);
-        const auto selection = owner.session.selectedParts();
+        const auto selection = owner.session.selectedArrangementParts();
         const auto contains = [](const std::vector<juce::ValueTree>& list, const juce::ValueTree& id)
         { return std::find(list.begin(), list.end(), id) != list.end(); };
         // UI09: parts displaced by a move drag lift: they paint last, over one shared shadow.
@@ -2316,16 +2319,24 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 style::paintLiftShadow(g, lifted);
             }
             if (resizingPart.isValid() && part.identity == resizingPart) part.length = partResizePreview;
-            const auto rect = bounds(part);
-            if (!rect.intersects(area.toFloat())) continue;
+            if (!bounds(part).intersects(area.toFloat()) && !(trimmingPart.isValid() && part.identity == trimmingPart)) continue;
             // Parts inherit their track's colour, including parts created, recorded, imported,
             // duplicated, pasted or moved onto the track; the default is the palette's first colour.
             const auto colour = owner.session.trackColour(owner.session.trackIdentity(part.track));
+            if (trimmingPart.isValid() && part.identity == trimmingPart)
+            {
+                // D05: the left trim's preview; the audio being cut away shows at 22 % on the canvas.
+                const auto end = part.start + part.length;
+                if (trimPreview > part.start) paintTrimmedAway(g, part, colour);
+                part.start = trimPreview;
+                part.length = end - trimPreview;
+            }
+            const auto rect = bounds(part);
             // Selection keeps the track colour and adds an outline; the hue is never replaced.
-            g.setColour(colour);
+            g.setColour(part.missing ? colour.withAlpha(0.20f) : colour);
             g.fillRoundedRectangle(rect, 2);
-            g.setColour(foregroundOn(colour));
-            if (selected) g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+            g.setColour(part.missing ? colour : foregroundOn(colour));
+            if (selected || part.missing) g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
             if (isEraseTarget(part.identity))
             {
                 // Erase strokes show what will disappear before one undoable commit.
@@ -2335,6 +2346,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
                 continue;
             }
+            if (part.audio) { paintAudioPart(g, part, rect, colour); continue; }
             g.setFont(11.0f);
             g.drawText(part.name, juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2,
                        std::max(0.0f, rect.getWidth() - 14), 13).toNearestInt(), juce::Justification::centredLeft);
@@ -2757,7 +2769,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     dragging = false;
                     // D46: double-clicking a selected part opens the whole selection with it active.
                     if (!owner.session.setActivePart(part.identity)) owner.session.selectPart(part.identity);
-                    if (owner.onOpenEditor) owner.onOpenEditor();
+                    // D05: an audio part has no editor in this version.
+                    if (!part.audio && owner.onOpenEditor) owner.onOpenEditor();
                     return;
                 }
         // D100: double-click on empty track-column space creates a MIDI track (Cmd+click an audio track).
@@ -3055,6 +3068,22 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             repaint();
             return;
         }
+        if (const auto start = partStartAt(e.position))
+        {
+            // D05: an audio part's left edge trims: the start moves and the file offset follows.
+            partKeyboardTarget = true;
+            owner.session.selectPart(start->identity);
+            if (owner.onChanged) owner.onChanged();
+            const auto view = owner.session.audioPart(start->identity);
+            if (!view) return;
+            trimmingPart = start->identity;
+            trimOriginal = trimPreview = start->start;
+            trimEnd = start->start + start->length;
+            trimEarliest = owner.session.beatAtSeconds(std::max(0.0, view->startSeconds - view->offsetSeconds));
+            trimDownX = e.position.x;
+            setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
         if (const auto end = partEndAt(e.position))
         {
             partKeyboardTarget = true;
@@ -3065,6 +3094,15 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             partResizeStart = end->start;
             partResizeOriginal = partResizePreview = end->length;
             partResizeDownX = e.position.x;
+            partResizeLimits.reset();
+            // D05: an audio part's end stays inside its file (and cannot grow while the file is missing).
+            if (const auto view = owner.session.audioPart(end->identity))
+            {
+                const auto fileEnd = view->missing ? view->startSeconds + view->lengthSeconds
+                                                   : view->startSeconds - view->offsetSeconds + view->sourceSeconds;
+                partResizeLimits = std::make_pair(owner.session.beatAtSeconds(view->startSeconds + 0.01) - end->start,
+                                                  std::max(end->length, owner.session.beatAtSeconds(fileEnd) - end->start));
+            }
             setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
             return;
         }
@@ -3088,7 +3126,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 previewTrack = moving.track;
                 // Pressing a part of a multi-selection keeps it for a group drag; a click without a
                 // drag collapses the selection to that part on release.
-                const bool group = owner.session.isPartSelected(moving.identity) && owner.session.selectedParts().size() > 1;
+                const bool group = owner.session.isPartSelected(moving.identity) && owner.session.selectedArrangementParts().size() > 1;
                 if (group) owner.session.setActivePart(moving.identity);
                 else owner.session.selectPart(moving.identity);
                 if (owner.onChanged) owner.onChanged();
@@ -3168,10 +3206,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 owner.confirmDeleteTracks(owner.session.selectedTrackIdentities());
                 return true;
             }
-            if (action != 5 && (!partKeyboardTarget || !owner.session.selectedPart().isValid())) return false;
+            if (action != 5 && (!partKeyboardTarget || !owner.session.activeArrangementPart().isValid())) return false;
             if (action == 5 && (!owner.session.canPastePart() || !owner.session.selectedTrackIdentity().isValid())) return false;
             cancel();
-            owner.performPartAction(action, owner.session.selectedPart(), owner.session.selectedTrackIdentity(),
+            owner.performPartAction(action, owner.session.activeArrangementPart(), owner.session.selectedTrackIdentity(),
                                     owner.session.positionInBeats());
             if (action == 3 || action == 5) partKeyboardTarget = true;
             return true;
@@ -3223,10 +3261,25 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             lane.repaint();
             return;
         }
+        if (trimmingPart.isValid())
+        {
+            auto start = trimOriginal + (e.position.x - trimDownX) / scale;
+            if (!e.mods.isAltDown()) start = owner.session.snapToGrid(start, scale);
+            trimPreview = std::clamp(start, std::min(trimEarliest, trimOriginal), std::max(trimEarliest, trimEnd - 1.0 / 960.0));
+            // The peacock readout: the new start and the offset into the file.
+            if (const auto view = owner.session.audioPart(trimmingPart))
+            {
+                const auto seconds = owner.session.secondsAtBeat(trimPreview);
+                trimReadout = "Start " + clockText(seconds) + juce::String::fromUTF8(" · offset +")
+                            + juce::String(std::max(0.0, view->offsetSeconds + seconds - view->startSeconds), 3) + " s";
+            }
+            repaint();
+            return;
+        }
         if (resizingPart.isValid())
         {
-            const auto minimumEnd = partResizeStart + 1.0;
-            const auto maximumEnd = std::max(minimumEnd, 1000000.0);
+            const auto minimumEnd = partResizeStart + (partResizeLimits ? partResizeLimits->first : 1.0);
+            const auto maximumEnd = std::max(minimumEnd, partResizeLimits ? partResizeStart + partResizeLimits->second : 1000000.0);
             auto end = partResizeStart + partResizeOriginal + (e.position.x - partResizeDownX) / scale;
             // D39: the project grid at the sequencer scale; Alt bypasses it.
             if (!e.mods.isAltDown()) end = owner.session.snapToGrid(end, scale);
@@ -3375,6 +3428,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             else if (!painted.empty()) owner.apply(owner.session.addParts(painted));
             return;
         }
+        if (trimmingPart.isValid())
+        {
+            const auto target = std::exchange(trimmingPart, {});
+            const auto start = trimPreview;
+            repaint();
+            if (std::abs(start - trimOriginal) > 1.0e-9) owner.apply(owner.session.trimPartStart(target, start));
+            return;
+        }
         if (resizingPart.isValid())
         {
             const auto target = resizingPart;
@@ -3412,7 +3473,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             marqueeRect = {};
             repaint();
             if (hits.empty()) return;
-            auto selection = marqueeExtend ? owner.session.selectedParts() : std::vector<juce::ValueTree>{};
+            auto selection = marqueeExtend ? owner.session.selectedArrangementParts() : std::vector<juce::ValueTree>{};
             for (const auto& hit : hits)
                 if (std::find(selection.begin(), selection.end(), hit) == selection.end()) selection.push_back(hit);
             owner.session.selectParts(selection, marqueeExtend ? owner.session.selectedPart() : hits.front());
@@ -3430,7 +3491,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 owner.session.selectPart(moving.identity);
                 if (owner.onChanged) owner.onChanged();
             }
-            else owner.apply(owner.session.moveParts(owner.session.selectedParts(), previewTrack - moving.track,
+            else owner.apply(owner.session.moveParts(owner.session.selectedArrangementParts(), previewTrack - moving.track,
                                                      previewStart - moving.start));
         }
         else owner.apply(owner.session.movePart(moving.identity, previewTrack, previewStart));
@@ -3457,6 +3518,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (locatorGesture) { locatorGesture.reset(); lane.repaint(); }
         resizingPart = {};
         partResizePreview = 0;
+        if (trimmingPart.isValid()) { trimmingPart = {}; repaint(); } // D05
         if (resizingTrack.isValid() || resizingFolder.isNotEmpty())
         {
             resizingTrack = {};
@@ -3550,10 +3612,17 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     bool isInterestedInDragSource(const SourceDetails& details) override
     {
         return PresetList::isTrackPresetDrag(details.description) || PresetList::isPresetDrag(details.description)
-            || PluginList::pluginFor(details.description).has_value() || !ChordLane::draggedChords(details.description).empty();
+            || PluginList::pluginFor(details.description).has_value() || !ChordLane::draggedChords(details.description).empty()
+            || !AudioFileList::filesFor(details.description).isEmpty();
     }
     void itemDragMove(const SourceDetails& details) override
     {
+        if (const auto files = AudioFileList::filesFor(details.description); !files.isEmpty())
+        {
+            if (audioDrop.files != files) prepareAudioDrop(files);
+            updateAudioDrop(details.localPosition.toFloat(), juce::ModifierKeys::currentModifiers.isAltDown());
+            return;
+        }
         if (const auto ids = ChordLane::draggedChords(details.description); !ids.empty())
         {
             updateChordDrop(ids, details.localPosition.toFloat(), ChordLane::dragGrabOffset(details.description));
@@ -3583,6 +3652,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     void itemDragExit(const SourceDetails&) override
     {
+        clearAudioDrop();
         chordDrop.clear();
         chordDropRow = -1;
         browserDrop = false;
@@ -3591,6 +3661,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     void itemDropped(const SourceDetails& details) override
     {
+        if (const auto files = AudioFileList::filesFor(details.description); !files.isEmpty())
+        {
+            prepareAudioDrop(files);
+            updateAudioDrop(details.localPosition.toFloat(), juce::ModifierKeys::currentModifiers.isAltDown());
+            dropAudio();
+            return;
+        }
         itemDragMove(details);
         if (!ChordLane::draggedChords(details.description).empty())
         {
@@ -3709,7 +3786,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         return true;
     }
     bool inlinePart(const PartInfo& part) const
-    { return owner.session.inlineEditing(owner.session.trackIdentity(part.track)); }
+    { return !part.audio && owner.session.inlineEditing(owner.session.trackIdentity(part.track)); }
     // One axis per track, fitted to the notes of all its parts, so the header keybed serves them all.
     inlineNotes::Axis trackAxis(int track) const
     {
@@ -4225,7 +4302,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     std::vector<juce::ValueTree> marqueeHits;
     void togglePart(const juce::ValueTree& identity)
     {
-        auto selection = owner.session.selectedParts();
+        auto selection = owner.session.selectedArrangementParts();
         rangeAnchor = identity;
         if (const auto at = std::find(selection.begin(), selection.end(), identity); at != selection.end())
         {
@@ -4294,7 +4371,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         const auto part = position.y >= bodyTop() ? partAt(position) : std::nullopt;
         if (!part) return {};
-        const auto selected = owner.session.selectedParts();
+        const auto selected = owner.session.selectedArrangementParts();
         return contains(selected, part->identity) ? selected : std::vector<juce::ValueTree> { part->identity };
     }
     double cutBeatAt(float x, bool alt) const
@@ -4391,6 +4468,399 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
         }
     }
+    //==============================================================================
+    // D05 audio parts: waveform, missing state, left trim, drops from Finder and the Browser, pending import.
+    juce::AudioFormatManager thumbnailFormats;
+    juce::AudioThumbnailCache thumbnailCache { 64 };
+    std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
+    std::set<juce::String> thumbnailsOfMissingFiles; // read again once their file is back (a relink)
+    juce::AudioThumbnail* thumbnailFor(const juce::File& file)
+    {
+        const auto key = file.getFullPathName();
+        if (auto found = thumbnails.find(key); found != thumbnails.end())
+        {
+            if (!thumbnailsOfMissingFiles.count(key) || !file.existsAsFile()) return found->second.get();
+            thumbnails.erase(found);
+            thumbnailsOfMissingFiles.erase(key);
+        }
+        if (thumbnailFormats.getNumKnownFormats() == 0) thumbnailFormats.registerBasicFormats();
+        if (!file.existsAsFile()) thumbnailsOfMissingFiles.insert(key);
+        auto made = std::make_unique<juce::AudioThumbnail>(256, thumbnailFormats, thumbnailCache);
+        made->setSource(new juce::FileInputSource(file));
+        made->addChangeListener(this);
+        return thumbnails.emplace(key, std::move(made)).first->second.get();
+    }
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { repaint(); }
+    void paintOverChildren(juce::Graphics& g) override
+    {
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(0, bodyTop(), getWidth(), std::max(0, getHeight() - bodyTop()));
+        paintPendingImport(g);
+        paintAudioDrop(g);
+        paintTrimReadout(g);
+    }
+    void paintTrimReadout(juce::Graphics& g)
+    {
+        if (!trimmingPart.isValid() || trimReadout.isEmpty()) return;
+        for (auto part : owner.session.parts())
+            if (part.identity == trimmingPart)
+            {
+                part.length = part.start + part.length - trimPreview;
+                part.start = trimPreview;
+                const auto rect = bounds(part);
+                g.setFont(style::font(10.0f));
+                const int w = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), trimReadout)) + 12;
+                const auto chip = juce::Rectangle<float>(rect.getX() + 6, rect.getY() - 21, static_cast<float>(w), 18.0f);
+                g.setColour(palette::content);
+                g.fillRoundedRectangle(chip, 2.0f);
+                g.setColour(foregroundOn(palette::content));
+                g.drawText(trimReadout, chip.toNearestInt(), juce::Justification::centred, false);
+            }
+    }
+    static juce::String clockText(double seconds)
+    {
+        const auto ms = juce::roundToInt(seconds * 1000.0);
+        return juce::String(ms / 3600000) + ":" + juce::String((ms / 60000) % 60).paddedLeft('0', 2) + ":"
+             + juce::String((ms / 1000) % 60).paddedLeft('0', 2) + "." + juce::String(ms % 1000).paddedLeft('0', 3);
+    }
+    void paintWaveform(juce::Graphics& g, juce::Rectangle<float> area, const juce::File& file, double from, double to, juce::Colour ink, bool split)
+    {
+        auto* thumb = thumbnailFor(file);
+        if (thumb == nullptr || thumb->getTotalLength() <= 0 || to <= from || area.getHeight() < 2) return;
+        const auto box = area.toNearestInt();
+        g.setColour(ink);
+        if (split && thumb->getNumChannels() >= 2)
+        {
+            // From the Big height upward each channel takes its own half, a faint seam between them.
+            auto upper = box, lower = upper.removeFromBottom(box.getHeight() / 2);
+            thumb->drawChannel(g, upper, from, to, 0, 1.0f);
+            thumb->drawChannel(g, lower, from, to, 1, 1.0f);
+            g.setColour(ink.withMultipliedAlpha(0.25f));
+            g.fillRect(box.getX(), lower.getY(), box.getWidth(), 1);
+            return;
+        }
+        for (int channel = 0; channel < thumb->getNumChannels(); ++channel) thumb->drawChannel(g, box, from, to, channel, 1.0f);
+    }
+    void paintAudioPart(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect, juce::Colour colour)
+    {
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(rect.toNearestInt());
+        const auto caption = juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2, std::max(0.0f, rect.getWidth() - 14), 13);
+        g.setFont(11.0f);
+        if (part.missing)
+        {
+            // D05: no waveform; the warning glyph and "Not found" in danger, and what it does now.
+            auto line = caption;
+            style::drawIcon(g, style::Icon::warning, line.removeFromLeft(11).withSizeKeepingCentre(11, 11), palette::danger);
+            line.removeFromLeft(4);
+            g.setColour(palette::text);
+            const int nameWidth = std::min(juce::roundToInt(line.getWidth()), juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), part.name)) + 2);
+            g.drawText(part.name, line.removeFromLeft(static_cast<float>(nameWidth)).toNearestInt(), juce::Justification::centredLeft, true);
+            g.setColour(palette::danger);
+            g.drawText(juce::String::fromUTF8(" · Not found"), line.toNearestInt(), juce::Justification::centredLeft, true);
+            if (rect.getHeight() >= 34)
+            {
+                g.setColour(palette::secondary);
+                g.setFont(10.0f);
+                g.drawText(juce::String::fromUTF8("Plays silence · Relink Missing Audio…"),
+                           juce::Rectangle<float>(rect.getX() + 7, rect.getBottom() - 15, rect.getWidth() - 14, 12).toNearestInt(),
+                           juce::Justification::centredLeft, true);
+            }
+            return;
+        }
+        g.setColour(foregroundOn(colour));
+        g.drawText(part.name, caption.toNearestInt(), juce::Justification::centredLeft);
+        const auto view = owner.session.audioPart(part.identity);
+        if (!view) return;
+        double from = view->offsetSeconds;
+        if (trimmingPart.isValid() && part.identity == trimmingPart)
+            from += owner.session.secondsAtBeat(part.start) - view->startSeconds;
+        const auto to = from + owner.session.secondsAtBeat(part.start + part.length) - owner.session.secondsAtBeat(part.start);
+        const int row = rowOfTrack(part.track);
+        paintWaveform(g, previewBounds(rect), view->file, from, to, foregroundOn(colour).withAlpha(0.75f),
+                      row >= 0 && height(row) >= trackHeight::presets[3]);
+    }
+    void paintTrimmedAway(juce::Graphics& g, const PartInfo& part, juce::Colour colour)
+    {
+        auto away = part;
+        away.length = trimPreview - part.start;
+        const auto rect = bounds(away);
+        g.setColour(colour.withAlpha(0.22f));
+        g.fillRoundedRectangle(rect, 2);
+        if (const auto view = owner.session.audioPart(part.identity))
+        {
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(rect.toNearestInt());
+            const auto from = view->offsetSeconds;
+            paintWaveform(g, previewBounds(rect), view->file, from,
+                          from + owner.session.secondsAtBeat(trimPreview) - owner.session.secondsAtBeat(part.start), colour.withAlpha(0.55f), false);
+        }
+    }
+    juce::ValueTree trimmingPart;
+    double trimOriginal = 0, trimPreview = 0, trimEnd = 0, trimEarliest = 0;
+    float trimDownX = 0;
+    juce::String trimReadout;
+    std::optional<std::pair<double, double>> partResizeLimits; // D05: an audio end's (minimum, maximum) length
+    std::optional<PartInfo> partStartAt(juce::Point<float> position) const
+    {
+        if (position.y < bodyTop()) return {};
+        const auto parts = owner.session.parts();
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+        {
+            if (!it->audio) continue;
+            const auto rect = bounds(*it);
+            if (position.y < rect.getY() || position.y > rect.getBottom()) continue;
+            if (position.x >= rect.getX() - 3.0f && position.x <= rect.getX() + 6.0f && rect.getWidth() > 14.0f) return *it;
+        }
+        return {};
+    }
+
+    // Drops: the files and their lengths, the target row (or empty space), the start and any refusal.
+    struct AudioDrop
+    {
+        juce::Array<juce::File> files;
+        std::vector<std::pair<juce::String, double>> items; // name, seconds (importable files only)
+        int row = -1;            // the target track's row; -1 over empty space
+        juce::ValueTree track;
+        double beat = 0;
+        juce::String refusal;
+        juce::Point<float> at;
+        bool active = false;
+    } audioDrop;
+    void prepareAudioDrop(const juce::Array<juce::File>& files)
+    {
+        audioDrop = {};
+        audioDrop.files = files;
+        if (thumbnailFormats.getNumKnownFormats() == 0) thumbnailFormats.registerBasicFormats();
+        for (const auto& file : files)
+            if (const auto probe = audioMedia::probe(thumbnailFormats, file); probe.ok()) audioDrop.items.emplace_back(file.getFileName(), probe.seconds);
+    }
+    void updateAudioDrop(juce::Point<float> at, bool free)
+    {
+        audioDrop.active = true;
+        audioDrop.at = at;
+        audioDrop.refusal.clear();
+        audioDrop.row = -1;
+        audioDrop.track = {};
+        const int row = rowAt(at.y);
+        if (audioDrop.items.empty()) audioDrop.refusal = audioDrop.files.size() == 1 ? juce::String("Not an audio file that can be imported") : juce::String("None of these files can be imported");
+        else if (row >= 0)
+        {
+            const auto& data = rows[static_cast<size_t>(row)];
+            if (data.track < 0 || data.automationLane() || data.takeLane() || data.laneOf >= 0 || data.addLane)
+                audioDrop.refusal = data.isFolder ? "Folders don't hold audio parts." : "Drop audio on a track.";
+            else
+            {
+                const auto track = owner.session.trackIdentity(data.track);
+                const auto role = owner.session.role(track);
+                if (role == ProjectSession::TrackRole::hybrid) { audioDrop.row = row; audioDrop.track = track; }
+                else audioDrop.refusal = role == ProjectSession::TrackRole::fx ? "FX tracks don't hold audio parts."
+                                       : role == ProjectSession::TrackRole::bus ? "Bus tracks don't hold audio parts."
+                                       : "The master doesn't hold audio parts.";
+            }
+        }
+        else if (at.y < bodyTop()) audioDrop.refusal = "Drop audio on a track or below the tracks.";
+        const auto beat = beatAt(at.x);
+        audioDrop.beat = std::max(0.0, free ? beat : owner.session.snapToGrid(beat, scale));
+        repaint();
+    }
+    void clearAudioDrop()
+    {
+        if (!audioDrop.active && audioDrop.files.isEmpty()) return;
+        audioDrop = {};
+        repaint();
+    }
+    void dropAudio()
+    {
+        const auto drop = audioDrop;
+        clearAudioDrop();
+        if (drop.refusal.isNotEmpty()) { if (owner.onError) owner.onError(drop.refusal); return; }
+        if (owner.onAudioDropped) owner.onAudioDropped(drop.files, drop.track, drop.beat);
+    }
+    bool isInterestedInFileDrag(const juce::StringArray& files) override { return !files.isEmpty(); }
+    juce::Array<juce::File> filesOf(const juce::StringArray& paths) const
+    {
+        juce::Array<juce::File> files;
+        for (const auto& path : paths) if (juce::File::isAbsolutePath(path)) files.add(juce::File(path));
+        return files;
+    }
+    void fileDragEnter(const juce::StringArray& files, int x, int y) override
+    {
+        prepareAudioDrop(filesOf(files));
+        updateAudioDrop({ static_cast<float>(x), static_cast<float>(y) }, juce::ModifierKeys::currentModifiers.isAltDown());
+    }
+    void fileDragMove(const juce::StringArray& files, int x, int y) override
+    {
+        if (audioDrop.files != filesOf(files)) prepareAudioDrop(filesOf(files));
+        updateAudioDrop({ static_cast<float>(x), static_cast<float>(y) }, juce::ModifierKeys::currentModifiers.isAltDown());
+    }
+    void fileDragExit(const juce::StringArray&) override { clearAudioDrop(); }
+    void filesDropped(const juce::StringArray& files, int x, int y) override
+    {
+        prepareAudioDrop(filesOf(files));
+        updateAudioDrop({ static_cast<float>(x), static_cast<float>(y) }, juce::ModifierKeys::currentModifiers.isAltDown());
+        dropAudio();
+    }
+
+    // Ghosts, shared by a drop and a pending import: row 0 is the target track, k > 0 the k-th new track below
+    // it (or below the last track when there is no target).
+    int ghostRowHeight() const { return trackHeight::normal; }
+    juce::Rectangle<float> ghostRow(int targetRow, int k) const
+    {
+        const int left = owner.viewport.getViewPositionX();
+        if (targetRow >= 0 && k == 0) return juce::Rectangle<int>(left, top(targetRow), getWidth() - left, height(targetRow)).toFloat();
+        const int base = targetRow >= 0 ? top(targetRow) + height(targetRow) : std::max(bodyTop(), normalContentBottom());
+        const int index = targetRow >= 0 ? k - 1 : k;
+        return juce::Rectangle<int>(left, base + index * ghostRowHeight(), getWidth() - left, ghostRowHeight()).toFloat();
+    }
+    juce::Rectangle<float> ghostPart(juce::Rectangle<float> row, double beat, double seconds) const
+    {
+        const auto end = owner.session.beatAtSeconds(owner.session.secondsAtBeat(beat) + seconds);
+        return { xOfBeat(beat), row.getY() + 3, static_cast<float>(std::max(6.0, (end - beat) * scale)), row.getHeight() - 6 };
+    }
+    void paintGhostHeader(juce::Graphics& g, juce::Rectangle<float> row)
+    {
+        const auto header = row.withWidth(static_cast<float>(labelWidth)).reduced(12, 6);
+        g.setColour(palette::background);
+        g.fillRect(row);
+        juce::Path outline;
+        outline.addRoundedRectangle(header, 2.0f);
+        juce::Path dashed;
+        const float dashes[] { 4.0f, 3.0f };
+        juce::PathStrokeType(1.0f).createDashedStroke(dashed, outline, dashes, 2);
+        g.setColour(palette::barLine);
+        g.fillPath(dashed);
+        auto line = header.reduced(8, 0);
+        style::drawIcon(g, style::Icon::trackAudio, line.removeFromLeft(14).withSizeKeepingCentre(14, 14), palette::secondary);
+        line.removeFromLeft(6);
+        g.setColour(palette::secondary);
+        g.setFont(style::font(style::metrics::small));
+        g.drawText("New audio track", line.toNearestInt(), juce::Justification::centredLeft, true);
+    }
+    void paintGhostPart(juce::Graphics& g, juce::Rectangle<float> rect, const juce::String& name, const juce::String& detail,
+                        juce::Colour edge, std::optional<float> progress = {})
+    {
+        g.setColour(edge.withAlpha(progress ? 0.30f : 0.10f));
+        g.fillRoundedRectangle(rect, 2.0f);
+        if (progress)
+        {
+            g.setColour(edge.withAlpha(0.55f));
+            g.fillRoundedRectangle(rect.withWidth(rect.getWidth() * juce::jlimit(0.0f, 1.0f, *progress)), 2.0f);
+            g.setColour(edge);
+            g.drawRoundedRectangle(rect.reduced(0.5f), 2.0f, 1.0f);
+        }
+        else
+        {
+            juce::Path outline, dashed;
+            outline.addRoundedRectangle(rect.reduced(0.5f), 2.0f);
+            const float dashes[] { 4.0f, 3.0f };
+            juce::PathStrokeType(1.0f).createDashedStroke(dashed, outline, dashes, 2);
+            g.setColour(edge);
+            g.fillPath(dashed);
+        }
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(rect.toNearestInt());
+        g.setFont(11.0f);
+        g.setColour(palette::text);
+        auto caption = juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2, std::max(0.0f, rect.getWidth() - 14), 13);
+        const int nameWidth = std::min(juce::roundToInt(caption.getWidth()), juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), name)) + 2);
+        g.drawText(name, caption.removeFromLeft(static_cast<float>(nameWidth)).toNearestInt(), juce::Justification::centredLeft, true);
+        g.setColour(palette::secondary);
+        g.drawText(juce::String::fromUTF8(" · ") + detail, caption.toNearestInt(), juce::Justification::centredLeft, true);
+    }
+    static juce::String lengthText(double seconds)
+    {
+        const auto tenths = juce::roundToInt(seconds * 10.0);
+        return juce::String(tenths / 36000) + ":" + juce::String((tenths / 600) % 60).paddedLeft('0', 2) + ":"
+             + juce::String((tenths / 10) % 60).paddedLeft('0', 2) + "." + juce::String(tenths % 10);
+    }
+    void paintAudioDrop(juce::Graphics& g)
+    {
+        if (!audioDrop.active) return;
+        if (audioDrop.refusal.isNotEmpty())
+        {
+            // No ghost: the reason sits beside the pointer, in danger, as the status line will say it.
+            g.setFont(style::font(style::metrics::small));
+            const int w = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), audioDrop.refusal)) + 16;
+            const auto chip = juce::Rectangle<float>(audioDrop.at.x + 14, audioDrop.at.y + 8, static_cast<float>(w), 20.0f);
+            g.setColour(palette::field);
+            g.fillRoundedRectangle(chip, 2.0f);
+            g.setColour(palette::danger);
+            g.drawText(audioDrop.refusal, chip.toNearestInt(), juce::Justification::centred, false);
+            return;
+        }
+        const int count = static_cast<int>(audioDrop.items.size());
+        for (int k = 0; k < count; ++k)
+        {
+            const auto row = ghostRow(audioDrop.row, k);
+            if (audioDrop.row < 0 || k > 0) paintGhostHeader(g, row);
+            else
+            {
+                g.setColour(palette::accent);
+                g.drawRect(row.withTrimmedLeft(static_cast<float>(labelWidth)).reduced(0.75f), 1.5f);
+            }
+            const auto& [name, seconds] = audioDrop.items[static_cast<size_t>(k)];
+            paintGhostPart(g, ghostPart(row, audioDrop.beat, seconds), name, lengthText(seconds), palette::accent);
+        }
+        const auto first = ghostRow(audioDrop.row, 0), last = ghostRow(audioDrop.row, count - 1);
+        g.setColour(palette::accent);
+        g.fillRect(juce::Rectangle<float>(xOfBeat(audioDrop.beat) - 1, first.getY(), 2.0f, last.getBottom() - first.getY()));
+        if (count > 1)
+        {
+            // The drag badge: how many files, where they start.
+            const auto bars = owner.session.barsInRange(audioDrop.beat, audioDrop.beat + 1.0e-6);
+            const auto label = juce::String(count) + juce::String::fromUTF8(" files · bar ") + juce::String(bars.empty() ? 1 : bars.front().number);
+            g.setFont(style::font(10.0f));
+            const int w = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), label)) + 16;
+            const auto chip = juce::Rectangle<float>(audioDrop.at.x + 14, audioDrop.at.y + 8, static_cast<float>(w), 20.0f);
+            g.setColour(palette::field);
+            g.fillRoundedRectangle(chip, 2.0f);
+            g.setColour(palette::text);
+            g.drawText(label, chip.toNearestInt(), juce::Justification::centred, false);
+        }
+    }
+    // The pending import: each file waits at its place with a progress fill; the call-out hangs from the first.
+    juce::Rectangle<float> pendingAnchor;
+    void paintPendingImport(juce::Graphics& g)
+    {
+        const auto pending = owner.session.pendingImport();
+        if (!pending || pending->relink) return;
+        const int targetTrack = pending->track.isValid() ? [&] { for (int i = 0; i < owner.session.trackNames().size(); ++i)
+                                                                   if (owner.session.trackIdentity(i) == pending->track) return i;
+                                                               return -1; }() : -1;
+        const int targetRow = targetTrack >= 0 ? rowOfTrack(targetTrack) : -1;
+        for (const auto& item : pending->items)
+        {
+            const auto row = ghostRow(targetRow, targetRow >= 0 ? item.row : item.row - 1);
+            if (!(targetRow >= 0 && item.row == 0)) paintGhostHeader(g, row);
+            const auto colour = targetRow >= 0 && item.row == 0 ? owner.session.trackColour(pending->track) : defaultTrackColour;
+            paintGhostPart(g, ghostPart(row, pending->startBeat, item.seconds), item.name, ImportProgressView::stageText(item), colour, item.progress);
+        }
+    }
+    void layoutPendingImport()
+    {
+        const auto pending = owner.session.pendingImport();
+        auto& importProgress = owner.importProgress;
+        const bool show = pending && juce::Time::getMillisecondCounterHiRes() - pending->startedMs >= ImportProgressView::showAfterMs;
+        if (!pending) { importProgress.setVisible(false); pendingAnchor = {}; return; }
+        const int targetTrack = [&] { for (int i = 0; i < owner.session.trackNames().size(); ++i)
+                                          if (owner.session.trackIdentity(i) == pending->track) return i;
+                                      return -1; }();
+        const int targetRow = pending->track.isValid() && targetTrack >= 0 ? rowOfTrack(targetTrack) : -1;
+        const auto first = pending->items.empty() ? 0.0 : pending->items.front().seconds;
+        pendingAnchor = pending->relink ? juce::Rectangle<float>(static_cast<float>(owner.viewport.getViewPositionX() + labelWidth + 40),
+                                                                  static_cast<float>(bodyTop() + 8), 200, 1)
+                                        : ghostPart(ghostRow(targetRow, 0), pending->startBeat, first);
+        importProgress.show(*pending);
+        // In the arrangement's coordinates, kept inside the visible timeline; the arrow follows the part.
+        const auto anchor = owner.getLocalArea(this, pendingAnchor.toNearestInt());
+        const auto visible = owner.getLocalArea(&owner.viewport, owner.viewport.getLocalBounds()).withTrimmedLeft(labelWidth);
+        const int x = juce::jlimit(visible.getX() + 4, std::max(visible.getX() + 4, visible.getRight() - ImportProgressView::width - 8), anchor.getX() - 32);
+        const int y = juce::jlimit(visible.getY(), std::max(visible.getY(), visible.getBottom() - importProgress.getHeight()), anchor.getBottom() + 2);
+        importProgress.setTopLeftPosition(x, y);
+        importProgress.arrowX = static_cast<float>(juce::jlimit(anchor.getX(), anchor.getRight(), anchor.getX() + 8) - x);
+        if (show && !importProgress.isVisible()) { importProgress.setVisible(true); importProgress.toFront(false); }
+    }
     std::vector<ProjectSession::PartSpec> paintPreview;
     std::vector<juce::ValueTree> eraseTargets;
     int paintTrack = 0;
@@ -4450,6 +4920,8 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
     fitWidthButton.onClick = [this] { fitWidth(); };
     fitHeightButton.onClick = [this] { fitHeight(); };
     addAndMakeVisible(viewport);
+    addChildComponent(importProgress); // D05: over the viewport, so the timeline's ghost rows never cover it
+    importProgress.onCancel = [this] { if (onCancelImport) onCancelImport(); };
     viewport.onScroll = [this] { timeline->updateControls(); timeline->repaint(); updateFitButtons(); };
     viewport.onWheel = [this](const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
     {
@@ -4520,7 +4992,7 @@ void Arrangement::cutParts(std::vector<juce::ValueTree> parts, std::vector<doubl
 }
 void Arrangement::splitAtPlayhead()
 {
-    auto targets = session.selectedParts();
+    auto targets = session.selectedArrangementParts();
     if (targets.empty())
         for (const auto& part : session.parts())
             if (part.track == session.selectedTrackIndex()) targets.push_back(part.identity);
@@ -4806,7 +5278,7 @@ void Arrangement::performCommand(int id)
         case command::addAudioTrack: apply(session.addAudioTrack()); break;
         case command::addPart: addPartNow(); break;
         case command::renameTrack: renameTrack(session.selectedTrackIdentity()); break;
-        case command::renamePart: renamePart(session.selectedPart()); break;
+        case command::renamePart: renamePart(session.activeArrangementPart()); break;
         case command::arrangementSelect: setTool(Tool::select); break;
         case command::arrangementDraw: setTool(Tool::draw); break;
         case command::arrangementPaint: setTool(Tool::paint); break;
@@ -4847,11 +5319,11 @@ void Arrangement::performCommand(int id)
             if (markerKeysTarget()) { timeline->markers.deleteSelection(); break; }
             if (chordKeysTarget()) { timeline->chords.deleteSelection(); break; }
             if (!timeline->partKeyboardTarget) { confirmDeleteTracks(session.selectedTrackIdentities()); break; }
-            performPartAction(4, session.selectedPart(), {}, 0); break;
+            performPartAction(4, session.activeArrangementPart(), {}, 0); break;
         case command::copy:
             if (chordKeysTarget()) { timeline->chords.copySelection(false); break; }
             if (hasAutomationSelection()) { automationClipboard(id); break; }
-            performPartAction(1, session.selectedPart(), {}, 0); break;
+            performPartAction(1, session.activeArrangementPart(), {}, 0); break;
         case command::cutSelection:
             if (chordKeysTarget()) { timeline->chords.copySelection(true); break; }
             automationClipboard(id); break;
@@ -4859,7 +5331,7 @@ void Arrangement::performCommand(int id)
         case command::duplicate:
             if (chordKeysTarget()) { timeline->chords.duplicateSelection(); break; }
             if (hasAutomationSelection()) { automationClipboard(id); break; }
-            performPartAction(3, session.selectedPart(), {}, 0); break;
+            performPartAction(3, session.activeArrangementPart(), {}, 0); break;
         case command::paste:
             if (chordKeysTarget()) { timeline->chords.pasteAtPlayhead(); break; }
             if (canPasteAutomation()) { automationClipboard(id); break; }
@@ -5217,6 +5689,34 @@ void Arrangement::showMeterMenuAtPlayhead()
 {
     showMeterMenu(session.positionInBeats(), getScreenPosition() + juce::Point<int>(0, 0));
 }
+juce::Rectangle<float> Arrangement::partBounds(const PartInfo& part) const { return timeline->bounds(part); }
+bool Arrangement::audioTrimBandAt(juce::Point<float> at) const { return timeline->partStartAt(at).has_value(); }
+juce::ValueTree Arrangement::trimmingAudioPart() const { return timeline->trimmingPart; }
+double Arrangement::audioTrimPreview() const { return timeline->trimPreview; }
+juce::String Arrangement::audioTrimReadout() const { return timeline->trimReadout; }
+Arrangement::AudioDropState Arrangement::audioDropState() const
+{
+    const auto& d = timeline->audioDrop;
+    return { d.active, d.track, d.items.size(), d.beat, d.refusal };
+}
+juce::FileDragAndDropTarget& Arrangement::fileDropTarget() { return *timeline; }
+double Arrangement::timelineScale() const { return timeline->scale; }
+float Arrangement::timelineX(double beat) const { return timeline->xOfBeat(beat); }
+bool Arrangement::audioThumbnailsReady() const
+{
+    for (const auto& [path, thumb] : timeline->thumbnails) if (!thumb->isFullyLoaded()) return false;
+    return true;
+}
+void Arrangement::updatePendingImport()
+{
+    timeline->layoutPendingImport();
+    timeline->repaint();
+}
+juce::Rectangle<int> Arrangement::importAnchor() const
+{
+    if (timeline->pendingAnchor.isEmpty()) return {};
+    return timeline->localAreaToGlobal(timeline->pendingAnchor.toNearestInt());
+}
 juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
 {
     juce::PopupMenu menu;
@@ -5234,7 +5734,17 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
             item.shortcutKeyDescription += " / " + juce::KeyPress(juce::KeyPress::deleteKey).getTextDescriptionWithIcons();
         menu.addItem(std::move(item));
     };
-    if (identity.isValid())
+    if (identity.isValid() && session.isAudioPart(identity))
+    {
+        // D05: an audio part has the arrangement's part actions only; no editor and no MIDI functions.
+        addAction(1, "Copy");
+        addAction(6, "Rename Part...");
+        addAction(3, "Duplicate");
+        menu.addSeparator();
+        addAction(4, "Delete");
+        menu.addSeparator();
+    }
+    else if (identity.isValid())
     {
         addAction(1, "Copy");
         addAction(2, "Open in Piano Roll");
@@ -5325,7 +5835,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action == 3) apply(session.duplicatePart(identity));
     // D46: deleting a part of a multi-selection deletes the whole selection in one undo step.
     if (action == 4)
-        apply(session.isPartSelected(identity) && session.selectedParts().size() > 1 ? session.deleteParts(session.selectedParts())
+        apply(session.isPartSelected(identity) && session.selectedArrangementParts().size() > 1 ? session.deleteParts(session.selectedArrangementParts())
                                                                                    : session.deletePart(identity));
     if (action == 6) renamePart(identity);
     if (action == 7 && onCommand) onCommand(command::splitChordIntoTracks); // D68: the selection showPartMenu made
@@ -5443,6 +5953,8 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
         add(command::takeNew, "New Take", single && !recording && !session.partsWithTake(identity, -1).empty());
     }
 
+    // D05: audio files onto this track at the playhead (the command imports onto the selected track).
+    if (hybrid) add(command::importAudio, juce::String::fromUTF8("Import Audio…"), single && !recording);
     if (midiTrack)
     {
         menu.addSectionHeader("Input");

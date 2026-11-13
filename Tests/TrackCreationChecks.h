@@ -119,7 +119,7 @@ static void checkTrackCreation(const juce::File& directory)
     require(sends.size() == 1 && sends.front().resolved && sends.front().destination == "Violins Bus",
         "A send into a bus survives reopen");
     require(!session.isModified(), "Reopen leaves the document clean");
-    auto xml = juce::XmlDocument::parse(file);
+    auto xml = juce::XmlDocument::parse(projectPackage::editFile(file));
     require(xml != nullptr, "Parse saved document");
     for (auto* track : xml->getChildIterator())
         if (track->getStringAttribute("name") == "Horn Bus")
