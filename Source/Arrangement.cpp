@@ -3816,10 +3816,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     continue;
                 }
                 const bool selected = contains(selection, note.identity) || !note.identity.isValid();
-                const auto fill = selected ? palette::selection : ink.withAlpha(0.8f);
+                // Composer, 2026-11-13: white means selected, as the roll's outline; no oxblood on notes.
+                // The other notes keep the part's ink a little dimmer so the white reads.
+                const auto fill = selected ? style::colours::capLight : ink.withAlpha(0.6f);
                 g.setColour(fill);
                 g.fillRoundedRectangle(rect, layout.row() >= 6 ? 2.0f : 0.0f);
-                const auto text = foregroundOn(selected ? palette::selection : ink);
+                const auto text = foregroundOn(selected ? style::colours::capLight : ink);
                 if (rect.getWidth() > 28 && layout.row() >= 9)
                 {
                     g.setColour(text);

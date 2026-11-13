@@ -103,6 +103,15 @@ struct InlineEditingChecks
         drag(*timeline, at(0.5, 60), at(0.5, 60));
         require(selected().size() == 1 && selected().front().value.pitch == 60 && main.arrangement.noteKeysTarget(),
                 "Clicking an inline note selects it in the shared selection");
+        {
+            // Composer, 2026-11-13: a selected inline note is filled white, never oxblood.
+            const auto rect = layoutNow().note({ 0, 1, 60, 80 }).toNearestInt();
+            const auto image = timeline->createComponentSnapshot(rect);
+            const auto middle = image.getPixelAt(rect.getWidth() / 2, rect.getHeight() / 2);
+            require(std::abs(middle.getRed() - style::colours::capLight.getRed()) < 8 && std::abs(middle.getGreen() - style::colours::capLight.getGreen()) < 8
+                        && std::abs(middle.getBlue() - style::colours::capLight.getBlue()) < 8,
+                    "A selected inline note is filled white");
+        }
         drag(*timeline, at(0.5, 60), at(1.5, 62));
         require(noteAt(s, part, 1, 62).has_value() && !noteAt(s, part, 0, 60), "Dragging moves the note in time and pitch");
         require(s.undo() && noteAt(s, part, 0, 60).has_value(), "The move is one undo step");

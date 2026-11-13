@@ -14,7 +14,8 @@ the out-of-chord marks and *Toggle out-of-chord notes* are removed (its command 
 the piano roll shows a **Scale row** above the chord band (while the project has chords or scale
 changes); out-of-scale rows are a faint red tint with a 3-pixel red edge at the visible left
 (option C, token `outOfScale` #C75A50) instead of the darker fill; selected notes keep their track
-colour with a white outline (no oxblood fill), so red never means "selected" in the roll. The keybed
+colour with a white outline (no oxblood fill); the arrangement's inline notes (D49) are filled white
+when selected, the others in the part's ink at 60 % (composer's choice); red never means "selected" on a note. The keybed
 marks are unchanged: the scale at the playhead, switching when it crosses a scale change.
 Mockup (Claude Design):
 https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb — boards 1 (chord track and scale row),
