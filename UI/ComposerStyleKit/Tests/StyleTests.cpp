@@ -371,6 +371,9 @@ int main(int argc, char** argv)
         for (auto* child : unipolar.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(child)) valueBox = l;
         check(valueBox != nullptr && valueBox->findColour(juce::Label::backgroundColourId).isTransparent()
                   && valueBox->getWidth() == valueSliderTextWidth, "The value is plain text beside the travel");
+        check(!valueBox->isEditableOnSingleClick() && unipolar.getVelocityModeIsSwappable()
+                  && unipolar.getVelocitySensitivity() < 0.5, "A single click never edits; ⇧-drag is the fine mode");
+        check(valueBox->isEditableOnDoubleClick(), "A double-click on the value types it");
         check(unipolar.getTextBoxPosition() == juce::Slider::TextBoxRight && unipolar.isDoubleClickReturnEnabled()
                   && unipolar.getDoubleClickReturnValue() == 100, "A value slider: value box right, double-click resets");
         const auto u = unipolar.createComponentSnapshot(unipolar.getLocalBounds(), true, 1.0f);

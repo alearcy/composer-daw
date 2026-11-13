@@ -718,16 +718,26 @@ void MuteSoloButton::paintButton(juce::Graphics& g, bool over, bool down)
     if (showsFocusRing(*this, true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
 }
 
+juce::Label* LookAndFeel::createSliderTextBox(juce::Slider& slider)
+{
+    auto* label = juce::LookAndFeel_V4::createSliderTextBox(slider);
+    // Editable on a double-click only: the Slider keeps these flags because the label already reads as editable.
+    if (static_cast<bool>(slider.getProperties()["composerValueSlider"])) label->setEditable(false, true);
+    return label;
+}
+
 void makeValueSlider(juce::Slider& slider, double defaultValue, bool bipolar)
 {
     slider.setSliderStyle(juce::Slider::LinearHorizontal);
+    slider.getProperties().set("composerValueSlider", true); // before the text box exists (createSliderTextBox)
     slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, valueSliderTextWidth, 22);
     slider.setDoubleClickReturnValue(true, defaultValue);
+    // ⇧-drag: relative, slow movement for fine values.
+    slider.setVelocityModeParameters(0.15, 1, 0.0, true, juce::ModifierKeys::shiftModifier);
     slider.setScrollWheelEnabled(true);
-    // The value reads as plain text beside the travel (the mockup), not as a second raised box; a click edits it.
+    // The value reads as plain text beside the travel (the mockup), not as a second raised box.
     slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     slider.setColour(juce::Slider::textBoxTextColourId, colours::text);
-    slider.getProperties().set("composerValueSlider", true);
     slider.getProperties().set("composerBipolar", bipolar);
 }
 

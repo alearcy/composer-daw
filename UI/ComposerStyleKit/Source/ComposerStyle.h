@@ -281,8 +281,9 @@ private:
 
 // D102 (composer, mockup review 2026-11-13): a compact value slider for parameter rows — the recessed
 // field groove, a peacock fill from the minimum (or from zero when bipolar), a 12-pixel satin cap and the
-// value with its unit as plain text to the right. Drag sets, double-click returns to `defaultValue`, a click on
-// the value types it, the wheel steps. The host sets the range and the value text.
+// value with its unit as plain text to the right. Drag sets it, ⇧-drag moves it finely, a double-click on the
+// travel returns to `defaultValue`, a double-click on the value types it (composer, 2026-11-13), the wheel
+// steps. The host sets the range and the value text.
 void makeValueSlider(juce::Slider&, double defaultValue, bool bipolar = false);
 inline constexpr int valueSliderTextWidth = 46;
 
@@ -373,6 +374,8 @@ public:
     void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
     void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool, bool) override;
     void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+    // D102 value sliders: their value box opens its editor on a double-click.
+    juce::Label* createSliderTextBox(juce::Slider&) override;
     void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
                           juce::Slider::SliderStyle, juce::Slider&) override;
     void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;

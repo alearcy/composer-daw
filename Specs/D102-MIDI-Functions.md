@@ -144,8 +144,8 @@ A fifth section, after Note operator, for the strum that until now existed only 
 - **Sliders, not − + steppers**: every numeric value of the drawer is a compact value slider
   (`style::makeValueSlider`): the recessed field groove, a peacock fill from the minimum (from zero for
   the bipolar Semitones/Degrees, Octaves and Curve), a 12-pixel satin cap and the value with its unit as
-  plain text on the right. Drag sets it, double-click returns to the default, a click on the value types
-  it, the wheel steps it.
+  plain text on the right. Drag sets it, ⇧-drag moves it finely, a double-click on the travel returns
+  to the default, a double-click on the value types it (composer, 2026-11-13), the wheel steps it.
 
 ## Commands
 
