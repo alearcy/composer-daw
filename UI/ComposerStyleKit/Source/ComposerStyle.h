@@ -100,6 +100,11 @@ juce::MouseCursor toolCursor(Icon);
 // The same cursor artwork (26 pixels, dark halo, no background), exposed so a host can render or
 // document its pointer without creating a platform cursor.
 juce::Image toolCursorImage(Icon);
+// D71: the part-edge stretch pointer (Control over a part's edge band): a horizontal double arrow with a
+// compressed zigzag in the middle, black on a white halo like the platform's resize cursors. The image is
+// 48 pixels for a 24-point cursor (2× for Retina); the hotspot is its centre.
+juce::Image stretchCursorImage();
+juce::MouseCursor stretchCursor();
 
 // D101: a search field (track filter in the arrangement and in the mixer): a text field with the
 // search glyph at the left and, while it holds text, a clear glyph (✕, no button tile) at the right.

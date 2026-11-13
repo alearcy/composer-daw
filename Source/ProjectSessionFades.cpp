@@ -382,7 +382,7 @@ juce::Result ProjectSession::crossfadeAudioParts(const std::vector<juce::ValueTr
                 // Each part grows over the other by what its file has beyond the edge, up to half the length.
                 const auto missingFirst = mediaMissing(first->state[te::IDs::source].toString());
                 const auto missingSecond = mediaMissing(second->state[te::IDs::source].toString());
-                const auto afterEnd = missingFirst ? 0.0 : (first->getSourceLength() - a.getOffset() - a.getLength()).inSeconds();
+                const auto afterEnd = missingFirst ? 0.0 : (first->getMaximumLength() - a.getOffset() - a.getLength()).inSeconds(); // D71: stretched time
                 const auto beforeStart = missingSecond ? 0.0 : std::min(b.getOffset().inSeconds(), b.getStart().inSeconds());
                 plan.extendFirst = std::clamp(afterEnd, 0.0, half);
                 plan.extendSecond = std::clamp(beforeStart, 0.0, half);

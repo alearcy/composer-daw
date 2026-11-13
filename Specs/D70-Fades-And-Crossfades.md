@@ -1,7 +1,8 @@
 # D70 — Fades and crossfades
 
-Status: IMPLEMENTED 2026-11-13 — automated session, window and render checks and real-component snapshots pass;
-listening and hand-driven gestures are open (see Validation). Interview 2026-11-13; spec approved 2026-11-13
+Status: CLOSED 2026-11-13 — automated session, window and render checks and real-component snapshots pass;
+user acceptance after the hand-driven checks and the follow-up fixes: "Funziona, fai il commit", then
+"Sì, chiudi D70". Interview 2026-11-13; spec approved 2026-11-13
 ("Approvo, fai il mockup"), including the open points below; mockup approved 2026-11-13 ("Approvo tutto").
 Builds on [D05](D05-Audio-Editing.md) (audio parts, the left and right trim bands, split), [D34](D34-Part-Resize.md)
 (edge resize), [D92](D92-Scissors.md) (split), [D16](D16-Part-Context-Menu.md) (part menu),
@@ -206,9 +207,9 @@ crossfades across tracks, fades as gain automation (D77), time-stretched fades, 
   `crossfade-move.png` (mid-drag), `settings-anti-click.png`, compared with boards 1–2. The part menu was checked by its rows, not snapshotted.
 - **App:** the Debug app built and launched with `open -n`; its process was verified. No gesture was driven by
   hand.
-- **Not yet verified:** listening (fades and crossfades on real material, Equal power on uncorrelated takes,
-  anti-click on a hard split during playback, not only in renders); the gestures by hand (handles, Cmd snap,
-  Option-drag, the hover chip, the menu) in the running app.
+- **User checks:** the composer drove the gestures in the running app, asked for the two follow-up fixes
+  (crossfade shape chip, live crossfade while moving) and accepted them: "Funziona, fai il commit"; closed with
+  "Sì, chiudi D70".
 
 ## Risks
 

@@ -110,6 +110,27 @@ Approved boards: [Fades and Crossfades (D70)](https://claude.ai/artifact/8cNxVaN
   (`danger`), then the Fade In Shape, Fade Out Shape and Crossfade Shape submenus, each row a registry command
   with its live binding, ticked on the shape the selection shares; a submenu is disabled without that fade.
 
+## Part-edge time stretch (D71)
+Approved boards: [D71 Part-Edge Stretch](https://claude.ai/artifact/MunZusFeJH89xRSmwgJvDv). Snapshots:
+`snapshots/stretch-hover.png`, `stretch-midi.png`, `stretch-audio.png`, `stretch-badge.png`.
+- **Target**: with Control held, a part's left and right 6-pixel edge bands (MIDI parts too, which have no left
+  trim band) show the kit [stretch cursor](../components/icons.md) and the band lifts with the part's ink at
+  18 %. A D70 fade handle keeps its place in the band. Without Control the band trims or resizes as before.
+- **Drag**: Control + drag past 3 px stretches; Control-click without moving opens the part menu on release.
+  The preview scales the content into the new bounds (notes drawn from the unstretched length, the waveform
+  over the same file range, the fades scaled), a dashed 1-px ink line at 50 % marks where the dragged edge was,
+  and a `peacock` readout chip (the D70 fade chip, 10 px, 18 high, 21 px above the part, inside its top on the
+  first visible row) sits at the dragged edge, left-aligned to a left edge and right-aligned to a right one:
+  "Stretch 125 % · 2.2.000 · grid" for MIDI (bars.beats.ticks length), "Stretch 125 % · 6.250 s" for audio,
+  "· limit" once the 25–400 % bound stops it. A snapped edge lights its grid line in `accent` (1 px, the
+  part's height plus 3 px each way). Escape cancels.
+- **Badge**: a stretched audio part's name row adds `↔ 125 %` after the name in its ink at 75 % (the name
+  ellipsises first; no badge under 24 px of spare row). MIDI parts keep no ratio and show none.
+- **Preparing**: while Tracktion renders the stretched audio the waveform drops to 41 % ink (silent part) and a
+  2-pixel bar runs under the name row, the track at 22 % ink, the done fraction in full ink.
+- The audio part menu adds **Reset Stretch** in its own group after the fade shape submenus, a registry command
+  with its live binding (none by default), disabled unless a selected audio part is stretched.
+
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse
 is view state.

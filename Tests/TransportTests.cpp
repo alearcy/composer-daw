@@ -37,6 +37,7 @@ void checkLatencyPlayback();
 void checkTrackKindPlayback();
 void checkAudioEditingPlayback();
 void checkAudioFadePlayback();
+void checkStretchPlayback();
 void checkPlaybackStartup();
 #include "TapTempoChecks.h"
 #include "ConductorChecks.h"
@@ -463,6 +464,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--audio-fades")
         {
             checkAudioFadePlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--stretch")
+        {
+            checkStretchPlayback();
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--track-kinds")

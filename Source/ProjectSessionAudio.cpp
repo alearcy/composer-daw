@@ -87,7 +87,19 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
     view.lengthSeconds = position.getLength().inSeconds();
     view.offsetSeconds = position.getOffset().inSeconds();
     view.missing = mediaMissing(view.reference);
-    view.sourceSeconds = view.missing ? 0 : wave->getSourceLength().inSeconds();
+    // D71: the file as the part plays it, in the part's stretched time (getMaximumLength = source / speed).
+    view.sourceSeconds = view.missing ? 0 : wave->getMaximumLength().inSeconds();
+    view.stretch = 1.0 / wave->getSpeedRatio();
+    if (!view.missing && std::abs(view.stretch - 1.0) > 1.0e-6 && wave->usesTimeStretchedProxy())
+    {
+        // Tracktion renders the stretched audio into a proxy off the audio thread; until it exists the part is silent.
+        const auto playback = wave->getPlaybackFile();
+        const auto& proxies = engine->getAudioFileManager().proxyGenerator;
+        const auto rendering = proxies.isProxyBeingGenerated(playback);
+        view.preparing = rendering || !playback.getFile().existsAsFile();
+        // A render that has not started yet has done nothing.
+        view.prepared = !view.preparing ? 1.0f : rendering ? juce::jlimit(0.0f, 1.0f, proxies.getProportionComplete(playback)) : 0.0f;
+    }
     describeFades(view, *wave);
     return view;
 }
@@ -255,7 +267,7 @@ ProjectSession::ImportReport ProjectSession::completeAudioImport()
                         wave->state.setProperty(te::IDs::source, reference, &history);
                         wave->sourceMediaChanged();
                         wave->setPosition(position); // a shorter file keeps the part's length; the end plays silence
-                        const auto available = wave->getSourceLength() - position.getOffset();
+                        const auto available = wave->getMaximumLength() - position.getOffset(); // D71: in the part's stretched time
                         if (available < position.getLength() - te::TimeDuration::fromSeconds(1.0e-3))
                             shorter.addIfNotAlreadyThere(source.getFileName() + " is "
                                 + juce::String((position.getLength() - available).inSeconds(), 1) + " s shorter than its part; the end plays silence.");

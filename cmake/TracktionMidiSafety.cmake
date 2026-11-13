@@ -330,3 +330,6 @@ foreach(module tracktion_graph tracktion_engine)
     endforeach()
     set_property(TARGET ${module} PROPERTY INTERFACE_SOURCES "${mirroredSources}")
 endforeach()
+# D71: Signalsmith Stretch renders a stretched audio part's proxy off the audio thread. Unoptimised (Debug) it is
+# several times slower than the audio it prepares, so its translation unit is always built optimised.
+set_source_files_properties("${_te_generated}/D63-tracktion_engine_timestretch.cpp" PROPERTIES COMPILE_OPTIONS "-O3")

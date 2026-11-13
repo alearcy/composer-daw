@@ -748,6 +748,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
         updateAutomationValues();
         repaintWritingLanes();
+        if (std::exchange(audioPreparing, false)) repaint(); // D71: the preparing bar follows the render
     }
     // UI10.5: the optional header columns any track of the list uses; every row keeps them, so the
     // controls line up from the first track to the master.
@@ -2108,11 +2109,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         if (hoverCut && !draggingCut) { hoverCut.reset(); repaint(); }
         if (hoverAudio.isValid() || hoverCrossfade.isValid()) { hoverAudio = hoverCrossfade = {}; repaint(); } // D70
+        if (stretchHover) { stretchHover.reset(); repaint(); } // D71
     }
     void mouseMove(const juce::MouseEvent& e) override
     {
         hoverVelocity(e.position);
         updateFadeHover(e.position); // D70: handles and the crossfade chip of the part under the pointer
+        if (updateStretchHover(e.position, e.mods)) return; // D71: Control over an edge band
         if (owner.tool == Arrangement::Tool::cut) repaint();
         const bool partEnd = resizingPart.isValid() || trimmingPart.isValid() || (owner.tool != Arrangement::Tool::paint
             && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut
@@ -2329,6 +2332,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 style::paintLiftShadow(g, lifted);
             }
             if (resizingPart.isValid() && part.identity == resizingPart) part.length = partResizePreview;
+            // D71: a stretched part's notes are drawn from its unstretched length into its stretched bounds.
+            const auto unstretchedLength = part.length;
+            const bool stretched = stretching(part.identity);
+            part = stretchedPart(part);
             if (!bounds(part).intersects(area.toFloat()) && !(trimmingPart.isValid() && part.identity == trimmingPart)) continue;
             // Parts inherit their track's colour, including parts created, recorded, imported,
             // duplicated, pasted or moved onto the track; the default is the palette's first colour.
@@ -2347,6 +2354,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.fillRoundedRectangle(rect, 2);
             g.setColour(part.missing ? colour : foregroundOn(colour));
             if (selected || part.missing) g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+            if (stretchHover && stretchHover->part == part.identity)
+            {
+                // D71: the edge band Control would stretch lifts.
+                g.setColour(foregroundOn(colour).withAlpha(0.18f));
+                g.fillRect(stretchHover->fromLeft ? rect.withWidth(6.0f) : rect.withLeft(rect.getRight() - 6.0f));
+                g.setColour(part.missing ? colour : foregroundOn(colour));
+            }
             if (isEraseTarget(part.identity))
             {
                 // Erase strokes show what will disappear before one undoable commit.
@@ -2359,6 +2373,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (part.audio)
             {
                 paintAudioPart(g, part, rect, colour);
+                if (stretched) paintStretchOrigin(g, *it, rect, foregroundOn(colour));
                 audioPainted.push_back({ part, rect, colour });
                 continue;
             }
@@ -2367,11 +2382,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                        std::max(0.0f, rect.getWidth() - 14), 13).toNearestInt(), juce::Justification::centredLeft);
             const juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(rect.toNearestInt());
-            if (inlinePart(part)) { paintInline(g, part, colour); continue; }
+            if (inlinePart(part) && !stretched) { paintInline(g, part, colour); continue; }
             const auto previewArea = previewBounds(rect);
-            for (const auto& mark : notePreview(owner.session.notes(part.identity), part.length, previewArea))
+            for (const auto& mark : notePreview(owner.session.notes(part.identity), stretched ? unstretchedLength : part.length, previewArea))
                 g.fillRect(mark);
-            paintCompMarks(g, part.identity, it->start, rect, foregroundOn(colour));
+            if (!stretched) paintCompMarks(g, part.identity, it->start, rect, foregroundOn(colour));
+            else paintStretchOrigin(g, *it, rect, foregroundOn(colour));
         }
         for (const auto& painted : audioPainted) paintOverlap(g, painted.part, painted.rect, painted.colour);
         paintFolderThumbnails(g, parts, area);
@@ -2898,6 +2914,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
             return;
         }
+        // D71: Control on a part's edge band arms a stretch; released without moving, it opens the part menu.
+        if (e.mods.isCtrlDown() && !e.mods.isRightButtonDown() && !inHeader && stretchTool())
+            if (const auto hit = stretchEdgeAt(e.position)) { armStretch(hit->first, hit->second, e); return; }
         if (e.mods.isPopupMenu())
         {
             const auto row = trackAt(e.position.y);
@@ -3190,7 +3209,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (key == juce::KeyPress(juce::KeyPress::escapeKey)) cancelNoteGesture();
             return true; // Do not let editing shortcuts mutate the project mid-gesture.
         }
-        if (resizingPart.isValid())
+        if (resizingPart.isValid() || stretchDrag)
         {
             if (key == juce::KeyPress(juce::KeyPress::escapeKey))
             {
@@ -3238,6 +3257,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (stretchDrag) { dragStretch(e); return; } // D71
         if (automationEditor.active()) { automationEditor.drag(e); repaint(); return; }
         if (compRow >= 0)
         {
@@ -3355,6 +3375,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     void mouseUp(const juce::MouseEvent&) override
     {
+        if (stretchDrag) { finishStretch(); return; } // D71
         if (draggingCut)
         {
             const auto cut = *draggingCut;
@@ -3542,6 +3563,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         partResizePreview = 0;
         if (trimmingPart.isValid()) { trimmingPart = {}; repaint(); } // D05
         if (fadeDrag || shapeDrag) { fadeDrag.reset(); shapeDrag.reset(); repaint(); } // D70
+        if (stretchDrag || stretchHover) { stretchDrag.reset(); stretchHover.reset(); repaint(); } // D71
         if (resizingTrack.isValid() || resizingFolder.isNotEmpty())
         {
             resizingTrack = {};
@@ -4522,6 +4544,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         paintAudioDrop(g);
         paintTrimReadout(g);
         paintFadeOverlay(g); // D70
+        paintStretchOverlay(g); // D71
     }
     void paintTrimReadout(juce::Graphics& g)
     {
@@ -4604,17 +4627,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             paintFades(g, part, rect, colour);
             return;
         }
-        g.setColour(foregroundOn(colour));
-        g.drawText(part.name, caption.toNearestInt(), juce::Justification::centredLeft);
-        const auto view = owner.session.audioPart(part.identity);
+        const auto ink = foregroundOn(colour);
+        const auto view = stretchedView(part.identity, owner.session.audioPart(part.identity));
+        paintAudioCaption(g, part.name, caption, ink, view);
         if (!view) return;
+        // D71: offsets and lengths are in the part's (stretched) time; the file's own seconds divide by the stretch.
         double from = view->offsetSeconds;
         if (trimmingPart.isValid() && part.identity == trimmingPart)
             from += owner.session.secondsAtBeat(part.start) - view->startSeconds;
         const auto to = from + owner.session.secondsAtBeat(part.start + part.length) - owner.session.secondsAtBeat(part.start);
         const int row = rowOfTrack(part.track);
-        paintWaveform(g, previewBounds(rect), view->file, from, to, foregroundOn(colour).withAlpha(0.75f),
-                      row >= 0 && height(row) >= trackHeight::presets[3]);
+        paintWaveform(g, previewBounds(rect), view->file, from / view->stretch, to / view->stretch,
+                      ink.withAlpha(view->preparing ? 0.41f : 0.75f), row >= 0 && height(row) >= trackHeight::presets[3]);
         paintFades(g, part, rect, colour);
     }
     void paintTrimmedAway(juce::Graphics& g, const PartInfo& part, juce::Colour colour)
@@ -4629,8 +4653,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(rect.toNearestInt());
             const auto from = view->offsetSeconds;
-            paintWaveform(g, previewBounds(rect), view->file, from,
-                          from + owner.session.secondsAtBeat(trimPreview) - owner.session.secondsAtBeat(part.start), colour.withAlpha(0.55f), false);
+            paintWaveform(g, previewBounds(rect), view->file, from / view->stretch,
+                          (from + owner.session.secondsAtBeat(trimPreview) - owner.session.secondsAtBeat(part.start)) / view->stretch,
+                          colour.withAlpha(0.55f), false);
         }
     }
     juce::ValueTree trimmingPart;
@@ -4663,6 +4688,265 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         float downY = 0;
     };
     std::optional<ShapeDrag> shapeDrag;
+
+    // D71 part-edge time stretch (board 1 of the D71 mockup). Control over a part's edge band (below the D70 fade
+    // handles) shows the stretch cursor and lifts the band; Control + drag stretches every selected part by the
+    // grabbed part's ratio, each anchored at its opposite edge. MIDI snaps to the grid (Alt frees it), audio moves
+    // freely (Cmd snaps). Control-click without moving opens the part menu on release. One undo step.
+    struct StretchDrag
+    {
+        juce::ValueTree grabbed, track;
+        bool fromLeft = false, audio = false, started = false, snapped = false, limited = false;
+        std::vector<juce::ValueTree> parts;
+        ProjectSession::StretchLimits limits;
+        double start = 0, end = 0, ratio = 1, snapBeat = 0;
+        float downX = 0;
+        juce::Point<int> screen;
+    };
+    std::optional<StretchDrag> stretchDrag;
+    struct StretchHover
+    {
+        juce::ValueTree part;
+        bool fromLeft = false;
+        bool operator==(const StretchHover&) const = default;
+    };
+    std::optional<StretchHover> stretchHover;
+    bool audioPreparing = false; // a painted audio part is still preparing its stretched audio
+    static constexpr float stretchThreshold = 3.0f;
+    bool stretchTool() const
+    {
+        return owner.tool != Arrangement::Tool::paint && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut;
+    }
+    // The part whose edge band is under the pointer and whether it is the left edge.
+    std::optional<std::pair<PartInfo, bool>> stretchEdgeAt(juce::Point<float> position) const
+    {
+        // A D70 fade handle keeps its place in the band.
+        if (position.y < bodyTop() || position.x < owner.viewport.getViewPositionX() + labelWidth || inlineAreaAt(position) || fadeHandleAt(position)) return {};
+        const auto parts = owner.session.parts();
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+        {
+            const auto rect = bounds(*it);
+            if (position.y < rect.getY() || position.y > rect.getBottom()) continue;
+            if (position.x >= rect.getRight() - 6.0f && position.x <= rect.getRight() + 3.0f) return std::make_pair(*it, false);
+            if (position.x >= rect.getX() - 3.0f && position.x <= rect.getX() + 6.0f) return std::make_pair(*it, true);
+        }
+        return {};
+    }
+    // True while Control is held over an edge band (the stretch cursor is set) or a stretch is armed.
+    bool updateStretchHover(juce::Point<float> position, juce::ModifierKeys mods)
+    {
+        std::optional<StretchHover> next;
+        if (mods.isCtrlDown() && !mods.isAnyMouseButtonDown() && stretchTool())
+            if (const auto hit = stretchEdgeAt(position)) next = StretchHover { hit->first.identity, hit->second };
+        if (next != stretchHover) { stretchHover = next; repaint(); }
+        if (stretchHover) setMouseCursor(style::stretchCursor());
+        return stretchHover.has_value() || stretchDrag.has_value();
+    }
+    void modifierKeysChanged(const juce::ModifierKeys& mods) override
+    {
+        if (stretchDrag || !isMouseOver(true)) return;
+        const auto position = getMouseXYRelative().toFloat();
+        if (updateStretchHover(position, mods)) return;
+        // Control released: the pointer takes the cursor it has without it.
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        mouseMove(juce::MouseEvent(source, position, mods, juce::MouseInputSource::defaultPressure, 0, 0, 0, 0, this, this,
+                                   now, position, now, 0, false));
+    }
+    void armStretch(const PartInfo& part, bool fromLeft, const juce::MouseEvent& e)
+    {
+        partKeyboardTarget = true;
+        // Selecting refreshes the timeline and cancels gestures, so it comes first.
+        if (!owner.session.isPartSelected(part.identity))
+        {
+            owner.session.selectPart(part.identity);
+            if (owner.onChanged) owner.onChanged();
+        }
+        StretchDrag s;
+        s.grabbed = part.identity;
+        s.track = owner.session.trackIdentity(part.track);
+        s.fromLeft = fromLeft;
+        s.audio = part.audio;
+        s.parts = owner.session.selectedArrangementParts();
+        if (!contains(s.parts, part.identity)) s.parts = { part.identity };
+        s.limits = owner.session.stretchLimits(s.parts, fromLeft);
+        s.start = part.start;
+        s.end = part.start + part.length;
+        s.downX = e.position.x;
+        s.screen = e.getScreenPosition();
+        stretchDrag = s;
+        stretchHover.reset();
+        setMouseCursor(style::stretchCursor());
+    }
+    void dragStretch(const juce::MouseEvent& e)
+    {
+        auto& s = *stretchDrag;
+        if (!s.started)
+        {
+            if (std::abs(e.position.x - s.downX) < stretchThreshold) return;
+            s.started = true;
+            if (s.limits.refusal.isNotEmpty() && owner.onError) owner.onError(s.limits.refusal);
+        }
+        if (s.limits.refusal.isNotEmpty()) return;
+        auto& session = owner.session;
+        auto edge = std::max(0.0, (s.fromLeft ? s.start : s.end) + (e.position.x - s.downX) / scale);
+        const bool snap = s.audio ? e.mods.isCommandDown() : !e.mods.isAltDown();
+        if (snap) edge = session.snapToGrid(edge, scale);
+        s.snapped = snap && session.gridStep(edge, scale) > 0;
+        s.snapBeat = edge;
+        // The grabbed part's ratio, in seconds for audio (locked to real time), in beats for MIDI.
+        double raw = 1;
+        if (s.audio)
+        {
+            const auto from = session.secondsAtBeat(s.start), to = session.secondsAtBeat(s.end), at = session.secondsAtBeat(edge);
+            raw = (s.fromLeft ? to - at : at - from) / (to - from);
+        }
+        else raw = (s.fromLeft ? s.end - edge : edge - s.start) / (s.end - s.start);
+        s.ratio = std::clamp(raw, s.limits.low, s.limits.high);
+        s.limited = raw < s.limits.low - 1.0e-9 || raw > s.limits.high + 1.0e-9;
+        if (s.limited) s.snapped = false;
+        double furthest = 0;
+        for (const auto& identity : s.parts)
+            if (const auto info = findPartInfo(identity))
+            {
+                const auto stretched = stretchedPart(*info);
+                furthest = std::max(furthest, stretched.start + stretched.length);
+            }
+        setSize(std::max(getWidth(), juce::roundToInt(labelWidth + furthest * scale + 16)), getHeight());
+        repaint();
+    }
+    void finishStretch()
+    {
+        const auto s = *stretchDrag;
+        stretchDrag.reset();
+        repaint();
+        if (!s.started) { owner.showPartMenu(s.grabbed, s.track, s.start, s.screen); return; }
+        if (s.limits.refusal.isNotEmpty() || std::abs(s.ratio - 1.0) < 1.0e-6) return;
+        const auto result = owner.session.stretchParts(s.parts, s.ratio, s.fromLeft);
+        owner.apply(result);
+        if (result.failed()) owner.refresh();
+    }
+    bool stretching(const juce::ValueTree& identity) const
+    {
+        return stretchDrag && stretchDrag->started && stretchDrag->limits.refusal.isEmpty() && contains(stretchDrag->parts, identity);
+    }
+    // An audio part's view as the stretch would leave it: its time, offset, file length, stretch and fades scaled.
+    std::optional<ProjectSession::AudioPartView> stretchedView(const juce::ValueTree& identity, std::optional<ProjectSession::AudioPartView> view) const
+    {
+        if (!view || !stretching(identity)) return view;
+        const auto r = stretchDrag->ratio;
+        const auto end = view->startSeconds + view->lengthSeconds;
+        view->lengthSeconds *= r;
+        if (stretchDrag->fromLeft) view->startSeconds = end - view->lengthSeconds;
+        view->offsetSeconds *= r;
+        view->sourceSeconds *= r;
+        view->stretch *= r;
+        view->fadeInSeconds *= r;
+        view->fadeOutSeconds *= r;
+        view->preparing = false;
+        return view;
+    }
+    // The part as the stretch would leave it: MIDI in beats, audio in seconds.
+    PartInfo stretchedPart(PartInfo part) const
+    {
+        if (!stretching(part.identity)) return part;
+        if (part.audio)
+        {
+            if (const auto view = stretchedView(part.identity, owner.session.audioPart(part.identity)))
+            {
+                part.start = owner.session.beatAtSeconds(view->startSeconds);
+                part.length = owner.session.beatAtSeconds(view->startSeconds + view->lengthSeconds) - part.start;
+            }
+            return part;
+        }
+        const auto end = part.start + part.length;
+        part.length *= stretchDrag->ratio;
+        if (stretchDrag->fromLeft) part.start = end - part.length;
+        return part;
+    }
+    // Where the dragged edge was before the stretch: a dashed 1-px line in the part's ink at 50 %.
+    void paintStretchOrigin(juce::Graphics& g, const PartInfo& original, juce::Rectangle<float> rect, juce::Colour ink)
+    {
+        const auto before = bounds(original);
+        const auto x = stretchDrag->fromLeft ? before.getX() : before.getRight();
+        if (x <= rect.getX() + 1.0f || x >= rect.getRight() - 1.0f) return;
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(rect.toNearestInt());
+        g.setColour(ink.withAlpha(0.5f));
+        for (float y = rect.getY(); y < rect.getBottom(); y += 6.0f)
+            g.fillRect(x - 0.5f, y, 1.0f, std::min(3.0f, rect.getBottom() - y));
+    }
+    // An audio part's name row: its name, the ratio badge when it is stretched, and the preparing bar.
+    void paintAudioCaption(juce::Graphics& g, const juce::String& name, juce::Rectangle<float> caption, juce::Colour ink,
+                           const std::optional<ProjectSession::AudioPartView>& view)
+    {
+        g.setColour(ink);
+        const bool badged = view && std::abs(view->stretch - 1.0) > 1.0e-6;
+        const auto badge = badged ? juce::String::fromUTF8("↔ ") + juce::String(juce::roundToInt(view->stretch * 100.0)) + " %" : juce::String();
+        const auto font = g.getCurrentFont();
+        const auto badgeWidth = badged ? juce::GlyphArrangement::getStringWidth(font, badge) + 2.0f : 0.0f;
+        if (!badged || caption.getWidth() < badgeWidth + 24.0f)
+            g.drawText(name, caption.toNearestInt(), juce::Justification::centredLeft);
+        else
+        {
+            const auto nameWidth = std::min(caption.getWidth() - badgeWidth - 6.0f, juce::GlyphArrangement::getStringWidth(font, name) + 2.0f);
+            g.drawText(name, caption.withWidth(nameWidth).toNearestInt(), juce::Justification::centredLeft, true);
+            g.setColour(ink.withAlpha(0.75f));
+            g.drawText(badge, caption.withTrimmedLeft(nameWidth + 6.0f).withWidth(badgeWidth).toNearestInt(), juce::Justification::centredLeft, false);
+        }
+        if (view && view->preparing)
+        {
+            // Tracktion is rendering the stretched audio; the part is silent until it is ready.
+            audioPreparing = true;
+            const auto bar = juce::Rectangle<float>(caption.getX(), caption.getBottom() + 2.0f, std::max(0.0f, caption.getWidth() - 5.0f), 2.0f);
+            g.setColour(ink.withAlpha(0.22f));
+            g.fillRoundedRectangle(bar, 1.0f);
+            g.setColour(ink);
+            g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * view->prepared), 1.0f);
+        }
+    }
+    juce::String barsLength(double startBeat, double beats) const
+    {
+        const auto meter = owner.session.timeSignatureAt(startBeat);
+        const auto barTicks = std::max(1, juce::roundToInt(meter.numerator * 4.0 / meter.denominator * 960.0));
+        const auto ticks = juce::roundToInt(beats * 960.0);
+        const auto rest = ticks % barTicks;
+        return juce::String(ticks / barTicks) + "." + juce::String(rest / 960) + "." + juce::String(rest % 960).paddedLeft('0', 3);
+    }
+    // "Stretch 125 % · 2.2.000 · grid" (MIDI: bars.beats.ticks) or "Stretch 400 % · limit · 6.000 s" (audio: the total).
+    juce::String stretchReadout() const
+    {
+        if (!stretchDrag || !stretching(stretchDrag->grabbed)) return {};
+        const auto& s = *stretchDrag;
+        const auto info = findPartInfo(s.grabbed);
+        if (!info) return {};
+        const auto part = stretchedPart(*info);
+        const auto view = part.audio ? stretchedView(s.grabbed, owner.session.audioPart(s.grabbed)) : std::nullopt;
+        auto text = "Stretch " + juce::String(juce::roundToInt((view ? view->stretch : s.ratio) * 100.0)) + " %";
+        if (s.limited) text << juce::String::fromUTF8(" · limit");
+        text << juce::String::fromUTF8(" · ") << (view ? juce::String(view->lengthSeconds, 3) + " s" : barsLength(part.start, part.length));
+        if (s.snapped) text << juce::String::fromUTF8(" · grid");
+        return text;
+    }
+    // The grabbed part's readout above its dragged edge and, when snapped, the grid line it snapped to.
+    void paintStretchOverlay(juce::Graphics& g)
+    {
+        if (!stretchDrag || !stretching(stretchDrag->grabbed)) return;
+        const auto& s = *stretchDrag;
+        const auto info = findPartInfo(s.grabbed);
+        if (!info) return;
+        const auto part = stretchedPart(*info);
+        const auto rect = bounds(part);
+        if (s.snapped)
+        {
+            g.setColour(palette::accent);
+            g.fillRect(xOfBeat(s.snapBeat) - 0.5f, rect.getY() - 3.0f, 1.0f, rect.getHeight() + 6.0f);
+        }
+        const auto text = stretchReadout();
+        g.setFont(style::font(10.0f));
+        const auto width = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) + 12.0f;
+        paintFadeChip(g, s.fromLeft ? rect.getX() : rect.getRight() - width, chipTop(rect, 21.0f), text);
+    }
     juce::ValueTree hoverAudio, hoverCrossfade;
     struct FadeLayout
     {
@@ -4683,7 +4967,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // parts meet, follows the overlap and goes once they part, before the mouse is released.
     std::optional<ProjectSession::AudioPartView> fadeView(const juce::ValueTree& identity) const
     {
-        if (!dragging || (previewStart == moving.start && previewTrack == moving.track)) return owner.session.audioPart(identity);
+        if (!dragging || (previewStart == moving.start && previewTrack == moving.track)) return stretchedView(identity, owner.session.audioPart(identity));
         const auto moved = groupDrag ? owner.session.selectedArrangementParts() : std::vector<juce::ValueTree> { moving.identity };
         return owner.session.audioPartMoved(identity, moved, previewTrack - moving.track, previewStart - moving.start);
     }
@@ -6153,6 +6437,18 @@ juce::Rectangle<float> Arrangement::partBounds(const PartInfo& part) const { ret
 bool Arrangement::audioTrimBandAt(juce::Point<float> at) const { return timeline->partStartAt(at).has_value(); }
 bool Arrangement::fadeHandleAt(juce::Point<float> point) const { return timeline->fadeHandleAt(point).has_value(); }
 bool Arrangement::fadeShapeAt(juce::Point<float> point) const { return timeline->fadeShapeAt(point).has_value(); }
+std::optional<bool> Arrangement::stretchEdgeAt(juce::Point<float> point) const
+{
+    const auto hit = timeline->stretchEdgeAt(point);
+    return hit ? std::optional<bool>(hit->second) : std::nullopt;
+}
+bool Arrangement::stretchHoverShown() const { return timeline->stretchHover.has_value(); }
+std::optional<double> Arrangement::stretchPreview() const
+{
+    return timeline->stretchDrag && timeline->stretching(timeline->stretchDrag->grabbed) ? std::optional<double>(timeline->stretchDrag->ratio) : std::nullopt;
+}
+juce::String Arrangement::stretchReadout() const { return timeline->stretchReadout(); }
+juce::Rectangle<float> Arrangement::stretchedBounds(const PartInfo& part) const { return timeline->bounds(timeline->stretchedPart(part)); }
 std::optional<double> Arrangement::fadeDragPreview() const
 {
     return timeline->fadeDrag ? std::optional<double>(timeline->fadeDrag->preview) : std::nullopt;
@@ -6254,6 +6550,8 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         menu.addSubMenu("Crossfade Shape", shapes(Edge::crossfade, { { command::crossfadeEqualPower, Shape::convex, "Equal Power" },
                                                                      { command::crossfadeEqualGain, Shape::linear, "Equal Gain" } }),
                         session.hasAudioFade(selection, Edge::crossfade));
+        menu.addSeparator();
+        addCommand(menu, command::resetStretch, "Reset Stretch"); // D71
         menu.addSeparator();
     }
     else if (identity.isValid())

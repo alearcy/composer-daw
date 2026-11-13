@@ -5113,13 +5113,14 @@ juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double 
 {
     if (auto* audio = findAudioPart(identity))
     {
-        // D05: the end moves in time; it never passes the end of the file (nor grows while it is missing).
+        // D05: the end moves in time; it never passes the end of the file (nor grows while it is missing). D71: the
+        // file's end in the part's stretched time.
         const auto position = audio->getPosition();
         const auto startBeat = edit->tempoSequence.toBeats(position.getStart()).inBeats();
         if (!validPartRange(*edit, startBeat, length)) return juce::Result::fail("Invalid part length.");
         auto end = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat + length));
         const auto missing = mediaMissing(audio->state[te::IDs::source].toString());
-        const auto fileEnd = missing ? position.getEnd() : position.getStart() - position.getOffset() + audio->getSourceLength();
+        const auto fileEnd = missing ? position.getEnd() : position.getStart() - position.getOffset() + audio->getMaximumLength();
         end = std::min(end, std::max(fileEnd, missing ? position.getEnd() : position.getStart() + te::TimeDuration::fromSeconds(0.01)));
         end = std::max(end, position.getStart() + te::TimeDuration::fromSeconds(0.01));
         if (std::abs((end - position.getEnd()).inSeconds()) < 1.0e-9) return juce::Result::ok();

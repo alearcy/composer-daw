@@ -160,7 +160,9 @@ enum ID
     fadeInToPlayhead, fadeOutFromPlayhead, removeFades, crossfadeSelectedParts,
     fadeInLinear, fadeInConvex, fadeInConcave, fadeInSCurve,
     fadeOutLinear, fadeOutConvex, fadeOutConcave, fadeOutSCurve,
-    crossfadeEqualPower, crossfadeEqualGain, antiClickFades
+    crossfadeEqualPower, crossfadeEqualGain, antiClickFades,
+    // D71: part-edge time stretch; the stretch itself is a gesture.
+    resetStretch
 };
 }
 

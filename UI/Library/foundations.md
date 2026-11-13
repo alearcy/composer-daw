@@ -209,7 +209,7 @@ Contrast (kit-tested): primary and secondary text at least 4.5:1 on every surfac
 
 The armed tool is the cursor over editing surfaces (pencil, brush, eraser from `toolCursor`), drawn
 with a dark halo; Select keeps the platform arrow. Resize edges, the ruler hand and text fields keep
-their own cursors.
+their own cursors; Control over a part's edge band shows the kit's stretch cursor (D71, [icons](components/icons.md)).
 
 ## Interaction conventions
 

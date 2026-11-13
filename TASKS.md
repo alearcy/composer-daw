@@ -25,8 +25,6 @@ A spec in `Specs/` that this list does not link is done.
 **7b MIDI functions.** Done.
 
 **8 Audio** — needs its own `UI/` pass before implementation
-- [D70 — Fades and crossfades](Specs/D70-Fades-And-Crossfades.md) — corner handles, Option-drag shapes, automatic crossfades, anti-click setting; implemented, listening and hand-driven gestures open
-- D71 — Part-edge time stretch for MIDI and audio
 - D72 — Strip silence, normalise, reverse
 - E02 — Probe: ARA 2 through Tracktion (`TRACKTION_ENABLE_ARA` + ARA SDK) with Melodyne
 - D87 — ARA 2 support: Melodyne pitch correction, ARA alignment tools (replaces an in-house pitch editor)

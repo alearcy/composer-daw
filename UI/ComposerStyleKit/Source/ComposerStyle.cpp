@@ -246,6 +246,31 @@ juce::MouseCursor toolCursor(Icon icon)
         if (tools[i] == icon) return cursors[i];
     return juce::MouseCursor::NormalCursor;
 }
+juce::Image stretchCursorImage()
+{
+    // The approved D71 glyph on a 24-unit grid, drawn at 2×.
+    juce::Image image(juce::Image::ARGB, 48, 48, true);
+    juce::Graphics g(image);
+    g.addTransform(juce::AffineTransform::scale(2.0f));
+    juce::Path glyph;
+    glyph.startNewSubPath(2, 12); glyph.lineTo(7, 12); glyph.lineTo(8.5f, 7); glyph.lineTo(10.5f, 17);
+    glyph.lineTo(12.5f, 7); glyph.lineTo(14.5f, 17); glyph.lineTo(16, 12); glyph.lineTo(22, 12);
+    glyph.startNewSubPath(5.5f, 8.5f); glyph.lineTo(2, 12); glyph.lineTo(5.5f, 15.5f);
+    glyph.startNewSubPath(18.5f, 8.5f); glyph.lineTo(22, 12); glyph.lineTo(18.5f, 15.5f);
+    const auto stroke = [&](float width, juce::Colour colour)
+    {
+        g.setColour(colour);
+        g.strokePath(glyph, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    };
+    stroke(3.6f, juce::Colours::white);
+    stroke(1.6f, juce::Colours::black);
+    return image;
+}
+juce::MouseCursor stretchCursor()
+{
+    static const juce::MouseCursor cursor(juce::ScaledImage(stretchCursorImage(), 2.0), { 12, 12 });
+    return cursor;
+}
 void paintGlobalHeader(juce::Graphics& g, juce::Rectangle<int> area, Icon icon, const juce::String& caption)
 {
     if (area.isEmpty()) return;

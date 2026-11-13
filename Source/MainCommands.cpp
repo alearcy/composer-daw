@@ -1210,6 +1210,9 @@ void MainComponent::initialiseCommands()
     add(command::removeFades, "Remove Fades", "Arrangement", "Remove the fades and crossfades of the selected audio parts; an overlap then sums", {},
         [this, fades] { fades(session.removeAudioFades(session.selectedArrangementParts())); },
         [this, audioEditable] { return audioEditable() && session.canRemoveAudioFades(session.selectedArrangementParts()); });
+    add(command::resetStretch, "Reset Stretch", "Arrangement", "Play the selected stretched audio parts at their original speed again (100 %), start fixed", {},
+        [this, fades] { fades(session.resetStretch(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canResetStretch(session.selectedArrangementParts()); });
     add(command::crossfadeSelectedParts, "Crossfade Selected Parts", "Arrangement",
         "Crossfade selected audio parts that touch or overlap on a track; touching parts overlap by 20 ms", {},
         [this, fades] { fades(session.crossfadeAudioParts(session.selectedArrangementParts())); },

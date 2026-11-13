@@ -1433,6 +1433,12 @@ public:
         // free. An overlapped edge whose fade is 0 is a removed crossfade: the two parts sum there.
         double fadeInSeconds = 0, fadeOutSeconds = 0, overlapInSeconds = 0, overlapOutSeconds = 0;
         tracktion::AudioFadeCurve::Type fadeInShape = tracktion::AudioFadeCurve::convex, fadeOutShape = tracktion::AudioFadeCurve::convex;
+        // D71: how long the part plays its audio against the file (1.25 = 125 %, slower). The offset and
+        // sourceSeconds (the whole file) are in the part's stretched time; the file's own seconds are those
+        // divided by stretch. While a changed stretch is being prepared the part plays silent.
+        double stretch = 1;
+        bool preparing = false;
+        float prepared = 0; // 0…1 while preparing
     };
     std::optional<AudioPartView> audioPart(const juce::ValueTree&) const;
     // D70: an audio part's view as moving `moving` by trackOffset tracks and beatOffset beats would leave it: its
@@ -1470,6 +1476,19 @@ public:
     // extended over each other by half of crossfadeSelectedSeconds each way, as far as their files allow.
     static constexpr double crossfadeSelectedSeconds = 0.020;
     juce::Result crossfadeAudioParts(const std::vector<juce::ValueTree>& parts);
+    // D71 part-edge time stretch. The ratio is new length / old length; every part is anchored at its end
+    // (fromLeft) or its start. MIDI parts scale their content in beats (notes, controllers, takes and comp,
+    // articulation directions, region automation) and keep no ratio; audio parts change their speed through
+    // Tracktion's stretcher, pitch preserved, and their fades scale. One undo step.
+    static constexpr double minimumStretch = 0.25, maximumStretch = 4.0;
+    struct StretchLimits { double low = 1, high = 1; juce::String refusal; };
+    // The gesture ratios the given parts accept together (an audio part's total stays within 25–400 %), or why
+    // they cannot be stretched.
+    StretchLimits stretchLimits(const std::vector<juce::ValueTree>& parts, bool fromLeft) const;
+    juce::Result stretchParts(const std::vector<juce::ValueTree>& parts, double ratio, bool fromLeft);
+    // Reset Stretch: the given audio parts back to 100 %, start fixed, fades scaled back, clamped to the file.
+    juce::Result resetStretch(const std::vector<juce::ValueTree>& parts);
+    bool canResetStretch(const std::vector<juce::ValueTree>& parts) const;
     // D70 Settings › Editing: a 5 ms fade on every audio part edge that has none, in playback and render.
     // An application setting: never in the document or its undo history.
     bool antiClickFades() const;
@@ -1668,6 +1687,8 @@ private:
     // same amount to keep their place (a split, a note-driven growth): the Region points move with the
     // notes; `trim` drops points outside the part and keeps the edge values. No transaction of its own.
     void moveRegionAutomation(tracktion::Clip&, double shift, bool trim, juce::UndoManager&);
+    // D71: a stretched part's region curves scale with its content (content beats times factor).
+    void scaleRegionAutomation(tracktion::Clip&, double factor, juce::UndoManager&);
     void copyRegionAutomation(tracktion::Clip& source, tracktion::Clip& target, juce::UndoManager&);
     void reconnectRegionAutomation();
     // Inside setAutomationEdits: the curve setters join its transaction.
@@ -1884,6 +1905,7 @@ private:
     friend struct TakesChecks; // D66: drives the Stop placement without a MIDI device
     friend struct StartupStorageChecks; // D98: seeds D97-era application properties
     friend struct MidiFunctionChecks; // D102: reads the undo history the preview keeps
+    friend struct StretchChecks; // D71: adds a take to a part as a recording leaves it
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;
     // D102 preview state: the inhibitor keeps the preview's changes in one transaction.
     struct MidiPreviewState

@@ -190,6 +190,7 @@ private:
     friend struct TrackKindChecks; // D100: empty-space gestures and the track menu
     friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
     friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
+    friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
     bool audioTrimBandAt(juce::Point<float>) const;
@@ -211,6 +212,13 @@ private:
     // a move drag's preview included.
     std::optional<juce::Rectangle<float>> fadeShapeChip() const;
     double crossfadeShown(const juce::ValueTree& part) const;
+    // D71 check hooks: whether Control over a point would stretch (and from which edge), the band lifted by a
+    // Control hover, and a started stretch's ratio, readout and the bounds it previews for a part.
+    std::optional<bool> stretchEdgeAt(juce::Point<float>) const;
+    bool stretchHoverShown() const;
+    std::optional<double> stretchPreview() const;
+    juce::String stretchReadout() const;
+    juce::Rectangle<float> stretchedBounds(const PartInfo&) const;
     // D61 check hooks: the timeline component and its automation geometry, read only.
     juce::Component& timelineView() const;
     int automationRow(const juce::ValueTree& track, const juce::String& key) const;

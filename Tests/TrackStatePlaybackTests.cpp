@@ -691,3 +691,4 @@ void checkTrackStatePlayback()
 #include "TrackKindPlaybackChecks.h"
 #include "AudioEditingPlaybackChecks.h"
 #include "AudioFadePlaybackChecks.h"
+#include "StretchPlaybackChecks.h"
