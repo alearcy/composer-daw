@@ -2,8 +2,7 @@
 
 ## Status
 
-IMPLEMENTED 2026-11-13 — automated checks and real-component snapshot pass; listening and hand-driven GUI
-gestures are still open (see Validation). Spec and mockup approved 2026-11-11 ("Approvo, fai il mockup"; "Approvo tutto"). Requested 2026-11-11 to replace the
+CLOSED 2026-11-13 — user acceptance after listening and hand-driven checks: "fatte verifiche e funziona tutto". Spec and mockup approved 2026-11-11 ("Approvo, fai il mockup"; "Approvo tutto"). Requested 2026-11-11 to replace the
 single "Audio/MIDI" track whose input type had to be set by hand. Interview 2026-11-11: a first draft with
 typeless tracks and two simultaneous inputs was rejected because monitoring became ambiguous. Decision: two track
 kinds. A MIDI track has the instrument slot and can also play audio parts beside the instrument; an audio track
@@ -167,7 +166,6 @@ Cmd+click on empty space collides with an existing selection gesture.
   --track-kinds <folder>`): a MIDI and an audio header at Big (76) and Mini (30) heights, matching boards 1 with
   the differences above. The Debug app was launched with `open -n` and its process verified. Menus, dialog,
   drags and the gestures were not driven by hand.
-- **Listening / hardware:** not performed. Still needed: an audio track monitors its input; a MIDI track plays
-  its instrument. An audio part on a MIDI track can only be heard after D05 import; until then it rests on the
-  fixture.
+- **Listening / hardware and hand-driven GUI (user, 2026-11-13):** "fatte verifiche e funziona tutto". An audio
+  part on a MIDI track can only be heard after D05 import; until then that case rests on the fixture.
 
