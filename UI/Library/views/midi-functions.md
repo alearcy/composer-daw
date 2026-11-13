@@ -11,7 +11,7 @@ snapshot: snapshots/midi-functions.png, snapshots/midi-functions-sections.png, s
 # MIDI functions drawer
 
 ## Purpose
-D102: Quantize, Humanize, Transpose, Note operator, Strum and Legato for the selected notes (else every note of the
+D102: Quantize, Humanize, Transpose, Scale quantize, Note operator, Strum and Legato for the selected notes (else every note of the
 selected MIDI parts), with a live preview. Mockup:
 https://claude.ai/artifact/5BCECRPQKTsLA6D4ZeugKa (boards 1–2, revised after the composer's comments of
 2026-11-12).
@@ -22,18 +22,20 @@ https://claude.ai/artifact/5BCECRPQKTsLA6D4ZeugKa (boards 1–2, revised after t
 - Title row: "MIDI functions" (13 bold) and the collapse chevron (the kit chevron, mirrored). Under it
   the target readout (11 px): `accent` ("5 notes · 1 part", "All notes of 3 parts") or `secondary`
   ("Nothing to process").
-- Six accordion sections (Quantize, Humanize, Transpose, Note operator, Strum, Legato — board 4,
-  added 2026-11-13): a 28-pixel header with the
+- Seven accordion sections (Quantize, Humanize, Transpose, Scale quantize — board 5 — Note operator,
+  Strum, Legato — board 4, added 2026-11-13): a 28-pixel header with the
   chevron (down open, right closed), the name in 12 bold and, while that section previews, PREVIEW in
   10 bold `accent` at the right. Rows are 28 high: a 64-pixel `secondary` caption, then the control.
 - Choices are raised [text buttons](../components/text-button.md) side by side, the chosen one
-  `peacock` (Keep · End · Fixed, Chromatic · In scale, Count · Grid, Up · Down) — never the recessed segmented
+  `peacock` (Keep · End · Fixed, Chromatic · In scale, Nearest · Up · Down, Count · Grid, Up · Down) — never the recessed segmented
   well (composer, 2026-11-12). Feels are a [glyph toggle](../components/glyph-toggle.md) pair.
 - Values are [value sliders](../components/fader.md#value-slider) (composer, 2026-11-13: sliders, not
   − + steppers), the unit in the value text ("80 %", "± 10 ms", "+2", "120 tick"); Semitones/Degrees,
   Octaves and Curve fill from zero.
 - Note operator draws its repeats for the current values on a nominal note: a 40-pixel `canvas` strip
   with one `selection` (oxblood) bar per repeat, its width the gate and its height the velocity.
+- Scale quantize: "Move to" and, under it, the readout "3 of 14 notes outside the scale" (11 px
+  `secondary`).
 - Bottom of each open section: Cancel and Apply (Humanize: Random and Apply). Apply is lit `peacock`
   while its section previews; Cancel shows only then. Other sections' Apply is disabled meanwhile.
 - **Collapsed** (snapshot `midi-functions-collapsed.png`): a 24-pixel `surface` rail by the keybed with
@@ -41,10 +43,11 @@ https://claude.ai/artifact/5BCECRPQKTsLA6D4ZeugKa (boards 1–2, revised after t
 
 ## Behaviour
 Changing a value previews (the roll and playback show the result, recomputed from the original
-notes); Apply or Return commits one undo step, Cancel or Escape restores. Any other command, a press
-outside the drawer and the transport bar, a key the roll handles, recording or a document change ends
-the preview with no history. Every action is a registry command (MIDI functions, Quantize, Humanize,
-Transpose, Note operator, Strum, Legato, the six transpose steps); the chevrons' tooltips carry the live binding.
+notes); Apply or Return commits one undo step, Cancel or Escape restores the notes and the section's
+values as they were when the preview began. Any other command, a press outside the drawer and the
+transport bar, a key the roll handles, another section's preview, recording or a document change ends
+the preview the same way, with no history. Every action is a registry command (MIDI functions, Quantize, Humanize,
+Transpose, Quantise pitch to scale, Note operator, Strum, Legato, the six transpose steps); the chevrons' tooltips carry the live binding.
 Values, open sections and the collapsed state are application settings.
 
 ## Differences from the mockup (resolved)

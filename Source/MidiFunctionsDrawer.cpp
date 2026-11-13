@@ -48,6 +48,7 @@ juce::String MidiFunctionsDrawer::toJson(const Settings& s)
     o->setProperty("oFeel", feelIndex(n.gridFeel)); o->setProperty("oCurve", n.curve); o->setProperty("oGate", n.gate);
     o->setProperty("oVelStart", n.velocityStart); o->setProperty("oVelEnd", n.velocityEnd);
     o->setProperty("sUp", s.strum.up); o->setProperty("sMs", s.strum.ms);
+    o->setProperty("pDir", static_cast<int>(s.scaleDirection));
     juce::String open;
     for (auto b : s.open) open << (b ? "1" : "0");
     o->setProperty("open", open); o->setProperty("collapsed", s.collapsed);
@@ -86,6 +87,7 @@ MidiFunctionsDrawer::Settings MidiFunctionsDrawer::fromJson(const juce::String& 
     n.curve = num("oCurve", 0, -100, 100); n.gate = num("oGate", 1, 0.01, 1);
     n.velocityStart = num("oVelStart", 1, 0.01, 2); n.velocityEnd = num("oVelEnd", 1, 0.01, 2);
     s.strum.up = flag("sUp", true); s.strum.ms = num("sMs", 30, 0, 200);
+    s.scaleDirection = static_cast<chord::ScaleDirection>(static_cast<int>(num("pDir", 0, 0, 2)));
     const auto open = v["open"].toString();
     for (size_t i = 0; i < s.open.size(); ++i) s.open[i] = static_cast<int>(i) < open.length() ? open[static_cast<int>(i)] == '1' : s.open[i];
     s.collapsed = flag("collapsed", false);
@@ -138,7 +140,7 @@ struct MidiFunctionsDrawer::Body final : juce::Component
 {
     explicit Body(MidiFunctionsDrawer& o) : owner(o)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &collapse, &quantizeHeader, &humanizeHeader, &transposeHeader, &operatorHeader, &strumHeader, &legatoHeader })
+        for (auto* c : std::initializer_list<juce::Component*> { &collapse, &quantizeHeader, &humanizeHeader, &transposeHeader, &operatorHeader, &strumHeader, &legatoHeader, &scaleHeader })
             addAndMakeVisible(c);
         quantizeHeader.onClick = [this] { toggle(0); };
         humanizeHeader.onClick = [this] { toggle(1); };
@@ -146,6 +148,8 @@ struct MidiFunctionsDrawer::Body final : juce::Component
         operatorHeader.onClick = [this] { toggle(3); };
         strumHeader.onClick = [this] { toggle(4); };
         legatoHeader.onClick = [this] { toggle(5); };
+        scaleHeader.onClick = [this] { toggle(6); };
+        scaleHeader.setTooltip("Move out-of-scale notes onto the scale in force where each note starts");
         collapse.onClick = [this] { if (owner.onToggleCollapsed) owner.onToggleCollapsed(); };
 
         // Quantize.
@@ -230,6 +234,10 @@ struct MidiFunctionsDrawer::Body final : juce::Component
         velocityEnd.textFromValueFunction = gate.textFromValueFunction;
         addAndMakeVisible(strip);
 
+        // Scale quantize (D69 in the drawer, 2026-11-13).
+        choices(scaleButtons, { "Nearest", "Up", "Down" }, [this](int i)
+        { owner.value.scaleDirection = static_cast<chord::ScaleDirection>(i); owner.changed(Function::scaleQuantize); });
+
         // Strum.
         choices(directionButtons, { "Up", "Down" }, [this](int i) { owner.value.strum.up = i == 0; owner.changed(Function::strum); });
         number(perNote, "Milliseconds per note", 0, 200, [this](double v) { owner.value.strum.ms = v; }, Function::strum, 30);
@@ -245,8 +253,8 @@ struct MidiFunctionsDrawer::Body final : juce::Component
         for (auto* c : std::initializer_list<juce::Component*> { &gridBox, &fixedBox, &operatorGrid })
             addAndMakeVisible(c);
         const Function functions[] { Function::quantize, Function::humanize, Function::transpose, Function::noteOperator, Function::strum,
-                                     Function::legato };
-        for (size_t i = 0; i < 6; ++i)
+                                     Function::legato, Function::scaleQuantize };
+        for (size_t i = 0; i < 7; ++i)
         {
             const auto f = functions[i];
             apply[i].setButtonText("Apply");
@@ -359,15 +367,17 @@ struct MidiFunctionsDrawer::Body final : juce::Component
         directionButtons[0]->setToggleState(s.strum.up, juce::dontSendNotification);
         directionButtons[1]->setToggleState(!s.strum.up, juce::dontSendNotification);
         perNote.setValue(s.strum.ms, juce::dontSendNotification);
+        for (int i = 0; i < scaleButtons.size(); ++i)
+            scaleButtons[i]->setToggleState(static_cast<int>(s.scaleDirection) == i, juce::dontSendNotification);
         overlap.setValue(owner.legatoOverlap, juce::dontSendNotification);
         for (auto* slider : { &strength, &swing, &window, &deadZone, &timing, &velocity, &controllers, &semitones, &octaves,
                               &count, &curve, &gate, &velocityStart, &velocityEnd, &perNote, &overlap })
             slider->updateText();
 
         const Function functions[] { Function::quantize, Function::humanize, Function::transpose, Function::noteOperator, Function::strum,
-                                     Function::legato };
-        SectionHeader* headers[] { &quantizeHeader, &humanizeHeader, &transposeHeader, &operatorHeader, &strumHeader, &legatoHeader };
-        for (size_t i = 0; i < 6; ++i)
+                                     Function::legato, Function::scaleQuantize };
+        SectionHeader* headers[] { &quantizeHeader, &humanizeHeader, &transposeHeader, &operatorHeader, &strumHeader, &legatoHeader, &scaleHeader };
+        for (size_t i = 0; i < 7; ++i)
         {
             const bool mine = owner.pending == functions[i];
             headers[i]->open = s.open[i];
@@ -459,6 +469,20 @@ struct MidiFunctionsDrawer::Body final : juce::Component
             stepper(octaves, row("Octaves"));
             buttons(2);
         }
+        header(scaleHeader);
+        const bool sq = owner.value.open[6];
+        show({ &apply[6] }, sq);
+        for (auto* b : scaleButtons) b->setVisible(sq);
+        if (sq)
+        {
+            spread(scaleButtons, row("Move to"), control, controlWidth);
+            if (owner.scaleReadout.isNotEmpty())
+            {
+                captions.push_back({ { left, y, width - padX - left, rowHeight - 6 }, owner.scaleReadout });
+                y += rowHeight - 6;
+            }
+            buttons(6);
+        }
         header(operatorHeader);
         const bool o = owner.value.open[3];
         const bool byGrid = owner.value.noteOperator.byGrid;
@@ -527,15 +551,15 @@ struct MidiFunctionsDrawer::Body final : juce::Component
     MidiFunctionsDrawer& owner;
     Chevron collapse { "Collapse MIDI functions", true };
     SectionHeader quantizeHeader { "Quantize" }, humanizeHeader { "Humanize" }, transposeHeader { "Transpose" }, operatorHeader { "Note operator" },
-        strumHeader { "Strum" }, legatoHeader { "Legato" };
+        strumHeader { "Strum" }, legatoHeader { "Legato" }, scaleHeader { "Scale quantize" };
     juce::ComboBox gridBox, fixedBox, operatorGrid;
     style::GlyphToggle gridTriplet { style::Icon::triplet, "Triplet" }, gridDotted { style::Icon::dotted, "Dotted" },
         operatorTriplet { style::Icon::triplet, "Triplet" }, operatorDotted { style::Icon::dotted, "Dotted" };
     juce::Slider strength, swing, window, deadZone, timing, velocity, controllers, semitones, octaves, count, curve, gate, velocityStart, velocityEnd, perNote, overlap;
-    juce::OwnedArray<juce::TextButton> lengthButtons, modeButtons, splitButtons, directionButtons;
+    juce::OwnedArray<juce::TextButton> lengthButtons, modeButtons, splitButtons, directionButtons, scaleButtons;
     juce::ToggleButton timingCheck { "Timing" }, velocityCheck { "Velocity" }, ccCheck { "CC" }, chordsCheck { "Keep chords together" };
     juce::TextButton randomButton { "Random" };
-    std::array<juce::TextButton, 6> apply, cancel;
+    std::array<juce::TextButton, 7> apply, cancel;
     CurveStrip strip;
     std::vector<std::pair<juce::Rectangle<int>, juce::String>> captions;
 };
@@ -554,11 +578,45 @@ MidiFunctionsDrawer::MidiFunctionsDrawer() : body(std::make_unique<Body>(*this))
     expandButton->onClick = [this] { if (onToggleCollapsed) onToggleCollapsed(); };
     addChildComponent(*expandButton);
     refreshControls();
+    settle();
 }
 
 MidiFunctionsDrawer::~MidiFunctionsDrawer() = default;
 
-void MidiFunctionsDrawer::setSettings(const Settings& s) { value = s; refreshControls(); resized(); }
+void MidiFunctionsDrawer::setSettings(const Settings& s)
+{
+    value = s;
+    if (!pending) settle();
+    refreshControls();
+    resized();
+}
+void MidiFunctionsDrawer::settle()
+{
+    settled = value;
+    settledSeed = randomSeed;
+    settledOverlap = legatoOverlap;
+}
+void MidiFunctionsDrawer::restore(Function f)
+{
+    switch (f)
+    {
+        case Function::quantize: value.quantize = settled.quantize; value.quantizeFollowsSnap = settled.quantizeFollowsSnap; break;
+        case Function::humanize: value.humanize = settled.humanize; randomSeed = settledSeed; break;
+        case Function::transpose: value.transpose = settled.transpose; break;
+        case Function::noteOperator: value.noteOperator = settled.noteOperator; break;
+        case Function::strum: value.strum = settled.strum; break;
+        case Function::scaleQuantize: value.scaleDirection = settled.scaleDirection; break;
+        case Function::legato:
+            if (legatoOverlap != settledOverlap)
+            {
+                legatoOverlap = settledOverlap;
+                if (onLegatoOverlap) onLegatoOverlap(legatoOverlap);
+            }
+            break;
+    }
+    if (onSettingsChanged) onSettingsChanged();
+    refreshControls();
+}
 void MidiFunctionsDrawer::setTarget(const juce::String& text, bool any)
 {
     if (targetText == text && targetAny == any) return;
@@ -567,8 +625,15 @@ void MidiFunctionsDrawer::setTarget(const juce::String& text, bool any)
 }
 void MidiFunctionsDrawer::setPreview(std::optional<Function> f)
 {
+    if (!f) settle(); // with no preview pending, the values shown are the ones a later Cancel returns to
     if (pending == f) return;
     pending = f;
+    refreshControls();
+}
+void MidiFunctionsDrawer::setScaleReadout(const juce::String& text)
+{
+    if (scaleReadout == text) return;
+    scaleReadout = text;
     refreshControls();
 }
 void MidiFunctionsDrawer::setSnapName(const juce::String& name)
@@ -582,6 +647,7 @@ void MidiFunctionsDrawer::setLegatoOverlap(int ticks)
     ticks = std::clamp(ticks, 0, 960);
     if (legatoOverlap == ticks) return;
     legatoOverlap = ticks;
+    if (!pending) settledOverlap = ticks;
     refreshControls();
 }
 void MidiFunctionsDrawer::setCollapseHint(const juce::String& tooltip)
@@ -601,13 +667,15 @@ juce::Button& MidiFunctionsDrawer::applyButton(size_t i) { return body->apply[i]
 juce::Button& MidiFunctionsDrawer::cancelButton(size_t i) { return body->cancel[i]; }
 bool MidiFunctionsDrawer::toggleSection(size_t i)
 {
-    SectionHeader* headers[] { &body->quantizeHeader, &body->humanizeHeader, &body->transposeHeader, &body->operatorHeader, &body->strumHeader, &body->legatoHeader };
+    SectionHeader* headers[] { &body->quantizeHeader, &body->humanizeHeader, &body->transposeHeader, &body->operatorHeader, &body->strumHeader, &body->legatoHeader,
+                                 &body->scaleHeader };
     headers[i]->onClick();
     return value.open[i];
 }
 bool MidiFunctionsDrawer::sectionShownOpen(size_t i) const
 {
-    const SectionHeader* headers[] { &body->quantizeHeader, &body->humanizeHeader, &body->transposeHeader, &body->operatorHeader, &body->strumHeader, &body->legatoHeader };
+    const SectionHeader* headers[] { &body->quantizeHeader, &body->humanizeHeader, &body->transposeHeader, &body->operatorHeader, &body->strumHeader, &body->legatoHeader,
+                                 &body->scaleHeader };
     return headers[i]->open;
 }
 

@@ -3,7 +3,7 @@ name: Note
 kind: component
 kit: composer::style::paintNote, NoteState
 status: kit
-tokens: [oxblood, danger, text]
+tokens: [capLight, oxblood, danger, text]
 used-in: [piano-roll, arrangement]
 snapshot: snapshots/kit-gallery.png
 ---
@@ -23,7 +23,7 @@ and the label does not shift when selection changes.
 | --- | --- |
 | normal | Track colour |
 | hovered | Fill lift only |
-| selected | Oxblood selection fill, foreground outline |
+| selected | Track colour with a 1.5-pixel `capLight` (white) outline inside the bounds; no red fill (composer, 2026-11-13: red belongs to out-of-scale rows and danger marks) |
 | primary | Selected plus a 3-pixel resize handle at each end (one note only) |
 | muted | 35 % fill, dimmed label |
 | recordingPreview | Transient oxblood fill with a `danger` outline, replaced by committed notes |

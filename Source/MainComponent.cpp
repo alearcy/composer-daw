@@ -1311,16 +1311,14 @@ void MainComponent::splitChordIntoTracks()
             safe->refresh();
         });
 }
-// D69: one undo step; the status says how many notes moved.
+// D69: one undo step; the status says how many notes moved. Since 2026-11-13 it is the drawer's Scale
+// quantize function: it applies a pending preview, else runs with the drawer's direction.
 void MainComponent::quantisePitchToScale()
 {
-    std::vector<juce::ValueTree> notes;
-    for (const auto& n : roll.selectedNotes()) notes.push_back(n.identity);
-    if (notes.empty())
-        for (const auto& part : session.selectedParts())
-            for (const auto& n : session.notes(part)) notes.push_back(n.identity);
+    if (session.midiPreview() == ProjectSession::MidiFunction::scaleQuantize) { applyFunction(ProjectSession::MidiFunction::scaleQuantize); return; }
+    const auto request = functionRequest(ProjectSession::MidiFunction::scaleQuantize);
     int moved = 0;
-    if (showResult(session.quantisePitchToScale(notes, moved)))
+    if (showResult(session.quantisePitchToScale(request.notes, moved, request.scaleDirection)))
         showStatus(juce::String(moved) + (moved == 1 ? " note" : " notes") + " moved to the scale.");
     refresh();
 }
@@ -1335,6 +1333,7 @@ int MainComponent::functionCommand(ProjectSession::MidiFunction f)
         case ProjectSession::MidiFunction::noteOperator: return command::midiNoteOperator;
         case ProjectSession::MidiFunction::strum: return command::midiStrum;
         case ProjectSession::MidiFunction::legato: return command::legato;
+        case ProjectSession::MidiFunction::scaleQuantize: return command::quantisePitchToScale;
     }
     return command::midiQuantize;
 }
@@ -1344,6 +1343,7 @@ bool MainComponent::keepsFunctionPreview(int id)
     switch (id)
     {
         case command::midiQuantize: case command::midiHumanize: case command::midiTranspose: case command::midiNoteOperator: case command::midiStrum: case command::legato:
+        case command::quantisePitchToScale:
         case command::playStop: case command::stop: case command::start: case command::loopTransport: case command::metronome:
         case command::zoomIn: case command::zoomOut: case command::fitRollWidth: case command::fitRollHeight:
         case command::rollZoomInVertically: case command::rollZoomOutVertically: case command::palette:
@@ -1369,6 +1369,7 @@ ProjectSession::MidiFunctionRequest MainComponent::functionRequest(ProjectSessio
     r.noteOperator = s.noteOperator;
     r.strum = s.strum;
     r.legatoOverlapTicks = session.legatoOverlapTicks();
+    r.scaleDirection = s.scaleDirection;
     r.seed = functionsDrawer.seed();
     // The arrangement's inline notes (D49) share the editor's selection.
     r.fromSelection = !roll.selectedNotes().empty() && (editorOpen || commandContext() == CommandContext::inlineNotes);
@@ -1404,6 +1405,14 @@ void MainComponent::syncFunctionsDrawer()
     const auto text = functionScopeText(any);
     functionsDrawer.setTarget(text, any && !session.isRecording());
     functionsDrawer.setPreview(session.midiPreview());
+    if (functionsDrawer.settings().open[static_cast<size_t>(ProjectSession::MidiFunction::scaleQuantize)] && any)
+    {
+        const auto notes = functionRequest(ProjectSession::MidiFunction::scaleQuantize).notes;
+        const auto outside = session.notesOutsideScale(notes);
+        functionsDrawer.setScaleReadout(juce::String(outside) + " of " + juce::String(notes.size()) + (notes.size() == 1 ? " note" : " notes")
+                                        + " outside the scale");
+    }
+    else functionsDrawer.setScaleReadout({});
     const auto g = session.gridSetting();
     functionsDrawer.setSnapName("Snap (" + (g.mode == grid::Mode::free ? juce::String("1/16") : grid::name(roll.gridValueInView(), g.feel)) + ")");
     functionsDrawer.setCollapseHint(withShortcut(functionsDrawer.settings().collapsed ? "Expand MIDI functions" : "Collapse MIDI functions",
@@ -1413,6 +1422,12 @@ void MainComponent::previewFunction(ProjectSession::MidiFunction f)
 {
     const auto request = functionRequest(f);
     if (request.notes.empty()) { showStatus("Select notes or MIDI parts first.", true); return; }
+    // Another function's preview is cancelled first, and its values go back with its notes.
+    if (const auto other = session.midiPreview(); other && *other != f)
+    {
+        functionsDrawer.restore(*other);
+        session.cancelMidiPreview();
+    }
     int changed = 0;
     std::vector<juce::ValueTree> produced;
     const auto result = session.previewMidiFunction(request, changed, &produced);
@@ -1453,7 +1468,9 @@ void MainComponent::transposeStep(int semitones, int octaves, bool inScale)
 }
 void MainComponent::cancelFunctionPreview()
 {
-    if (!session.midiPreview()) return;
+    const auto pending = session.midiPreview();
+    if (!pending) return;
+    functionsDrawer.restore(*pending);
     session.cancelMidiPreview();
     showStatus("Preview cancelled.");
     refresh();

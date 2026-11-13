@@ -717,10 +717,14 @@ struct ChordChecks
 
         // The chord band: present while there are chords, a click locates to a chord.
         const auto withoutBand = roll.locatorTop();
+        // With no chords the scale row follows the scale changes; the chords add it otherwise.
+        require(roll.hasScaleRow() == !s.scaleChanges().empty(), "With no chords, the scale row follows the scale changes");
+        const int rowsAdded = roll.hasScaleRow() ? 1 : 2;
         require(s.addChord(0, 4, named("G7")).wasOk() && s.addChord(4, 8, named("Dm")).wasOk(), "Two chords");
         main.refresh();
-        require(roll.locatorTop() == withoutBand + PianoRoll::chordRowHeight && roll.chordRowTop() == withoutBand && roll.bandChords.size() == 2,
-                "The chord band opens above the locator band");
+        require(roll.hasScaleRow() && roll.chordRowTop() == roll.scaleRowTop() + PianoRoll::chordRowHeight
+                    && roll.locatorTop() == withoutBand + rowsAdded * PianoRoll::chordRowHeight && roll.bandChords.size() == 2,
+                "The scale row and the chord band open above the locator band, the scale above the chords (2026-11-13)");
         juce::Component* rulerComponent = nullptr;
         juce::Viewport* rollViewport = nullptr;
         for (auto* child : roll.getChildren())

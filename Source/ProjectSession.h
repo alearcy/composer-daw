@@ -453,10 +453,15 @@ public:
     // D69: moves each out-of-scale note of the given notes (note states) to the nearest pitch of the
     // scale in force at its start, ties downward; only pitch changes. One undo step; `moved` counts
     // the notes changed. Fails with the reason to show when there is nothing to change.
-    juce::Result quantisePitchToScale(const std::vector<juce::ValueTree>& notes, int& moved);
+    // D102 addition: it runs the drawer's Scale quantize function (one path, one undo name).
+    juce::Result quantisePitchToScale(const std::vector<juce::ValueTree>& notes, int& moved,
+                                      chord::ScaleDirection = chord::ScaleDirection::nearest);
+    // How many of the given notes lie outside the scale in force at their start.
+    int notesOutsideScale(const std::vector<juce::ValueTree>& notes) const;
     // D102 MIDI functions on the given notes (note states: the selected notes, else every note of the
     // selected MIDI parts). `fromSelection` limits Humanize's controllers to the selected notes' range.
-    enum class MidiFunction { quantize, humanize, transpose, noteOperator, strum, legato };
+    // scaleQuantize (2026-11-13) is appended so the persisted section order stays; the drawer shows it after Transpose.
+    enum class MidiFunction { quantize, humanize, transpose, noteOperator, strum, legato, scaleQuantize };
     struct MidiFunctionRequest
     {
         MidiFunction function = MidiFunction::quantize;
@@ -466,6 +471,7 @@ public:
         midifn::OperatorSettings noteOperator;
         midifn::StrumSettings strum;
         int legatoOverlapTicks = 0; // D47: 0-960
+        chord::ScaleDirection scaleDirection = chord::ScaleDirection::nearest;
         juce::int64 seed = 1;
         std::vector<juce::ValueTree> notes;
         bool fromSelection = false;

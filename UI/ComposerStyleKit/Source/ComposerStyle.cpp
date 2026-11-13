@@ -1660,8 +1660,9 @@ void paintNote(juce::Graphics& g, juce::Rectangle<float> b, juce::Colour c, Note
 {
     if (b.isEmpty()) return;
     auto fill = c;
-    if (state == NoteState::selected || state == NoteState::primary) fill = colours::oxblood;
-    else if (state == NoteState::hovered) fill = c.brighter(0.08f);
+    // Selection keeps the track colour and adds a white outline (composer, 2026-11-13): red belongs to
+    // the out-of-scale rows and the danger marks, never to the selection.
+    if (state == NoteState::hovered) fill = c.brighter(0.08f);
     else if (state == NoteState::muted) fill = c.withMultipliedAlpha(0.35f);
     else if (state == NoteState::recordingPreview) fill = colours::oxblood.withAlpha(0.9f);
     else if (state == NoteState::ghost) fill = c.withMultipliedAlpha(0.3f);
@@ -1677,7 +1678,7 @@ void paintNote(juce::Graphics& g, juce::Rectangle<float> b, juce::Colour c, Note
     }
     else if (state == NoteState::selected || state == NoteState::primary)
     {
-        g.setColour(fg); g.drawRoundedRectangle(b.reduced(0.5f), roll::noteRadius, 1);
+        g.setColour(colours::capLight); g.drawRoundedRectangle(b.reduced(0.75f), roll::noteRadius, 1.5f);
     }
     if (state == NoteState::primary && b.getWidth() > roll::handleWidth * 3.0f)
     {

@@ -22,7 +22,9 @@ public:
         midifn::TransposeSettings transpose;
         midifn::OperatorSettings noteOperator;
         midifn::StrumSettings strum;
-        std::array<bool, 6> open { true, false, false, false, false, false };
+        chord::ScaleDirection scaleDirection = chord::ScaleDirection::nearest;
+        // Indexed by MidiFunction (Scale quantize, appended, shows after Transpose).
+        std::array<bool, 7> open { true, false, false, false, false, false, false };
         bool collapsed = false;
         bool operator==(const Settings&) const = default;
     };
@@ -37,8 +39,13 @@ public:
     void setTarget(const juce::String& text, bool any);
     void setPreview(std::optional<Function>);
     std::optional<Function> preview() const { return pending; }
+    // A cancelled preview puts that function's values back as they were when it began (the values
+    // seen while no preview was pending), Random's seed and the Legato overlap included.
+    void restore(Function);
     // The tool row's grid, shown by "Snap (…)" when Quantize follows it.
     void setSnapName(const juce::String&);
+    // Scale quantize's readout: "3 of 14 notes outside the scale".
+    void setScaleReadout(const juce::String&);
     // Tooltips with the live binding of the MIDI functions command.
     void setCollapseHint(const juce::String& tooltip);
     int preferredWidth() const { return value.collapsed ? railWidth : expandedWidth; }
@@ -68,12 +75,14 @@ private:
     bool toggleSection(size_t section);      // clicks the header; returns the new open state
     bool sectionShownOpen(size_t section) const; // what the header paints
     void refreshControls();
-    Settings value;
+    void settle();
+    Settings value, settled;
     std::optional<Function> pending;
-    juce::String targetText = "Nothing to process", snapName = "Snap";
+    juce::String targetText = "Nothing to process", snapName = "Snap", scaleReadout;
     bool targetAny = false;
     int legatoOverlap = 0;
-    juce::int64 randomSeed = 1;
+    juce::int64 randomSeed = 1, settledSeed = 1;
+    int settledOverlap = 0;
     std::unique_ptr<Body> body;
     juce::Viewport viewport;
     std::unique_ptr<juce::Button> expandButton;

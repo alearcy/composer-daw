@@ -119,7 +119,7 @@ struct LibrarySnapshotChecks
                                   .withRight(host.closeEditorButton.getRight() + 8).withBottom(host.roll.getBottom());
             write(host.createComponentSnapshot(area), folder, "midi-functions.png");
             host.cancelFunctionPreview();
-            settings.open = { true, true, true, true, true, true };
+            settings.open = { true, true, true, true, true, true, true };
             settings.noteOperator.curve = 60; settings.noteOperator.count = 6; settings.noteOperator.velocityEnd = 0.6;
             settings.transpose.inScale = true;
             {
@@ -127,7 +127,8 @@ struct LibrarySnapshotChecks
                 every.setLookAndFeel(&host.getLookAndFeel());
                 every.setSettings(settings);
                 every.setTarget("All notes of 3 parts", true);
-                every.setSize(MidiFunctionsDrawer::expandedWidth, 1330);
+                every.setScaleReadout("3 of 14 notes outside the scale");
+                every.setSize(MidiFunctionsDrawer::expandedWidth, 1450);
                 write(every.createComponentSnapshot(every.getLocalBounds()), folder, "midi-functions-sections.png");
                 every.setLookAndFeel(nullptr);
             }

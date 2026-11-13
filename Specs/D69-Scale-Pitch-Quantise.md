@@ -5,6 +5,11 @@ implemented 2026-11-12 and accepted by the composer after a GUI check ("Provato,
 [D06 — Chords](D06-Chords.md) (project scale changes on the chord track, `chord::scaleAt`, `chord::inScale`)
 and reuses the note source of [D68](D68-Split-Chord-To-Tracks.md) (selected notes, else the selected MIDI parts).
 
+Revision 2026-11-13: the command is also the D102 drawer's **Scale quantize** section (live
+preview, Cancel, and a Move to choice Nearest · Up · Down; Nearest keeps the rule below). The session
+call delegates to the drawer function, so both share one path and the undo name. See
+[D102](D102-MIDI-Functions.md#scale-quantize-addition-composer-2026-11-13).
+
 ## Goal
 
 Move every out-of-scale note of a passage onto the scale in force, in one step, so a played or

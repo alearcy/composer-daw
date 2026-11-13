@@ -10,6 +10,12 @@ D06.1 implemented and accepted by the composer after a GUI check 2026-11-12. D06
 **Revision 2026-11-13 (composer):** CHORD TONES is retired ("ci complica un po"): rule 17, the chip,
 the out-of-chord marks and *Toggle out-of-chord notes* are removed (its command ID stays reserved);
 `composerRollChordTones` is no longer read and is dropped on save. Mentions below are history.
+**Revision 2026-11-13 (composer, mockup https://claude.ai/artifact/5BCECRPQKTsLA6D4ZeugKa boards 5–6):**
+the piano roll shows a **Scale row** above the chord band (while the project has chords or scale
+changes); out-of-scale rows are a faint red tint with a 3-pixel red edge at the visible left
+(option C, token `outOfScale` #C75A50) instead of the darker fill; selected notes keep their track
+colour with a white outline (no oxblood fill), so red never means "selected" in the roll. The keybed
+marks are unchanged: the scale at the playhead, switching when it crosses a scale change.
 Mockup (Claude Design):
 https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb — boards 1 (chord track and scale row),
 2 (chord editor callout), 3 (write chords to track, conflict prompt), 4 (piano roll: chord band,

@@ -554,8 +554,9 @@ int main(int argc, char** argv)
           && noteStatesDiffer(NoteState::ghost, NoteState::normal)
           && noteStatesDiffer(NoteState::ghost, NoteState::muted),
           "Every note state is visually distinct, including primary versus multi-selection and the insertion ghost");
-    check(renderNote(NoteState::selected).getPixelAt(32, 8) == colours::oxblood,
-          "A selected note takes the selection fill, not its track colour");
+    check(renderNote(NoteState::selected).getPixelAt(32, 8) == colours::tracks[0]
+              && renderNote(NoteState::selected).getPixelAt(32, 1) == colours::capLight,
+          "A selected note keeps its track colour inside a white outline (composer, 2026-11-13)");
 
     // The keybed is a piano keyboard drawn over the semitone rows: seven equal white keys per octave,
     // narrower black keys laid over them, and the deck anchored on the C row.

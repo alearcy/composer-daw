@@ -1388,13 +1388,17 @@ int main(int argc, char** argv)
                     "Piano-roll keybed paints white and black keys from the shared kit");
             // The editor grid carries the pitch class: a white key's row is lighter than a black key's.
             const auto gridRowPixel = [&image, &keybed](int pitch)
-            { return image.getPixelAt(keybed.getRight() + 5, keybed.getY() + (72 - pitch) * 18 + 9); };
+            { return image.getPixelAt(keybed.getRight() + 12, keybed.getY() + (72 - pitch) * 18 + 9); }; // past the 3-pixel out-of-scale edge
             const auto gridRowTopPixel = [&image, &keybed](int pitch)
             { return image.getPixelAt(keybed.getRight() + 5, keybed.getY() + (72 - pitch) * 18); };
-            // D06.3: with the scale rows on (the default), C#, outside C major, is the darker out-of-scale row.
+            // D06.3: with the scale rows on (the default), C#, outside C major, takes the faint red tint.
             require(gridRowPixel(62) != gridRowPixel(61) && gridRowPixel(62) != style::colours::canvas
-                    && gridRowPixel(61) == style::colours::outOfScale,
-                    "Piano-roll rows are dark for black keys and light for white keys");
+                    && gridRowPixel(61) != style::colours::canvas && gridRowPixel(61).getRed() > style::colours::canvas.getRed()
+                    && gridRowPixel(61).getRed() > gridRowPixel(61).getGreen() - 8,
+                    "Piano-roll rows are dark for black keys and light for white keys; out-of-scale rows take the faint red");
+            require(image.getPixelAt(keybed.getRight() + 2, keybed.getY() + (72 - 61) * 18 + 9) == style::colours::outOfScale
+                        && image.getPixelAt(keybed.getRight() + 2, keybed.getY() + (72 - 62) * 18 + 9) == gridRowPixel(62),
+                    "An out-of-scale row carries the red edge at the grid's visible left; an in-scale row does not");
             // The C-B seal sits on the B row's top edge; the C#-C edge above C stays plain.
             require(gridRowTopPixel(59) == style::colours::background.darker(0.6f)
                     && gridRowTopPixel(64) == style::colours::canvas

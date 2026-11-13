@@ -33,6 +33,7 @@ juce::String ProjectSession::midiFunctionName(MidiFunction function)
         case MidiFunction::noteOperator: return "Note operator";
         case MidiFunction::strum: return "Strum";
         case MidiFunction::legato: return "Legato";
+        case MidiFunction::scaleQuantize: return "Quantise pitch to scale"; // the D69 command's undo name
     }
     return {};
 }
@@ -149,6 +150,15 @@ juce::Result ProjectSession::writeMidiFunction(const MidiFunctionRequest& reques
                 results[i] = midifn::legato({ values[i] }, partNotes[items[i].part], overlap);
             break;
         }
+        case MidiFunction::scaleQuantize:
+            // D69: each note follows the scale in force at its start; only the pitch changes.
+            for (size_t i = 0; i < values.size(); ++i)
+            {
+                auto v = values[i];
+                v.pitch = chord::toScale(scaleAt(v.start), v.pitch, request.scaleDirection);
+                results[i] = { v };
+            }
+            break;
         case MidiFunction::noteOperator:
             for (size_t i = 0; i < values.size(); ++i)
             {
@@ -210,6 +220,7 @@ juce::Result ProjectSession::writeMidiFunction(const MidiFunctionRequest& reques
             case MidiFunction::noteOperator: return juce::Result::fail("No note is long enough to split.");
             case MidiFunction::strum: return juce::Result::fail("No chord to strum.");
             case MidiFunction::legato: return juce::Result::fail("Every note already reaches the next attack.");
+            case MidiFunction::scaleQuantize: return juce::Result::fail("Every note is already in the scale.");
         }
     }
 

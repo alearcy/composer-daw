@@ -261,6 +261,10 @@ private:
     std::vector<chord::Event> bandChords;
     static constexpr int chordRowHeight = 16;
     int chordRowTop() const;
+    // D06.3 addition (composer, 2026-11-13): the scale row above the chord band, while the project has
+    // chords or scale changes.
+    bool hasScaleRow() const;
+    int scaleRowTop() const;
     std::vector<NoteEdit> visibleNotes() const;
     double displayLengthInBeats() const;
     // D37: while a preview moves notes left of the part, display them after the new boundary.

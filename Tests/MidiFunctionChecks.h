@@ -176,6 +176,26 @@ struct MidiFunctionChecks
         require(reached, "The first note reaches the next attack plus 120 ticks");
         require(s.cancelMidiPreview() && depth(s) == lgBefore, "Cancel leaves no history");
 
+        // Scale quantize (D69 in the drawer, 2026-11-13): preview, cancel, the D69 undo name, Up.
+        const auto outside = addAll(s, { { 8, 1, 61, 80 }, { 9, 1, 66, 80 } });
+        require(s.notesOutsideScale(outside) == 2 && s.notesOutsideScale({ notes[0] }) == 0, "Two notes outside C major");
+        ProjectSession::MidiFunctionRequest sq;
+        sq.function = F::scaleQuantize;
+        sq.notes = outside;
+        const auto sqBefore = depth(s);
+        require(s.previewMidiFunction(sq, changed).wasOk() && changed == 2 && s.notesOutsideScale(outside) == 0, "Scale quantize preview");
+        require(s.cancelMidiPreview() && depth(s) == sqBefore && s.notesOutsideScale(outside) == 2, "Cancel restores the pitches");
+        sq.scaleDirection = chord::ScaleDirection::up;
+        require(s.runMidiFunction(sq, changed).wasOk() && changed == 2
+                    && s.edit->getUndoManager().getUndoDescription() == "Quantise pitch to scale", "One step with the D69 name");
+        std::vector<int> pitches;
+        for (const auto& x : s.notes(part))
+            if (std::find(outside.begin(), outside.end(), x.identity) != outside.end()) pitches.push_back(x.value.pitch);
+        std::sort(pitches.begin(), pitches.end());
+        require(pitches == std::vector<int> { 62, 67 }, "Up: C# to D, F# to G");
+        require(s.runMidiFunction(sq, changed).failed() && changed == 0, "Every note already in the scale is refused");
+        require(s.undo(), "Undo the scale quantize");
+
         // Refusals and settings.
         require(s.runMidiFunction({}, changed).failed(), "No notes are refused");
         s.setMidiFunctionSettings("{\"x\":1}");
@@ -238,6 +258,8 @@ struct MidiFunctionChecks
 
         // A parameter change previews; Apply on the drawer keeps one step.
         const auto before = depth(main.session);
+        const auto strength = drawer.strengthControl().getValue();
+        const auto strengthSetting = drawer.settings().quantize.strength;
         drawer.strengthControl().setValue(50, juce::sendNotificationSync);
         require(s.midiPreview() == F::quantize && drawer.preview() == F::quantize && drawer.applyButton(0).getToggleState()
                     && drawer.cancelButton(0).isVisible() && !drawer.applyButton(1).isEnabled(), "Changing Strength starts a Quantize preview");
@@ -245,18 +267,29 @@ struct MidiFunctionChecks
         // Another command ends the preview without history.
         require(main.commands.invoke(command::toggleScaleRows), "Another command");
         require(!s.midiPreview() && near(values(s, part)[0].start, 0.3) && depth(main.session) == before, "Any other command cancels the preview");
+        // Cancel puts the values back as they were when the preview began (composer, 2026-11-13).
+        require(drawer.strengthControl().getValue() == strength && drawer.settings().quantize.strength == strengthSetting
+                    && MidiFunctionsDrawer::fromJson(s.midiFunctionSettings()).quantize.strength == strengthSetting,
+                "A cancelled preview restores Strength in the drawer and the saved setting");
+        drawer.strengthControl().setValue(40, juce::sendNotificationSync);
+        drawer.strengthControl().setValue(45, juce::sendNotificationSync);
+        drawer.cancelButton(0).onClick(); // synchronous: no message loop, so no timer writes in between
+        require(!s.midiPreview() && drawer.strengthControl().getValue() == strength, "Cancel returns past several changes to the start value");
         // A press outside the drawer and the transport ends it too; a press in the drawer keeps it.
         drawer.strengthControl().setValue(60, juce::sendNotificationSync);
         main.pressWatcher.onDown(press(drawer.strengthControl()));
         require(s.midiPreview() == F::quantize, "A press in the drawer keeps the preview");
         main.pressWatcher.onDown(press(main.arrangement));
-        require(!s.midiPreview() && near(values(s, part)[0].start, 0.3), "A press elsewhere cancels the preview");
+        require(!s.midiPreview() && near(values(s, part)[0].start, 0.3) && drawer.strengthControl().getValue() == strength,
+                "A press elsewhere cancels the preview and restores Strength");
         // Apply: the button invokes the command, which keeps the preview as one undo step.
+        drawer.strengthControl().setValue(90, juce::sendNotificationSync); // restored to 100: move away first
         drawer.strengthControl().setValue(100, juce::sendNotificationSync);
         drawer.applyButton(0).triggerClick(); // asynchronous: wait for the click to be delivered
         for (int i = 0; i < 200 && s.midiPreview(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         require(!s.midiPreview() && near(values(s, part)[0].start, 0.25) && depth(main.session) == before + 1
-                    && main.session.edit->getUndoManager().getUndoDescription() == "Quantize", "Apply keeps one Quantize step");
+                    && main.session.edit->getUndoManager().getUndoDescription() == "Quantize", "The drawer Apply keeps one Quantize step");
+        require(drawer.strengthControl().getValue() == 100 && near(drawer.settings().quantize.strength, 1.0), "Applied values stay");
         require(main.commands.invoke(command::undo) && near(values(s, part)[0].start, 0.3), "Undo restores");
         // With no preview, the command runs at once.
         require(main.commands.invoke(command::midiQuantize) && near(values(s, part)[0].start, 0.25), "Quantize command runs directly");
@@ -264,6 +297,15 @@ struct MidiFunctionChecks
         require(main.commands.invoke(command::transposeDownDegree) && values(s, part)[0].pitch == 71, "Down a scale degree");
 
         // A section header click shows its new state at once (found in the live check, 2026-11-13).
+        // Scale quantize: its section and its readout over the drawer's notes (2026-11-13).
+        require(drawer.toggleSection(6) && drawer.sectionShownOpen(6), "The Scale quantize section opens");
+        main.refresh();
+        require(drawer.scaleReadout.endsWith("outside the scale") && main.keepsFunctionPreview(command::quantisePitchToScale)
+                    && main.functionCommand(F::scaleQuantize) == command::quantisePitchToScale,
+                "Its readout counts the notes outside the scale; the D69 command is its Apply");
+        drawer.toggleSection(6);
+        main.refresh();
+        require(drawer.scaleReadout.isEmpty(), "Closed, no readout is computed");
         require(drawer.toggleSection(3) && drawer.sectionShownOpen(3) && drawer.toggleSection(3) == false && !drawer.sectionShownOpen(3),
                 "A section header's chevron follows its click");
         // Collapse: the rail, the roll widens, the setting persists.

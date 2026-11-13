@@ -32,7 +32,7 @@ Use the role, never the hex. In `Source/` the roles are `composer::palette::<rol
 | disabled | disabled | #74847D | Disabled text and glyphs, unavailable data (3.5:1 on field) |
 | accent | accent | #78B5AA | Active control glyph, focus, selection edge, play lamp, audio pins |
 | peacock | content | #336A64 | Filled active control (primary button, lit segment, lit chip and every lit transport button: READ, 1 BAR, TAP, MONITOR FX), highlighted menu row, default content; text on it 5.0:1 |
-| oxblood | selection | #882820 | Selected notes/points fill, mute lamp, FX role accent |
+| oxblood | selection | #882820 | Selected points and segments fill, mute lamp, FX role accent (piano-roll notes: white outline since 2026-11-13) |
 | danger | danger | #C7847C | Readable error/destructive text, record lamp, Write mode, punch |
 | solo | — (kit) | #D8B23C | Solo lamp only, with a dark label |
 | divider | divider | #2B3B3D | Menu and call-out edges, separators, a disabled control's edge. Never a region rule |
@@ -46,7 +46,7 @@ Use the role, never the hex. In `Source/` the roles are `composer::palette::<rol
 | automationHeader | — (kit) | #070D0F | Recessed lane headers under a track (automation, takes, CC) |
 | automationLane | — (kit) | #0C1416 | Recessed lane bands |
 | automationOutside | — (kit) | #070D0F | Region lane outside every part |
-| outOfScale | — (kit) | #0A1214 | Piano-roll row outside the scale in force (D06.3) |
+| outOfScale | — (kit) | #C75A50 | Piano-roll row outside the scale in force (D06.3, revised 2026-11-13): a 3-pixel edge at the row's visible left, the row tinted at 5 % |
 | sidechain | sidechain | #A98BD0 | Sidechain outlines, pins and cables only |
 | midi | midi | #C08A4E | MIDI pins and cables, velocity bars in nodes, range bands |
 | create | create | #E0913A | The track band's "+" (create a track) only (D101) |
@@ -74,7 +74,8 @@ shows its nearest coloured folder's.
   glyph's own colour while running or recording. A lit lamp stays lit while its button is disabled.
 - Every other active glyph is accent (tools, loop, punch, metronome, fit buttons). Never turn a lamp
   into a filled tile, border or underline.
-- Selected notes and points take the oxblood selection fill; arrangement parts keep their colour and
+- Selected piano-roll notes keep their track colour with a white (`capLight`) outline (composer,
+  2026-11-13); points, segments and the arrangement's inline notes take the oxblood selection fill; arrangement parts keep their colour and
   add an outline/handles. The interface accent never follows the selected track's hue.
 - Label colour on any fill comes from `foregroundFor(fill)` (`foregroundOn` in the app): relative
   luminance picks dark or light. Never hard-code white on a track colour.
@@ -194,7 +195,7 @@ and the 2-pixel pinned-block seam.
 | down | Glyph tone deepens |
 | active / on | Glyph turns `accent` (or its lamp colour); filled controls use `peacock` |
 | selected (row, header, strip) | The [selection edge](components/selection-edge.md): 1.5-pixel `accent` at 80 % inside the bounds; headers and strips keep `panel`, text-only rows add `field` |
-| selected (content) | Oxblood fill (notes, points, segments) |
+| selected (content) | Piano-roll notes: white outline over the track colour; points, segments, inline notes: oxblood fill |
 | focus (keyboard) | A separate focus circle or ring, only for keyboard navigation (`showsFocusRing`: a focus given by a click draws none, since the click already changes the control's state and colour; text fields keep their focus edge while typing); never used as selected decoration |
 | disabled | `disabled` colour, still semantically disabled for accessibility |
 | unavailable data | Dash or "unavailable" in `disabled`/`secondary`, never a fake value |

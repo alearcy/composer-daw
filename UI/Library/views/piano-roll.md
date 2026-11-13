@@ -31,8 +31,10 @@ The product's core surface.
 
 ## Harmony (D06.3)
 Mockup: https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb, board 4.
-- **Scale rows**: rows outside the scale in force are `outOfScale` (darker than `canvas`), segment by
-  segment along the scale changes; every in-scale key on the keybed carries a 3-pixel `accent` mark at
+- **Scale rows** (revised 2026-11-13, mockup board 6 option C): a row outside the scale in force is
+  tinted `outOfScale` (#C75A50) at 5 % and carries a 3-pixel `outOfScale` edge at its segment's visible
+  left (the grid's left edge, and just after each scale change), segment by segment along the scale
+  changes; the light/dark key shading stays; every in-scale key on the keybed carries a 3-pixel `accent` mark at
   its right edge (`paintScaleMark`, the scale at the playhead). The **SCALE** chip toggles both.
 - **Fold** ([menu button](../components/menu-button.md) "Fold: Off ▾", Off · Scale · Used notes):
   folded rows close up and keep their pitch-class tint, with a darker seal where a gap closed
@@ -45,6 +47,9 @@ Mockup: https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb, board 4.
   keys, with the meter right-aligned after it; SCALE (controlHeight, 60 wide) follows the tool buttons past a
   1-pixel `divider` line (a view toggle, not a tool; CHORD TONES and its out-of-chord marks were retired by the composer, 2026-11-13); the readout sits right-aligned before the
   fits and yields on a short row. All only invoke registry commands.
+- **Scale row** (2026-11-13, board 5): 16 px `globalLane` above the chord band, caption "Scale", while
+  the project has chords or scale changes. Each scale in force from its change: a 2-pixel `accent` edge
+  and the scale name (10 px `secondary`), as the chord lane's scale row. Read-only; edit scales in the lane.
 - The **chord band** is a drag source: a chord dragged from it onto the grid is written as notes,
   as from the chord lane; a click still locates.
 - **Build** (⌃-drag up from a note; the modifier is a setting): ghosts are 1-pixel `accent` outlines

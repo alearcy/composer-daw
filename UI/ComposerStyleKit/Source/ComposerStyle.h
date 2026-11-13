@@ -31,8 +31,9 @@ inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canva
     sidechain { 0xffa98bd0 },
     // D59: MIDI pins and cables in a rack graph; audio stays accent, so the two never mix.
     midi { 0xffc08a4e },
-    // D06.3: a piano-roll row outside the scale in force, darker than the canvas.
-    outOfScale { 0xff0a1214 },
+    // D06.3 (revised 2026-11-13): a piano-roll row outside the scale in force: a 3-pixel edge in this
+    // red at the visible left of the grid (and at each scale change), the row tinted with it at 5 %.
+    outOfScale { 0xffc75a50 },
     // D101: the track band's "+" (create a track), orange so it never reads as a global lane's "+".
     create { 0xffe0913a };
 // The field control's hover edge (and the checkbox box), in the bar-line tone: 1.8:1 on panel.

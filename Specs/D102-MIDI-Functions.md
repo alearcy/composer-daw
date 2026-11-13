@@ -47,10 +47,13 @@ equal, accelerating or decelerating). One place, live preview, one undo step per
 - While a preview is pending the section shows **Apply** (peacock) and **Cancel**; every other
   section's Apply is disabled. **Apply** (or ↩ in the drawer) commits one undo step named after the
   function (*Quantize*, *Humanize*, *Transpose*, *Note operator*). **Cancel** or **Esc** restores the
-  original notes with no history.
-- A preview is **cancelled** (originals restored, no history) when: the target changes (selection,
-  active part, part set), the editor closes or the drawer collapses, a document is opened or closed, recording
-  starts, or any other command or note edit runs. Parameters stay as set, so Apply-again is one click.
+  original notes with no history **and puts that section's values back** as they were when the
+  preview began (Random's seed and the Legato overlap included; composer, 2026-11-13: "cancel riporta
+  solo le note … i valori degli slider rimangono").
+- A preview is **cancelled** (originals and the section's values restored, no history) when: the
+  target changes (selection, active part, part set), the editor closes or the drawer collapses, a
+  document is opened or closed, recording starts, another section starts its own preview, or any other
+  command or note edit runs. After **Apply** the values stay as set, so Apply-again is one click.
 - With no pending preview, **Apply** runs the function with the current parameters (also the
   command and its keystroke), one undo step. Applying again works on the current result.
 - Implementation rule: the preview is a single open transaction; each recompute first undoes the
@@ -146,6 +149,22 @@ A fifth section, after Note operator, for the strum that until now existed only 
   the bipolar Semitones/Degrees, Octaves and Curve), a 12-pixel satin cap and the value with its unit as
   plain text on the right. Drag sets it, ⇧-drag moves it finely, a double-click on the travel returns
   to the default, a double-click on the value types it (composer, 2026-11-13), the wheel steps it.
+
+## Scale quantize (addition, composer 2026-11-13)
+
+Mockup: https://claude.ai/artifact/5BCECRPQKTsLA6D4ZeugKa, board 5 (approved 2026-11-13 with board 6's
+option C for the rows).
+- The seventh section, shown after Transpose: **Move to** Nearest · Up · Down (raised choices) and the
+  readout "N of M notes outside the scale" for the drawer's target (computed only while the section is
+  open). It is [D69](D69-Scale-Pitch-Quantise.md) in the drawer: each note follows the scale in force at
+  its start; Nearest breaks ties downward as D69; Up and Down take the next scale pitch that way, the
+  nearest in-range degree past 0 or 127. Only pitch changes.
+- Live preview, Apply and Cancel as the other sections; one undo step named *Quantise pitch to scale*.
+  Its command is D69's *Quantise pitch to scale* (ID and binding kept; part menu and note menu as
+  before): it applies a pending Scale preview, else runs with the drawer's direction. Refused with
+  "Every note is already in the scale.".
+- Persistence: `pDir` in the drawer settings; the section's open flag is the seventh entry of `open`
+  (the enum value is appended, so older settings keep their sections).
 
 ## Commands
 
@@ -253,3 +272,10 @@ high to low from the originals; Apply committed it ("Strum applied."). The secti
 their clicks (the fix above, seen live).
 
 Not claimed: listening, Release and Windows.
+
+Evidence (2026-11-13, Scale quantize and Cancel restore): `cmake --build build-tracktion-matched -j8`
+and `build-style-kit` build; `ctest` 15/15 and 1/1 passed. `Chords` covers Up and Down and the 0/127
+edges; `MidiFunctionsSession` covers the Scale quantize preview, Cancel, the *Quantise pitch to scale*
+step and its refusal, the section and its readout, and Cancel (button, another command, a press
+elsewhere) restoring Strength in the drawer and in the saved setting. Snapshots regenerated
+(`midi-functions-sections.png`, `piano-roll-harmony.png`). Not checked in the running app.
