@@ -38,13 +38,12 @@ Mockup: https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb, board 4.
   folded rows close up and keep their pitch-class tint, with a darker seal where a gap closed
   (`paintPitchRows` over a row list); the keybed becomes one key per row (`paintKeyRows`: light keys,
   dark keys 57 % wide, names on C and after each gap). Scale keeps any row that holds a note.
-- **Out-of-chord notes**: see [note](../components/note.md). The **CHORD TONES** chip toggles them.
 - **Selection readout**: caption "Selection" (10 px `secondary`) and a `canvas` well with the chord
   in bold 12 px `accent` ("Dm9 · ii9"): the selected notes, else the open part's notes under the
   playhead; empty under two pitch classes.
 - **Placement** (composer, 2026-11-12): Fold sits in the column beside the ruler's bars row, by the
-  keys, with the meter right-aligned after it; SCALE and CHORD TONES (28 high, as Legato) follow the tool buttons past a
-  1-pixel `divider` line (they are view toggles, not tools); the readout sits right-aligned before the
+  keys, with the meter right-aligned after it; SCALE (controlHeight, 60 wide) follows the tool buttons past a
+  1-pixel `divider` line (a view toggle, not a tool; CHORD TONES and its out-of-chord marks were retired by the composer, 2026-11-13); the readout sits right-aligned before the
   fits and yields on a short row. All only invoke registry commands.
 - The **chord band** is a drag source: a chord dragged from it onto the grid is written as notes,
   as from the chord lane; a click still locates.

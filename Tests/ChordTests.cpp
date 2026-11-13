@@ -360,12 +360,6 @@ void pianoRoll()
     require(std::find(union_.begin(), union_.end(), 68) != union_.end(), "Every scale in force over the range counts");
     require(foldedPitches(Fold::used, { cMajor }, { 64, 60, 60 }) == std::vector<int> { 64, 60 }, "Used: the pitches with notes, top first");
     require(foldedPitches(Fold::used, { cMajor }, {}).size() == 128, "Used with no note: every row");
-
-    // Out-of-chord: against the chord in force at the note's start; no chord, nothing is marked.
-    const std::vector<Event> lane { { 1, 0, 4, *parse("G7") } };
-    require(!outOfChord(lane, 1, 65) && outOfChord(lane, 1, 64) && outOfChord(lane, 1, 66), "E and F# are outside G7, F is inside");
-    require(!outOfChord(lane, 5, 64), "After the last chord nothing is outside");
-    require(!outOfChord({ { 1, 0, 4, *parse("C/D") } }, 0, 62), "A slash bass is a chord tone");
 }
 
 // D68: one track per voice, top-down by polyphony.

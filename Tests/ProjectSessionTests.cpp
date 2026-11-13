@@ -1406,7 +1406,7 @@ int main(int argc, char** argv)
             require(session.addPart(0, 0).wasOk(), "Keybed audition part");
             const auto beforeUndo = session.canUndo(), beforeModified = session.isModified();
             // The samples read the key bodies: the D06.3 scale marks are off here.
-            session.setChordRollView({ chord::Fold::off, false, true });
+            session.setChordRollView({ chord::Fold::off, false });
             PianoRoll roll(session);
             roll.setSize(900, 520);
             roll.refresh();

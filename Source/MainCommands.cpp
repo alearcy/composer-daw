@@ -272,9 +272,6 @@ void MainComponent::initialiseCommands()
         rollView([this] { roll.setFold(chord::Fold::scale); }), editable);
     add(command::foldToUsedNotes, "Fold to used notes", "Chords", "Show only the pitches the open parts hold", {},
         rollView([this] { roll.setFold(chord::Fold::used); }), editable);
-    add(command::toggleOutOfChordNotes, "Toggle out-of-chord notes", "Chords",
-        "Mark the notes that are not in the chord in force with a danger outline", {},
-        rollView([this] { roll.toggleChordTones(); }), editable);
     add(command::resetMarkerColour, "Use marker track colour", "Markers", "The selected markers take their marker track's colour again", {},
         arrange(command::resetMarkerColour), markerSelection);
     // D90 locators: loop, punch and project ranges from the selection or the playhead.

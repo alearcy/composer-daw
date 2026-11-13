@@ -161,16 +161,6 @@ inline std::vector<int> foldedPitches(Fold fold, const std::vector<Scale>& scale
     return rows;
 }
 
-// A note is out of the chord when a chord is in force at its start and its pitch class is none of
-// the chord's tones (the slash bass counts).
-inline bool outOfChord(const std::vector<Event>& events, double beat, int pitch)
-{
-    const auto c = at(events, beat);
-    if (!c) return false;
-    const auto tones = pitchClasses(c->chord);
-    return std::find(tones.begin(), tones.end(), wrap(pitch)) == tones.end();
-}
-
 // ---- D68: split a chord into one track per note -------------------------------------------------
 
 // The voice (0 = top) of each note, in the order given, and how many voices there are: the most notes

@@ -385,11 +385,11 @@ public:
     std::vector<chord::HeldNote> heldNotesOfParts(const std::vector<juce::ValueTree>& parts) const;
     std::vector<chord::Event> chordsFromNotes(const std::vector<chord::HeldNote>&, double pixelsPerBeat) const;
     juce::Result replaceChords(double from, double to, std::vector<chord::Event>, const juce::String& undoName);
-    // D06.3: the piano roll's harmony view (Fold, scale rows, out-of-chord marks), saved with the document.
+    // D06.3: the piano roll's harmony view (Fold, scale rows), saved with the document.
     struct ChordRollView
     {
         chord::Fold fold = chord::Fold::off;
-        bool scaleRows = true, chordTones = true;
+        bool scaleRows = true;
         bool operator==(const ChordRollView&) const = default;
     };
     const ChordRollView& chordRollView() const { return chordRollState; }

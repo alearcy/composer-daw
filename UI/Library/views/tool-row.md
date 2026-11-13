@@ -20,7 +20,7 @@ states are independent; both rows keep the same order.
 **Heights** (composer, 2026-11-12): every bodied control of a tool row — menu buttons, combo boxes,
 toggle and text buttons, chips, fields, the readout well — is `metrics::controlHeight` (24) tall,
 centred in the 28-pixel row; only the tool, fit and close glyphs keep their 28-pixel `toolTarget`
-square. The piano roll's row: tools, the Shape menu, a 1-pixel `divider`, SCALE and CHORD TONES, then
+square. The piano roll's row: tools, the Shape menu, a 1-pixel `divider`, SCALE (CHORD TONES retired 2026-11-13), then
 the snap and length controls (Legato moved into the MIDI functions drawer, D102, 2026-11-13); the
 Selection readout sits right before the fits.
 

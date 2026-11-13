@@ -2028,7 +2028,6 @@ void ProjectSession::restoreDocumentViewState()
     chordRollState = {};
     chordRollState.fold = static_cast<chord::Fold>(std::clamp(static_cast<int>(edit->state["composerRollFold"]), 0, 2));
     chordRollState.scaleRows = edit->state.getProperty("composerRollScaleRows", true);
-    chordRollState.chordTones = edit->state.getProperty("composerRollChordTones", true);
     readChordWriteState();
     // D45: each marker lane keeps its height and collapsed state on its own list entry.
     markerLaneViews.clear();
@@ -5924,7 +5923,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerChordLaneShown", chordLaneView.shown, nullptr);
     edit->state.setProperty("composerRollFold", static_cast<int>(chordRollState.fold), nullptr);
     edit->state.setProperty("composerRollScaleRows", chordRollState.scaleRows, nullptr);
-    edit->state.setProperty("composerRollChordTones", chordRollState.chordTones, nullptr);
+    edit->state.removeProperty("composerRollChordTones", nullptr); // CHORD TONES retired (2026-11-13).
     writeChordWriteState();
     for (auto lane : edit->state.getChildWithName(markerLaneList))
     {

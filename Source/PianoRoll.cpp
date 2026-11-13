@@ -116,8 +116,6 @@ struct PianoRoll::Canvas : juce::Component
         }
         auto notes = owner.visibleNotes();
         const auto partColour = owner.partTrackColour();
-        // D06.3: notes not in the chord in force at their start are marked, the chord band's chords.
-        const bool markOutside = owner.session.chordRollView().chordTones && !owner.bandChords.empty();
         // UI09: notes displaced by a move drag lift: they paint last, over one shared shadow.
         const bool lifting = owner.gesture == Gesture::move && owner.preview.size() == owner.starting.size()
             && !std::equal(owner.preview.begin(), owner.preview.end(), owner.starting.begin(),
@@ -170,18 +168,9 @@ struct PianoRoll::Canvas : juce::Component
             auto fill = (!note.identity.isValid() || selected) ? palette::selection : noteColour;
             // D66 addition: a note of the edited take that the comp does not play is dimmed (selected: oxblood at 50 %).
             if (note.identity.isValid() && !owner.session.notePlays(note.identity)) fill = fill.withMultipliedAlpha(selected ? 0.5f : 0.35f);
-            const bool outside = markOutside && note.identity.isValid() && !selected
-                && chord::outOfChord(owner.bandChords, partStart + note.value.start, note.value.pitch);
-            if (outside) fill = fill.withMultipliedAlpha(0.45f);
             const auto fg = foregroundOn(fill.isOpaque() ? fill : palette::surface.interpolatedWith(fill.withAlpha(1.0f), fill.getFloatAlpha()));
             g.setColour(fill);
             g.fillRoundedRectangle(bounds, 2);
-            if (outside)
-            {
-                // Never a new fill colour (oxblood stays the selection): a faded fill and a danger outline.
-                g.setColour(palette::danger);
-                g.drawRoundedRectangle(bounds.reduced(0.75f), 2.0f, 1.5f);
-            }
             if (selected)
             {
                 g.setColour(fg.withAlpha(0.9f));
@@ -1938,13 +1927,6 @@ void PianoRoll::toggleScaleRows()
 {
     auto view = session.chordRollView();
     view.scaleRows = !view.scaleRows;
-    session.setChordRollView(view);
-    repaintAll();
-}
-void PianoRoll::toggleChordTones()
-{
-    auto view = session.chordRollView();
-    view.chordTones = !view.chordTones;
     session.setChordRollView(view);
     repaintAll();
 }

@@ -185,7 +185,6 @@ public:
     std::function<void(juce::Component&)> onFoldMenu;
     void syncFoldButton();
     void toggleScaleRows();
-    void toggleChordTones();
     // The rows shown, top to bottom (all 128 with no fold).
     const std::vector<int>& shownPitches() const { return rowPitches; }
     // D06.3 build (⌃-drag up from a note) and strum (⌃⌥-drag on a chord): the ghosts of a build in

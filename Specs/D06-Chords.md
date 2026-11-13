@@ -7,6 +7,9 @@ mockup approved 2026-11-12 (after the comment round recorded in the rules marked
 D06.1 implemented and accepted by the composer after a GUI check 2026-11-12. D06.2 implemented
 2026-11-12, automated checks passed, composer's GUI check and listening pending. D06.3 implemented
 2026-11-12 and accepted by the composer after two rounds of GUI fixes ("provato e funziona"). Done.
+**Revision 2026-11-13 (composer):** CHORD TONES is retired ("ci complica un po"): rule 17, the chip,
+the out-of-chord marks and *Toggle out-of-chord notes* are removed (its command ID stays reserved);
+`composerRollChordTones` is no longer read and is dropped on save. Mentions below are history.
 Mockup (Claude Design):
 https://claude.ai/artifact/QCicLZHJHyQtvGv5TrqRWb — boards 1 (chord track and scale row),
 2 (chord editor callout), 3 (write chords to track, conflict prompt), 4 (piano roll: chord band,
@@ -120,8 +123,7 @@ quantise is D69 and global transposition D78.
     shortened below one tick). The strum is its own undo step after the chord was built: the first
     undo restores the aligned starts, the next removes the added notes. Re-strumming a strummed chord
     is a new step that replaces the previous offsets.
-17. **Out-of-chord notes.** Notes not in the chord in force are marked (outline or tint per the
-    mockup; toggle, on by default).
+17. ~~**Out-of-chord notes.**~~ Retired 2026-11-13 (see Status).
 
 ### Persistence and commands
 

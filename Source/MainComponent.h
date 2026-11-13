@@ -321,7 +321,7 @@ private:
     juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" };
     // D06.3: the piano roll's harmony controls: the Selection readout, the Fold menu and two chips.
     juce::Label rollHarmonyCaption, rollHarmony;
-    juce::TextButton rollScaleButton { "SCALE" }, rollChordTonesButton { "CHORD TONES" };
+    juce::TextButton rollScaleButton { "SCALE" };
     // The divider between the editor's tools and the two harmony chips (painted).
     juce::Rectangle<int> rollToolDivider;
     // Transport and tool glyphs come from the kit; no text labels and no toolbar tiles.

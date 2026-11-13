@@ -420,7 +420,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     roll.onReadout = [this](juce::String text) { showStatus(text); };
     arrangement.onDrawLength = [this](double beats) { roll.rememberDrawLength(beats); };
     duplicateButton.onClick = [this] { roll.duplicateSelection(); };
-    for (auto* c : std::initializer_list<juce::Component*> { &rollHarmonyCaption, &rollHarmony, &rollScaleButton, &rollChordTonesButton })
+    for (auto* c : std::initializer_list<juce::Component*> { &rollHarmonyCaption, &rollHarmony, &rollScaleButton })
         addAndMakeVisible(*c);
     // D06.3: the harmony controls; the chips and the menu only invoke registry commands.
     rollHarmonyCaption.setText("Selection", juce::dontSendNotification);
@@ -433,13 +433,9 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     rollHarmony.setColour(juce::Label::backgroundColourId, palette::canvas);
     rollHarmony.setJustificationType(juce::Justification::centred);
     roll.onHarmonyChanged = [this] { if (const auto text = roll.harmonyReadout(); text != rollHarmony.getText()) rollHarmony.setText(text, juce::dontSendNotification); };
-    for (auto* chip : { &rollScaleButton, &rollChordTonesButton })
-    {
-        chip->setClickingTogglesState(false);
-        chip->setColour(juce::TextButton::buttonOnColourId, palette::content);
-    }
+    rollScaleButton.setClickingTogglesState(false);
+    rollScaleButton.setColour(juce::TextButton::buttonOnColourId, palette::content);
     rollScaleButton.onClick = [this] { commands.invoke(command::toggleScaleRows); };
-    rollChordTonesButton.onClick = [this] { commands.invoke(command::toggleOutOfChordNotes); };
     roll.onFoldMenu = [this](juce::Component& button)
     {
         juce::PopupMenu menu;
@@ -1246,8 +1242,6 @@ void MainComponent::syncHarmonyControls()
     roll.foldButton.setTooltip(withShortcut("Fold the pitch rows: Off, Scale or Used notes", commands.shortcut(command::foldToScale), " (Scale ", ")"));
     rollScaleButton.setToggleState(view.scaleRows, juce::dontSendNotification);
     rollScaleButton.setTooltip(withShortcut("Shade rows outside the scale and mark in-scale keys", commands.shortcut(command::toggleScaleRows)));
-    rollChordTonesButton.setToggleState(view.chordTones, juce::dontSendNotification);
-    rollChordTonesButton.setTooltip(withShortcut("Mark notes outside the chord in force", commands.shortcut(command::toggleOutOfChordNotes)));
     rollHarmony.setText(roll.harmonyReadout(), juce::dontSendNotification);
 }
 void MainComponent::chordTrackFromSelection()
@@ -2622,11 +2616,10 @@ void MainComponent::resized()
     // The board: the shape menu beside the Shape tool, part of its drawing.
     rollShapeMenu.setBounds(x, controlY, 150, style::metrics::controlHeight);
     x += 150 + 8;
-    // D06.3: SCALE and CHORD TONES follow the tools, past a divider: they are view toggles, not tools.
+    // D06.3: SCALE follows the tools, past a divider: they are view toggles, not tools.
     rollToolDivider = { x, toolbarY + 4, 1, style::metrics::toolTarget - 8 };
     x += 9;
-    rollScaleButton.setBounds(x, controlY, 60, style::metrics::controlHeight); x += 60 + 6;
-    rollChordTonesButton.setBounds(x, controlY, 104, style::metrics::controlHeight); x += 104 + 8;
+    rollScaleButton.setBounds(x, controlY, 60, style::metrics::controlHeight); x += 60 + 8;
     auto place = [&](juce::Component& component, int width)
     { component.setBounds(x, controlY, width, style::metrics::controlHeight); x += width + 8; };
     place(snapLabel, 40); place(snapBox, 112); place(feelBox, 92);
@@ -3331,7 +3324,7 @@ void MainComponent::refresh()
             &rollSelectButton, &rollDrawButton, &rollPaintButton, &rollEraseButton, &rollCutButton, &rollShapeButton, &rollShapeMenu,
             &snapLabel, &snapBox, &feelBox, &lengthLabel, &lengthBox,
             &rollFitWidthButton, &rollFitHeightButton,
-            &rollHarmonyCaption, &rollHarmony, &rollScaleButton, &rollChordTonesButton, &stepButton })
+            &rollHarmonyCaption, &rollHarmony, &rollScaleButton, &stepButton })
         control->setVisible(rollShown);
     for (auto* control : std::initializer_list<juce::Component*> { &stepLengthBox, &stepTriplet, &stepDotted, &stepVelocityButton })
         control->setVisible(rollShown && stepInput.active());
