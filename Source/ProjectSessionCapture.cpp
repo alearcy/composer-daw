@@ -78,7 +78,7 @@ const std::optional<capture::Phrase>& ProjectSession::pendingCapture()
     auto* track = resolveTrack(target);
     auto device = captureInput(target);
     const auto now = device ? captureStreamNow(device.get()) : std::nullopt;
-    if (!edit || isRecording() || !track || !trackRole::acceptsClips(trackRole::read(track->state)) || !device || !now)
+    if (!edit || isRecording() || !track || !trackKind::isMidi(track->state) || !device || !now)
     {
         captureCacheKey = {};
         captureCache.reset();
@@ -107,8 +107,8 @@ juce::Result ProjectSession::captureMidi()
     if (isRecording()) return juce::Result::fail("Stop recording before capturing MIDI.");
     const auto target = recordingTarget();
     auto* track = resolveTrack(target);
-    if (!track || !trackRole::acceptsClips(trackRole::read(track->state)))
-        return juce::Result::fail("Choose a hybrid MIDI track to capture into.");
+    if (!track || !trackKind::isMidi(track->state))
+        return juce::Result::fail("Choose a MIDI track to capture into.");
     if (midiInputID(target).isEmpty()) return juce::Result::fail("Choose a MIDI input for the record track.");
     auto device = captureInput(target);
     if (!device) return juce::Result::fail("MIDI input disconnected. Choose an available input.");

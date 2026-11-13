@@ -35,8 +35,11 @@ void MainComponent::initialiseCommands()
     const auto editable = [this] { return commandContext() != CommandContext::text; };
     const auto hasPart = [this, editable] { return editable() && session.selectedPart().isValid(); };
     const auto hasTrack = [this, editable] { return editable() && session.selectedTrackIdentity().isValid(); };
-    // Hybrid-only actions: FX returns and buses are routing channels, not clip lanes.
-    const auto hybrid = [this, hasTrack] { return hasTrack() && session.canAcceptParts(session.selectedTrackIdentity()); };
+    // D100: MIDI-track actions (instrument, MIDI input, MIDI parts) and audio-track actions (audio input);
+    // FX returns, buses and the master are neither.
+    const auto midiTrack = [this, hasTrack] { return hasTrack() && trackKind::isMidi(session.selectedTrackIdentity()); };
+    const auto audioTrack = [this, hasTrack] { return hasTrack() && trackKind::isAudio(session.selectedTrackIdentity()); };
+    const auto musicalTrack = [this, hasTrack] { return hasTrack() && session.canHoldParts(session.selectedTrackIdentity()); };
     const auto notes = [this, hasPart]
     {
         const auto context = commandContext();
@@ -176,7 +179,7 @@ void MainComponent::initialiseCommands()
     add(command::showChordTrack, "Show chord track", "Chords", "Show or hide the chord track and its scale row under the marker tracks", {},
         arrange(command::showChordTrack), editable);
     // D06.2: from chords to notes, Play via and the inversion lock.
-    const auto midiTrackSelected = [this] { return session.role(session.selectedTrackIdentity()) == ProjectSession::TrackRole::hybrid; };
+    const auto midiTrackSelected = [this] { return trackKind::isMidi(session.selectedTrackIdentity()); };
     add(command::writeChordsToTrack, juce::String::fromUTF8("Write chords to track…"), "Chords",
         "Write the selected chords (else those in the loop range) into the selected MIDI track, with a voicing and a rhythm", {},
         arrange(command::writeChordsToTrack), [this, editable] { return editable() && !arrangement.chordLane().chordsToWrite().empty(); });
@@ -471,7 +474,7 @@ void MainComponent::initialiseCommands()
                                           std::tuple { command::trackRecordModeNewTake, std::optional(takes::Mode::newTake), "always New take" } })
         add(id, "Track record mode: " + (mode ? takes::name(*mode) : juce::String("Global")), "Track", juce::String("Selected track: ") + text, {},
             [this, mode = mode] { showResult(session.setTrackRecordMode(session.selectedTrackIdentity(), mode)); refresh(); },
-            [this, hybrid] { return hybrid() && !session.isRecording(); });
+            [this, midiTrack] { return midiTrack() && !session.isRecording(); });
     // D66: take lanes and the take actions (on the take lane pressed last; Flatten also on selected parts).
     add(command::takeLanes, "Show take lanes", "Track", "Show or hide the selected track's take lanes", {},
         arrange(command::takeLanes), [this, hasTrack] { return hasTrack() && session.trackTakeCount(session.selectedTrackIdentity()) >= 2; });
@@ -508,7 +511,7 @@ void MainComponent::initialiseCommands()
     add(command::monitor, "Cycle Track MIDI Monitoring (Auto/On/Off)", "Track", "Auto follows the automatic monitoring mode; On always forwards the MIDI input to the instrument; Off never does (recording still monitors)", {key('M')}, [this]
     {
         session.cycleMonitorMode(); refresh();
-    }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+    }, [this, midiTrack] { return midiTrack() && !session.isRecording(); });
     // D67: the application-wide condition under which Auto tracks monitor.
     add(command::cycleAutoMonitoring, "Cycle Automatic MIDI Monitoring Mode", "Settings", "Manual, On arm, On selection, On arm or selection: when tracks set to Auto monitor their MIDI input", {}, [this]
     {
@@ -529,7 +532,7 @@ void MainComponent::initialiseCommands()
         };
     };
     add(command::inlineEditing, "Toggle inline MIDI editing", "Track", "Edit the notes of the selected tracks' parts directly in the arrangement", {},
-        [this] { arrangement.toggleInlineEditing(false); }, anyTrack(&ProjectSession::canAcceptParts));
+        [this] { arrangement.toggleInlineEditing(false); }, anyTrack(&ProjectSession::canAcceptMidiParts));
     add(command::inlineVelocityLane, "Toggle inline velocity lane", "Track", "Show or hide the velocity strip of inline-edited parts on the selected tracks", {},
         [this] { arrangement.toggleInlineEditing(true); }, anyTrack(&ProjectSession::inlineEditing));
     add(command::trackSolo, "Toggle Track Solo", "Track", "Toggle selected track solo (additive)", {},
@@ -542,13 +545,13 @@ void MainComponent::initialiseCommands()
         [this] { showResult(session.randomiseTrackColours(session.selectedTrackIdentities())); refresh(); }, hasTrack);
     add(command::trackArm, "Toggle track record enable", "Track", "Arm one recording target without starting transport", {},
         [this] { showResult(session.toggleRecordArm(session.selectedTrackIdentity())); refresh(); },
-        [this, hybrid] { return hybrid() && !session.isRecording(); });
-    add(command::trackInput, "Choose Track Inputs", "Track", "Choose MIDI and physical audio inputs independently", {},
-        [this] { showTrackRouting(true); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
-    add(command::trackAudioInput, "Choose Track Audio Input", "Track", "Choose None or an enabled physical mono/stereo input, independently of MIDI", {},
-        [this] { showAudioInputMenu(); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
-    add(command::trackAudioMonitor, "Toggle Track Audio Input Monitoring", "Track", "Monitor only the selected physical input; avoid feedback and duplicated plugin returns", {},
-        [this] { toggleAudioMonitoring(); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+        [this, midiTrack] { return midiTrack() && !session.isRecording(); });
+    add(command::trackInput, "Choose Track Input", "Track", "Choose the MIDI input of a MIDI track or the physical audio input of an audio track", {},
+        [this] { showTrackRouting(true); }, [this, musicalTrack] { return musicalTrack() && !session.isRecording(); });
+    add(command::trackAudioInput, "Choose Track Audio Input", "Track", "Choose None or an enabled physical mono/stereo input for the audio track", {},
+        [this] { showAudioInputMenu(); }, [this, audioTrack] { return audioTrack() && !session.isRecording(); });
+    add(command::trackAudioMonitor, "Toggle Track Audio Input Monitoring", "Track", "Monitor the audio track's physical input; avoid feedback and duplicated plugin returns", {},
+        [this] { toggleAudioMonitoring(); }, [this, audioTrack] { return audioTrack() && !session.isRecording(); });
     add(command::audioInputGroups, "Configure Audio Input Groups", "Settings", "Split an enabled input into mono channels or combine adjacent channels into stereo", {},
         [this] { showAudioInputMenu(true); }, [this] { return !session.isRecording(); });
     add(command::trackOutput, "Choose Track Output", "Track", "Choose an enabled audio-interface output channel group", {},
@@ -565,9 +568,9 @@ void MainComponent::initialiseCommands()
         [this] { selectAllAudioChannels(true); }, [this, editable] { return editable() && !session.isRecording(); });
     add(command::selectAllAudioOutputs, "Select All Audio Outputs", "Settings", "Enable every output channel on the selected interface", {},
         [this] { selectAllAudioChannels(false); }, [this, editable] { return editable() && !session.isRecording(); });
-    add(command::instruments, "Choose track FX slot 1 (VI)", "Instrument", "Load a VST3 or Audio Unit instrument into the first serial plugin slot", {key('I', cmd)}, [this] { showInstrumentMenu(); }, hybrid);
+    add(command::instruments, "Choose track FX slot 1 (VI)", "Instrument", "Load a VST3 or Audio Unit instrument into the first serial plugin slot", {key('I', cmd)}, [this] { showInstrumentMenu(); }, midiTrack);
     add(command::discoverPlugins, "Discover plugins", "Instrument", "Scan VST3 and Audio Unit instruments", {key('I', cmd | alt)}, [this] { showPluginSettings(); });
-    add(command::instrumentEditor, "Open instrument editor", "Instrument", "Show selected track plugin window, or its instrument rack in the FX Racks tab", {key('E', cmd | alt)}, [this] { openEffectEditor(-1); }, [this, hybrid] { return hybrid() && session.instrumentName() != "None"; });
+    add(command::instrumentEditor, "Open instrument editor", "Instrument", "Show selected track plugin window, or its instrument rack in the FX Racks tab", {key('E', cmd | alt)}, [this] { openEffectEditor(-1); }, [this, midiTrack] { return midiTrack() && session.instrumentName() != "None"; });
     // D58: they act on the frontmost window of a plugin with a sidechain input.
     add(command::pluginSidechainSources, "Plugin: Sidechain sources...", "Instrument",
         "Choose the tracks that feed the frontmost plugin window's sidechain", {},
@@ -577,10 +580,11 @@ void MainComponent::initialiseCommands()
         "Turn the frontmost plugin window's sidechain on or off, keeping its sources", {},
         [] { if (auto* header = SidechainHeader::front()) header->toggle(); },
         [] { auto* header = SidechainHeader::front(); return header != nullptr && header->canToggle(); });
-    add(command::removeInstrument, "Remove track instrument", "Instrument", "Remove selected track plugin", {key(juce::KeyPress::backspaceKey, cmd | alt)}, [this] { showResult(session.removeInstrument()); refresh(); }, [this, hybrid] { return hybrid() && session.instrumentName() != "None"; });
+    add(command::removeInstrument, "Remove track instrument", "Instrument", "Remove selected track plugin", {key(juce::KeyPress::backspaceKey, cmd | alt)}, [this] { showResult(session.removeInstrument()); refresh(); }, [this, midiTrack] { return midiTrack() && session.instrumentName() != "None"; });
     add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); });
     add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
-    add(command::addTrack, "New Audio/MIDI Track", "Track", "Create a track for MIDI and audio parts and an instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
+    add(command::addTrack, "New MIDI Track", "Track", "Create a MIDI track: an instrument slot, a MIDI input, MIDI parts and audio parts beside the instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
+    add(command::addAudioTrack, "New Audio Track", "Track", "Create an audio track: a physical audio input and audio parts only", {}, arrange(command::addAudioTrack), editable);
     add(command::addFxTrack, "New FX Track", "Track", "Create an FX return channel that receives sends", {}, [this]
     { showResult(session.addFxTrack()); refresh(); }, editable);
     add(command::addBusTrack, "New Bus Track", "Track", "Create a subgroup bus that receives track outputs and sends", {}, [this]
@@ -717,7 +721,7 @@ void MainComponent::initialiseCommands()
         arrange(command::togglePlaylistPlayback), [this, hasPlaylist] { return hasPlaylist() || session.playlistPlayback(); });
     add(command::flattenPlaylist, "Flatten playlist", "Arrangement", "Write the playlist order into the timeline in one undo step", {},
         arrange(command::flattenPlaylist), hasPlaylist);
-    add(command::addPart, "Add MIDI part", "Arrangement", "Create a part after the last part on selected track", {key('N', cmd | alt)}, arrange(command::addPart), hybrid);
+    add(command::addPart, "Add MIDI part", "Arrangement", "Create a part after the last part on selected track", {key('N', cmd | alt)}, arrange(command::addPart), midiTrack);
     // command::movePart is retired with the arrangement selector row: a part is moved by dragging it
     // in the timeline or through ProjectSession::movePart from a future inspector. Its persisted ID
     // stays reserved and it is never registered.
@@ -799,9 +803,9 @@ void MainComponent::initialiseCommands()
         else if (commandContext() == CommandContext::notes && roll.canPasteAutomation()) roll.automationClipboard(command::paste);
         else if (commandContext() == CommandContext::notes && roll.canPasteControllerPoints()) roll.pasteControllerPoints();
         else arrangement.performCommand(command::paste);
-    }, [this, hybrid] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.canPasteArticulations();
+    }, [this, midiTrack] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.canPasteArticulations();
         if (commandContext() == CommandContext::chords) return arrangement.chordCanPaste();
-        return (hybrid() && session.canPastePart() && commandContext() != CommandContext::notes)
+        return (midiTrack() && session.canPastePart() && commandContext() != CommandContext::notes)
                              || (commandContext() != CommandContext::notes && arrangement.canPasteAutomation())
                              || (commandContext() == CommandContext::notes && (roll.canPasteAutomation() || roll.canPasteControllerPoints())); });
     add(command::selectAll, "Select all", "Piano Roll", "Select every note in the part, or every point of the focused controller lane", {key('A', cmd)}, [this]
@@ -1061,11 +1065,11 @@ void MainComponent::initialiseCommands()
     add(command::newInstrumentRack, "FX Racks: New instrument rack", "Instrument",
         "Put an empty instrument rack in the selected track's Plugin slot: MIDI nodes and several instruments in one graph", {},
         [this] { putInstrumentRack(false); },
-        [this, hybrid] { return hybrid() && session.instrumentName() == "None" && !session.isLoadingInstrument(); });
+        [this, midiTrack] { return midiTrack() && session.instrumentName() == "None" && !session.isLoadingInstrument(); });
     add(command::wrapInstrumentRack, "FX Racks: Wrap instrument in rack", "Instrument",
         "Move the selected track's instrument into a new instrument rack, keeping its sound and state", {},
         [this] { putInstrumentRack(true); },
-        [this, hybrid] { return hybrid() && session.instrumentName() != "None" && !session.isLoadingInstrument()
+        [this, midiTrack] { return midiTrack() && session.instrumentName() != "None" && !session.isLoadingInstrument()
                                 && session.instrumentRack(session.selectedTrackIdentity()).isEmpty(); });
     const std::tuple<int, int, const char*> sections[] {
         { command::mixerSectionInput, ProjectSession::mixerInput, "input" },
@@ -1232,6 +1236,7 @@ void MainComponent::initialiseCommands()
                 return;
             }
     };
+    strip.onTrackCommand = mixer.onTrackCommand = arrangement.onTrackCommand;
     roll.onCommandKey = [this](const auto& k) { return dispatchCommandKey(k, CommandContext::notes); };
     // Retain editing focus when opening command search from the transport bar.
     commandsButton.setMouseClickGrabsKeyboardFocus(false);

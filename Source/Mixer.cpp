@@ -150,12 +150,13 @@ public:
         monitor.onClick = [this]
         {
             if (session.isRecording()) return;
+            if (trackKind::isAudio(track)) { if (mixer.onTrackCommand) mixer.onTrackCommand(command::trackAudioMonitor, track); mixer.changed(); return; }
             // D67: the clicked strip's next state (Auto -> On -> Off) applies to every selected strip.
             const auto mode = session.monitorMode(track);
             const auto next = mode == ProjectSession::MonitorMode::automatic ? ProjectSession::MonitorMode::on
                 : mode == ProjectSession::MonitorMode::on ? ProjectSession::MonitorMode::off : ProjectSession::MonitorMode::automatic;
             for (const auto& target : targets(std::nullopt))
-                if (trackRole::acceptsMidiRoute(session.role(target))) session.setMonitorMode(next, target);
+                if (trackKind::isMidi(target)) session.setMonitorMode(next, target);
             mixer.changed();
         };
         // D59.2: beside M/S, never scrolled away: opens and closes the macro column.
@@ -206,15 +207,20 @@ public:
         {
             if (hybrid)
             {
-                juce::String midi = "None";
-                if (const auto id = session.midiInputID(track); id.isNotEmpty())
+                // D100: one input per track, of its kind.
+                if (trackKind::isAudio(track))
+                    inputRows.push_back(&button("Audio: " + session.audioInputName(track), "Choose the audio input",
+                                                [this] { ask(mixer.onInputMenu); }));
+                else
                 {
-                    midi = "Unavailable";
-                    for (const auto& device : session.midiInputs()) if (device.identifier == id) midi = device.name;
+                    juce::String midi = "None";
+                    if (const auto id = session.midiInputID(track); id.isNotEmpty())
+                    {
+                        midi = "Unavailable";
+                        for (const auto& device : session.midiInputs()) if (device.identifier == id) midi = device.name;
+                    }
+                    inputRows.push_back(&button("MIDI: " + midi, "Choose the MIDI input", [this] { ask(mixer.onInputMenu); }));
                 }
-                inputRows.push_back(&button("MIDI: " + midi, "Choose the MIDI input", [this] { ask(mixer.onInputMenu); }));
-                inputRows.push_back(&button("Audio: " + session.audioInputName(track), "Choose the audio input",
-                                            [this] { ask(mixer.onInputMenu); }));
                 for (auto* row : inputRows) menuAnchor::mark(*row, "input");
             }
             else
@@ -225,7 +231,8 @@ public:
                 inputRows.push_back(&source);
             }
         }
-        if (hybrid)
+        // D100: the Plugin slot belongs to MIDI tracks; an audio track's inserts start at the first slot.
+        if (trackKind::isMidi(track))
         {
             const auto instrument = session.instrumentName(track);
             const bool loaded = instrument != "None";
@@ -389,10 +396,19 @@ public:
         width.setVisible(!master); widthValue.setVisible(!master);
         arm.setVisible(hybrid); monitor.setVisible(hybrid);
         const bool recording = session.recordingOn(track);
+        const bool audioTrack = trackKind::isAudio(track);
         arm.setCapturing(recording);
         arm.setToggleState(session.armedTrackIdentity() == track || recording, juce::dontSendNotification);
-        monitor.setTooltip(showMonitorState(monitor, session, track));
-        arm.setEnabled(!session.isRecording());
+        if (audioTrack)
+        {
+            // D100: an audio track's monitor is its audio input monitoring; it records no MIDI.
+            monitor.setToggleState(session.audioMonitoring(track), juce::dontSendNotification);
+            monitor.setMonitorMark(style::TrackStateButton::MonitorMark::manual);
+            monitor.setTooltip("Audio Monitoring: " + juce::String(session.audioMonitoring(track) ? "On" : "Off"));
+            arm.setTooltip("Audio recording is not available yet");
+        }
+        else monitor.setTooltip(showMonitorState(monitor, session, track));
+        arm.setEnabled(!session.isRecording() && !audioTrack);
         monitor.setEnabled(!session.isRecording());
         output.setButtonText(session.audioOutputName(track));
         output.setTooltip("Output: " + session.audioOutputName(track));
@@ -643,7 +659,7 @@ public:
     static constexpr int instrumentSlot = -2, noDrop = -3;
     int dropSlotAt(juce::Point<int> screen) const
     {
-        const int offset = trackRole::acceptsClips(role) ? 1 : 0;
+        const int offset = trackKind::isMidi(track) ? 1 : 0;
         const int effects = static_cast<int>(insertRows.size()) - 1 - offset; // the last row is "+"
         for (int r = 0; r < static_cast<int>(insertRows.size()); ++r)
         {
@@ -668,7 +684,7 @@ public:
     void paintOverChildren(juce::Graphics& g) override
     {
         if (dropSlot == noDrop || insertRows.empty()) return;
-        const int offset = trackRole::acceptsClips(role) ? 1 : 0;
+        const int offset = trackKind::isMidi(track) ? 1 : 0;
         g.setColour(palette::accent);
         if (dropSlot == instrumentSlot && offset > 0)
         {
@@ -1346,32 +1362,47 @@ juce::Rectangle<int> Mixer::folderBarBounds(const juce::String& folder) const
 
 void Mixer::mouseDown(const juce::MouseEvent& e)
 {
-    if (e.eventComponent != &bankContent) return;
-    const auto position = e.getEventRelativeTo(&bankContent).getPosition();
-    for (const auto& bar : bars)
-        if (barBounds(bar).contains(position))
-        {
-            // The mixer's own disclosure: the arrangement keeps its folders as they are.
-            session.setMixerFolderCollapsed(bar.folder, !session.mixerFolderCollapsed(bar.folder));
-            changed();
-            return;
-        }
+    if (e.eventComponent == &bankContent)
+    {
+        const auto position = e.getEventRelativeTo(&bankContent).getPosition();
+        for (const auto& bar : bars)
+            if (barBounds(bar).contains(position))
+            {
+                // The mixer's own disclosure: the arrangement keeps its folders as they are.
+                session.setMixerFolderCollapsed(bar.folder, !session.mixerFolderCollapsed(bar.folder));
+                changed();
+                return;
+            }
+    }
+    if (!emptyBankSpace(e)) return;
+    // D100: empty bank space offers the creation menu at the pointer; Cmd+click creates an audio track.
+    if (e.mods.isPopupMenu()) { if (onEmptySpaceMenu) onEmptySpaceMenu(e.getScreenPosition()); return; }
+    if (e.mods.isLeftButtonDown() && e.mods.isCommandDown())
+    {
+        if (onResult) onResult(session.addAudioTrack());
+        else session.addAudioTrack();
+        changed();
+    }
+}
+
+// Empty space in the musical bank, after or between the strips; the FX/bus dock is never empty space (D93).
+bool Mixer::emptyBankSpace(const juce::MouseEvent& e) const
+{
+    auto* clicked = e.eventComponent;
+    if (dynamic_cast<juce::ScrollBar*>(clicked) != nullptr) return false;
+    if (clicked == this) return e.x < bankView.getRight();
+    if (clicked == &bankContent)
+    {
+        const auto position = e.getPosition();
+        return std::none_of(bars.begin(), bars.end(), [&](const auto& bar) { return barBounds(bar).contains(position); });
+    }
+    return bankView.isParentOf(clicked) && !bankContent.isParentOf(clicked);
 }
 
 void Mixer::mouseDoubleClick(const juce::MouseEvent& e)
 {
-    // D93: empty space in the musical bank creates one Audio/MIDI track; the dock creates nothing.
-    auto* clicked = e.eventComponent;
-    if (!e.mods.isLeftButtonDown() || e.mods.isPopupMenu() || dynamic_cast<juce::ScrollBar*>(clicked) != nullptr) return;
-    bool empty = false;
-    if (clicked == this) empty = e.x < bankView.getRight();
-    else if (clicked == &bankContent)
-    {
-        const auto position = e.getPosition();
-        empty = std::none_of(bars.begin(), bars.end(), [&](const auto& bar) { return barBounds(bar).contains(position); });
-    }
-    else empty = bankView.isParentOf(clicked) && !bankContent.isParentOf(clicked);
-    if (!empty) return;
+    // D93/D100: empty space in the musical bank creates one MIDI track; the dock creates nothing.
+    if (!e.mods.isLeftButtonDown() || e.mods.isPopupMenu() || e.mods.isCommandDown() || !emptyBankSpace(e)) return;
     if (onResult) onResult(session.addTrack());
     else session.addTrack();
     changed();
@@ -1474,7 +1505,10 @@ void Mixer::itemDragMove(const SourceDetails& details)
     const bool instrument = plugin ? plugin->isInstrument : PresetList::dragIsInstrument(details.description);
     for (auto* list : { &bank, &dock })
         for (auto& other : *list)
-            other->setDropSlot(other.get() != strip ? Strip::noDrop : instrument ? Strip::instrumentSlot : plugin ? strip->dropSlotAt(screen) : -1);
+            // D100: an instrument shows no target over a strip without a Plugin slot.
+            other->setDropSlot(other.get() != strip ? Strip::noDrop
+                               : instrument ? (trackKind::isMidi(strip->identity()) ? Strip::instrumentSlot : Strip::noDrop)
+                               : plugin ? strip->dropSlotAt(screen) : -1);
     const int marker = strip == nullptr && (!plugin || plugin->isInstrument) && bankView.getScreenBounds().contains(screen) ? dropColumn(screen) : -1;
     if (marker != dropMarker) { dropMarker = marker; bankContent.repaint(); }
 }

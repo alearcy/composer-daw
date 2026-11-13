@@ -688,3 +688,4 @@ void checkTrackStatePlayback()
 }
 
 #include "LatencyPlaybackChecks.h"
+#include "TrackKindPlaybackChecks.h"

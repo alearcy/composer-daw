@@ -934,10 +934,12 @@ struct ChromeChecks
                 "Menu bar exposes File, Edit, Tracks, View and Window (D48, F05, D93)");
         const auto window = items(main.menuModel->getMenuForIndex(4, "Window"));
         const auto tracks = items(main.menuModel->getMenuForIndex(2, "Tracks"));
-        const std::vector<int> trackIDs { command::addTrack, command::addFxTrack, command::addBusTrack,
+        const std::vector<int> trackIDs { command::addTrack, command::addAudioTrack, command::addFxTrack, command::addBusTrack,
                                           command::addMultipleTracks, command::routeSelectionToNewBus,
                                           command::sendSelectionToNewFx, command::saveTrackPreset };
-        require(tracks.size() == trackIDs.size(), "D93, D94: Tracks menu holds the six creation commands and Save track as preset");
+        require(tracks.size() == trackIDs.size(), "D93, D94, D100: Tracks menu holds the seven creation commands and Save track as preset");
+        require(tracks[0].second.text == "New MIDI Track" && tracks[1].second.text == "New Audio Track",
+                "D100: New MIDI Track and New Audio Track replace New Audio/MIDI Track");
         for (size_t i = 0; i < trackIDs.size(); ++i)
             require(tracks[i].first == trackIDs[i] && !tracks[i].second.text.containsIgnoreCase("hybrid")
                     && tracks[i].second.shortcutKeyDescription == main.commands.shortcut(trackIDs[i]),

@@ -54,6 +54,7 @@ private:
     friend struct LocatorChecks;
     friend struct ArticulationLaneChecks;
     friend struct MixerChecks;
+    friend struct TrackKindChecks;
     friend struct SidechainChecks;
     // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
     enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, chords, text, racks };
@@ -195,6 +196,7 @@ private:
     std::pair<int, juce::String> belowSelection() const;
     void showTrackRouting(bool input, juce::Component* clicked = nullptr);
     void showBusOutputMenu(juce::Component* clicked = nullptr);
+    void showTrackCreationMenu(juce::Point<int> screen);
     // D28: controller lanes of the selected part.
     void showControllerLaneMenu();
     void showControllerLaneContextMenu();

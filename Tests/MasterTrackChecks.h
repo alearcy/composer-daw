@@ -89,8 +89,7 @@ static void checkMasterTrack(const juce::File& directory)
         && trackRole::label(session.role(master)) == "MASTER",
         "The master role and label come from the Tracktion track state");
     require(trackRole::isPinned(session.role(master)) && !trackRole::acceptsSends(session.role(master))
-        && !trackRole::acceptsClips(session.role(master)) && !trackRole::acceptsInstrument(session.role(master))
-        && !trackRole::acceptsMidiRoute(session.role(master)),
+        && !trackRole::acceptsClips(session.role(master)) && !trackKind::isMidi(master) && !trackKind::isAudio(master),
         "The master accepts no clips, instrument, MIDI route or sends");
     require(session.trackName(master) == ProjectSession::masterTrackName, "The master keeps its name");
     auto* masterTrack = masterTrackOf(session);

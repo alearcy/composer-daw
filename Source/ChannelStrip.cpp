@@ -191,7 +191,9 @@ ChannelStrip::ChannelStrip(ProjectSession& s) : session(s)
     monitorButton.onClick = [this]
     {
         if (!target.isValid() || session.isRecording()) return;
-        session.cycleMonitorMode(target);
+        // D100: an audio track's monitor is its audio input monitoring, through the registry (feedback warning).
+        if (trackKind::isAudio(target)) { if (onTrackCommand) onTrackCommand(command::trackAudioMonitor, target); }
+        else session.cycleMonitorMode(target);
         notifyChanged();
     };
 
@@ -504,9 +506,15 @@ void ChannelStrip::rebuild()
         monitorButton.setVisible(true);
         armButton.setCapturing(recording);
         armButton.setToggleState(armed || recording, juce::dontSendNotification);
-        armButton.setEnabled(!session.isRecording());
+        armButton.setEnabled(!session.isRecording() && !trackKind::isAudio(target));
         armButton.repaint();
-        monitorButton.setTooltip(showMonitorState(monitorButton, session, target));
+        if (trackKind::isAudio(target))
+        {
+            monitorButton.setToggleState(session.audioMonitoring(target), juce::dontSendNotification);
+            monitorButton.setMonitorMark(style::TrackStateButton::MonitorMark::manual);
+            monitorButton.setTooltip("Audio Monitoring: " + juce::String(session.audioMonitoring(target) ? "On" : "Off"));
+        }
+        else monitorButton.setTooltip(showMonitorState(monitorButton, session, target));
         monitorButton.setEnabled(!session.isRecording());
         pushRow({ { &nameLabel, 0 }, { &armButton, iconSize }, { &monitorButton, iconSize } }, 24, 4);
     }
@@ -533,7 +541,7 @@ void ChannelStrip::rebuild()
         return &shown;
     };
     pushHeading("Track");
-    if (hybrid)
+    if (trackKind::isMidi(target))
     {
         // D66: the track's record mode (UI10.4: in the Track block); Global shows the global word.
         const auto own = session.trackRecordMode(target);
@@ -596,7 +604,15 @@ void ChannelStrip::rebuild()
     if (!master)
     {
         pushHeading("Input");
-        if (hybrid)
+        if (hybrid && trackKind::isAudio(target))
+        {
+            // D100: an audio track has one input, the physical audio input.
+            auto& audio = addButton("Audio: " + session.audioInputName(target),
+                                    "Choose the physical audio input for this audio track", [this] { if (onInputMenu) onInputMenu(); });
+            menuAnchor::mark(audio, "input");
+            pushControl(audio, 24, 4);
+        }
+        else if (hybrid)
         {
             juce::String midiName = "None";
             const auto inputID = session.midiInputID(target);
@@ -606,12 +622,9 @@ void ChannelStrip::rebuild()
                 for (const auto& device : session.midiInputs())
                     if (device.identifier == inputID) midiName = device.name;
             }
-            auto& midi = addButton("MIDI: " + midiName, "Choose the MIDI input for this channel", [this] { if (onInputMenu) onInputMenu(); });
-            auto& audio = addButton("Audio: " + session.audioInputName(target),
-                                    "Choose the physical audio input for this channel", [this] { if (onInputMenu) onInputMenu(); });
+            auto& midi = addButton("MIDI: " + midiName, "Choose the MIDI input for this MIDI track", [this] { if (onInputMenu) onInputMenu(); });
             menuAnchor::mark(midi, "input");
-            menuAnchor::mark(audio, "input");
-            pushRow({ { &midi, 0 }, { &audio, 0 } }, 24, 4);
+            pushControl(midi, 24, 4);
         }
         else
         {
@@ -656,7 +669,9 @@ void ChannelStrip::rebuild()
 
     // ---- Inserts: FX 1 is the instrument slot when a virtual instrument is loaded ----------
     pushHeading("Inserts");
-    if (hybrid)
+    // D100: the Plugin slot belongs to MIDI tracks; an audio track's inserts start at FX 1.
+    const bool pluginSlot = trackKind::isMidi(target);
+    if (pluginSlot)
     {
         const auto instrumentName = session.instrumentName(target);
         auto instrumentSlot = std::make_unique<style::SlotButton>(
@@ -703,7 +718,7 @@ void ChannelStrip::rebuild()
         if (loaded) pushPluginLatency(-1);
     }
     const auto effectNames = session.effectNames(target);
-    const int firstEffectSlot = hybrid ? 2 : 1;
+    const int firstEffectSlot = pluginSlot ? 2 : 1;
     for (int i = 0; i < effectNames.size(); ++i)
     {
         const int slot = i;

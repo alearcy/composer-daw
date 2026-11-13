@@ -41,6 +41,7 @@ void require(bool condition, const char* message)
 #include "PartRenameChecks.h"
 #include "TrackRoutingChecks.h"
 #include "TrackCreationChecks.h"
+#include "TrackKindChecks.h"
 #include "SidechainChecks.h"
 #include "RackChecks.h"
 #include "RackMidiChecks.h"
@@ -99,6 +100,11 @@ int main(int argc, char** argv)
         {
             composer::LibrarySnapshotChecks::run(directory, juce::File(argv[2]));
             directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--track-kinds")
+        {
+            composer::TrackKindChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--quarantine")

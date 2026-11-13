@@ -78,7 +78,7 @@ static void checkTrackRouting(const juce::File& directory, const juce::File& ren
     require(session.trackName(fx) == "FX 1" && session.trackName(bus) == "Bus 1", "Role-specific default names");
     require(trackRole::label(session.role(fx)) == "FX" && trackRole::label(session.role(bus)) == "BUS"
         && trackRole::label(session.role(hybrid)).isEmpty(), "Each role has a distinct visible label");
-    require(!session.canAcceptParts(fx) && !session.canAcceptParts(bus) && session.canAcceptParts(hybrid),
+    require(!session.canAcceptMidiParts(fx) && !session.canAcceptMidiParts(bus) && session.canAcceptMidiParts(hybrid),
         "Only hybrid tracks accept parts");
 
     // ---- Guards: FX and bus channels are not clip/instrument lanes ----------
@@ -248,19 +248,21 @@ static void checkTrackRouting(const juce::File& directory, const juce::File& ren
         return texts;
     };
     const auto busMenu = scan(ArrangementChecks::trackMenu(arrangement, busBefore));
-    require(busMenu.contains("Sends...") && !busMenu.contains("FX 1 (VI): None..."),
+    require(busMenu.contains("Sends...") && !busMenu.contains("Plugin: None..."),
         "Bus channel menu offers sends and no instrument slot");
     require(std::any_of(busMenu.begin(), busMenu.end(), [](const auto& t) { return t.startsWith("Output: "); }),
         "Bus channel menu exposes its output destination");
     const auto hybridMenu = scan(ArrangementChecks::trackMenu(arrangement, session.trackIdentity(0)));
-    require(hybridMenu.contains("FX 1 (VI): None...") && hybridMenu.contains("Sends..."),
-        "Hybrid track keeps its instrument slot and gains sends");
+    require(hybridMenu.contains("Plugin: None...") && hybridMenu.contains("Sends..."),
+        "A MIDI track keeps its Plugin slot and gains sends");
     require(hybridMenu.contains("Route to New Bus") && hybridMenu.contains("Send to New FX Track"),
         "D93: the track menu offers route-to-bus and send-to-FX");
     // UI10 Fix 6: the former overflow entries live in the one sectioned context menu.
-    for (const auto* entry : { "Mute", "Solo", "Record Enable", "MIDI Monitoring", "MIDI Input...",
-                               "Audio Input Monitoring", "Configure Audio Input Groups...", "Audio Interface Output..." })
+    // D100: a MIDI track lists its MIDI entries only; the audio input entries belong to audio tracks.
+    for (const auto* entry : { "Mute", "Solo", "Record Enable", "MIDI Monitoring", "MIDI Input...", "Audio Interface Output..." })
         require(hybridMenu.contains(entry), "Track menu holds every former overflow entry");
+    for (const auto* entry : { "Audio Monitoring", "Configure Audio Input Groups..." })
+        require(!hybridMenu.contains(entry), "D100: a MIDI track's menu has no audio input entries");
     {
         juce::StringArray headers;
         const auto sectioned = ArrangementChecks::trackMenu(arrangement, session.trackIdentity(0));

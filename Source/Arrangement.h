@@ -104,6 +104,8 @@ public:
     // D44: the registry's timeline-row entries, appended to every ruler menu; chosen IDs go to onCommand.
     std::function<juce::PopupMenu()> rulerRowsMenu;
     std::function<void(int)> onCommand;
+    // D100: a right-click on empty track-column space; the owner shows the creation menu at the point.
+    std::function<void(juce::Point<int>)> onEmptySpaceMenu;
     void showMeterMenuAtPlayhead();
     juce::PopupMenu meterMenu(double beat) const;
     // D42: the tempo row's keyboard target and selection, for command context and availability.
@@ -170,6 +172,7 @@ private:
     friend struct AutomationLaneChecks;
     friend struct TakesChecks;
     friend struct ChordChecks; // D06.2: the timeline as a drop target for chords
+    friend struct TrackKindChecks; // D100: empty-space gestures and the track menu
     // D61 check hooks: the timeline component and its automation geometry, read only.
     juce::Component& timelineView() const;
     int automationRow(const juce::ValueTree& track, const juce::String& key) const;

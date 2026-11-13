@@ -109,7 +109,7 @@ struct MixerChecks
         require(main.commands.invoke(command::showMixer) && main.mixer.isVisible() && !main.roll.isVisible()
                 && main.mixerButton.getToggleState(), "The Mixer button's command opens the lower panel on the mixer");
         {
-            // D93: double-click on empty bank space adds one Audio/MIDI track; strips and the dock add none.
+            // D93/D100: double-click on empty bank space adds one MIDI track; strips and the dock add none.
             const auto click = [](juce::Component& target, juce::Point<float> point)
             {
                 return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), point,
@@ -123,9 +123,9 @@ struct MixerChecks
                 "The fixture bank leaves empty space to its right");
             mixer.mouseDoubleClick(click(mixer, { static_cast<float>(mixer.bankView.getRight() - 4), 4.0f }));
             require(session.musicalTrackCount() == before + 1
-                && session.role(session.selectedTrackIdentity()) == ProjectSession::TrackRole::hybrid
+                && trackKind::isMidi(session.selectedTrackIdentity())
                 && session.trackName(session.selectedTrackIdentity()).startsWith("Track "),
-                "Empty mixer space creates one Audio/MIDI track");
+                "Empty mixer space creates one MIDI track");
             require(session.undo() && session.musicalTrackCount() == before, "The mixer creation undoes");
             main.refresh();
             mixer.mouseDoubleClick(click(*mixer.stripFor(mixer.bankChannels().front()), { 10.0f, 10.0f }));

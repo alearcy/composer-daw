@@ -713,18 +713,22 @@ public:
     juce::ValueTree partOfNote(const juce::ValueTree& note) const;
     // Notes of the ghost parts in the editor frame: reference only, never edited.
     std::vector<NoteEdit> ghostNotes() const;
-    // Hybrid tracks keep the original creation command; FX returns and subgroup buses
+    // Hybrid-role channels are MIDI tracks or audio tracks (D100); FX returns and subgroup buses
     // are separate roles with their own creation commands.
     using TrackRole = trackRole::Role;
+    using TrackKind = trackKind::Kind;
     TrackRole role(const juce::ValueTree&) const;
-    juce::Result addTrack();
+    juce::Result addTrack(); // a MIDI track
+    juce::Result addAudioTrack();
     juce::Result addFxTrack();
     juce::Result addBusTrack();
-    // D93: several channels of one role in one undo step. Folder applies to Audio/MIDI tracks only;
+    // D93: several channels of one role in one undo step. Folder applies to MIDI and audio tracks only;
     // `output` is the master (invalid tree), an existing bus, or a new bus when newBus is set.
+    // `kind` applies to the hybrid role (D100).
     struct NewTracks
     {
         TrackRole role = TrackRole::hybrid;
+        TrackKind kind = TrackKind::midi;
         int count = 1;
         juce::String baseName;
         juce::Colour colour;
@@ -1149,10 +1153,10 @@ public:
     static juce::String trackPresetCaption(const juce::String& kind, int count);
     juce::File trackLibraryRoot() const;
     void setTrackLibraryRoot(const juce::File&);
-    // D94: a new Audio/MIDI track named after the instrument at the drop point (one undo step), then the
+    // D94: a new MIDI track named after the instrument at the drop point (one undo step), then the
     // instrument through the asynchronous loader.
     juce::Result addInstrumentTrack(const juce::PluginDescription&, int beforeTrackIndex, const juce::String& folder = {});
-    // D94: a rack template or preset dropped on empty space: a new Audio/MIDI track named `name`, at the
+    // D94: a rack template or preset dropped on empty space: a new MIDI track named `name`, at the
     // index and folder, holding the rack (an instrument preset in its Plugin slot). One undo step.
     juce::Result addTrackWithRack(const juce::ValueTree& preset, const juce::String& name, int beforeTrackIndex,
                                   const juce::String& folder = {}, juce::String* created = nullptr);
@@ -1264,7 +1268,9 @@ public:
     void reconcileRouting();
     // Sources a delete would cut: routed tracks for a bus, sends for an FX return.
     juce::StringArray incomingRoutingSources(const juce::ValueTree& target) const;
-    bool canAcceptParts(const juce::ValueTree&) const;
+    // D100: MIDI parts go on MIDI tracks only; MIDI and audio tracks both hold parts and have an input.
+    bool canAcceptMidiParts(const juce::ValueTree&) const;
+    bool canHoldParts(const juce::ValueTree&) const;
     // Visual folders and explicit bus folders (D27).
     struct FolderInfo
     {
@@ -1594,7 +1600,7 @@ private:
     std::optional<PartGrowth> planPartGrowth(const tracktion::MidiClip&, double minimumStart, double maximumEnd) const;
     double partStartInBeats(const tracktion::MidiClip&) const;
     std::vector<tracktion::MidiClip*> editorParts(bool includeGhosts) const;
-    tracktion::AudioTrack* insertChannel(const juce::String&, TrackRole, juce::Colour = {});
+    tracktion::AudioTrack* insertChannel(const juce::String&, TrackRole, juce::Colour = {}, TrackKind = TrackKind::midi);
     // D93 building blocks: no transaction of their own, so compound gestures stay one undo step.
     tracktion::AudioTrack* insertRoutingChannel(const juce::String&, TrackRole, juce::Colour = {});
     juce::String nextChannelName(TrackRole) const;
@@ -1602,6 +1608,9 @@ private:
     void routeOutputTo(tracktion::AudioTrack& source, tracktion::AudioTrack& destination);
     bool insertSend(tracktion::AudioTrack& source, int bus, bool preFader);
     void ensureBusReturns();
+    // D100: an older track without a kind becomes an audio track only when it has an audio input and
+    // neither an instrument nor MIDI parts; every other one becomes a MIDI track. Import-time, no undo.
+    void assignTrackKinds();
     std::vector<juce::ValueTree> instrumentQueue;
     juce::PluginDescription queuedInstrument;
     // Adds the master channel and routes every channel still on the default output into it.

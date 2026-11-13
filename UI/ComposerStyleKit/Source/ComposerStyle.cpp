@@ -164,6 +164,14 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
         case Icon::dotted:
             solid.addEllipse(3, 13, 7, 5); solid.addEllipse(14, 14, 3, 3);
             p.startNewSubPath(9.5f, 15); p.lineTo(9.5f, 3); break;
+        // D100: the track kinds, leading the name in a track header. MIDI: a keyboard with two black keys.
+        // Audio: one waveform stroke.
+        case Icon::trackMidi:
+            p.addRoundedRectangle(2.1f, 3.6f, 15.8f, 12.8f, 1.4f);
+            solid.addRectangle(6.3f, 3.6f, 2.2f, 7.1f); solid.addRectangle(11.5f, 3.6f, 2.2f, 7.1f); break;
+        case Icon::trackAudio:
+            p.startNewSubPath(1.4f, 10); p.lineTo(3.6f, 10); p.lineTo(5, 5.7f); p.lineTo(7.1f, 14.3f); p.lineTo(9.3f, 2.9f);
+            p.lineTo(11.4f, 15.7f); p.lineTo(13.6f, 7.1f); p.lineTo(15, 10); p.lineTo(18.6f, 10); break;
         case Icon::chord:
             solid.addEllipse(4, 13, 6, 4); solid.addEllipse(4, 8.5f, 6, 4); solid.addEllipse(4, 4, 6, 4);
             p.startNewSubPath(10, 15); p.lineTo(10, 2); break;

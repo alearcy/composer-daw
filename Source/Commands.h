@@ -148,7 +148,9 @@ enum ID
     stepInput, stepRest, stepBack, stepTie, stepDotted, stepTriplet,
     stepLength1, stepLength2, stepLength4, stepLength8, stepLength16, stepLength32, stepLength64,
     // D102 addition: the drawer's Strum.
-    midiStrum
+    midiStrum,
+    // D100: two track kinds; addTrack (above) creates the MIDI track.
+    addAudioTrack
 };
 }
 

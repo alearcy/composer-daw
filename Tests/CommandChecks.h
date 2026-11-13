@@ -184,8 +184,8 @@ struct CommandChecks
         std::vector<juce::Button*> wideButtons;
         collect(collect, timeline, wideButtons);
         int visibleSlots = 0;
-        for (auto* b : wideButtons) if (b->isVisible() && b->getTitle().contains("FX slot 1")) ++visibleSlots;
-        require(visibleSlots == 2, "Large rows show independent VI slots on their second line");
+        for (auto* b : wideButtons) if (b->isVisible() && b->getTitle().contains("Plugin slot")) ++visibleSlots;
+        require(visibleSlots == 2, "Large rows show independent Plugin slots on their second line");
         for (auto* child : main.getChildren())
         {
             require(dynamic_cast<juce::ComboBox*>(child) == nullptr || child == &main.snapBox || child == &main.feelBox || child == &main.lengthBox || child == &main.stepLengthBox,
@@ -447,7 +447,7 @@ struct CommandChecks
             // controller-lane actions, F03 the two play-start modes and D43 the time signature;
             // existing IDs are never renumbered. D39 appends the six grid actions, D42 the four tempo-track actions,
             // D45 the twenty-four marker actions.
-            require(ids.size() == 432, "All principal actions are registered (Toggle out-of-chord notes retired), including the twelve D102 MIDI function actions, the thirteen D103 step input actions, the D68 split, the D69 pitch quantise, the two D101 track-band actions, the seven D06.1, five D06.2 and five D06.3 chord actions, the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
+            require(ids.size() == 433, "All principal actions are registered (Toggle out-of-chord notes retired), including the D100 New Audio Track, the twelve D102 MIDI function actions, the thirteen D103 step input actions, the D68 split, the D69 pitch quantise, the two D101 track-band actions, the seven D06.1, five D06.2 and five D06.3 chord actions, the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
             // D66: record modes and take actions are searchable, assignable, and act as their menus do.
             for (const auto id : { command::recordModeMerge, command::recordModeReplace, command::recordModeNewTake,
                                    command::trackRecordModeGlobal, command::trackRecordModeMerge, command::trackRecordModeReplace,
@@ -565,7 +565,8 @@ struct CommandChecks
             for (const auto id : {command::trackAudioInput, command::trackAudioMonitor, command::audioInputGroups,
                                   command::selectAllAudioInputs, command::selectAllAudioOutputs})
             {
-                require(main.commands.find(id) && main.commands.enabled(id), "D24 actions registered and available with a track");
+                const bool audioOnly = id == command::trackAudioInput || id == command::trackAudioMonitor;
+                require(main.commands.find(id) && main.commands.enabled(id) != audioOnly, "D24 actions registered; track audio input on audio tracks only (D100)");
                 require(main.commands.find(id)->defaults.isEmpty(), "D24 actions do not steal existing keystrokes");
             }
             require(!main.commands.search("Audio Input").empty(), "D24 input actions discoverable in command search");
@@ -673,6 +674,7 @@ struct CommandChecks
             main.commands.manager.getKeyMappings()->addKeyPress(command::trackAudioMonitor, juce::KeyPress(juce::KeyPress::F9Key));
             require(main.commands.shortcut(command::trackAudioMonitor).contains("F9"), "Audio monitor supports live assignable binding");
             main.commands.manager.getKeyMappings()->removeKeyPress(juce::KeyPress(juce::KeyPress::F9Key));
+            require(main.session.addAudioTrack().wasOk(), "D100: audio monitoring belongs to an audio track");
             auto audioMonitorTrack = main.session.selectedTrackIdentity();
             audioMonitorTrack.setProperty("composerAudioMonitor", true, nullptr);
             require(main.commands.invoke(command::trackAudioMonitor) && !main.session.audioMonitoring(audioMonitorTrack),
@@ -721,7 +723,7 @@ struct CommandChecks
             main.refresh();
             require(main.keyPressed(cmdKey('P', juce::ModifierKeys::shiftModifier))
                 && main.commandPalette->isVisible(), "Platform Command/Control-Shift-P opens palette");
-            main.commandPalette->searchField.setText("New Audio/MIDI Track", false);
+            main.commandPalette->searchField.setText("New MIDI Track", false);
             main.commandPalette->searchField.onTextChange();
             require(main.commandPalette->matches().front() == command::addTrack, "Exact command name ranks first");
             // A query with several matches, so Down has somewhere to go.
@@ -733,7 +735,7 @@ struct CommandChecks
                 && main.commandPalette->results.getSelectedRow() == firstRow + 1, "Down selects the next search result");
             require(main.commandPalette->keyPressed(juce::KeyPress(juce::KeyPress::upKey), &main.commandPalette->searchField)
                 && main.commandPalette->results.getSelectedRow() == firstRow, "Up selects the previous result");
-            main.commandPalette->searchField.setText("New Audio/MIDI Track", false);
+            main.commandPalette->searchField.setText("New MIDI Track", false);
             main.commandPalette->searchField.onTextChange();
             const auto tracks = main.session.musicalTrackCount();
             main.commandPalette->chooseSelected();

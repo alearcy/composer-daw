@@ -28,12 +28,15 @@ inline void checkAudioInputs(const juce::File& directory)
     const auto mono = inputs[0], stereo = inputs.back();
     const auto outputs = session.audioOutputs();
     check(outputs.size() == 2, "Independent software output groups");
+    // D100: physical audio input belongs to audio tracks; the default first track is a MIDI track.
+    check(session.setAudioInput(mono.identifier).failed(), "A MIDI track refuses an audio input");
+    check(session.addAudioTrack().wasOk(), "First audio track");
     const auto first = session.selectedTrackIdentity();
     check(session.audioInputID().isEmpty() && !session.audioMonitoring(), "Audio input and monitor default off");
     check(session.setAudioInput("missing").failed() && session.setAudioMonitoring(true).failed(), "Unavailable audio input rejected");
     check(session.setAudioInput(mono.identifier).wasOk() && !session.audioMonitoring(), "Input selection never enables monitoring");
     check(session.setAudioOutput(outputs.front().identifier).wasOk(), "First track output");
-    check(session.addTrack().wasOk(), "Second hybrid track");
+    check(session.addAudioTrack().wasOk(), "Second audio track");
     const auto second = session.selectedTrackIdentity();
     check(session.setAudioInput(stereo.identifier).wasOk() && session.setAudioOutput(outputs.back().identifier).wasOk(), "Independent stereo input/output on second track");
     const auto render = [&](std::array<float, 4> levels)
@@ -76,7 +79,7 @@ inline void checkAudioInputs(const juce::File& directory)
     session.updateAudioInputs();
     check(!session.isModified() && session.canUndo() == canUndo && session.canRedo() == canRedo, "Runtime input reconciliation preserves clean state/history");
     check(session.open(file).wasOk(), "Reopen input project");
-    auto reopenedFirst = session.trackIdentity(0), reopenedSecond = session.trackIdentity(1);
+    auto reopenedFirst = session.trackIdentity(1), reopenedSecond = session.trackIdentity(2);
     check(session.audioInputID(reopenedFirst) == mono.identifier && session.audioInputID(reopenedSecond) == stereo.identifier
         && session.audioMonitoring(reopenedFirst) && session.audioMonitoring(reopenedSecond), "Reopen preserves independent input/monitor state");
     signal = render({0, 0, 0.375f, 0.5f});

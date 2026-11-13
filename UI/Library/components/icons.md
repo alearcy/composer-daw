@@ -20,7 +20,9 @@ arrangement, chain, chainBroken, sendPre, sendPost, panelLeft, scissors, conduct
 search, warning (D88: a triangle with its mark, drawn in `danger` for a quarantined plugin), chord
 (D06: three stacked note heads on a stem, the chord lane's header glyph), hidden (D101: an eye
 crossed out, a view-preset-hidden track shown by a search), triplet and dotted (D102: a bracket over
-a 3, and a note with its dot — the feel toggles of the MIDI functions drawer and step input).
+a 3, and a note with its dot — the feel toggles of the MIDI functions drawer and step input), trackMidi
+and trackAudio (D100: a keyboard with two black keys and a waveform stroke, the track kind leading the
+name in a track header, drawn in `secondary`; never a lamp).
 `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
 
 ## Metrics

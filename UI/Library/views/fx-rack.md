@@ -15,6 +15,11 @@ racks fold to 32-pixel spines (power, name, slot) in chain order; a dashed "+ Ne
 the end. Click a spine (or Focus next/previous rack) to swap; Shift-click opens beside (520 minimum
 each, then the row scrolls). Box header: power, slot label, name (double-click renames), latency in
 samples, ⋯ menu, [detach](../components/detach-button.md).
+D100: a MIDI track's row starts with the PLUGIN rack (instrument rack, MIDI nodes) and its inserts;
+its audio parts bypass the PLUGIN rack and enter at INSERT 1, with nothing drawn for that path. An
+audio track's row holds insert racks only: no PLUGIN slot, New instrument rack and Wrap in rack
+unavailable, its menus and picker list audio effects only, and an instrument or instrument preset
+dragged over it shows no accent target (the drop reports "Audio tracks take audio effects only").
 
 ## Graph
 `canvas` with a 16-pixel dot grid, larger than its box, scrolling both ways. Nodes are `field` boxes

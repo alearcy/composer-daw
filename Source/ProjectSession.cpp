@@ -1027,6 +1027,9 @@ juce::Result ProjectSession::setAudioInput(const juce::String& id, const juce::V
 {
     auto* track = resolveTrack(target);
     if (!track) return juce::Result::fail("Track no longer exists.");
+    if (!trackKind::isAudio(track->state))
+        return juce::Result::fail(trackKind::isMidi(track->state) ? trackKind::audioInputRefusal
+                                                                 : "Routing channels and the master do not take a physical audio input.");
     if (isRecording()) return juce::Result::fail("Stop MIDI recording before changing audio input.");
     juce::String name;
     if (id.isNotEmpty())
@@ -1050,6 +1053,9 @@ juce::Result ProjectSession::setAudioMonitoring(bool enabled, const juce::ValueT
 {
     auto* track = resolveTrack(target);
     if (!track) return juce::Result::fail("Track no longer exists.");
+    if (enabled && !trackKind::isAudio(track->state))
+        return juce::Result::fail(trackKind::isMidi(track->state) ? trackKind::audioInputRefusal
+                                                                 : "Routing channels and the master do not take a physical audio input.");
     if (isRecording()) return juce::Result::fail("Stop MIDI recording before changing audio monitoring.");
     if (enabled)
     {
@@ -1094,10 +1100,10 @@ void ProjectSession::updateAudioInputs()
     devices.dispatchPendingUpdates();
     edit->getTransport().ensureContextAllocated();
     const auto available = audioInputs();
-    // Only hybrid tracks take physical audio input; FX returns and buses are routing targets.
+    // Only audio tracks take physical audio input (D100); a MIDI track keeps an older saved route inactive.
     juce::Array<te::AudioTrack*> tracks;
     for (auto* track : channelTracks(*edit))
-        if (trackRole::acceptsClips(trackRole::read(track->state))) tracks.add(track);
+        if (trackKind::isAudio(track->state)) tracks.add(track);
     bool routingChanged = false;
     for (auto* input : edit->getAllInputDevices())
     {
@@ -1110,7 +1116,7 @@ void ProjectSession::updateAudioInputs()
         const bool connected = key.isNotEmpty() && std::any_of(available.begin(), available.end(), [&](const auto& d) { return d.identifier == key; });
         const auto matches = [&](te::AudioTrack& track)
         {
-            return track.state["composerAudioInput"].toString() == key
+            return trackKind::isAudio(track.state) && track.state["composerAudioInput"].toString() == key
                 && static_cast<bool>(track.state["composerAudioMonitor"]);
         };
         for (auto target : input->getTargets())
@@ -1265,7 +1271,7 @@ ProjectSession::MonitorMode ProjectSession::monitorMode(const juce::ValueTree& t
 bool ProjectSession::autoMonitoringLive(const juce::ValueTree& target) const
 {
     auto* track = resolveTrack(target);
-    if (!track || !trackRole::acceptsMidiRoute(trackRole::read(track->state))
+    if (!track || !trackKind::isMidi(track->state)
         || storedMonitorMode(track->state) != MonitorMode::automatic) return false;
     const auto mode = autoMonitoringState;
     const bool byArm = mode == AutoMonitoring::onArm || mode == AutoMonitoring::onArmOrSelection;
@@ -1291,8 +1297,9 @@ juce::Result ProjectSession::setMidiInput(const juce::String& id, const juce::Va
 {
     auto* track = resolveTrack(target);
     if (!track) return juce::Result::fail("Create a track before choosing a MIDI input.");
-    if (!trackRole::acceptsMidiRoute(trackRole::read(track->state)))
-        return juce::Result::fail("Routing channels and the master do not take MIDI or clip input.");
+    if (!trackKind::isMidi(track->state))
+        return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::midiInputRefusal
+                                                                  : "Routing channels and the master do not take MIDI or clip input.");
     if (id.isNotEmpty())
     {
         const auto available = midiInputs();
@@ -1311,7 +1318,7 @@ juce::Result ProjectSession::setMidiInput(const juce::String& id, const juce::Va
 void ProjectSession::setMonitorMode(MonitorMode mode, const juce::ValueTree& target)
 {
     auto* track = resolveTrack(target);
-    if (!track || !trackRole::acceptsMidiRoute(trackRole::read(track->state))
+    if (!track || !trackKind::isMidi(track->state)
         || isRecording() || monitorMode(target) == mode) return;
     if (mode == MonitorMode::on && !exclusiveMidiRoute(*track, channelTracks(*edit))) return;
     // Monitoring is a live route change: recording is already excluded above, so playback
@@ -1343,9 +1350,10 @@ void ProjectSession::updateMidiInputs()
     auto& devices = engine->getDeviceManager();
     devices.deviceManager.dispatchPendingMessages();
     devices.dispatchPendingUpdates();
+    // D100: MIDI input reaches MIDI tracks only.
     juce::Array<te::AudioTrack*> tracks;
     for (auto* track : channelTracks(*edit))
-        if (trackRole::acceptsClips(trackRole::read(track->state))) tracks.add(track);
+        if (trackKind::isMidi(track->state)) tracks.add(track);
     const auto midiDevices = devices.getMidiInDevices();
     juce::String anyID;
     for (const auto& device : midiDevices) if (allMidiInputs(*device)) anyID = device->getDeviceID();
@@ -1495,6 +1503,8 @@ juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
     if (!targetTrack) return juce::Result::fail("Track no longer exists.");
     if (!trackRole::acceptsClips(trackRole::read(targetTrack->state)))
         return juce::Result::fail("Routing channels and the master cannot be record targets.");
+    // D100: recording is MIDI recording; audio recording arrives with audio takes (D76).
+    if (trackKind::isAudio(targetTrack->state)) return juce::Result::fail("Audio recording is not available yet.");
     if (isRecording()) return juce::Result::fail("Stop recording before changing the armed track.");
     const bool enable = armedTrackIdentity() != target;
     edit->getUndoManager().beginNewTransaction("Arm recording track");
@@ -1522,8 +1532,9 @@ juce::Result ProjectSession::record()
         chordTakeOnly = true;
         return juce::Result::ok();
     }
-    if (!track || !trackRole::acceptsClips(trackRole::read(track->state)))
-        return juce::Result::fail("Choose a hybrid MIDI track to record into.");
+    if (track && trackKind::isAudio(track->state)) return juce::Result::fail("Audio recording is not available yet.");
+    if (!track || !trackKind::isMidi(track->state))
+        return juce::Result::fail("Choose a MIDI track to record into.");
     if (midiInputID(target).isEmpty()) return juce::Result::fail("Choose a MIDI input for the recording track.");
     const auto available = midiInputs();
     if (std::none_of(available.begin(), available.end(), [&](const auto& d) { return d.identifier == midiInputID(target); }))
@@ -1732,8 +1743,9 @@ juce::Result ProjectSession::setMidiOutput(const juce::String& id, const juce::V
     auto* track = resolveTrack(target);
     if (!track) return juce::Result::fail("Create a track before choosing a MIDI output.");
     // Only a hybrid channel can hold a legacy external MIDI destination; the master is audio only.
-    if (!trackRole::acceptsMidiRoute(trackRole::read(track->state)))
-        return juce::Result::fail("Routing channels and the master do not take an external MIDI destination.");
+    if (!trackKind::isMidi(track->state))
+        return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::instrumentRefusal
+                                                                  : "Routing channels and the master do not take an external MIDI destination.");
     if (id.isNotEmpty())
         for (auto* other : channelTracks(*edit))
             if (other != track && midiRoute(*other) == id)
@@ -2099,9 +2111,9 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
     instrumentQueue.clear();
     for (const auto& identity : tracks)
-        if (auto* track = resolveTrack(identity); track != nullptr && trackRole::acceptsInstrument(trackRole::read(track->state)))
+        if (auto* track = resolveTrack(identity); track != nullptr && trackKind::isMidi(track->state))
             instrumentQueue.push_back(identity);
-    if (instrumentQueue.empty()) return juce::Result::fail("Choose Audio/MIDI tracks for the instrument.");
+    if (instrumentQueue.empty()) return juce::Result::fail("Choose MIDI tracks for the instrument.");
     queuedInstrument = description;
     const auto first = instrumentQueue.front();
     instrumentQueue.erase(instrumentQueue.begin());
@@ -2115,8 +2127,9 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
 juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& description)
 {
     if (!selectedTrack()) return juce::Result::fail("Create a track before loading an instrument.");
-    if (!trackRole::acceptsInstrument(trackRole::read(selectedTrack()->state)))
-        return juce::Result::fail("Routing channels and the master host audio effects, not instruments.");
+    if (!trackKind::isMidi(selectedTrack()->state))
+        return juce::Result::fail(trackKind::isAudio(selectedTrack()->state) ? trackKind::instrumentRefusal
+                                                                            : "Routing channels and the master host audio effects, not instruments.");
     if (!description.isInstrument || (description.pluginFormatName != "VST3" && description.pluginFormatName != "AudioUnit"))
         return juce::Result::fail("Choose a VST3 or Audio Unit instrument.");
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
@@ -2988,6 +3001,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     clip = midi;
     // D29: every composition owns exactly one master channel; a brand-new document starts clean.
     ensureMasterTrack();
+    assignTrackKinds();
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
     masterCreated = false;
@@ -3225,6 +3239,7 @@ juce::Result ProjectSession::moveParts(const std::vector<juce::ValueTree>& ident
             return juce::Result::fail("Invalid track or part start.");
         if (!trackRole::acceptsClips(trackRole::read(tracks[track]->state)))
             return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+        if (trackKind::isAudio(tracks[track]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
         moves.push_back({ part, track, start });
     }
     if (moves.empty() || (trackOffset == 0 && std::abs(beatOffset) < 1.0e-9)) return juce::Result::ok();
@@ -3270,16 +3285,18 @@ void ProjectSession::restoreSelection()
 }
 // Creates an audio channel with its role and name already in the state, so one undo
 // removes the whole channel instead of leaving a half-configured track behind.
-te::AudioTrack* ProjectSession::insertChannel(const juce::String& name, TrackRole trackKind, juce::Colour colour)
+te::AudioTrack* ProjectSession::insertChannel(const juce::String& name, TrackRole channelRole, juce::Colour colour, TrackKind musicalKind)
 {
     juce::ValueTree state(te::IDs::TRACK);
     state.setProperty(te::IDs::name, name, nullptr);
-    if (trackKind != TrackRole::hybrid)
-        state.setProperty(trackRole::property, trackRole::toString(trackKind), nullptr);
+    if (channelRole != TrackRole::hybrid)
+        state.setProperty(trackRole::property, trackRole::toString(channelRole), nullptr);
+    else
+        state.setProperty(trackKind::property, trackKind::toString(musicalKind), nullptr);
     // Non-master channels are inserted before the master, so the master stays the last model
     // channel and the model order keeps matching the musical order the composer sees.
     auto point = te::TrackInsertPoint::getEndOfTracks(*edit);
-    if (trackKind != TrackRole::master)
+    if (channelRole != TrackRole::master)
         for (auto* existing : channelTracks(*edit))
             if (trackRole::read(existing->state) == TrackRole::master)
             {
@@ -3294,14 +3311,14 @@ te::AudioTrack* ProjectSession::insertChannel(const juce::String& name, TrackRol
     if (colour.getAlpha() > 0) track->setColour(colour);
     // Every new channel feeds the master, exactly like the channels migrated into it; only the
     // master itself feeds the hardware output.
-    if (trackKind != TrackRole::master) routeToMainOutput(*track);
+    if (channelRole != TrackRole::master) routeToMainOutput(*track);
     // Inserting a channel shifts the ordinal numbers Tracktion uses for track outputs.
     reconcileRouting();
     return track;
 }
 juce::String ProjectSession::nextChannelName(TrackRole kind) const
 {
-    // Audio/MIDI tracks number among musical channels; FX and buses among their own role, never by
+    // MIDI and audio tracks number among musical channels; FX and buses among their own role, never by
     // aux bus, because D58 sidechain buses take bus numbers too.
     int number = 1;
     for (auto* other : channelTracks(*edit))
@@ -3327,6 +3344,12 @@ te::AudioTrack* ProjectSession::insertRoutingChannel(const juce::String& name, T
 juce::Result ProjectSession::addTrack()
 {
     NewTracks request;
+    return addTracks(request);
+}
+juce::Result ProjectSession::addAudioTrack()
+{
+    NewTracks request;
+    request.kind = TrackKind::audio;
     return addTracks(request);
 }
 juce::Result ProjectSession::addFxTrack()
@@ -3358,7 +3381,7 @@ juce::Result ProjectSession::addTracks(const NewTracks& request, std::vector<juc
     {
         const auto name = base.isEmpty() ? nextChannelName(request.role)
                         : request.count == 1 ? base : base + " " + juce::String(i + 1);
-        auto* track = request.role == TrackRole::hybrid ? insertChannel(name, request.role, request.colour)
+        auto* track = request.role == TrackRole::hybrid ? insertChannel(name, request.role, request.colour, request.kind)
                                                         : insertRoutingChannel(name, request.role, request.colour);
         if (track == nullptr) { history.undoCurrentTransactionOnly(); return juce::Result::fail("Unable to create the track."); }
         made.push_back(track->state);
@@ -3439,6 +3462,18 @@ juce::Result ProjectSession::routeToNewBus(const std::vector<juce::ValueTree>& s
     setActiveTrack(bus->state);
     modified = true;
     return juce::Result::ok();
+}
+void ProjectSession::assignTrackKinds()
+{
+    for (auto* track : channelTracks(*edit))
+    {
+        if (trackRole::read(track->state) != TrackRole::hybrid || track->state.hasProperty(trackKind::property)) continue;
+        bool midiParts = false;
+        for (auto* item : track->getClips()) midiParts = midiParts || dynamic_cast<te::MidiClip*>(item) != nullptr;
+        const bool audio = track->state["composerAudioInput"].toString().isNotEmpty() && instrumentSlot(track) == nullptr && !midiParts;
+        // A MIDI track keeps an older audio input and its monitoring flag in the state, inactive (D100).
+        track->state.setProperty(trackKind::property, trackKind::toString(audio ? TrackKind::audio : TrackKind::midi), nullptr);
+    }
 }
 void ProjectSession::ensureBusReturns()
 {
@@ -3572,10 +3607,15 @@ ProjectSession::TrackRole ProjectSession::role(const juce::ValueTree& identity) 
         if (track->state == identity) return trackRole::read(track->state);
     return TrackRole::hybrid;
 }
-bool ProjectSession::canAcceptParts(const juce::ValueTree& identity) const
+bool ProjectSession::canHoldParts(const juce::ValueTree& identity) const
 {
     auto* track = resolveTrack(identity);
     return track != nullptr && trackRole::acceptsClips(trackRole::read(track->state));
+}
+bool ProjectSession::canAcceptMidiParts(const juce::ValueTree& identity) const
+{
+    auto* track = resolveTrack(identity);
+    return track != nullptr && trackKind::isMidi(track->state);
 }
 std::vector<juce::ValueTree> ProjectSession::fxTracks() const
 {
@@ -3781,8 +3821,9 @@ juce::Result ProjectSession::addInstrumentRack(const juce::ValueTree& identity)
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
-    if (!trackRole::acceptsInstrument(trackRole::read(track->state)))
-        return juce::Result::fail("Routing channels and the master host audio effects, not instruments.");
+    if (!trackKind::isMidi(track->state))
+        return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::instrumentRefusal
+                                                                  : "Routing channels and the master host audio effects, not instruments.");
     if (instrumentSlot(track) != nullptr)
         return juce::Result::fail("The Plugin slot is taken: wrap its instrument in a rack, or remove it first.");
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
@@ -3821,8 +3862,9 @@ juce::Result ProjectSession::loadRackPreset(const juce::ValueTree& identity, con
     }
     else if (instrumentPreset)
     {
-        if (!trackRole::acceptsInstrument(trackRole::read(track->state)))
-            return juce::Result::fail("Routing channels and the master host audio effects, not instruments.");
+        if (!trackKind::isMidi(track->state))
+            return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::instrumentRefusal
+                                                                      : "Routing channels and the master host audio effects, not instruments.");
         if (instrumentSlot(track) != nullptr && !replaceInstrument)
             return juce::Result::fail("The Plugin slot is taken by " + instrumentName(identity) + ".");
     }
@@ -4654,14 +4696,14 @@ int ProjectSession::inlineVelocityHeight(const juce::ValueTree& identity) const
 void ProjectSession::setInlineVelocityHeight(const juce::ValueTree& identity, int height)
 {
     height = juce::jlimit(inlineVelocityMinimum, inlineVelocityMaximum, height);
-    if (!canAcceptParts(identity) || inlineVelocityHeight(identity) == height) return;
+    if (!canAcceptMidiParts(identity) || inlineVelocityHeight(identity) == height) return;
     auto track = identity;
     track.setProperty(inlineVelocityHeightId, height, nullptr);
     modified = true;
 }
 bool ProjectSession::inlineEditing(const juce::ValueTree& identity) const
 {
-    return canAcceptParts(identity) && static_cast<bool>(identity[inlineEditingId]);
+    return canAcceptMidiParts(identity) && static_cast<bool>(identity[inlineEditingId]);
 }
 bool ProjectSession::inlineVelocityLane(const juce::ValueTree& identity) const
 {
@@ -4670,7 +4712,7 @@ bool ProjectSession::inlineVelocityLane(const juce::ValueTree& identity) const
 void ProjectSession::setInlineEditing(const std::vector<juce::ValueTree>& identities, bool on)
 {
     for (auto identity : identities)
-        if (canAcceptParts(identity) && inlineEditing(identity) != on)
+        if (canAcceptMidiParts(identity) && inlineEditing(identity) != on)
         {
             if (on) identity.setProperty(inlineEditingId, true, nullptr);
             else identity.removeProperty(inlineEditingId, nullptr);
@@ -4935,6 +4977,7 @@ juce::Result ProjectSession::addPart(int trackIndex, double start, double length
         return juce::Result::fail("Invalid track, part start or length.");
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+    if (trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
     edit->getUndoManager().beginNewTransaction("New MIDI part");
     auto added = te::insertMIDIClip(*tracks[trackIndex], "Part " + juce::String(static_cast<int>(parts().size()) + 1),
         edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(start + length) }));
@@ -4955,6 +4998,7 @@ juce::Result ProjectSession::addParts(const std::vector<PartSpec>& specs)
             return juce::Result::fail("Invalid track, part start or length.");
         if (!trackRole::acceptsClips(trackRole::read(tracks[spec.track]->state)))
             return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+        if (trackKind::isAudio(tracks[spec.track]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
     }
     edit->getUndoManager().beginNewTransaction("New MIDI parts");
     const auto count = static_cast<int>(parts().size());
@@ -4979,6 +5023,7 @@ juce::Result ProjectSession::movePart(const juce::ValueTree& identity, int track
         return juce::Result::fail("Invalid track or part start.");
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+    if (trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
     const auto range = edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start),
         te::BeatPosition::fromBeats(start + clipBeats(*target)) });
     if (target->getPosition().time == range && target->getTrack() == tracks[trackIndex]) return juce::Result::ok();
@@ -5047,6 +5092,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
         return juce::Result::fail("Copy a part and choose a valid track and position.");
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+    if (trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
     if (articulationClipboard)
     {
         auto p = *articulationClipboard;
@@ -6094,6 +6140,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     // import-time conversion, so the master cannot be undone away while routes point at it.
     masterCreated = ensureMasterTrack();
     ensureBusReturns();
+    assignTrackKinds();
     dropMacroModulations();
     // D45: markers without a lane of this document (an edit made elsewhere) join the first lane,
     // created when there is none; like the master, this is an import-time conversion.
@@ -7882,6 +7929,8 @@ juce::Result ProjectSession::loadTrackPreset(const juce::ValueTree& preset, int 
         preceding = track->state;
         inserted.push_back(track);
     }
+    // D100: a preset saved before track kinds follows the open-time rule (its tracks carry no parts).
+    assignTrackKinds();
     const auto byID = [&inserted](const juce::String& id) -> te::AudioTrack*
     {
         for (auto* track : inserted) if (track->itemID.toString() == id) return track;
@@ -7969,7 +8018,7 @@ void ProjectSession::placeNewChannel(te::AudioTrack& track, int beforeTrackIndex
     reconcileRouting();
 }
 
-// D94: a rack template or preset dropped on empty space: a new Audio/MIDI track named after it holding the rack.
+// D94: a rack template or preset dropped on empty space: a new MIDI track named after it holding the rack.
 juce::Result ProjectSession::addTrackWithRack(const juce::ValueTree& preset, const juce::String& name, int beforeTrackIndex,
                                               const juce::String& folderID, juce::String* created)
 {

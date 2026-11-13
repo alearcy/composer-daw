@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "GridControls.h"
 #include "AudioInputPermission.h"
+#include "TrackCreationMenu.h"
 #include "AudioSettingsPanel.h"
 #include "SettingsPanel.h"
 #include "MarkerList.h"
@@ -24,12 +25,10 @@ struct AddTracksPanel final : juce::Component
     {
         for (auto* label : { &typeLabel, &countLabel, &nameLabel, &colourLabel, &outputLabel, &instrumentLabel })
             addAndMakeVisible(*label);
-        type.addItem("Audio/MIDI Track", 1);
-        type.addItem("FX Track", 2);
-        type.addItem("Bus Track", 3);
-        type.setSelectedId(1, juce::dontSendNotification);
+        // D100: four kinds in one segmented row; the instrument row stays in place for MIDI only.
+        type.setSelected(0);
         type.setTitle("Track type");
-        type.onChange = [this] { update(); };
+        type.onSelect = [this](int) { update(); };
         count.setRange(1, 64, 1);
         count.setValue(1, juce::dontSendNotification);
         count.setSliderStyle(juce::Slider::IncDecButtons);
@@ -77,13 +76,15 @@ struct AddTracksPanel final : juce::Component
     }
     ProjectSession::TrackRole role() const
     {
-        return type.getSelectedId() == 2 ? ProjectSession::TrackRole::fx
-             : type.getSelectedId() == 3 ? ProjectSession::TrackRole::bus : ProjectSession::TrackRole::hybrid;
+        return type.getSelected() == 2 ? ProjectSession::TrackRole::fx
+             : type.getSelected() == 3 ? ProjectSession::TrackRole::bus : ProjectSession::TrackRole::hybrid;
     }
+    bool midiKind() const { return type.getSelected() == 0; }
     ProjectSession::NewTracks request() const
     {
         ProjectSession::NewTracks result;
         result.role = role();
+        result.kind = type.getSelected() == 1 ? ProjectSession::TrackKind::audio : ProjectSession::TrackKind::midi;
         result.count = static_cast<int>(count.getValue());
         result.baseName = name.getText();
         result.colour = chosen;
@@ -96,7 +97,7 @@ struct AddTracksPanel final : juce::Component
     std::optional<juce::PluginDescription> chosenInstrument() const
     {
         const int index = instrument.getSelectedId() - 100;
-        if (role() != ProjectSession::TrackRole::hybrid || !juce::isPositiveAndBelow(index, instruments.size())) return {};
+        if (!midiKind() || !juce::isPositiveAndBelow(index, instruments.size())) return {};
         return instruments[index];
     }
     void update()
@@ -105,7 +106,9 @@ struct AddTracksPanel final : juce::Component
         // Pinned FX/bus channels live outside folders and host no instrument.
         folder.setEnabled(musical);
         if (!musical) folder.setToggleState(false, juce::dontSendNotification);
-        instrument.setEnabled(musical);
+        instrument.setEnabled(midiKind());
+        instrument.setTooltip(midiKind() ? juce::String() : juce::String("MIDI tracks only"));
+        instrumentLabel.setEnabled(midiKind());
         name.setTextToShowWhenEmpty(musical ? "Track" : role() == ProjectSession::TrackRole::fx ? "FX" : "Bus",
                                     juce::Colours::grey);
         colour.setButtonText(chosen.getAlpha() > 0 ? "Choose..." : "Default");
@@ -147,7 +150,8 @@ struct AddTracksPanel final : juce::Component
     Arrangement& arrangement;
     juce::Label typeLabel { {}, "Type" }, countLabel { {}, "Count" }, nameLabel { {}, "Name" },
                 colourLabel { {}, "Colour" }, outputLabel { {}, "Output" }, instrumentLabel { {}, "Instrument" };
-    juce::ComboBox type, output, instrument;
+    style::SegmentedControl type { { "MIDI", "Audio", "FX", "Bus" } };
+    juce::ComboBox output, instrument;
     juce::Slider count;
     juce::TextEditor name;
     juce::TextButton colour, clearColour { "Clear" }, cancel { "Cancel" }, create { "Create" };
@@ -288,6 +292,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     mixer.onResult = strip.onResult;
     mixer.onChanged = [this] { refresh(); };
     mixer.onTrackMenu = [this](const juce::ValueTree& track, juce::Point<int> screen) { arrangement.showTrackMenu(track, screen); };
+    mixer.onEmptySpaceMenu = [this](juce::Point<int> screen) { showTrackCreationMenu(screen); };
     // D62: every mode chip (header, strip, inspector) opens the same menu of registry commands.
     const auto modeMenu = [this](const juce::ValueTree& track, juce::Component& chip) { showAutomationModeMenu(track, chip); };
     arrangement.onAutomationModeMenu = mixer.onAutomationModeMenu = strip.onAutomationModeMenu = modeMenu;
@@ -341,6 +346,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     // D44: both rulers open the same registry menu of timeline rows.
     arrangement.rulerRowsMenu = [this] { return rulerRowsMenu(); };
     arrangement.onCommand = [this](int id) { commands.invoke(id); };
+    arrangement.onEmptySpaceMenu = [this](juce::Point<int> screen) { showTrackCreationMenu(screen); };
     arrangement.onTrackPresetDropped = [this](const juce::ValueTree& preset, int index, const juce::String& folder) { insertTrackPreset(preset, index, folder); };
     arrangement.onInstrumentDropped = [this](const juce::ValueTree& track, const juce::PluginDescription& plugin) { dropInstrument(track, plugin); };
     arrangement.onRackPresetDropped = [this](const juce::ValueTree& preset, const juce::String& name, const juce::ValueTree& track, int index, const juce::String& folder)
@@ -785,7 +791,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
     else if (index == 2)
     {
         // D93: track creation lives in the menu bar, not behind a "+" glyph.
-        add(command::addTrack); add(command::addFxTrack); add(command::addBusTrack);
+        add(command::addTrack); add(command::addAudioTrack); add(command::addFxTrack); add(command::addBusTrack);
         add(command::addMultipleTracks, true);
         add(command::routeSelectionToNewBus, true); add(command::sendSelectionToNewFx);
         add(command::saveTrackPreset, true);
@@ -1629,31 +1635,18 @@ void MainComponent::showTrackRouting(bool input, juce::Component* clicked)
 {
     const auto target = session.selectedTrackIdentity();
     if (!target.isValid() || (input && session.isRecording())) return;
+    // D100: each track has one input of its kind; an audio track's In is its physical audio input.
+    if (input && trackKind::isAudio(target)) { showAudioInputMenu(false, clicked); return; }
     const auto devices = input ? session.midiInputs() : session.audioOutputs();
     const auto current = input ? session.midiInputID(target) : session.audioOutputID(target);
-    const auto audioInputs = input ? session.audioInputs() : std::vector<juce::MidiDeviceInfo>();
     juce::PopupMenu menu;
-    menu.addSectionHeader(session.trackName(target) + (input ? " — Inputs" : " — Audio output"));
-    if (input) menu.addSectionHeader("MIDI input");
+    menu.addSectionHeader(session.trackName(target) + (input ? " — MIDI input" : " — Audio output"));
     if (current.isNotEmpty() && std::none_of(devices.begin(), devices.end(), [&](const auto& d) { return d.identifier == current; }))
         menu.addSectionHeader("Unavailable device — choose a replacement");
     menu.addItem(1, input ? "None" : "Default audio output", true, current.isEmpty());
     for (size_t i = 0; i < devices.size(); ++i)
         menu.addItem(static_cast<int>(i) + 10, devices[i].name, true, devices[i].identifier == current);
-    if (input)
-    {
-        menu.addSeparator();
-        menu.addSectionHeader("Audio input — " + session.audioInputName(target));
-        const auto audioID = session.audioInputID(target);
-        menu.addItem(3, "None (audio)", true, audioID.isEmpty());
-        for (size_t i = 0; i < audioInputs.size(); ++i)
-            menu.addItem(0x100000 + static_cast<int>(i), audioInputs[i].name, true, audioInputs[i].identifier == audioID);
-        juce::PopupMenu::Item choose("Choose Audio Input / Permission...");
-        choose.itemID = command::trackAudioInput;
-        choose.shortcutKeyDescription = commands.shortcut(command::trackAudioInput);
-        menu.addItem(std::move(choose));
-    }
-    else
+    if (!input)
     {
         if (session.midiOutputID(target).isNotEmpty())
             menu.addSectionHeader("Choosing audio replaces the legacy MIDI route. For hardware, load VirtualExternal in FX 1.");
@@ -1661,25 +1654,25 @@ void MainComponent::showTrackRouting(bool input, juce::Component* clicked)
     }
     juce::Component::SafePointer<MainComponent> safe(this);
     menu.showMenuAsync(menuOptions(clicked, { input ? "input" : "output" }),
-        [safe, target, input, devices, audioInputs](int id)
+        [safe, target, input, devices](int id)
         {
             if (!safe || !id) return;
-            if (input && id == command::trackAudioInput)
-            {
-                if (safe->arrangement.onTrackCommand) safe->arrangement.onTrackCommand(id, target);
-                return;
-            }
-            if (input && (id == 3 || (id >= 0x100000 && id < 0x100000 + static_cast<int>(audioInputs.size()))))
-            {
-                safe->showResult(safe->session.setAudioInput(id == 3 ? juce::String() : audioInputs[static_cast<size_t>(id - 0x100000)].identifier, target));
-                safe->refresh(); return;
-            }
             const auto device = id == 1 ? juce::String() :
                 id >= 10 && id < 10 + static_cast<int>(devices.size()) ? devices[static_cast<size_t>(id - 10)].identifier : juce::String();
             if (id != 1 && (id < 10 || id >= 10 + static_cast<int>(devices.size()))) return;
             safe->showResult(input ? safe->session.setMidiInput(device, target) : safe->session.setAudioOutput(device, target));
             safe->refresh();
         });
+}
+// D100: the empty-space menu of the sequencer track column and the mixer bank, at the pointer.
+void MainComponent::showTrackCreationMenu(juce::Point<int> screen)
+{
+    auto menu = trackCreationMenu::build([this](int id) { return commands.shortcut(id); }, true,
+                                         [this](int id) { return commands.enabled(id); });
+    menu.setLookAndFeel(&look);
+    juce::Component::SafePointer<MainComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screen.x, screen.y, 1, 1 }),
+        [safe](int id) { if (safe && id != 0) safe->commands.invoke(id); });
 }
 void MainComponent::showBusOutputMenu(juce::Component* clicked)
 {

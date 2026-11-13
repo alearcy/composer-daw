@@ -1,4 +1,5 @@
 #include "Arrangement.h"
+#include "TrackCreationMenu.h"
 #include "ColourPicker.h"
 #include "GridControls.h"
 #include "MenuAnchor.h"
@@ -210,12 +211,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             // Hybrid tracks keep input/output/instrument slots. FX returns and buses
             // expose their sends, audio-effect inserts and bus destination instead.
             arm.onClick = [this] { run(command::trackArm); };
-            monitor.onClick = [this] { run(command::monitor); };
+            // D100: one monitor button per track: MIDI monitoring on a MIDI track, audio monitoring on an audio track.
+            monitor.onClick = [this] { run(audio() ? command::trackAudioMonitor : command::monitor); };
             notes.onClick = [this] { run(command::inlineEditing); };
             // The route slots' menus open beside the slot itself, not beside the inspector's copy.
             input.onClick = [this] { const menuAnchor::ScopedAnchor at(input); run(hybrid() ? command::trackInput : command::trackSends); };
             output.onClick = [this] { const menuAnchor::ScopedAnchor at(output); run(hybrid() || isMaster() ? command::trackOutput : command::trackBusOutput); };
-            fx.onClick = [this] { const menuAnchor::ScopedAnchor at(fx); run(hybrid() ? command::instruments : command::trackEffect); };
+            fx.onClick = [this] { const menuAnchor::ScopedAnchor at(fx); run(midi() ? command::instruments : command::trackEffect); };
             // The master listens in mono from its own header row, exactly like mute sits there.
             mono.onClick = [this] { run(command::masterMono); };
         }
@@ -256,10 +258,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             mono.setBounds(layout.mono);
             place(arm, style::HeaderSlot::arm, hybrid());
             place(monitor, style::HeaderSlot::monitor, hybrid());
-            place(notes, style::HeaderSlot::notes, hybrid());
+            place(notes, style::HeaderSlot::notes, midi());
             place(modeChip, style::HeaderSlot::mode, !folderHeader);
             place(automationToggle, style::HeaderSlot::automation);
-            place(takesToggle, style::HeaderSlot::takes, hybrid() && s.trackTakeCount(target) >= 2);
+            place(takesToggle, style::HeaderSlot::takes, midi() && s.trackTakeCount(target) >= 2);
             place(macrosToggle, style::HeaderSlot::macros, s.hasPinnedMacros(target));
             // Large rows: the route slots on the second line, from the name to the meter.
             const auto routes = layout.routes.withTrimmedLeft(6).withTrimmedRight(2);
@@ -283,6 +285,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         ProjectSession::TrackRole role() const { return timeline.owner.session.role(target); }
         bool hybrid() const { return trackRole::acceptsClips(role()); }
+        bool midi() const { return trackKind::isMidi(target); }
+        bool audio() const { return trackKind::isAudio(target); }
         bool isMaster() const { return role() == ProjectSession::TrackRole::master; }
         void refresh()
         {
@@ -294,8 +298,15 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             arm.setCapturing(recording);
             arm.setToggleState(armed || recording, juce::dontSendNotification);
             arm.repaint();
-            const auto monitorState = showMonitorState(monitor, s, target);
-            arm.setEnabled(!s.isRecording()); monitor.setEnabled(!s.isRecording()); input.setEnabled(!s.isRecording());
+            auto monitorState = juce::String();
+            if (audio())
+            {
+                monitor.setToggleState(s.audioMonitoring(target), juce::dontSendNotification);
+                monitor.setMonitorMark(style::TrackStateButton::MonitorMark::manual);
+                monitorState = "Audio Monitoring: " + juce::String(s.audioMonitoring(target) ? "On" : "Off") + " | " + s.audioInputName(target);
+            }
+            else monitorState = showMonitorState(monitor, s, target);
+            arm.setEnabled(!s.isRecording() && !audio()); monitor.setEnabled(!s.isRecording()); input.setEnabled(!s.isRecording());
             const auto hint = [&](juce::Button& b, int id, juce::String text)
             {
                 b.setTitle(name + ": " + text);
@@ -338,9 +349,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             hint(solo, command::trackSolo, s.trackSoloed(target) ? "Solo on" : "Solo off");
             mute.setDescription("Toggle Track Mute. Hold and sweep the M column to apply the same state.");
             solo.setDescription("Toggle Track Solo. Solo is additive. Hold and sweep the S column to apply the same state.");
-            hint(arm, command::trackArm, recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
-            hint(monitor, command::monitor, monitorState
-                 + (s.audioMonitoring(target) ? " | Audio input monitoring on: " + s.audioInputName(target) : juce::String()));
+            hint(arm, command::trackArm, audio() ? "Audio recording is not available yet"
+                                                 : recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
+            hint(monitor, audio() ? command::trackAudioMonitor : command::monitor, monitorState);
             notes.setToggleState(s.inlineEditing(target), juce::dontSendNotification);
             hint(notes, command::inlineEditing, s.inlineEditing(target) ? "Inline note editing on" : "Inline note editing off");
             auto inputName = juce::String("None");
@@ -351,10 +362,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 for (const auto& d : s.midiInputs()) if (d.identifier == inputID) inputName = d.name;
             }
             const auto outputName = s.audioOutputName(target);
-            const auto audioInputName = s.audioInputName(target);
-            input.setButtonText("In: " + (s.audioInputID(target).isNotEmpty() ? audioInputName : "MIDI " + inputName));
+            // D100: In names the one input of the track's kind.
+            const auto inputText = audio() ? s.audioInputName(target) : "MIDI " + inputName;
+            input.setButtonText("In: " + inputText);
             output.setButtonText("Out: " + outputName);
-            hint(input, command::trackInput, "Choose Track Inputs | MIDI: " + inputName + " | Audio: " + audioInputName);
+            hint(input, command::trackInput, "Choose Track Input: " + inputText);
             hint(output, command::trackOutput, "Choose Track Output: " + outputName);
             if (masterRow)
             {
@@ -369,11 +381,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 mono.setDescription("Listen to the master in mono. The fold is applied after the fader and shown by the master meter.");
                 return;
             }
-            if (hybrid())
+            if (midi())
             {
-                fx.setButtonText("FX 1: " + s.instrumentName(target));
-                hint(fx, command::instruments, "FX slot 1 (VI): " + s.instrumentName(target)
+                fx.setButtonText("Plugin: " + s.instrumentName(target));
+                hint(fx, command::instruments, "Plugin slot: " + s.instrumentName(target)
                     + (s.midiOutputID(target).isNotEmpty() ? " | Legacy MIDI retained — choose VirtualExternal to migrate" : " | For hardware, choose VirtualExternal"));
+            }
+            else if (audio())
+            {
+                // D100: an audio track has no Plugin slot; its third field lists the inserts.
+                const auto effects = s.effectNames(target);
+                fx.setButtonText(effects.isEmpty() ? juce::String("FX: none") : "FX: " + effects.joinIntoString(", "));
+                hint(fx, command::trackEffect, "Audio effects: " + (effects.isEmpty() ? juce::String("none") : effects.joinIntoString(", ")));
             }
             else
             {
@@ -387,11 +406,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 hint(output, command::trackBusOutput, "Output: " + outputName);
                 arm.setEnabled(false); monitor.setEnabled(false);
             }
-            // UI10 Fix 6: audio input monitoring marks the monitor glyph ("A!" when its input is missing).
+            // UI10 Fix 6: an audio track's lit monitor marks a missing input ("A!"); a MIDI track never monitors audio (D100).
             if (hybrid())
-                monitor.setBadge(!s.audioMonitoring(target) ? juce::String()
-                                 : s.audioInputName(target).startsWith("Unavailable:") ? juce::String("A!") : juce::String("A"),
-                                 s.audioInputName(target).startsWith("Unavailable:") ? palette::danger : palette::accent);
+                monitor.setBadge(audio() && s.audioMonitoring(target) && s.audioInputName(target).startsWith("Unavailable:")
+                                 ? juce::String("A!") : juce::String(), palette::danger);
         }
         Timeline& timeline;
         juce::ValueTree target;
@@ -2503,8 +2521,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 nameWidth = std::max(20, nameWidth - wordWidth - capWidth - 6);
                 g.setFont(13.0f);
             }
-            // D101: a D54-hidden track shown by the search: the crossed-out eye, a dimmed name and HIDDEN.
             const int nameLine = rowHeight >= 70 ? 22 : rowHeight;
+            // D100: the kind glyph leads a MIDI or audio track's name, in secondary; 14 px, 12 px when compact.
+            if (role == ProjectSession::TrackRole::hybrid)
+            {
+                const float glyph = rowHeight >= 70 ? 14.0f : 12.0f;
+                style::drawIcon(g, trackKind::isAudio(identity) ? style::Icon::trackAudio : style::Icon::trackMidi,
+                                juce::Rectangle<float>(glyph, glyph).withPosition(static_cast<float>(nameX), y + (nameLine - glyph) * 0.5f),
+                                palette::secondary);
+                nameX += static_cast<int>(glyph) + 6;
+                nameWidth = std::max(20, nameWidth - static_cast<int>(glyph) - 6);
+            }
+            // D101: a D54-hidden track shown by the search: the crossed-out eye, a dimmed name and HIDDEN.
             const bool hiddenMatch = owner.session.trackHidden(identity);
             if (hiddenMatch)
             {
@@ -2732,7 +2760,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     if (owner.onOpenEditor) owner.onOpenEditor();
                     return;
                 }
-        if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && e.getNumberOfClicks() == 2
+        // D100: double-click on empty track-column space creates a MIDI track (Cmd+click an audio track).
+        if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && !e.mods.isCommandDown() && e.getNumberOfClicks() == 2
             && e.position.x >= left && e.position.x < left + labelWidth
             && e.position.y >= bodyTop() && rowAt(e.position.y) < 0)
             owner.apply(owner.session.addTrack());
@@ -2875,7 +2904,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (inHeader && e.position.y >= bodyTop())
             {
                 const auto names = owner.session.trackNames();
-                if (row >= 0 && row < names.size())
+                if (popupRow < 0)
+                {
+                    // D100: empty track-column space offers the creation commands at the pointer.
+                    partKeyboardTarget = false;
+                    if (isShowing()) grabKeyboardFocus();
+                    if (owner.onEmptySpaceMenu) owner.onEmptySpaceMenu(e.getScreenPosition());
+                }
+                else if (row >= 0 && row < names.size())
                 {
                     partKeyboardTarget = false;
                     if (isShowing()) grabKeyboardFocus();
@@ -2960,6 +2996,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         if (inHeader)
         {
+            // D100: Cmd+click on empty track-column space creates an audio track.
+            if (e.mods.isCommandDown() && e.position.y >= bodyTop() && rowAt(e.position.y) < 0)
+            {
+                owner.apply(owner.session.addAudioTrack());
+                return;
+            }
             if (e.position.y >= bodyTop())
             {
                 selectHeaderRow(e.position, e.mods.isShiftDown());
@@ -3061,7 +3103,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto track = trackAt(e.position.y);
             // Drawing stays on hybrid channels; FX returns and buses never host clips.
             if (owner.tool == Arrangement::Tool::draw && track >= 0 && track < owner.session.trackNames().size()
-                && owner.session.canAcceptParts(owner.session.trackIdentity(track)))
+                && owner.session.canAcceptMidiParts(owner.session.trackIdentity(track)))
             {
                 partKeyboardTarget = true;
                 owner.apply(owner.session.addPart(track, std::max(0.0, std::floor((e.position.x - labelWidth) / scale))));
@@ -3472,7 +3514,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         chordDropRow = -1;
         const int row = rowAt(at.y);
         if (row < 0 || rows[static_cast<size_t>(row)].track < 0 || at.x < owner.viewport.getViewPositionX() + labelWidth) return;
-        if (owner.session.role(owner.session.trackIdentity(rows[static_cast<size_t>(row)].track)) != ProjectSession::TrackRole::hybrid) return;
+        // D100: chords become notes on MIDI tracks only.
+        if (!trackKind::isMidi(owner.session.trackIdentity(rows[static_cast<size_t>(row)].track))) return;
         const bool free = juce::ModifierKeys::currentModifiers.isAltDown();
         // The chords keep the place the pointer holds them at: dragged straight down, the ghost
         // sits exactly under the chord's own segment.
@@ -3529,6 +3572,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         {
             browserTargetRow = row;
             browserTarget = owner.session.trackIdentity(rows[static_cast<size_t>(row)].track);
+            // D100: an instrument over an audio track shows no target; the drop reports why it is refused.
+            const bool instrument = plugin ? plugin->isInstrument : PresetList::dragIsInstrument(details.description);
+            if (instrument && trackKind::isAudio(browserTarget)) browserTargetRow = -1;
         }
         browserDrop = true;
         if (browserTarget.isValid() || (plugin && !plugin->isInstrument)) dropRow = -1;
@@ -4310,7 +4356,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         const int track = trackAt(position.y);
         if (track < 0 || track >= owner.session.trackNames().size()
-            || !owner.session.canAcceptParts(owner.session.trackIdentity(track))) return;
+            || !owner.session.canAcceptMidiParts(owner.session.trackIdentity(track))) return;
         // Parts are painted bar-aligned and contiguous, so a stroke reads as one musical run.
         paintTrack = track;
         paintPreview = { { track, std::floor(beatAt(position.x) / barLength) * barLength, paintedLength } };
@@ -4516,19 +4562,7 @@ void Arrangement::setTrackSearchText(const juce::String& text)
 void Arrangement::showAddTrackMenu()
 {
     // D101: the Tracks menu's creation commands, in its order, with their live bindings.
-    juce::PopupMenu menu;
-    const auto add = [&](int id, const juce::String& label)
-    {
-        juce::PopupMenu::Item item(label);
-        item.itemID = id;
-        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
-        menu.addItem(std::move(item));
-    };
-    add(command::addTrack, "New Audio/MIDI Track");
-    add(command::addFxTrack, "New FX Track");
-    add(command::addBusTrack, "New Bus Track");
-    menu.addSeparator();
-    add(command::addMultipleTracks, juce::String::fromUTF8("Add Multiple Tracks\xe2\x80\xa6"));
+    auto menu = trackCreationMenu::build(commandShortcut, false);
     auto& anchor = timeline->addButton;
     menu.showMenuAsync(menuAnchor::options(menuAnchor::onScreen(anchor) ? &anchor : nullptr),
         [safe = juce::Component::SafePointer<Arrangement>(this)](int id)
@@ -4581,7 +4615,7 @@ void Arrangement::toggleInlineEditing(bool velocityLane)
 {
     auto targets = session.selectedTrackIdentities();
     std::erase_if(targets, [this, velocityLane](const auto& track)
-                  { return velocityLane ? !session.inlineEditing(track) : !session.canAcceptParts(track); });
+                  { return velocityLane ? !session.inlineEditing(track) : !session.canAcceptMidiParts(track); });
     if (targets.empty()) return;
     const auto on = [this, velocityLane](const auto& track)
     { return velocityLane ? session.inlineVelocityLane(track) : session.inlineEditing(track); };
@@ -4769,6 +4803,7 @@ void Arrangement::performCommand(int id)
         case command::chooseTrackColour: chooseTrackColour(session.selectedTrackIdentity()); break;
         case command::resetTrackColour: apply(session.resetTrackColour(session.selectedTrackIdentity())); break;
         case command::addTrack: addTrackNow(); break;
+        case command::addAudioTrack: apply(session.addAudioTrack()); break;
         case command::addPart: addPartNow(); break;
         case command::renameTrack: renameTrack(session.selectedTrackIdentity()); break;
         case command::renamePart: renamePart(session.selectedPart()); break;
@@ -5347,6 +5382,8 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
     const auto role = session.role(identity);
     const bool master = role == ProjectSession::TrackRole::master;
     const bool hybrid = role == ProjectSession::TrackRole::hybrid;
+    // D100: MIDI-only and audio-only entries appear on their own kind only.
+    const bool midiTrack = trackKind::isMidi(identity), audioTrack = trackKind::isAudio(identity);
     const bool recording = session.isRecording();
     const auto add = [&](int id, const juce::String& label, bool enabled, bool ticked = false, juce::Colour colour = {})
     {
@@ -5375,10 +5412,11 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
     else add(command::trackSolo, "Solo", true, session.trackSoloed(identity));
     if (hybrid)
     {
-        add(command::trackArm, "Record Enable", !recording, session.armedTrackIdentity() == identity);
-        add(command::monitor, "MIDI Monitoring", !recording, session.monitoring(identity));
+        add(command::trackArm, "Record Enable", !recording && midiTrack, session.armedTrackIdentity() == identity);
+        if (midiTrack) add(command::monitor, "MIDI Monitoring", !recording, session.monitoring(identity));
+        else add(command::trackAudioMonitor, "Audio Monitoring", !recording, session.audioMonitoring(identity));
     }
-    if (trackRole::acceptsClips(role))
+    if (midiTrack)
     {
         // D66: the track's record mode (Global follows the transport's) and its take lanes.
         juce::PopupMenu modes;
@@ -5405,12 +5443,15 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
         add(command::takeNew, "New Take", single && !recording && !session.partsWithTake(identity, -1).empty());
     }
 
-    if (hybrid)
+    if (midiTrack)
     {
         menu.addSectionHeader("Input");
         add(command::trackInput, "MIDI Input...", !recording);
+    }
+    else if (audioTrack)
+    {
+        menu.addSectionHeader("Input");
         add(command::trackAudioInput, "Audio Input: " + session.audioInputName(identity) + "...", !recording);
-        add(command::trackAudioMonitor, "Audio Input Monitoring", !recording, session.audioMonitoring(identity));
         add(command::audioInputGroups, "Configure Audio Input Groups...", !recording);
     }
 
@@ -5423,7 +5464,7 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
     }
     else
     {
-        if (trackRole::acceptsClips(role)) add(command::instruments, "FX 1 (VI): " + session.instrumentName(identity) + "...", true);
+        if (midiTrack) add(command::instruments, "Plugin: " + session.instrumentName(identity) + "...", true);
         add(command::trackEffect, "Audio Effects...", true);
         add(command::trackSends, "Sends...", trackRole::acceptsSends(role) && !recording);
         add(command::trackBusOutput, "Output: " + session.audioOutputName(identity) + "...", true);
@@ -5434,7 +5475,7 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
             trackRole::acceptsSends(role) && !recording);
     }
 
-    if (trackRole::acceptsClips(role))
+    if (midiTrack)
     {
         menu.addSectionHeader("Editing");
         add(command::inlineEditing, "Inline Note Editing", true, session.inlineEditing(identity));

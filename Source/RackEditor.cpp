@@ -4510,6 +4510,8 @@ void RackEditor::paintOverChildren(juce::Graphics& g)
     // D59.5: where a dropped preset lands: the end of the chain, before New rack; an instrument preset
     // in the Plugin slot, first in the row.
     if (!dropHover || newRack == nullptr) return;
+    // D100: an audio track has no Plugin slot, so an instrument or instrument preset shows no target.
+    if (dropInstrument && trackKind::isAudio(track)) return;
     const auto at = getLocalArea(&content, dropInstrument && !boxes.empty() ? boxes.front()->getBounds() : newRack->getBounds());
     g.setColour(palette::accent);
     g.fillRoundedRectangle(static_cast<float>(at.getX() - gap / 2 - 1), static_cast<float>(at.getY()), 2.0f, static_cast<float>(at.getHeight()), 1.0f);

@@ -19,8 +19,9 @@ snapshot: snapshots/arrangement.png
 2a. **Track band** (D101; a 1-pixel `divider` line at its top closes the global band, replacing the old 2-pixel seam; the track column's vertical divider skips the band): `trackBandHeight` (36) of `background`, sticky. In the
    header column the [search field](../components/search-field.md) ("Find track", ⌘F right-aligned; its edge on the
    column's edge), then a flat `plus` glyph in `create` orange (never confused with a lane's "+"), in the
-   global lanes' "+" column, that opens the Tracks menu's creation commands (New Audio/MIDI, FX, Bus, separator,
-   Add Multiple Tracks…) with live bindings. While filtering, "N of M tracks · Esc clears" sits in
+   global lanes' "+" column, that opens the Tracks menu's creation commands (New MIDI, New Audio, FX, Bus, separator,
+   Add Multiple Tracks…) with live bindings (`trackCreationMenu::build`, shared with the D100
+   empty-space menu). While filtering, "N of M tracks · Esc clears" sits in
    `secondary` beside it, and an empty result reads "No tracks match "…"". Enclosing folders show open.
 3. **Pinned block**: pinned root tracks and folders, sticky under the band, ending in a 2-pixel seam.
 4. Track rows ([track header](track-header.md) + timeline) with their [lanes](track-lanes.md).

@@ -17,6 +17,9 @@ that enclose a match show open; a D54-hidden match shows with the `hidden` glyph
 the dock never filters. Independent of the arrangement's search.
 
 ## Bank
+Empty bank space (after or between the strips, never the dock): double-click creates a MIDI track,
+Cmd+click an audio track, right-click opens the shared creation menu (D100, see
+[track header](track-header.md)).
 Strips 92 wide, touching, separated only by the `background` gap; a small bank is never stretched.
 Folder children sit under their folder bar (no group rail). FX returns, buses and master dock right
 with their role accents; a bus folder's bus leads its members. Send and bus-output cables hang in a
@@ -25,7 +28,8 @@ band under the strips in role accents, lit when they touch the selection. Range 
 
 ## Strip, top to bottom
 Scrolling part, by the **Sections** toggles (saved view state, default Inserts + Output): TRACK
-(arm, monitor), Input (2 rows), Trim (34 knob + value), Inserts (slot + power, 20-pixel rows), Sends
+(arm, monitor: MIDI monitoring on a MIDI track, audio monitoring on an audio track), Input (2 rows
+tall; one input of the track's kind, D100), Inserts start with the Plugin slot on a MIDI track only, Trim (34 knob + value), Inserts (slot + power, 20-pixel rows), Sends
 (two rows each: tap glyph, level knob and dB above; slot and power below; the empty "+" keeps the
 upper row disabled). Fixed bottom, never scrolled: automation mode chip, Pan and Width (master: pan
 only), the fader 38 wide with its dB scale and a 14-pixel meter on its law, the dB readout, M/S (MONO

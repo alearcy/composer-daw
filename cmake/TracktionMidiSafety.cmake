@@ -117,6 +117,12 @@ composer_replace_unique(builder "    node = makeNode<RackInstanceNode> (rackInst
 # Count-in: each output device's mix is silent before the start position; the click is summed in after it.
 composer_replace_unique(builder "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));"
     "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));\n            if (! edit.getIsPreviewEdit())\n                node = makeNode<ComposerCountInGate> (std::move (node), params.processState, params.sampleRate);")
+# D100: on a MIDI track with audio parts, the track input's audio bypasses the Plugin slot and joins its
+# output, latency balanced by the SummingNode, before the first insert (Source/TrackKindNodes.h).
+composer_replace_unique(builder "    for (auto p : list)\n    {\n        if (! params.forRendering && p->isFrozen())\n            continue;\n"
+    "    auto* composerBypassSlot = composerAudioPartBypassSlot (list);\n    Node* composerAudioParts = nullptr;\n\n    for (auto p : list)\n    {\n        if (! params.forRendering && p->isFrozen())\n            continue;\n\n        if (p == composerBypassSlot && node != nullptr)\n        {\n            composerAudioParts = node.get();\n            node = makeNode<ComposerSlotMidiOnlyNode> (std::move (node));\n        }\n")
+composer_replace_unique(builder "            node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);\n        }\n    }\n\n    return node;\n}"
+    "            node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);\n        }\n\n        if (composerAudioParts != nullptr)\n        {\n            auto composerSum = std::make_unique<SummingNode>();\n            composerSum->addInput (std::move (node));\n            composerSum->addInput (makeNode<ComposerAudioPartTapNode> (*composerAudioParts));\n            node = std::move (composerSum);\n            composerAudioParts = nullptr;\n        }\n    }\n\n    return node;\n}")
 file(WRITE "${_te_generated}/ComposerEditNodeBuilder.cpp" "${builder}")
 file(READ "${_te_module}/playback/graph/tracktion_PluginNode.cpp" pluginNode)
 composer_replace_unique(pluginNode "            // Process the plugin"
@@ -184,7 +190,7 @@ composer_replace_unique(playback "#include \"playback/graph/tracktion_MidiNode.c
 composer_replace_unique(playback "#include \"playback/graph/tracktion_LoopingMidiNode.cpp\""
     "#include \"${_te_generated}/ComposerLoopingMidiNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_EditNodeBuilder.cpp\""
-    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
+    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackKindNodes.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_PluginNode.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/RackPerformanceNodes.h\"\n#include \"${_te_generated}/ComposerPluginNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_RackNode.cpp\""

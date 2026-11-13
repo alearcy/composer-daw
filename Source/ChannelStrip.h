@@ -76,6 +76,8 @@ public:
     std::function<void(int)> onEffectBypass;    // slot
     std::function<void(int, int)> onEffectMove; // slot, delta
     std::function<void(const juce::Result&)> onResult;
+    // D100: a registry command on this channel (the owner selects it first).
+    std::function<void(int, const juce::ValueTree&)> onTrackCommand;
     std::function<void()> onChanged;
     // D62: the mode chip was pressed; the host shows the mode menu there.
     std::function<void(const juce::ValueTree&, juce::Component&)> onAutomationModeMenu;
