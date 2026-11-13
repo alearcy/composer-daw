@@ -1961,6 +1961,22 @@ void ProjectSession::setViewZoom(ViewZoom zoom)
     zoom.rollRowHeight = std::clamp(zoom.rollRowHeight, ViewZoom::minRow, ViewZoom::maxRow);
     viewZoomState = zoom;
 }
+void ProjectSession::setWaveformZoom(double factor)
+{
+    waveformZoomState = std::isfinite(factor) ? std::clamp(factor, minWaveformZoom, maxWaveformZoom) : minWaveformZoom;
+}
+double ProjectSession::waveformZoomStep(bool in) const
+{
+    // A small tolerance, so a fader value just off a step does not stop there twice.
+    constexpr double tolerance = 1.0e-6;
+    if (in)
+    {
+        for (const auto step : waveformZoomSteps) if (step > waveformZoomState + tolerance) return step;
+        return maxWaveformZoom;
+    }
+    for (auto it = waveformZoomSteps.rbegin(); it != waveformZoomSteps.rend(); ++it) if (*it < waveformZoomState - tolerance) return *it;
+    return minWaveformZoom;
+}
 namespace
 {
     // "active scale view visible id:height ...": EditItemIDs never contain spaces or colons.
@@ -2030,6 +2046,8 @@ void ProjectSession::restoreDocumentViewState()
     setViewZoom({ edit->state.getProperty("composerArrangementZoom", defaults.arrangementPixelsPerBeat),
                   edit->state.getProperty("composerRollZoom", defaults.rollPixelsPerQuarter),
                   edit->state.getProperty("composerRollRowHeight", defaults.rollRowHeight) });
+    // D05 refinement: a document without the attribute opens at ×1.
+    setWaveformZoom(edit->state.getProperty("composerWaveformZoom", 1.0));
     auto& fits = arrangementFitsState;
     ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) *fitSlots[i] = fitFromText(edit->state[fitProperties[i]].toString());
@@ -6087,6 +6105,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerArrangementZoom", viewZoomState.arrangementPixelsPerBeat, nullptr);
     edit->state.setProperty("composerRollZoom", viewZoomState.rollPixelsPerQuarter, nullptr);
     edit->state.setProperty("composerRollRowHeight", viewZoomState.rollRowHeight, nullptr);
+    edit->state.setProperty("composerWaveformZoom", waveformZoomState, nullptr);
     const auto& fits = arrangementFitsState;
     const ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) edit->state.setProperty(fitProperties[i], fitText(*fitSlots[i]), nullptr);

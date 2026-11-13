@@ -67,6 +67,14 @@ Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYY
   LOCATION with Later and the primary Relink… (Return); the status row keeps the one-line form.
 - An audio part's menu has Copy, Rename Part..., Duplicate, Delete and Paste only; double-click selects it and
   opens no editor.
+- **Waveform zoom** (D05 refinement, board 4, `snapshots/waveform-zoom.png`, `waveform-zoom-callout.png`): one
+  drawing scale, ×1 to ×16, for every audio part's waveform (the trim preview too; never a gain, never missing
+  parts). Each channel area clips its waveform, so peaks past it are flattened at the edge. The `trackAudio`
+  glyph fills the [scroll bars](../components/scroll-zoom-bars.md)' corner, `secondary` at ×1 and `accent`
+  above; its tooltip gives the scale and the live binding of Waveform Zoom…. A click opens a
+  [call-out](../components/callout.md) (`WaveformZoomView`, 112 × 236): bold "Waveform", a vertical kit
+  [fader](../components/fader.md) on a log₂ scale with ×1 … ×16 marks in 9-px `secondary`, and the ×-readout
+  (12 px). It follows the fader live; double-click or Option-click resets to ×1.
 
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse

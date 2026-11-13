@@ -109,6 +109,40 @@ struct AudioEditingChecks
                 && song.getChildFile("Audio/Temp mix.wav").existsAsFile() && !untitled.exists(), "D05 a package with Project.xml and Audio/; the untitled folder is gone");
         require(session.mediaRoot() == song && !audioParts(session)[0].missing, "D05 the part now plays from the package");
 
+        // ---- D05 refinement: the waveform zoom, a document view scale ----
+        {
+            require(session.waveformZoom() == 1.0, "D05 a new project draws waveforms at x1");
+            const bool couldUndo = session.canUndo(), wasModified = session.isModified();
+            std::vector<double> ups { session.waveformZoom() };
+            while (session.waveformZoomStep(true) > session.waveformZoom()) { session.setWaveformZoom(session.waveformZoomStep(true)); ups.push_back(session.waveformZoom()); }
+            require(ups == std::vector<double> { 1, 1.5, 2, 3, 4, 6, 8, 12, 16 }, "D05 Waveform Zoom In walks the steps up to x16");
+            require(session.waveformZoomStep(true) == 16.0, "D05 In stops at x16");
+            session.setWaveformZoom(5.0);
+            require(session.waveformZoomStep(true) == 6.0 && session.waveformZoomStep(false) == 4.0, "D05 a fader value between steps moves to the neighbouring step");
+            session.setWaveformZoom(1.0);
+            require(session.waveformZoomStep(false) == 1.0, "D05 Out stops at x1");
+            session.setWaveformZoom(40.0);
+            require(session.waveformZoom() == 16.0, "D05 the scale clamps at x16");
+            session.setWaveformZoom(0.25);
+            require(session.waveformZoom() == 1.0, "D05 the scale clamps at x1");
+            session.setWaveformZoom(std::numeric_limits<double>::quiet_NaN());
+            require(session.waveformZoom() == 1.0, "D05 a non-finite scale falls back to x1");
+            session.setWaveformZoom(4.0);
+            require(session.canUndo() == couldUndo && session.isModified() == wasModified, "D05 the waveform zoom is no undo step and does not mark the project changed");
+            require(session.save(song).wasOk(), "D05 save with the waveform zoom");
+            ProjectSession reopened(directory.getChildFile("Zoom"));
+            require(reopened.open(song).wasOk() && reopened.waveformZoom() == 4.0, "D05 the waveform zoom survives save and reopen");
+            // A document from before the refinement has no attribute: it opens at x1.
+            auto xml = juce::parseXML(song.getChildFile("Project.xml"));
+            require(xml != nullptr && xml->hasAttribute("composerWaveformZoom"), "D05 the scale is saved as composerWaveformZoom");
+            xml->removeAttribute("composerWaveformZoom");
+            const auto older = directory.getChildFile("Before zoom.composer");
+            require(xml->writeTo(older), "D05 a document without the attribute");
+            require(reopened.open(older).wasOk() && reopened.waveformZoom() == 1.0, "D05 a document without the attribute opens at x1");
+            session.setWaveformZoom(1.0);
+            require(session.save(song).wasOk(), "D05 save back at x1");
+        }
+
         // ---- Reopen, move the package, reopen ----
         {
             ProjectSession reopened(directory.getChildFile("Reopen"));

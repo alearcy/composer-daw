@@ -7,7 +7,8 @@ namespace composer
 {
 // D91: a viewport's own always-visible scroll bars with zoom buttons at their ends: horizontal −/+
 // at the right of the horizontal bar, vertical −/+ stacked at the bottom of the vertical bar, the
-// corner between them empty. The viewport keeps plain wheel and trackpad scrolling; ⌘-wheel zooms
+// corner between them empty unless the owner places one control there (D05: the arrangement's waveform
+// zoom). The viewport keeps plain wheel and trackpad scrolling; ⌘-wheel zooms
 // horizontally and ⌘⇧-wheel vertically. The owner decides what a zoom step means.
 class ZoomScrollBars final : private juce::ScrollBar::Listener, private juce::ComponentListener
 {
@@ -42,11 +43,14 @@ public:
         verticalIn.onClick = [this] { zoom(true, true, {}); };
     }
     ~ZoomScrollBars() override { if (content) content->removeComponentListener(this); }
+    // A control the owner shows in the corner between the bars; laid out by layout().
+    void setCorner(juce::Component* control) { corner = control; }
 
     // `area` holds the viewport and both bars; the viewport takes all of it but the bar strips.
     void layout(juce::Rectangle<int> area)
     {
         viewport.setBounds(area.withTrimmedRight(thickness).withTrimmedBottom(thickness));
+        if (corner != nullptr) corner->setBounds(area.getRight() - thickness, area.getBottom() - thickness, thickness, thickness);
         auto bottom = area.removeFromBottom(thickness).withTrimmedRight(thickness);
         // A gap keeps the buttons apart from each other and from the bar's end.
         horizontalIn.setBounds(bottom.removeFromRight(thickness));
@@ -108,6 +112,7 @@ private:
 
     juce::Viewport& viewport;
     juce::Component::SafePointer<juce::Component> content;
+    juce::Component* corner = nullptr;
     juce::ScrollBar horizontal { false }, vertical { true };
     style::ToolButton horizontalOut { style::Icon::minus, "Zoom out" }, horizontalIn { style::Icon::plus, "Zoom in" },
         verticalOut { style::Icon::minus, "Zoom vertically out" }, verticalIn { style::Icon::plus, "Zoom vertically in" };

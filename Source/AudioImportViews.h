@@ -188,4 +188,69 @@ private:
     std::function<void()> dismiss;
     juce::TextButton ok;
 };
+
+// D05 refinement, board 4: the waveform zoom call-out, hung from the glyph in the arrangement's scroll-bar
+// corner. The bold title "Waveform", a vertical kit fader from ×1 to ×16 on a log scale (each doubling has the
+// same travel) with its ×1 … ×16 marks, and the readout. The drawing follows the fader live; double-click or
+// Option-click resets to ×1. It is a drawing scale, never a gain.
+class WaveformZoomView final : public juce::Component
+{
+public:
+    static constexpr int width = 112, height = 236;
+    explicit WaveformZoomView(double initial)
+    {
+        setTitle("Waveform zoom");
+        fader.setSliderStyle(juce::Slider::LinearVertical);
+        fader.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+        fader.setRange(0.0, std::log2(ProjectSession::maxWaveformZoom), 0.0);
+        fader.setDoubleClickReturnValue(true, 0.0, juce::ModifierKeys::altModifier);
+        fader.setValue(std::log2(initial), juce::dontSendNotification);
+        fader.setTitle("Waveform zoom");
+        fader.setDescription(juce::String::fromUTF8("Draws every audio part's waveform from ×1 to ×16; the sound is unchanged. "
+                                                    "Double-click or Option-click resets to ×1."));
+        fader.onValueChange = [this]
+        {
+            repaint();
+            if (onChange) onChange(factor());
+        };
+        addAndMakeVisible(fader);
+        setSize(width, height);
+    }
+    std::function<void(double)> onChange;
+    double factor() const { return std::pow(2.0, fader.getValue()); }
+    void setFactor(double value) { fader.setValue(std::log2(value), juce::dontSendNotification); repaint(); }
+    juce::Slider& slider() { return fader; }
+    // "×4", "×2.5": at most one decimal, none when whole.
+    static juce::String text(double value)
+    {
+        const auto tenth = std::round(value * 10.0) / 10.0;
+        return juce::String::fromUTF8("×") + (std::abs(tenth - std::round(tenth)) < 1.0e-9 ? juce::String(juce::roundToInt(tenth)) : juce::String(tenth, 1));
+    }
+    void paint(juce::Graphics& g) override
+    {
+        g.setColour(palette::text);
+        g.setFont(style::font(12.0f).boldened());
+        g.drawText("Waveform", getLocalBounds().reduced(12, 10).removeFromTop(16), juce::Justification::centredLeft, false);
+        g.setColour(palette::secondary);
+        g.setFont(style::font(9.0f));
+        for (int power = 0; power <= 4; ++power)
+        {
+            const auto y = fader.getY() + static_cast<int>(fader.getPositionOfValue(power));
+            g.drawText(text(std::pow(2.0, power)), fader.getRight() + 2, y - 6, 26, 12, juce::Justification::centredLeft, false);
+        }
+        g.setColour(palette::text);
+        g.setFont(style::font(12.0f));
+        g.drawText(text(factor()), getLocalBounds().reduced(12, 10).removeFromBottom(16), juce::Justification::centred, false);
+    }
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(12, 10);
+        area.removeFromTop(16 + 8);
+        area.removeFromBottom(16 + 8);
+        fader.setBounds(area.withSizeKeepingCentre(40, area.getHeight()).translated(-8, 0));
+    }
+
+private:
+    juce::Slider fader;
+};
 }

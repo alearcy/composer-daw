@@ -350,9 +350,20 @@ const AudioFileList::Info& AudioFileList::infoFor(const juce::File& file) const
     Info info;
     auto format = file.getFileExtension().trimCharactersAtStart(".").toUpperCase();
     if (format == "AIF") format = "AIFF";
+    info.details.bytes = file.getSize();
+    info.details.converted = !audioMedia::copiedUnchanged(file);
     if (std::unique_ptr<juce::AudioFormatReader> reader { formats.createReaderFor(file) })
     {
         const auto seconds = reader->sampleRate > 0 ? static_cast<double>(reader->lengthInSamples) / reader->sampleRate : 0;
+        // Lossy formats have no sample format of their own: their decoder's is not the file's.
+        static const juce::StringArray lossy { "MP3", "M4A", "AAC", "OGG" };
+        info.details.format = format + juce::String::fromUTF8(" · ")
+                            + (lossy.contains(format) ? juce::String("compressed")
+                               : juce::String(static_cast<int>(reader->bitsPerSample)) + "-bit " + (reader->usesFloatingPointData ? "float" : "integer"));
+        info.details.sampleRate = reader->sampleRate;
+        info.details.seconds = seconds;
+        info.details.channels = static_cast<int>(reader->numChannels);
+        info.details.readable = true;
         info.caption = clock(seconds) + juce::String::fromUTF8(" · ") + format;
         info.tooltip = file.getFileName() + juce::String::fromUTF8(" · ") + juce::String(reader->sampleRate / 1000.0, 1) + " kHz"
                      + juce::String::fromUTF8(" · ") + (reader->numChannels == 1 ? "Mono" : reader->numChannels == 2 ? "Stereo"
@@ -367,6 +378,69 @@ const AudioFileList::Info& AudioFileList::infoFor(const juce::File& file) const
 }
 juce::String AudioFileList::captionFor(const juce::File& file) const { return infoFor(file).caption; }
 juce::String AudioFileList::tooltipFor(const juce::File& file) const { return infoFor(file).tooltip; }
+AudioFileList::Details AudioFileList::detailsFor(const juce::File& file) const { return infoFor(file).details; }
+
+juce::String AudioFileList::rateText(double sampleRate)
+{
+    // 48 kHz, 44.1 kHz, 22.05 kHz: the digits the rate needs, no trailing zeros.
+    auto text = juce::String(sampleRate / 1000.0, 3);
+    while (text.endsWithChar('0')) text = text.dropLastCharacters(1);
+    if (text.endsWithChar('.')) text = text.dropLastCharacters(1);
+    return text + " kHz";
+}
+juce::String AudioFileList::lengthText(double seconds)
+{
+    const auto ms = juce::roundToInt(std::max(0.0, seconds) * 1000.0);
+    return juce::String(ms / 3600000) + ":" + juce::String((ms / 60000) % 60).paddedLeft('0', 2) + ":"
+         + juce::String((ms / 1000) % 60).paddedLeft('0', 2) + "." + juce::String(ms % 1000).paddedLeft('0', 3);
+}
+std::vector<AudioFileList::DetailLine> AudioFileList::detailLines() const
+{
+    using Tone = DetailLine::Tone;
+    std::vector<DetailLine> lines;
+    const auto picks = selectedFiles();
+    if (picks.isEmpty())
+    {
+        lines.push_back({ Tone::note, {}, "Select a file to see its details." });
+        return lines;
+    }
+    if (picks.size() > 1)
+    {
+        double seconds = 0;
+        juce::int64 bytes = 0;
+        for (const auto& file : picks) { const auto details = detailsFor(file); seconds += details.seconds; bytes += details.bytes; }
+        lines.push_back({ Tone::title, {}, juce::String(picks.size()) + " files selected" });
+        lines.push_back({ Tone::value, "Length", lengthText(seconds) + " in all" });
+        lines.push_back({ Tone::value, "Size", juce::File::descriptionOfSizeInBytes(bytes) + " in all" });
+        return lines;
+    }
+    const auto& file = picks[0];
+    const auto details = detailsFor(file);
+    lines.push_back({ Tone::title, {}, file.getFileName() });
+    if (!details.readable)
+    {
+        lines.push_back({ Tone::refused, "Format", "Unreadable" });
+        lines.push_back({ Tone::value, "Size", juce::File::descriptionOfSizeInBytes(details.bytes) });
+    }
+    else
+    {
+        lines.push_back({ Tone::value, "Format", details.format });
+        lines.push_back({ Tone::value, "Rate", rateText(details.sampleRate) });
+        // The project plays at the device's rate; another rate is resampled in real time.
+        if (const auto project = session.displaySampleRate(); project > 0 && std::abs(project - details.sampleRate) > 0.5)
+            lines.push_back({ Tone::flag, {}, "Project runs at " + rateText(project) + ": resampled" });
+        if (details.channels > 2) lines.push_back({ Tone::refused, "Channels", juce::String(details.channels) + juce::String::fromUTF8(" · can't be imported") });
+        else lines.push_back({ Tone::value, "Channels", details.channels == 1 ? "Mono" : "Stereo" });
+        lines.push_back({ Tone::value, "Length", lengthText(details.seconds) });
+        lines.push_back({ Tone::value, "Size", juce::File::descriptionOfSizeInBytes(details.bytes) });
+        if (details.converted && details.channels <= 2) lines.push_back({ Tone::note, {}, "Converted to a 32-bit float WAV on import" });
+    }
+    auto folder = file.getParentDirectory().getFullPathName();
+    if (const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName(); folder.startsWith(home + "/"))
+        folder = "~" + folder.substring(home.length());
+    lines.push_back({ Tone::path, {}, folder });
+    return lines;
+}
 
 juce::PopupMenu AudioFileList::folderMenu() const
 {
@@ -406,13 +480,55 @@ void AudioFileList::paint(juce::Graphics& g)
                          juce::Rectangle<int>(10, searchHeight + 16, getWidth() - 20, 32), juce::Justification::topLeft, 2, 1.0f);
         return;
     }
-    const auto picks = selectedFiles();
-    const auto path = picks.size() == 1 ? picks[0].getFullPathName()
-                    : picks.size() > 1 ? juce::String(picks.size()) + " files"
-                    : juce::isPositiveAndBelow(selected, static_cast<int>(list.size())) ? list[static_cast<size_t>(selected)].file.getFullPathName() : juce::String();
-    g.setColour(palette::secondary);
-    g.setFont(style::font(10.0f));
-    g.drawText(path, 10, getHeight() - footerHeight, getWidth() - 20, footerHeight - 4, juce::Justification::centredLeft, true);
+    // The details panel: a divider, then one line per detail (board 4).
+    auto area = juce::Rectangle<int>(10, getHeight() - detailsHeight, getWidth() - 20, detailsHeight);
+    g.setColour(palette::divider);
+    g.fillRect(area.removeFromTop(1));
+    area.removeFromTop(8);
+    using Tone = DetailLine::Tone;
+    const auto lines = detailLines();
+    for (const auto& line : lines)
+    {
+        switch (line.tone)
+        {
+            case Tone::title:
+                g.setColour(palette::text);
+                g.setFont(style::font(12.0f).boldened());
+                g.drawText(line.text, area.removeFromTop(19).withTrimmedBottom(3), juce::Justification::centredLeft, true);
+                break;
+            case Tone::value:
+            case Tone::refused:
+            {
+                auto row = area.removeFromTop(16);
+                g.setFont(style::font(11.0f));
+                g.setColour(palette::secondary);
+                g.drawText(line.label, row.removeFromLeft(62), juce::Justification::centredLeft, false);
+                g.setColour(line.tone == Tone::refused ? palette::danger : palette::text);
+                g.drawText(line.text, row, juce::Justification::centredLeft, true);
+                break;
+            }
+            case Tone::flag:
+            {
+                auto row = area.removeFromTop(14).withTrimmedLeft(62);
+                style::drawIcon(g, style::Icon::warning, row.removeFromLeft(10).withSizeKeepingCentre(10, 10).toFloat(), style::colours::solo);
+                row.removeFromLeft(4);
+                g.setColour(palette::secondary);
+                g.setFont(style::font(10.0f));
+                g.drawText(line.text, row, juce::Justification::centredLeft, true);
+                break;
+            }
+            case Tone::note:
+                g.setColour(palette::secondary);
+                g.setFont(style::font(lines.size() == 1 ? 11.0f : 10.0f)); // alone: the empty selection's hint
+                g.drawText(line.text, area.removeFromTop(14), juce::Justification::centredLeft, true);
+                break;
+            case Tone::path:
+                g.setColour(palette::secondary);
+                g.setFont(style::font(10.0f));
+                g.drawText(line.text, area.removeFromTop(17).withTrimmedTop(3), juce::Justification::centredLeft, true);
+                break;
+        }
+    }
 }
 void AudioFileList::paintOverChildren(juce::Graphics& g)
 {
@@ -426,7 +542,7 @@ void AudioFileList::resized()
     search.setBounds(8, 0, std::max(0, getWidth() - 16), searchHeight);
     addButton.setBounds(10, searchHeight + 56, 120, 24);
     const int top = searchHeight + 8;
-    scroller.setBounds(0, top, getWidth(), std::max(0, getHeight() - top - footerHeight));
+    scroller.setBounds(0, top, getWidth(), std::max(0, getHeight() - top - detailsHeight));
     int total = 0;
     for (const auto& row : list) total += row.kind == Row::Kind::heading ? rowHeight + 6 : rowHeight;
     if (body) body->setSize(scroller.getMaximumVisibleWidth(), std::max(total + 40, scroller.getHeight()));

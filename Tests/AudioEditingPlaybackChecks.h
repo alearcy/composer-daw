@@ -95,6 +95,14 @@ void checkAudioEditingPlayback()
             }
         check(loudest > 0.1f, "D05 the part sounds");
         check(worst < 1.0e-6f, ("D05 the split pieces play sample-identically to the whole part (worst " + juce::String(worst) + ")").toRawUTF8());
+        // D05 refinement: the waveform zoom is a drawing scale; the render does not change at ×16.
+        session.setWaveformZoom(composer::ProjectSession::maxWaveformZoom);
+        const auto zoomed = renderBuffer(edit, rate, 512, 2.0);
+        float zoomDifference = 0;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < pieces.getNumSamples(); ++i) zoomDifference = std::max(zoomDifference, std::abs(pieces.getSample(c, i) - zoomed.getSample(c, i)));
+        check(zoomDifference == 0.0f, "D05 the waveform zoom leaves the rendered audio sample-identical");
+        session.setWaveformZoom(composer::ProjectSession::minWaveformZoom);
         // Left trim keeps the remaining audio in place.
         check(session.trimPartStart(part, 0.5).wasOk(), "D05 trim the first piece");
         const auto trimmed = renderBuffer(edit, rate, 512, 2.0);

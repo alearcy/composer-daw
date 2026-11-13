@@ -4528,18 +4528,26 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         auto* thumb = thumbnailFor(file);
         if (thumb == nullptr || thumb->getTotalLength() <= 0 || to <= from || area.getHeight() < 2) return;
         const auto box = area.toNearestInt();
+        // D05 refinement: the waveform zoom scales the drawing only; peaks past the box are flattened at its edge.
+        const auto zoom = static_cast<float>(owner.session.waveformZoom());
+        const auto draw = [&](juce::Rectangle<int> into, int channel)
+        {
+            const juce::Graphics::ScopedSaveState clipped(g);
+            g.reduceClipRegion(into);
+            thumb->drawChannel(g, into, from, to, channel, zoom);
+        };
         g.setColour(ink);
         if (split && thumb->getNumChannels() >= 2)
         {
             // From the Big height upward each channel takes its own half, a faint seam between them.
             auto upper = box, lower = upper.removeFromBottom(box.getHeight() / 2);
-            thumb->drawChannel(g, upper, from, to, 0, 1.0f);
-            thumb->drawChannel(g, lower, from, to, 1, 1.0f);
+            draw(upper, 0);
+            draw(lower, 1);
             g.setColour(ink.withMultipliedAlpha(0.25f));
             g.fillRect(box.getX(), lower.getY(), box.getWidth(), 1);
             return;
         }
-        for (int channel = 0; channel < thumb->getNumChannels(); ++channel) thumb->drawChannel(g, box, from, to, channel, 1.0f);
+        for (int channel = 0; channel < thumb->getNumChannels(); ++channel) draw(box, channel);
     }
     void paintAudioPart(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect, juce::Colour colour)
     {
@@ -4919,6 +4927,13 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
     }
     fitWidthButton.onClick = [this] { fitWidth(); };
     fitHeightButton.onClick = [this] { fitHeight(); };
+    // D05 refinement: the waveform zoom glyph fills the scroll bars' corner; secondary at ×1, accent above.
+    waveformZoomButton.setRestColour(palette::secondary);
+    waveformZoomButton.setMouseClickGrabsKeyboardFocus(false);
+    waveformZoomButton.setWantsKeyboardFocus(false);
+    waveformZoomButton.onClick = [this] { showWaveformZoom(); };
+    addAndMakeVisible(waveformZoomButton);
+    scrollBars.setCorner(&waveformZoomButton);
     addAndMakeVisible(viewport);
     addChildComponent(importProgress); // D05: over the viewport, so the timeline's ghost rows never cover it
     importProgress.onCancel = [this] { if (onCancelImport) onCancelImport(); };
@@ -5063,6 +5078,36 @@ void Arrangement::updateCommandHints()
     hint(paintButton, command::arrangementPaint); hint(eraseButton, command::arrangementErase); hint(cutButton, command::arrangementCut);
     hint(shapeButton, command::arrangementShape);
     hint(fitWidthButton, command::fitArrangementWidth); hint(fitHeightButton, command::fitArrangementHeight);
+    updateWaveformZoomButton();
+}
+void Arrangement::updateWaveformZoomButton()
+{
+    const auto factor = session.waveformZoom();
+    waveformZoomButton.setToggleState(factor > ProjectSession::minWaveformZoom, juce::dontSendNotification);
+    waveformZoomButton.setTooltip(withShortcut("Waveform zoom " + WaveformZoomView::text(factor),
+                                               commandShortcut ? commandShortcut(command::waveformZoom) : juce::String(), "  ("));
+}
+void Arrangement::setWaveformZoom(double factor)
+{
+    session.setWaveformZoom(factor);
+    updateWaveformZoomButton();
+    if (auto* view = waveformZoomView(); view != nullptr && std::abs(view->factor() - session.waveformZoom()) > 1.0e-9)
+        view->setFactor(session.waveformZoom());
+    timeline->repaint();
+}
+WaveformZoomView* Arrangement::waveformZoomView() const
+{
+    return waveformZoomBox != nullptr ? dynamic_cast<WaveformZoomView*>(waveformZoomBox->getChildComponent(0)) : nullptr;
+}
+void Arrangement::showWaveformZoom()
+{
+    if (waveformZoomBox != nullptr) { waveformZoomBox->dismiss(); return; }
+    auto view = std::make_unique<WaveformZoomView>(session.waveformZoom());
+    juce::Component::SafePointer<Arrangement> safe(this);
+    view->onChange = [safe](double factor) { if (safe) safe->setWaveformZoom(factor); };
+    auto& box = juce::CallOutBox::launchAsynchronously(std::move(view), waveformZoomButton.getScreenBounds(), nullptr);
+    box.setLookAndFeel(&getLookAndFeel());
+    waveformZoomBox = &box;
 }
 bool Arrangement::fitActive(int id) const
 {
@@ -6474,6 +6519,7 @@ void Arrangement::refresh()
     for (int i = 0; i < session.trackNames().size(); ++i) inlineTrack |= session.inlineEditing(session.trackIdentity(i));
     noteLengthBox.setVisible(inlineTrack);
     timeline->setScale(session.viewZoom().arrangementPixelsPerBeat);
+    updateWaveformZoomButton();
     syncGrid();
     setPlayhead(session.positionInBeats());
     timeline->cancel();

@@ -153,7 +153,9 @@ enum ID
     addAudioTrack,
     // D05: audio import, missing media and the Browser's Audio segment.
     importAudio, relinkMissingAudio, cancelAudioImport,
-    browserAudio, browserAddAudioFolder, browserRemoveAudioFolder, browserRescanAudioFolder, browserShowAudioFolder
+    browserAudio, browserAddAudioFolder, browserRemoveAudioFolder, browserRescanAudioFolder, browserShowAudioFolder,
+    // D05 refinement: the arrangement's waveform zoom (a drawing scale, never a gain).
+    waveformZoom, waveformZoomIn, waveformZoomOut, waveformZoomReset
 };
 }
 

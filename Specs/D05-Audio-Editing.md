@@ -129,6 +129,87 @@ Name.composer/            package (LSTypeIsPackage; exported UTI conforming to c
 - A replacement that is shorter than a part's used range is accepted. The part keeps its length and plays
   silence past the end of the file, and the notice says so.
 
+## Refinements (interview 2026-11-13; spec and board 4 approved 2026-11-13, "Approvo, implementa")
+
+Mockup: board 4 of the same canvas ("File details and waveform zoom").
+
+- **Interview.** After the composer's checks: "nel browser vorrei avere più info di ogni singolo file audio,
+  come ad esempio bit e sample rate"; "vorrei poter ingrandire la forma d'onda visualizzata dentro una parte
+  audio". Decisions: a details panel rather than longer captions; a vertical (amplitude) zoom, global, from
+  "un piccolo pulsante a icona posizionato tra i + e - di zoom vert e oriz, che se cliccato compare uno slider".
+
+### Browser › Audio details
+
+- A panel at the foot of the Audio segment, under the list, replaces today's one-line path footer. It
+  describes the selected file: name, then Format, Rate, Channels, Length, Size, and the folder path last.
+- **Format** is the format and the sample format read from the header: "WAV · 24-bit integer",
+  "AIFF · 16-bit integer", "WAV · 32-bit float", "FLAC · 24-bit integer". MP3, M4A/AAC and Ogg read
+  "compressed", with the note "Converted to a 32-bit float WAV on import".
+- **Rate** in kHz. A rate other than the one the project plays at carries the warning glyph in `solo` and
+  "Project runs at 48 kHz: resampled".
+- **Channels**: Mono, Stereo, or "N · can't be imported" in `danger` above two channels.
+- **Length** in hours, minutes, seconds and milliseconds; **Size** on disk (kB, MB, GB).
+- Several files selected: the count, the total length and the total size. No file selected (or a folder
+  row): "Select a file to see its details." An unreadable file shows its name, size and "Unreadable".
+- Row captions (length · format) and the row tooltip are unchanged. Details are read from the header only,
+  cached with the caption, and reread on Rescan.
+
+### Waveform zoom
+
+- One display scale for every audio part in the arrangement, from ×1 to ×16 (revised 2026-11-13: "l'aumento
+  della waveform non deve essere proporzionato al gain, deve essere solo visivo"). It is a drawing factor, not
+  a gain: it is never shown or stored in dB, and playback, rendering and part gain are untouched. MIDI parts,
+  missing parts and the piano roll are unchanged; the left-trim preview follows it. Peaks that pass a part's
+  (or a channel half's) edge are flattened at it.
+- A 14-pixel glyph button fills the empty corner of the arrangement's scroll bars (under the vertical +,
+  beside the horizontal +): the audio-track waveform glyph in `secondary` at ×1, `accent` above it. The
+  piano roll's corner stays empty. Its tooltip reads "Waveform zoom ×4" with the live binding.
+- A click opens a call-out anchored on the glyph, titled "Waveform", with a vertical kit fader (×1 to ×16,
+  scaled logarithmically so each doubling has the same travel) and its readout ("×4", "×2.5"). The drawing
+  follows the fader live; Escape or a click outside closes it and keeps the level. Double-click or
+  Option-click resets to ×1.
+- Commands (registry, Actions list, Commands search, assignable keystrokes, no defaults): Waveform Zoom…
+  (opens the call-out), Waveform Zoom In and Waveform Zoom Out (to the next step of ×1, 1.5, 2, 3, 4, 6, 8,
+  12, 16), Reset Waveform Zoom. In and Out are disabled at their limits, Reset at ×1.
+- The scale is document view state saved with the project, like the arrangement zoom (`composerWaveformZoom`,
+  the factor). A project without it opens at ×1. Changing it is not an undo step and does not mark the
+  project changed.
+
+### Acceptance
+
+- Browser › Audio shows the correct format, sample format, rate, channels, length and size for a 16-bit
+  AIFF, a 24-bit WAV, a 32-bit float WAV, a FLAC and an MP3; a 44.1 kHz file in a 48 kHz session shows the
+  resampling flag; a 6-channel file shows the refusal; a multi-selection shows totals.
+- Raising the waveform zoom enlarges every audio part's waveform and nothing else; the rendered audio is
+  sample-identical before and after. The level survives save and reopen; a project without it opens at ×1.
+
+### Refinements: implementation and validation (2026-11-13)
+
+- **Code:** `AudioFileList` (`Details` read with the caption, `detailLines()`, the panel in place of the path
+  footer); `ProjectSession::waveformZoom`, `setWaveformZoom`, `waveformZoomStep` (`composerWaveformZoom`, saved
+  and restored with the document view state); `ZoomScrollBars::setCorner`; `Arrangement` (the corner glyph,
+  `showWaveformZoom`, `setWaveformZoom`, each channel area clipped while `AudioThumbnail::drawChannel` scales it);
+  `WaveformZoomView` in `AudioImportViews.h`; four commands in `MainCommands.cpp` (`CommandChecks` counts 445).
+- **Differences from board 4:** the converted-file note also shows for FLAC, which is converted too; the call-out's
+  marks are ×1, ×2, ×4, ×8, ×16 at their real positions on the log scale (the board drew three).
+- **Automated:** `rtk proxy cmake --build build-tracktion-matched -j8`; `rtk proxy ctest -j4` in
+  `build-tracktion-matched`: 20/20 passed; `build-style-kit` 1/1.
+  - `AudioEditingSession`: the steps ×1 … ×16, a value between steps, the clamps (×40, ×0.25, NaN), no undo step
+    and no modified mark, saved as `composerWaveformZoom`, reopened at ×4, a document without the attribute opens
+    at ×1.
+  - `AudioEditingUI`: the glyph in the corner, its tooltip and state; command availability at ×1 and above; In,
+    Out, Reset; the call-out's fader (live, log₂ travel, reset value), its readout, closing keeps the scale; the
+    audio parts redraw larger and a missing part does not change. The details panel for a 24-bit WAV, a 32-bit
+    float mono WAV, a 16-bit AIFF, another rate (the flag), a 6-channel WAV (the refusal), an AAC `.m4a` made by
+    `afconvert` (compressed, the conversion note), a FLAC (24-bit, the note), a multi-selection's totals and the
+    empty hint.
+  - `AudioEditingPlayback`: the render at ×16 is sample-identical to the render at ×1.
+- **Real-component snapshots:** `browser-audio-details.png`, `waveform-zoom.png`, `waveform-zoom-callout.png`
+  compared with board 4.
+- **App:** the Debug app built and launched with `open -n`; its process was verified. No gesture was driven by
+  hand, and an MP3's details were not checked (no MP3 encoder on macOS; MP3 reads through the same Core Audio path
+  as the AAC file).
+
 ## Out of scope
 
 Fades and crossfades (D70), time stretch (D71, D75), strip silence, normalise and reverse (D72), audio

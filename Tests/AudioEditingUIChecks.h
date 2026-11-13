@@ -259,6 +259,70 @@ struct AudioEditingUIChecks
         pump(20);
         require(main.missingAudioNotice == nullptr, "D05 UI: the notice is gone");
 
+        // ---- D05 refinement: the waveform zoom (board 4) ----
+        {
+            auto& glyph = main.arrangement.waveformZoomControl();
+            require(session.waveformZoom() == 1.0 && !glyph.getToggleState() && glyph.isVisible()
+                    && glyph.getTooltip().startsWith(juce::String::fromUTF8("Waveform zoom ×1")), "D05 UI: the glyph rests in secondary at x1");
+            const auto corner = glyph.getBounds();
+            require(corner.getWidth() == ZoomScrollBars::thickness && corner.getRight() == main.arrangement.getWidth()
+                    && corner.getBottom() == main.arrangement.getHeight(), "D05 UI: the glyph fills the scroll bars' corner");
+            require(main.commands.enabled(command::waveformZoomIn) && !main.commands.enabled(command::waveformZoomOut)
+                    && !main.commands.enabled(command::waveformZoomReset) && main.commands.enabled(command::waveformZoom),
+                    "D05 UI: at x1 only In and the call-out are available");
+            loadWaveforms(main);
+            const auto rows = rowsArea(main, { tempTrack, celloTrack, roomTrack });
+            const auto before = main.arrangement.createComponentSnapshot(rows);
+            const auto missingBefore = main.arrangement.createComponentSnapshot(rowsArea(main, { roomTrack }));
+            const bool couldUndo = session.canUndo();
+            require(main.commands.invoke(command::waveformZoomIn) && session.waveformZoom() == 1.5 && glyph.getToggleState(), "D05 UI: Waveform Zoom In");
+            require(main.commands.invoke(command::waveformZoomIn) && main.commands.invoke(command::waveformZoomIn) && session.waveformZoom() == 3.0
+                    && glyph.getTooltip().startsWith(juce::String::fromUTF8("Waveform zoom ×3")), "D05 UI: the tooltip follows the scale");
+            require(main.commands.invoke(command::waveformZoomOut) && session.waveformZoom() == 2.0, "D05 UI: Waveform Zoom Out");
+            require(session.canUndo() == couldUndo, "D05 UI: the waveform zoom is no undo step");
+            // The call-out: a fader on a log scale, live, reset by double-click or Option-click.
+            require(main.commands.invoke(command::waveformZoom), "D05 UI: Waveform Zoom... opens the call-out");
+            auto* view = main.arrangement.waveformZoomView();
+            require(view != nullptr && std::abs(view->factor() - 2.0) < 1.0e-9, "D05 UI: the call-out shows the scale");
+            auto& fader = view->slider();
+            require(fader.isDoubleClickReturnEnabled() && fader.getDoubleClickReturnValue() == 0.0, "D05 UI: double-click and Option-click reset to x1");
+            fader.setValue(2.0, juce::sendNotificationSync);
+            require(session.waveformZoom() == 4.0 && glyph.getToggleState() && WaveformZoomView::text(view->factor()) == juce::String::fromUTF8("×4"),
+                    "D05 UI: the fader sets the scale live; one doubling per unit of travel");
+            const auto quarter = fader.getPositionOfValue(1.0) - fader.getPositionOfValue(0.0), next = fader.getPositionOfValue(2.0) - fader.getPositionOfValue(1.0);
+            require(std::abs(quarter - next) < 0.5, "D05 UI: each doubling has the same travel");
+            require(WaveformZoomView::text(2.5) == juce::String::fromUTF8("×2.5") && WaveformZoomView::text(16.0) == juce::String::fromUTF8("×16"),
+                    "D05 UI: the readout keeps at most one decimal");
+            if (renders != juce::File())
+            {
+                // The call-out box paints the panel behind its content; the snapshot puts it back.
+                juce::Image image(juce::Image::ARGB, view->getWidth(), view->getHeight(), true);
+                juce::Graphics g(image);
+                g.fillAll(palette::surface);
+                g.setColour(palette::divider);
+                g.drawRect(image.getBounds());
+                view->paintEntireComponent(g, false);
+                write(image, renders.getChildFile("waveform-zoom-callout.png"));
+            }
+            main.arrangement.timelineView().repaint();
+            const auto after = main.arrangement.createComponentSnapshot(rows);
+            int changed = 0;
+            for (int y = 0; y < before.getHeight(); ++y)
+                for (int x = 0; x < before.getWidth(); ++x) if (before.getPixelAt(x, y) != after.getPixelAt(x, y)) ++changed;
+            require(changed > 500, "D05 UI: the audio parts' waveforms are drawn larger");
+            const auto missingAfter = main.arrangement.createComponentSnapshot(rowsArea(main, { roomTrack }));
+            bool missingSame = true;
+            for (int y = 0; y < missingBefore.getHeight() && missingSame; ++y)
+                for (int x = 0; x < missingBefore.getWidth(); ++x) if (missingBefore.getPixelAt(x, y) != missingAfter.getPixelAt(x, y)) { missingSame = false; break; }
+            require(missingSame, "D05 UI: a missing part is unchanged");
+            if (renders != juce::File()) write(main.arrangement.createComponentSnapshot(main.arrangement.getLocalBounds()), renders.getChildFile("waveform-zoom.png"));
+            if (auto* box = view->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+            for (int i = 0; i < 50 && main.arrangement.waveformZoomView() != nullptr; ++i) pump(10);
+            require(main.arrangement.waveformZoomView() == nullptr && session.waveformZoom() == 4.0, "D05 UI: closing the call-out keeps the scale");
+            require(main.commands.enabled(command::waveformZoomReset) && main.commands.invoke(command::waveformZoomReset) && session.waveformZoom() == 1.0
+                    && !glyph.getToggleState() && !main.commands.enabled(command::waveformZoomReset), "D05 UI: Reset Waveform Zoom");
+        }
+
         // ---- The Browser's Audio segment ----
         {
             require(session.addAudioFolder(sources).wasOk(), "D05 UI: add a folder");
@@ -293,6 +357,91 @@ struct AudioEditingUIChecks
                 main.browser.setSize(248, 520);
                 write(main.browser.createComponentSnapshot(main.browser.getLocalBounds()), renders.getChildFile("browser-audio.png"));
             }
+            // ---- D05 refinement: the details panel (board 4) ----
+            {
+                const auto formatsDir = sources.getChildFile("Formats");
+                formatsDir.createDirectory();
+                const auto project = session.displaySampleRate(), other = project == 48000.0 ? 44100.0 : 48000.0;
+                const auto wav24 = AudioEditingChecks::writeWave(formatsDir.getChildFile("Fmt wav24.wav"), project, 2, 1.0, 0.5f, 24);
+                const auto float32 = AudioEditingChecks::writeWave(formatsDir.getChildFile("Fmt float.wav"), project, 1, 0.5, 0.5f, 32);
+                const auto rated = AudioEditingChecks::writeWave(formatsDir.getChildFile("Fmt rate.wav"), other, 2, 0.25);
+                const auto six = AudioEditingChecks::writeWave(formatsDir.getChildFile("Fmt six.wav"), project, 6, 0.2);
+                const auto aiff16 = formatsDir.getChildFile("Fmt aiff16.aif");
+                {
+                    juce::AudioBuffer<float> audio(1, static_cast<int>(project * 0.5));
+                    for (int i = 0; i < audio.getNumSamples(); ++i) audio.setSample(0, i, 0.3f * std::sin(static_cast<float>(i) * 0.02f));
+                    std::unique_ptr<juce::OutputStream> stream(aiff16.createOutputStream().release());
+                    juce::AiffAudioFormat aiff;
+                    auto writer = aiff.createWriterFor(stream, juce::AudioFormatWriterOptions().withSampleRate(project).withNumChannels(1).withBitsPerSample(16));
+                    require(writer != nullptr && writer->writeFromAudioSampleBuffer(audio, 0, audio.getNumSamples()), "D05 UI: a 16-bit AIFF");
+                }
+                // A lossy file, made by macOS's own encoder from the other-rate wave.
+                const auto aac = formatsDir.getChildFile("Fmt aac.m4a");
+                juce::ChildProcess encoder;
+                require(encoder.start(juce::StringArray { "/usr/bin/afconvert", "-f", "m4af", "-d", "aac", rated.getFullPathName(), aac.getFullPathName() })
+                        && encoder.waitForProcessToFinish(30000) && aac.existsAsFile(), "D05 UI: an AAC file from afconvert");
+                list.rescan();
+                list.setSearch("Fmt");
+                const auto select = [&](const juce::File& file, juce::ModifierKeys mods = {})
+                {
+                    for (int i = 0; i < static_cast<int>(list.rows().size()); ++i)
+                        if (list.rows()[static_cast<size_t>(i)].file == file) { list.selectRow(i, mods); return; }
+                    require(false, ("D05 UI: row for " + file.getFileName()).toRawUTF8());
+                };
+                const auto value = [&](const juce::String& label)
+                {
+                    for (const auto& line : list.detailLines()) if (line.label == label) return line.text;
+                    return juce::String();
+                };
+                const auto has = [&](AudioFileList::DetailLine::Tone tone, const juce::String& text)
+                {
+                    for (const auto& line : list.detailLines()) if (line.tone == tone && line.text.contains(text)) return true;
+                    return false;
+                };
+                using Tone = AudioFileList::DetailLine::Tone;
+                const auto projectRate = AudioFileList::rateText(project);
+                select(wav24);
+                require(list.detailLines().front().tone == Tone::title && list.detailLines().front().text == "Fmt wav24.wav"
+                        && value("Format") == juce::String::fromUTF8("WAV · 24-bit integer") && value("Rate") == projectRate
+                        && value("Channels") == "Stereo" && value("Length") == "0:00:01.000"
+                        && value("Size") == juce::File::descriptionOfSizeInBytes(wav24.getSize()) && !has(Tone::flag, "resampled")
+                        && !has(Tone::note, "Converted") && list.detailLines().back().tone == Tone::path,
+                        "D05 UI: a 24-bit WAV: format, rate, channels, length, size, folder");
+                select(float32);
+                require(value("Format") == juce::String::fromUTF8("WAV · 32-bit float") && value("Channels") == "Mono", "D05 UI: a 32-bit float mono WAV");
+                select(aiff16);
+                require(value("Format") == juce::String::fromUTF8("AIFF · 16-bit integer"), "D05 UI: a 16-bit AIFF");
+                select(rated);
+                require(value("Rate") == AudioFileList::rateText(other) && has(Tone::flag, "Project runs at " + projectRate + ": resampled"),
+                        "D05 UI: another rate carries the resampling flag");
+                select(six);
+                require(value("Channels") == juce::String::fromUTF8("6 · can't be imported")
+                        && std::any_of(list.detailLines().begin(), list.detailLines().end(), [](const auto& l) { return l.tone == AudioFileList::DetailLine::Tone::refused; }),
+                        "D05 UI: more than two channels shows the refusal");
+                select(aac);
+                require(value("Format") == juce::String::fromUTF8("M4A · compressed") && has(Tone::note, "Converted to a 32-bit float WAV on import")
+                        && has(Tone::flag, "resampled"), "D05 UI: a lossy file reads compressed, with the conversion note");
+                if (renders != juce::File())
+                {
+                    main.browser.setSize(248, 620);
+                    write(main.browser.createComponentSnapshot(main.browser.getLocalBounds()), renders.getChildFile("browser-audio-details.png"));
+                }
+                select(wav24);
+                select(float32, juce::ModifierKeys::commandModifier);
+                require(list.detailLines().front().text == "2 files selected" && value("Length") == "0:00:01.500 in all"
+                        && value("Size") == juce::File::descriptionOfSizeInBytes(wav24.getSize() + float32.getSize()) + " in all",
+                        "D05 UI: a multi-selection shows the totals");
+                list.selectRow(-1);
+                require(list.detailLines().size() == 1 && list.detailLines().front().text == "Select a file to see its details.", "D05 UI: no selection shows the hint");
+                list.setSearch("");
+                require(AudioFileList::rateText(44100) == "44.1 kHz" && AudioFileList::rateText(22050) == "22.05 kHz" && AudioFileList::rateText(96000) == "96 kHz",
+                        "D05 UI: rates keep only the digits they need");
+                formatsDir.deleteRecursively();
+                list.rescan();
+                for (int i = 0; i < static_cast<int>(list.rows().size()); ++i)
+                    if (list.rows()[static_cast<size_t>(i)].file == horn) list.selectRow(i);
+                require(value("Format") == juce::String::fromUTF8("FLAC · 24-bit integer") && has(Tone::note, "Converted"), "D05 UI: a FLAC file: its bit depth and the conversion note");
+            }
             require(list.targetFolder() == sources && main.commands.enabled(command::browserRemoveAudioFolder), "D05 UI: the folder commands target the row's folder");
             require(session.selectTrack(indexOf(session, celloTrack)), "D05 UI: select the cello track");
             require(list.activateSelected() && session.importing(), "D05 UI: Return imports the selection onto the selected track");
@@ -300,7 +449,7 @@ struct AudioEditingUIChecks
             require(main.commands.invoke(command::browserRemoveAudioFolder) && session.audioFolders().isEmpty() && horn.existsAsFile(),
                     "D05 UI: removing the folder touches no file");
         }
-        std::cout << "PASS: D05 window (parts, menu, keys, trim, drops, refusals, pending import, missing notice, Browser Audio)\n";
+        std::cout << "PASS: D05 window (parts, menu, keys, trim, drops, refusals, pending import, missing notice, Browser Audio, details, waveform zoom)\n";
     }
 };
 }

@@ -9,7 +9,9 @@ namespace composer
 // D05: the Browser's Audio segment (board 3 of the Audio Editing canvas). The folders the composer added
 // (per-user settings, never project data), each with its listed audio files and subfolders; folders fold
 // with ▾/▸ and show how many files they hold. Rows follow PluginList's pattern: 22 px, field hover, the
-// accent selection edge, the length and format as the caption, rate and channels in the tooltip. The search
+// accent selection edge, the length and format as the caption, rate and channels in the tooltip. The details
+// panel at the foot (D05 refinement, board 4) describes the selected file: format and sample format, rate
+// (flagged when the project plays at another), channels, length, size and folder. The search
 // filters file names across every folder and opens the folders that hold a match. A row or a Cmd
 // multi-selection drags onto the arrangement; Return imports the selection onto the selected track at the
 // playhead. A top-level folder's menu runs Show in Finder, Rescan Folder and Remove Folder from Browser.
@@ -46,6 +48,26 @@ public:
     bool activateSelected();
     juce::String captionFor(const juce::File&) const;
     juce::String tooltipFor(const juce::File&) const;
+    // What the header says about a file, read once with the caption.
+    struct Details
+    {
+        juce::String format;      // "WAV · 24-bit integer", "MP3 · compressed"
+        double sampleRate = 0, seconds = 0;
+        int channels = 0;
+        juce::int64 bytes = 0;
+        bool readable = false, converted = false; // converted: decoded to a 32-bit float WAV on import
+    };
+    Details detailsFor(const juce::File&) const;
+    // The details panel's lines for the current selection, top to bottom.
+    struct DetailLine
+    {
+        enum class Tone { title, value, flag, refused, note, path };
+        Tone tone = Tone::value;
+        juce::String label, text;
+    };
+    std::vector<DetailLine> detailLines() const;
+    static juce::String rateText(double sampleRate);
+    static juce::String lengthText(double seconds);
     juce::PopupMenu folderMenu() const;
     void showFolderMenu(int index);
 
@@ -59,14 +81,14 @@ public:
     void visibilityChanged() override;
 
     class List;
-    static constexpr int rowHeight = 22, searchHeight = 24, footerHeight = 22;
+    static constexpr int rowHeight = 22, searchHeight = 24, detailsHeight = 158;
 
 private:
     friend class List;
     void rebuildRows();
     juce::Rectangle<int> rowBounds(int) const;
     int rowAt(juce::Point<int>) const;
-    struct Info { juce::String caption, tooltip; };
+    struct Info { juce::String caption, tooltip; Details details; };
     const Info& infoFor(const juce::File&) const;
 
     ProjectSession& session;

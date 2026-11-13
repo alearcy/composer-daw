@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::LookAndFeel::drawLinearSlider
 status: kit
 tokens: [cap, capLight, capDark, field, controlEdge]
-used-in: [channel-strip, mixer, fx-rack]
+used-in: [channel-strip, mixer, fx-rack, arrangement]
 snapshot: snapshots/slider-travel.png
 ---
 

@@ -15,7 +15,9 @@ Always-visible scroll bars on editing surfaces, carrying their zoom buttons.
 
 ## Anatomy
 Horizontal bar ending with `minus`/`plus` horizontal zoom glyphs at its right; vertical bar with
-vertical `minus`/`plus` stacked at its bottom; the corner between them stays empty.
+vertical `minus`/`plus` stacked at its bottom. The corner between them stays empty, except in the
+arrangement, where `setCorner` places the waveform zoom glyph (D05 refinement, see
+[arrangement](../views/arrangement.md)).
 
 ## Behaviour
 ⌘-wheel zooms horizontally and ⌘⇧-wheel vertically at the pointer. Fit-to-width and fit-to-height

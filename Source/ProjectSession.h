@@ -292,6 +292,14 @@ public:
     };
     const ViewZoom& viewZoom() const { return viewZoomState; }
     void setViewZoom(ViewZoom);
+    // D05 refinement: the arrangement's waveform zoom, a drawing scale for every audio part (never a gain),
+    // document view state saved with the zoom; the setter clamps. In and Out move to the next step.
+    static constexpr double minWaveformZoom = 1, maxWaveformZoom = 16;
+    static constexpr std::array<double, 9> waveformZoomSteps { 1, 1.5, 2, 3, 4, 6, 8, 12, 16 };
+    double waveformZoom() const { return waveformZoomState; }
+    void setWaveformZoom(double factor);
+    // The next step above (in) or below the current scale; the current scale at a limit.
+    double waveformZoomStep(bool in) const;
     // D48: the arrangement W/H fits with their previous views, document view state so W and H
     // still toggle back after reopening. Width keeps scale, x scroll and width; height keeps the
     // track heights (by track id), y scroll and height.
@@ -1918,6 +1926,7 @@ private:
     int mixerSectionsState = mixerSectionsDefault;
     std::set<juce::String> mixerCollapsedState;
     ViewZoom viewZoomState;
+    double waveformZoomState = 1;
     ArrangementFits arrangementFitsState;
     struct MarkerLaneView { int height = marker::defaultHeight; bool collapsed = false; };
     std::map<juce::String, MarkerLaneView> markerLaneViews;

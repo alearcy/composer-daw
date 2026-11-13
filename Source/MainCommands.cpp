@@ -1187,6 +1187,19 @@ void MainComponent::initialiseCommands()
     add(command::rollZoomOutVertically, "Zoom piano roll vertically out", "View", "Shorter pitch rows", verticalOut, [this] { roll.zoomRows(false); }, rollTools);
     add(command::arrangementZoomInVertically, "Zoom arrangement vertically in", "View", "Every track one step taller, proportions kept", verticalIn, [this] { arrangement.zoomTracks(true); }, arrangementTools);
     add(command::arrangementZoomOutVertically, "Zoom arrangement vertically out", "View", "Every track one step shorter, proportions kept", verticalOut, [this] { arrangement.zoomTracks(false); }, arrangementTools);
+    // D05 refinement: the waveform zoom, one drawing scale for every audio part; never a gain, never an undo step.
+    add(command::waveformZoom, juce::String::fromUTF8("Waveform Zoom…"), "View",
+        "Open the arrangement's waveform zoom: one drawing scale for every audio part; the sound is unchanged", {},
+        [this] { arrangement.showWaveformZoom(); }, arrangementTools);
+    add(command::waveformZoomIn, "Waveform Zoom In", "View", juce::String::fromUTF8("Draw every audio part's waveform one step larger, up to ×16; the sound is unchanged"), {},
+        [this] { arrangement.setWaveformZoom(session.waveformZoomStep(true)); },
+        [this, arrangementTools] { return arrangementTools() && session.waveformZoom() < ProjectSession::maxWaveformZoom; });
+    add(command::waveformZoomOut, "Waveform Zoom Out", "View", juce::String::fromUTF8("Draw every audio part's waveform one step smaller, down to ×1"), {},
+        [this] { arrangement.setWaveformZoom(session.waveformZoomStep(false)); },
+        [this, arrangementTools] { return arrangementTools() && session.waveformZoom() > ProjectSession::minWaveformZoom; });
+    add(command::waveformZoomReset, "Reset Waveform Zoom", "View", juce::String::fromUTF8("Draw every audio part's waveform at its real size (×1)"), {},
+        [this] { arrangement.setWaveformZoom(ProjectSession::minWaveformZoom); },
+        [this, arrangementTools] { return arrangementTools() && session.waveformZoom() > ProjectSession::minWaveformZoom; });
     add(command::legato, "Legato", "Piano Roll", "Extend each selected note to the next attack of its part plus the overlap ticks; same pitches never overlap; applies a pending preview", {},
         [this] { applyFunction(ProjectSession::MidiFunction::legato); },
         [this, hasPart]

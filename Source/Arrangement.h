@@ -94,6 +94,13 @@ public:
     void focusTimeline();
     void performCommand(int);
     void updateCommandHints();
+    // D05 refinement: the waveform zoom, one drawing scale for every audio part (never a gain). The glyph in
+    // the scroll-bar corner opens the call-out; the setter clamps, repaints and updates the glyph.
+    void showWaveformZoom();
+    void setWaveformZoom(double factor);
+    juce::Button& waveformZoomControl() { return waveformZoomButton; }
+    // The open call-out's view, for checks; null when closed.
+    WaveformZoomView* waveformZoomView() const;
     // D101: the track band's search (a view filter: never saved or undone) and its "+" creation menu.
     void focusTrackSearch();
     bool trackSearchFocused() const;
@@ -264,6 +271,9 @@ private:
         shapeButton { style::Icon::shape, "Shape tool" },
         fitWidthButton { style::Icon::fitWidth, "Fit arrangement width" },
         fitHeightButton { style::Icon::fitHeight, "Fit arrangement height" };
+    style::ToolButton waveformZoomButton { style::Icon::trackAudio, "Waveform zoom" };
+    juce::Component::SafePointer<juce::CallOutBox> waveformZoomBox;
+    void updateWaveformZoomButton();
     juce::ComboBox noteLengthBox;
     ShapeMenuButton shapeMenu;
     juce::Label snapLabel { {}, "Snap" };

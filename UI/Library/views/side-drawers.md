@@ -24,7 +24,14 @@ Full-height drawers from below the transport to the status row. Left: the
   opens the folders holding a match. Cmd-click builds a multi-selection; rows drag onto the arrangement and
   Return imports onto the selected track at the playhead. A top-level folder's menu: Show in Finder, Rescan
   Folder, Remove Folder from Browser (`danger`). Empty state: two lines of `secondary` text and "Add folder…".
-  The footer shows the selected file's path.
+  **Details** (D05 refinement, board 4, `snapshots/browser-audio-details.png`): a 158-pixel panel at the foot,
+  under a 1-pixel `divider`, replaces the path footer. The selected file's name (12-px bold), then 16-pixel
+  label/value rows (label 62 px in `secondary`, value in `text`): Format ("WAV · 24-bit integer", "WAV · 32-bit
+  float", "M4A · compressed"), Rate, Channels, Length (h:mm:ss.mmm), Size. A rate other than the project's adds a
+  10-px line under Rate: the `warning` glyph in `solo` and "Project runs at 48 kHz: resampled" in `secondary`;
+  more than two channels shows "N · can't be imported" in `danger`; a converted format adds "Converted to a 32-bit
+  float WAV on import". The folder (home as ~) closes the panel in 10-px `secondary`. Several files: the count and
+  the totals of length and size; nothing selected: "Select a file to see its details."
 - **Playlist**: `inspectorWidth`, 26-pixel entries (index, colour bar, name, length); the playing
   entry an `accent` outline.
 - **Monitor FX** (D60): slot rows painted with the power glyph; excluded from renders.
