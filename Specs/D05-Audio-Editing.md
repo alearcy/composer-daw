@@ -320,3 +320,18 @@ two channels, cleaning up unused media, and exporting the project as a single-fi
   registers from the installed app: an unregistered build shows the package as a folder.
 - Tracktion's relative-path heuristics are bypassed: references resolve only through the session's resolver.
 - Untitled media lives in the system temporary folder until the first save; a crash before then loses it.
+
+## Refinement: smooth waveform (2026-11-14)
+
+Mockup (Claude Design, variant A approved 2026-11-14, "Approve A"):
+https://claude.ai/artifact/LrruWW7ssXFAu4AACZuzpf — "Audio part waveform · now vs proposed".
+
+- The composer asked for a waveform "più moderna e morbida e non frastagliata". JUCE's
+  `AudioThumbnail::drawChannel` draws one 1-pixel min/max line per pixel column, which reads as a comb.
+- An audio part's waveform is one filled, anti-aliased outline through each pixel column's peaks: a 3-column
+  max, then a 5-column average, joined by quadratic curves through the midpoints between columns. Transients
+  keep their height. Silence shows as a hairline at the centre.
+- From the Big height each channel keeps its own half and the seam. Below it, the channels draw as one
+  combined envelope (the widest peak of any channel per column), not overlapping shapes.
+- Colour, alpha, waveform zoom, part gain, reverse, the trim preview and flattening at the area's edge are
+  unchanged. Variant B (an RMS core) was not chosen.

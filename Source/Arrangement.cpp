@@ -4595,24 +4595,98 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // D05 refinement: the waveform zoom scales the drawing only; peaks past the box are flattened at its edge.
         // D72: the part's gain scales it too, so the drawing shows the level it plays at.
         const auto zoom = static_cast<float>(owner.session.waveformZoom()) * gain;
-        const auto draw = [&](juce::Rectangle<int> into, int channel)
-        {
-            const juce::Graphics::ScopedSaveState clipped(g);
-            g.reduceClipRegion(into);
-            thumb->drawChannel(g, into, from, to, channel, zoom);
-        };
+        // Only the columns inside the clip are read and drawn.
+        const auto visible = box.getIntersection(g.getClipBounds());
+        if (visible.isEmpty()) return;
         g.setColour(ink);
         if (split && thumb->getNumChannels() >= 2)
         {
             // From the Big height upward each channel takes its own half, a faint seam between them.
             auto upper = box, lower = upper.removeFromBottom(box.getHeight() / 2);
-            draw(upper, 0);
-            draw(lower, 1);
+            fillSmoothWaveform(g, *thumb, upper, visible, from, to, 0, 1, zoom);
+            fillSmoothWaveform(g, *thumb, lower, visible, from, to, 1, 2, zoom);
             g.setColour(ink.withMultipliedAlpha(0.25f));
             g.fillRect(box.getX(), lower.getY(), box.getWidth(), 1);
             return;
         }
-        for (int channel = 0; channel < thumb->getNumChannels(); ++channel) draw(box, channel);
+        fillSmoothWaveform(g, *thumb, box, visible, from, to, 0, thumb->getNumChannels(), zoom);
+    }
+    // Waveform refinement (2026-11-14, Smooth Waveform board, variant A): one filled, anti-aliased outline
+    // through each pixel column's peaks instead of a 1-pixel min/max line per column. A 3-column max before a
+    // 5-column average smooths the edge and keeps transients at their height. Channels [first, last) share
+    // the area as one envelope; values are scaled by zoom and flattened at the area's edge.
+    static void fillSmoothWaveform(juce::Graphics& g, const juce::AudioThumbnail& thumb, juce::Rectangle<int> into,
+                                   juce::Rectangle<int> visible, double from, double to, int first, int last, float zoom)
+    {
+        constexpr int radius = 2;
+        const auto columns = into.getHorizontalRange().getIntersectionWith(visible.getHorizontalRange());
+        if (columns.isEmpty() || into.getHeight() < 2) return;
+        // Read a few columns past the visible ones so the smoothing at the clip edge matches its neighbours.
+        const auto readStart = std::max(into.getX(), columns.getStart() - radius - 1);
+        const auto readEnd = std::min(into.getRight(), columns.getEnd() + radius + 1);
+        const auto count = static_cast<size_t>(readEnd - readStart);
+        const auto secondsPerPixel = (to - from) / into.getWidth();
+        std::vector<float> high(count), low(count);
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto start = from + (static_cast<int>(i) + readStart - into.getX()) * secondsPerPixel;
+            float most = 0.0f, least = 0.0f;
+            for (int channel = first; channel < last; ++channel)
+            {
+                float lo = 0.0f, hi = 0.0f;
+                thumb.getApproximateMinMax(start, start + secondsPerPixel, channel, lo, hi);
+                most = std::max(most, hi);
+                least = std::min(least, lo);
+            }
+            high[i] = most;
+            low[i] = -least;
+        }
+        const auto smooth = [count](std::vector<float>& values)
+        {
+            std::vector<float> peaks(count);
+            for (size_t i = 0; i < count; ++i)
+                peaks[i] = std::max({ values[i > 0 ? i - 1 : i], values[i], values[std::min(count - 1, i + 1)] });
+            for (size_t i = 0; i < count; ++i)
+            {
+                const auto lo = i >= radius ? i - radius : 0, hi = std::min(count - 1, i + radius);
+                float sum = 0.0f;
+                for (auto k = lo; k <= hi; ++k) sum += peaks[k];
+                values[i] = sum / static_cast<float>(hi - lo + 1);
+            }
+        };
+        smooth(high);
+        smooth(low);
+        const auto mid = into.getY() + into.getHeight() * 0.5f;
+        const auto half = into.getHeight() * 0.5f;
+        const auto edge = [&](size_t i, bool upper)
+        {
+            const auto value = juce::jlimit(0.0f, 1.0f, (upper ? high[i] : low[i]) * zoom) * half;
+            // Silence still shows as a hairline across the centre.
+            return juce::Point<float>(static_cast<float>(readStart + static_cast<int>(i)) + 0.5f, upper ? mid - std::max(value, 0.25f) : mid + std::max(value, 0.25f));
+        };
+        juce::Path outline;
+        const auto trace = [&](bool upper)
+        {
+            // Quadratic segments through the midpoints between columns: a curve with no corners at the columns.
+            for (size_t n = 0; n < count; ++n)
+            {
+                const auto i = upper ? n : count - 1 - n;
+                const auto point = edge(i, upper);
+                if (n == 0)
+                {
+                    if (upper) outline.startNewSubPath(point);
+                    else outline.lineTo(point);
+                    continue;
+                }
+                if (n == count - 1) { outline.lineTo(point); continue; }
+                const auto next = edge(upper ? i + 1 : i - 1, upper);
+                outline.quadraticTo(point, (point + next) * 0.5f);
+            }
+        };
+        trace(true);
+        trace(false);
+        outline.closeSubPath();
+        g.fillPath(outline);
     }
     void paintAudioPart(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect, juce::Colour colour)
     {

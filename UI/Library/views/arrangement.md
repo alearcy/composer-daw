@@ -42,7 +42,11 @@ Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYY
 - An audio part keeps the part grammar: track-colour fill, the 11-px name top left in `foregroundFor(fill)`,
   the same 1-pixel selection outline as a MIDI part. The waveform replaces the notes, in `foregroundFor(fill)`
   at 75 %, in the area under the name. From the Big height (76) upward a stereo file shows each channel in
-  its own half with a faint seam (the same ink at 25 %); below that every channel draws over one area.
+  its own half with a faint seam (the same ink at 25 %); below that the channels draw as one combined
+  envelope. The waveform is a filled, anti-aliased outline through each pixel column's peaks (a 3-column max,
+  then a 5-column average, quadratic curves between columns), never per-pixel min/max lines; silence is a
+  hairline at the centre (smooth waveform refinement, [board](https://claude.ai/artifact/LrruWW7ssXFAu4AACZuzpf),
+  variant A).
 - **Missing file**: the track colour at 20 % with a 1-pixel outline in the track colour, no waveform, the
   `warning` glyph (11 px, `danger`), the name in `text` and " · Not found" in `danger`; from 34 px of height
   a second line "Plays silence · Relink Missing Audio…" in 10-px `secondary`.
