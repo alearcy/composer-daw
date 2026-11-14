@@ -100,6 +100,7 @@ te::AudioFadeCurve::Type crossfadeShape(te::AudioFadeCurve::Type shape) { return
 }
 
 //==============================================================================
+void ProjectSession::writeAudioFades(te::AudioClipBase& part, double in, double out) { writeFades(part, in, out); }
 void ProjectSession::describeFades(AudioPartView& view, const te::WaveAudioClip& part) const
 {
     const auto overlap = overlapOf(part);

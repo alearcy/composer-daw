@@ -100,6 +100,19 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
         // A render that has not started yet has done nothing.
         view.prepared = !view.preparing ? 1.0f : rendering ? juce::jlimit(0.0f, 1.0f, proxies.getProportionComplete(playback)) : 0.0f;
     }
+    // D72: a reversed part plays Tracktion's reversed copy of its file; until that is rendered the part is silent.
+    view.reversed = wave->getIsReversed();
+    view.gainDb = wave->getGainDB();
+    if (!view.missing && view.reversed && !view.preparing)
+    {
+        const auto reversedFile = wave->getAudioFile();
+        if (!reversedFile.isValid())
+        {
+            view.preparing = true;
+            const auto job = engine->getRenderManager().getRenderJobWithoutCreating(reversedFile);
+            view.prepared = job != nullptr ? juce::jlimit(0.0f, 1.0f, job->getCurrentTaskProgress()) : 0.0f;
+        }
+    }
     describeFades(view, *wave);
     return view;
 }

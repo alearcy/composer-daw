@@ -21,6 +21,7 @@
 #include "ArticulationDirections.h"
 #include "RetrospectiveCapture.h"
 #include "AudioMedia.h"
+#include "AudioAnalysis.h"
 #include "MidiTakes.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <vector>
@@ -1439,6 +1440,10 @@ public:
         double stretch = 1;
         bool preparing = false;
         float prepared = 0; // 0…1 while preparing
+        // D72: the visible region plays backwards (Tracktion renders a reversed copy; preparing until it exists),
+        // and the part's gain in dB (Normalise; 0 = unity).
+        bool reversed = false;
+        double gainDb = 0;
     };
     std::optional<AudioPartView> audioPart(const juce::ValueTree&) const;
     // D70: an audio part's view as moving `moving` by trackOffset tracks and beatOffset beats would leave it: its
@@ -1489,6 +1494,26 @@ public:
     // Reset Stretch: the given audio parts back to 100 %, start fixed, fades scaled back, clamped to the file.
     juce::Result resetStretch(const std::vector<juce::ValueTree>& parts);
     bool canResetStretch(const std::vector<juce::ValueTree>& parts) const;
+    // D72 reverse, part gain, normalise and strip silence. Non-destructive: the files in Audio/ never change. Each
+    // edit is one undo step; MIDI and missing parts among `parts` are ignored.
+    // An online audio part is among them and nothing is recording.
+    bool canProcessAudioParts(const std::vector<juce::ValueTree>& parts) const;
+    // Flips each part: its visible region plays backwards (the offset mirrors into the reversed file); position,
+    // length, fades, stretch and gain stay.
+    juce::Result reverseAudioParts(const std::vector<juce::ValueTree>& parts);
+    // The online audio parts among `parts`, in arrangement order, with what each plays of its original file.
+    std::vector<std::pair<juce::ValueTree, audioAnalysis::Region>> audioAnalysisRegions(const std::vector<juce::ValueTree>& parts) const;
+    // Normalise: sets each part's gain (dB, clamped to Tracktion's −100 … +24 dB), replacing the one it had.
+    juce::Result setAudioPartGains(const std::vector<std::pair<juce::ValueTree, double>>& gains);
+    juce::Result resetAudioPartGain(const std::vector<juce::ValueTree>& parts);
+    bool canResetAudioPartGain(const std::vector<juce::ValueTree>& parts) const;
+    // Strip silence: each part becomes its kept pieces (part-local seconds) at their timeline positions; the first
+    // and last piece keep the part's own fade at the part's edges, every new edge gets fadeIn / fadeOut. No kept
+    // piece removes the part; a piece covering the whole part leaves it unchanged.
+    struct StripPlan { juce::ValueTree part; std::vector<juce::Range<double>> kept; };
+    juce::Result stripSilence(const std::vector<StripPlan>&, double fadeIn, double fadeOut);
+    // The application's settings file (never a document): the D72 call-outs' last values.
+    juce::PropertiesFile& applicationSettings() const;
     // D70 Settings › Editing: a 5 ms fade on every audio part edge that has none, in playback and render.
     // An application setting: never in the document or its undo history.
     bool antiClickFades() const;
@@ -1970,6 +1995,8 @@ private:
     void reconcileCrossfades();
     void adoptCrossfades(tracktion::Edit&);
     void describeFades(AudioPartView&, const tracktion::WaveAudioClip&) const;
+    // D70's fade writer: both fades fitted to the part, without Tracktion's proportional rescale.
+    static void writeAudioFades(tracktion::AudioClipBase&, double in, double out);
     // D05: tempo and meter edits keep audio parts in real time; restores what Tracktion's remap moved.
     struct AudioTimeLock
     {

@@ -172,6 +172,11 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
         case Icon::trackAudio:
             p.startNewSubPath(1.4f, 10); p.lineTo(3.6f, 10); p.lineTo(5, 5.7f); p.lineTo(7.1f, 14.3f); p.lineTo(9.3f, 2.9f);
             p.lineTo(11.4f, 15.7f); p.lineTo(13.6f, 7.1f); p.lineTo(15, 10); p.lineTo(18.6f, 10); break;
+        // D72: an arrow running back to a start bar: a reversed audio part's badge.
+        case Icon::reverse:
+            p.startNewSubPath(17.6f, 10); p.lineTo(4, 10);
+            p.startNewSubPath(8, 5.2f); p.lineTo(3.2f, 10); p.lineTo(8, 14.8f);
+            p.startNewSubPath(1.6f, 4.4f); p.lineTo(1.6f, 15.6f); break;
         case Icon::chord:
             solid.addEllipse(4, 13, 6, 4); solid.addEllipse(4, 8.5f, 6, 4); solid.addEllipse(4, 4, 6, 4);
             p.startNewSubPath(10, 15); p.lineTo(10, 2); break;

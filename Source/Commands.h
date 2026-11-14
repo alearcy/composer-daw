@@ -162,7 +162,10 @@ enum ID
     fadeOutLinear, fadeOutConvex, fadeOutConcave, fadeOutSCurve,
     crossfadeEqualPower, crossfadeEqualGain, antiClickFades,
     // D71: part-edge time stretch; the stretch itself is a gesture.
-    resetStretch
+    resetStretch,
+    // D72: reverse, normalise, part gain and strip silence on audio parts. The audio part menu dispatches the ids
+    // from fadeInToPlayhead to stripSilence as one range (Arrangement::performPartAction): keep them contiguous.
+    reverseAudio, normaliseAudio, resetPartGain, stripSilence
 };
 }
 

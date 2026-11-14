@@ -22,7 +22,8 @@ search, warning (D88: a triangle with its mark, drawn in `danger` for a quaranti
 crossed out, a view-preset-hidden track shown by a search), triplet and dotted (D102: a bracket over
 a 3, and a note with its dot — the feel toggles of the MIDI functions drawer and step input), trackMidi
 and trackAudio (D100: a keyboard with two black keys and a waveform stroke, the track kind leading the
-name in a track header, drawn in `secondary`; never a lamp).
+name in a track header, drawn in `secondary`; never a lamp), and reverse (D72: an arrow running back to a start
+bar, the reversed audio part's name-row badge in the part's ink at 75 %, 11 px).
 `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
 
 ## Metrics

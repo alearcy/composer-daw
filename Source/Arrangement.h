@@ -8,6 +8,7 @@
 
 namespace composer
 {
+class AudioProcessView;
 class ChordLane;
 class ChordWriter;
 class Arrangement : public juce::Component
@@ -97,6 +98,20 @@ public:
     // D05 refinement: the waveform zoom, one drawing scale for every audio part (never a gain). The glyph in
     // the scroll-bar corner opens the call-out; the setter clamps, repaints and updates the glyph.
     void showWaveformZoom();
+    // D72 boards 2-3: the Normalise and Strip Silence call-outs on the selected audio parts, hung from the first of
+    // them in time. While Strip Silence is open the arrangement previews its pieces on every analysed part.
+    void showNormalise();
+    void showStripSilence();
+    bool audioProcessOpen() const { return processBox != nullptr; }
+    AudioProcessView* audioProcessView() const;
+    // "Cello take 3.wav · Reversed · Stretch 125 % · Gain +4.2 dB"; empty without a badge.
+    juce::String audioPartTooltip(const juce::ValueTree& part) const;
+    struct StripPreview
+    {
+        std::vector<std::pair<juce::ValueTree, std::vector<juce::Range<double>>>> parts; // part-local seconds kept
+        double thresholdDb = -50;
+    };
+    const std::optional<StripPreview>& stripSilencePreview() const { return stripPreview; }
     void setWaveformZoom(double factor);
     juce::Button& waveformZoomControl() { return waveformZoomButton; }
     // The open call-out's view, for checks; null when closed.
@@ -191,6 +206,7 @@ private:
     friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
     friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
     friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
+    friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
     bool audioTrimBandAt(juce::Point<float>) const;
@@ -289,7 +305,9 @@ private:
         fitWidthButton { style::Icon::fitWidth, "Fit arrangement width" },
         fitHeightButton { style::Icon::fitHeight, "Fit arrangement height" };
     style::ToolButton waveformZoomButton { style::Icon::trackAudio, "Waveform zoom" };
-    juce::Component::SafePointer<juce::CallOutBox> waveformZoomBox;
+    juce::Component::SafePointer<juce::CallOutBox> waveformZoomBox, processBox;
+    std::optional<StripPreview> stripPreview;
+    void launchAudioProcess(std::unique_ptr<juce::Component>, const std::vector<std::pair<juce::ValueTree, audioAnalysis::Region>>&);
     void updateWaveformZoomButton();
     juce::ComboBox noteLengthBox;
     ShapeMenuButton shapeMenu;

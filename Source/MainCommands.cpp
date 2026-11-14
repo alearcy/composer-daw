@@ -1213,6 +1213,19 @@ void MainComponent::initialiseCommands()
     add(command::resetStretch, "Reset Stretch", "Arrangement", "Play the selected stretched audio parts at their original speed again (100 %), start fixed", {},
         [this, fades] { fades(session.resetStretch(session.selectedArrangementParts())); },
         [this, audioEditable] { return audioEditable() && session.canResetStretch(session.selectedArrangementParts()); });
+    // D72: non-destructive processing of the selected audio parts; the call-outs measure before they apply.
+    const auto processable = [this, audioEditable] { return audioEditable() && session.canProcessAudioParts(session.selectedArrangementParts()); };
+    add(command::reverseAudio, "Reverse", "Arrangement", "Play each selected audio part's visible region backwards; again plays it forwards", {},
+        [this, fades] { fades(session.reverseAudioParts(session.selectedArrangementParts())); }, processable);
+    add(command::normaliseAudio, juce::String::fromUTF8("Normalise…"), "Arrangement",
+        "Set the gain of the selected audio parts so their peak or loudness reaches a target; the files are unchanged", {},
+        [this] { arrangement.showNormalise(); }, [this, processable] { return processable() && !arrangement.audioProcessOpen(); });
+    add(command::resetPartGain, "Reset Part Gain", "Arrangement", "Return the selected audio parts to 0 dB", {},
+        [this, fades] { fades(session.resetAudioPartGain(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canResetAudioPartGain(session.selectedArrangementParts()); });
+    add(command::stripSilence, juce::String::fromUTF8("Strip Silence…"), "Arrangement",
+        "Split the selected audio parts into their sounding pieces and remove the silence between them", {},
+        [this] { arrangement.showStripSilence(); }, [this, processable] { return processable() && !arrangement.audioProcessOpen(); });
     add(command::crossfadeSelectedParts, "Crossfade Selected Parts", "Arrangement",
         "Crossfade selected audio parts that touch or overlap on a track; touching parts overlap by 20 ms", {},
         [this, fades] { fades(session.crossfadeAudioParts(session.selectedArrangementParts())); },

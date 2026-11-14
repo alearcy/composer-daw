@@ -219,6 +219,7 @@ their own cursors; Control over a part's edge band shows the kit's stretch curso
   undo step and never dirties the document unless stated.
 - Context menus are short projections of the command registry; command search covers discovery.
   Never hide frequent editing behind deep menu trees.
+- Numeric parameters are [value sliders](components/fader.md#value-slider): drag, ⇧-drag fine, double-click the value to type it, double-click the travel to reset. Never a bare input field for a number (composer, 2026-11-13).
 - Native text fields keep native editing (selection, clipboard, IME).
 - OS window chrome, native file dialogs and plugin-owned editors are never restyled.
 

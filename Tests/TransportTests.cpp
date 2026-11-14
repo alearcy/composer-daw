@@ -38,6 +38,7 @@ void checkTrackKindPlayback();
 void checkAudioEditingPlayback();
 void checkAudioFadePlayback();
 void checkStretchPlayback();
+void checkAudioProcessPlayback();
 void checkPlaybackStartup();
 #include "TapTempoChecks.h"
 #include "ConductorChecks.h"
@@ -469,6 +470,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--stretch")
         {
             checkStretchPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-process")
+        {
+            checkAudioProcessPlayback();
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--track-kinds")

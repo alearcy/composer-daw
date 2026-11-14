@@ -21,6 +21,7 @@
 #include "PluginList.h"
 #include "AudioFileList.h"
 #include "AudioImportViews.h"
+#include "AudioProcessViews.h"
 #include "AudioMedia.h"
 #include "MonitorButtonState.h"
 #include "TrackFilter.h"
@@ -46,7 +47,7 @@ juce::KeyPress partShortcut(int action)
     }
 }
 }
-struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTarget, juce::FileDragAndDropTarget, juce::ChangeListener
+struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTarget, juce::FileDragAndDropTarget, juce::ChangeListener, juce::TooltipClient
 {
     explicit Timeline(Arrangement& a)
         : lane(a.session, a.session.viewZoom().arrangementPixelsPerBeat, rulerBase),
@@ -4570,13 +4571,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         return juce::String(ms / 3600000) + ":" + juce::String((ms / 60000) % 60).paddedLeft('0', 2) + ":"
              + juce::String((ms / 1000) % 60).paddedLeft('0', 2) + "." + juce::String(ms % 1000).paddedLeft('0', 3);
     }
-    void paintWaveform(juce::Graphics& g, juce::Rectangle<float> area, const juce::File& file, double from, double to, juce::Colour ink, bool split)
+    void paintWaveform(juce::Graphics& g, juce::Rectangle<float> area, const juce::File& file, double from, double to, juce::Colour ink, bool split,
+                       float gain = 1.0f, bool flipped = false)
     {
         auto* thumb = thumbnailFor(file);
         if (thumb == nullptr || thumb->getTotalLength() <= 0 || to <= from || area.getHeight() < 2) return;
         const auto box = area.toNearestInt();
+        const juce::Graphics::ScopedSaveState mirrored(g);
+        // D72: a reversed part draws its file region right to left.
+        if (flipped) g.addTransform(juce::AffineTransform::scale(-1.0f, 1.0f).translated(static_cast<float>(box.getX() * 2 + box.getWidth()), 0.0f));
         // D05 refinement: the waveform zoom scales the drawing only; peaks past the box are flattened at its edge.
-        const auto zoom = static_cast<float>(owner.session.waveformZoom());
+        // D72: the part's gain scales it too, so the drawing shows the level it plays at.
+        const auto zoom = static_cast<float>(owner.session.waveformZoom()) * gain;
         const auto draw = [&](juce::Rectangle<int> into, int channel)
         {
             const juce::Graphics::ScopedSaveState clipped(g);
@@ -4637,9 +4643,66 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             from += owner.session.secondsAtBeat(part.start) - view->startSeconds;
         const auto to = from + owner.session.secondsAtBeat(part.start + part.length) - owner.session.secondsAtBeat(part.start);
         const int row = rowOfTrack(part.track);
-        paintWaveform(g, previewBounds(rect), view->file, from / view->stretch, to / view->stretch,
-                      ink.withAlpha(view->preparing ? 0.41f : 0.75f), row >= 0 && height(row) >= trackHeight::presets[3]);
+        const bool split = row >= 0 && height(row) >= trackHeight::presets[3];
+        paintPartWaveform(g, previewBounds(rect), *view, from, to, ink.withAlpha(view->preparing ? 0.41f : 0.75f), split);
+        paintStripPreview(g, part, rect, *view, split);
         paintFades(g, part, rect, colour);
+    }
+    // The part's own region of its file, from..to in the part's (stretched) time: D71 divides by the stretch, D72
+    // mirrors a reversed part into its original file and draws it flipped, and scales the drawing by its gain.
+    void paintPartWaveform(juce::Graphics& g, juce::Rectangle<float> area, const ProjectSession::AudioPartView& view, double from, double to,
+                           juce::Colour ink, bool split)
+    {
+        auto fileFrom = from / view.stretch, fileTo = to / view.stretch;
+        if (view.reversed)
+        {
+            const auto whole = view.sourceSeconds / view.stretch;
+            std::tie(fileFrom, fileTo) = std::pair { whole - fileTo, whole - fileFrom };
+        }
+        paintWaveform(g, area, view.file, fileFrom, fileTo, ink, split, static_cast<float>(audioAnalysis::dbToGain(view.gainDb)), view.reversed);
+    }
+    // D72 board 3: while the Strip silence call-out is open, every previewed part dims what would go with the canvas
+    // at 60 %, marks each new piece edge with a 1-px capLight line and draws the threshold as a dashed accent pair.
+    void paintStripPreview(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect, const ProjectSession::AudioPartView& view, bool split)
+    {
+        if (!owner.stripPreview) return;
+        const auto found = std::find_if(owner.stripPreview->parts.begin(), owner.stripPreview->parts.end(),
+                                        [&](const auto& entry) { return entry.first == part.identity; });
+        if (found == owner.stripPreview->parts.end()) return;
+        const auto xAt = [&](double partSeconds)
+        {
+            return static_cast<float>(labelWidth + owner.session.beatAtSeconds(view.startSeconds + partSeconds) * scale);
+        };
+        const auto& kept = found->second;
+        std::vector<juce::Range<double>> gone;
+        double from = 0;
+        for (const auto& piece : kept)
+        {
+            if (piece.getStart() > from) gone.push_back({ from, piece.getStart() });
+            from = piece.getEnd();
+        }
+        if (from < view.lengthSeconds) gone.push_back({ from, view.lengthSeconds });
+        if (kept.size() == 1 && audioAnalysis::keepsWhole(kept, view.lengthSeconds)) gone.clear();
+        g.setColour(palette::canvas.withAlpha(0.6f));
+        for (const auto& r : gone) g.fillRect(juce::Rectangle<float>::leftTopRightBottom(xAt(r.getStart()), rect.getY(), xAt(r.getEnd()), rect.getBottom()));
+        g.setColour(style::colours::capLight);
+        for (const auto& piece : kept)
+            for (const auto t : { piece.getStart(), piece.getEnd() })
+                if (t > 1.0e-6 && t < view.lengthSeconds - 1.0e-6) g.fillRect(xAt(t) - 0.5f, rect.getY(), 1.0f, rect.getHeight());
+        // The threshold as the waveform draws it: the same zoom and gain, around each channel's centre.
+        const auto area = previewBounds(rect);
+        const auto level = static_cast<float>(audioAnalysis::dbToGain(owner.stripPreview->thresholdDb + view.gainDb) * owner.session.waveformZoom());
+        auto* thumb = thumbnailFor(view.file);
+        const bool halves = split && thumb != nullptr && thumb->getNumChannels() >= 2;
+        g.setColour(palette::accent);
+        for (int channel = 0; channel < (halves ? 2 : 1); ++channel)
+        {
+            const auto box = halves ? (channel == 0 ? area.withHeight(area.getHeight() / 2) : area.withTrimmedTop(area.getHeight() / 2)) : area;
+            const auto half = std::min(box.getHeight() / 2, box.getHeight() / 2 * level);
+            for (const auto y : { box.getCentreY() - half, box.getCentreY() + half })
+                for (float x = rect.getX(); x < rect.getRight(); x += 7.0f)
+                    g.fillRect(x, y - 0.5f, std::min(4.0f, rect.getRight() - x), 1.0f);
+        }
     }
     void paintTrimmedAway(juce::Graphics& g, const PartInfo& part, juce::Colour colour)
     {
@@ -4653,9 +4716,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(rect.toNearestInt());
             const auto from = view->offsetSeconds;
-            paintWaveform(g, previewBounds(rect), view->file, from / view->stretch,
-                          (from + owner.session.secondsAtBeat(trimPreview) - owner.session.secondsAtBeat(part.start)) / view->stretch,
-                          colour.withAlpha(0.55f), false);
+            paintPartWaveform(g, previewBounds(rect), *view, from,
+                              from + owner.session.secondsAtBeat(trimPreview) - owner.session.secondsAtBeat(part.start), colour.withAlpha(0.55f), false);
         }
     }
     juce::ValueTree trimmingPart;
@@ -4881,18 +4943,42 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                            const std::optional<ProjectSession::AudioPartView>& view)
     {
         g.setColour(ink);
-        const bool badged = view && std::abs(view->stretch - 1.0) > 1.0e-6;
-        const auto badge = badged ? juce::String::fromUTF8("↔ ") + juce::String(juce::roundToInt(view->stretch * 100.0)) + " %" : juce::String();
+        // After the name, in this order: D72's reversed glyph, D71's stretch ratio, D72's gain. Badges drop from the
+        // right once fewer than 24 px of row would remain for the name, which ellipsises first.
+        struct Badge { juce::String text; float width; };
+        std::vector<Badge> badges;
         const auto font = g.getCurrentFont();
-        const auto badgeWidth = badged ? juce::GlyphArrangement::getStringWidth(font, badge) + 2.0f : 0.0f;
-        if (!badged || caption.getWidth() < badgeWidth + 24.0f)
+        if (view && view->reversed) badges.push_back({ {}, 11.0f });
+        if (view && std::abs(view->stretch - 1.0) > 1.0e-6)
+        {
+            const auto text = juce::String::fromUTF8("↔ ") + juce::String(juce::roundToInt(view->stretch * 100.0)) + " %";
+            badges.push_back({ text, juce::GlyphArrangement::getStringWidth(font, text) + 2.0f });
+        }
+        if (view && std::abs(view->gainDb) >= 0.05)
+        {
+            const auto text = gainText(view->gainDb);
+            badges.push_back({ text, juce::GlyphArrangement::getStringWidth(font, text) + 2.0f });
+        }
+        const auto badgesWidth = [&badges] { float w = 0; for (const auto& b : badges) w += b.width + 6.0f; return w; };
+        while (!badges.empty() && caption.getWidth() < badgesWidth() + 24.0f) badges.pop_back();
+        if (badges.empty())
             g.drawText(name, caption.toNearestInt(), juce::Justification::centredLeft);
         else
         {
-            const auto nameWidth = std::min(caption.getWidth() - badgeWidth - 6.0f, juce::GlyphArrangement::getStringWidth(font, name) + 2.0f);
+            const auto nameWidth = std::min(caption.getWidth() - badgesWidth(), juce::GlyphArrangement::getStringWidth(font, name) + 2.0f);
             g.drawText(name, caption.withWidth(nameWidth).toNearestInt(), juce::Justification::centredLeft, true);
-            g.setColour(ink.withAlpha(0.75f));
-            g.drawText(badge, caption.withTrimmedLeft(nameWidth + 6.0f).withWidth(badgeWidth).toNearestInt(), juce::Justification::centredLeft, false);
+            auto x = caption.getX() + nameWidth + 6.0f;
+            for (const auto& b : badges)
+            {
+                const auto box = juce::Rectangle<float>(x, caption.getY(), b.width, caption.getHeight());
+                if (b.text.isEmpty()) style::drawIcon(g, style::Icon::reverse, box.withSizeKeepingCentre(11, 11), ink.withAlpha(0.75f));
+                else
+                {
+                    g.setColour(ink.withAlpha(0.75f));
+                    g.drawText(b.text, box.toNearestInt(), juce::Justification::centredLeft, false);
+                }
+                x += b.width + 6.0f;
+            }
         }
         if (view && view->preparing)
         {
@@ -4904,6 +4990,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.setColour(ink);
             g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * view->prepared), 1.0f);
         }
+    }
+    // "+4.2 dB", "−3.0 dB": one decimal, a true minus sign.
+    static juce::String gainText(double db)
+    {
+        const auto tenth = std::round(db * 10.0) / 10.0;
+        return (tenth < 0 ? juce::String::fromUTF8("−") : juce::String("+")) + juce::String(std::abs(tenth), 1) + " dB";
+    }
+    // D72: an audio part's tooltip spells out its badges.
+    juce::String getTooltip() override
+    {
+        const auto part = partAt(getMouseXYRelative().toFloat());
+        return part && part->audio ? owner.audioPartTooltip(part->identity) : juce::String();
     }
     juce::String barsLength(double startBeat, double beats) const
     {
@@ -5808,6 +5906,92 @@ void Arrangement::showWaveformZoom()
     box.setLookAndFeel(&getLookAndFeel());
     waveformZoomBox = &box;
 }
+juce::String Arrangement::audioPartTooltip(const juce::ValueTree& identity) const
+{
+    const auto view = session.audioPart(identity);
+    if (!view || view->missing) return {};
+    const auto name = session.partName(identity);
+    auto text = name;
+    if (view->reversed) text << juce::String::fromUTF8(" · Reversed");
+    if (std::abs(view->stretch - 1.0) > 1.0e-6) text << juce::String::fromUTF8(" · Stretch ") << juce::roundToInt(view->stretch * 100.0) << " %";
+    if (std::abs(view->gainDb) >= 0.05) text << juce::String::fromUTF8(" · Gain ") << Timeline::gainText(view->gainDb);
+    return text == name ? juce::String() : text;
+}
+AudioProcessView* Arrangement::audioProcessView() const
+{
+    return processBox != nullptr ? dynamic_cast<AudioProcessView*>(processBox->getChildComponent(0)) : nullptr;
+}
+void Arrangement::launchAudioProcess(std::unique_ptr<juce::Component> view, const std::vector<std::pair<juce::ValueTree, audioAnalysis::Region>>& regions)
+{
+    // Hung from the part that starts first; one scrolled out of view leaves the call-out over the timeline.
+    std::optional<PartInfo> anchor;
+    for (const auto& part : session.parts())
+        for (const auto& entry : regions)
+            if (part.identity == entry.first && (!anchor || part.start < anchor->start)) anchor = part;
+    auto area = timeline->getScreenBounds().withSizeKeepingCentre(1, 1);
+    if (anchor)
+    {
+        const auto local = timeline->bounds(*anchor).toNearestInt().getIntersection(timeline->getLocalBounds());
+        if (!local.isEmpty()) area = timeline->localAreaToGlobal(local.withWidth(std::min(local.getWidth(), 120)));
+    }
+    auto& box = juce::CallOutBox::launchAsynchronously(std::move(view), area, nullptr);
+    box.setLookAndFeel(&getLookAndFeel());
+    processBox = &box;
+}
+void Arrangement::showNormalise()
+{
+    if (processBox != nullptr) return;
+    const auto regions = session.audioAnalysisRegions(session.selectedArrangementParts());
+    if (regions.empty()) return;
+    std::vector<juce::String> names;
+    for (const auto& entry : regions) names.push_back(session.partName(entry.first));
+    auto view = std::make_unique<NormaliseView>(regions, names, audioAnalysis::loadNormalise(session.applicationSettings()));
+    juce::Component::SafePointer<Arrangement> safe(this);
+    view->onSettings = [safe](const audioAnalysis::NormaliseSettings& s) { if (safe) audioAnalysis::save(safe->session.applicationSettings(), s); };
+    view->onApply = [safe](std::vector<std::pair<juce::ValueTree, double>> gains)
+    {
+        if (!safe) return;
+        const auto result = safe->session.setAudioPartGains(gains);
+        if (result.failed() && safe->onError) safe->onError(result.getErrorMessage());
+        safe->refresh();
+        if (safe->onChanged) safe->onChanged();
+    };
+    launchAudioProcess(std::move(view), regions);
+}
+void Arrangement::showStripSilence()
+{
+    if (processBox != nullptr) return;
+    const auto regions = session.audioAnalysisRegions(session.selectedArrangementParts());
+    if (regions.empty()) return;
+    std::vector<juce::String> names;
+    for (const auto& entry : regions) names.push_back(session.partName(entry.first));
+    auto view = std::make_unique<StripSilenceView>(regions, names, audioAnalysis::loadStrip(session.applicationSettings()));
+    juce::Component::SafePointer<Arrangement> safe(this);
+    view->onSettings = [safe](const audioAnalysis::StripSettings& s) { if (safe) audioAnalysis::save(safe->session.applicationSettings(), s); };
+    view->onPreview = [safe](std::optional<std::pair<std::vector<ProjectSession::StripPlan>, double>> preview)
+    {
+        if (!safe) return;
+        if (!preview) safe->stripPreview.reset();
+        else
+        {
+            StripPreview next;
+            next.thresholdDb = preview->second;
+            for (auto& plan : preview->first) next.parts.emplace_back(plan.part, plan.kept);
+            safe->stripPreview = std::move(next);
+        }
+        safe->timeline->repaint();
+    };
+    view->onApply = [safe](std::vector<ProjectSession::StripPlan> plans, double fadeIn, double fadeOut)
+    {
+        if (!safe) return;
+        safe->stripPreview.reset();
+        const auto result = safe->session.stripSilence(plans, fadeIn, fadeOut);
+        if (result.failed() && safe->onError) safe->onError(result.getErrorMessage());
+        safe->refresh();
+        if (safe->onChanged) safe->onChanged();
+    };
+    launchAudioProcess(std::move(view), regions);
+}
 bool Arrangement::fitActive(int id) const
 {
     const auto width = id == command::fitArrangementWidth;
@@ -6553,6 +6737,12 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         menu.addSeparator();
         addCommand(menu, command::resetStretch, "Reset Stretch"); // D71
         menu.addSeparator();
+        // D72 board 4: reverse, normalise, part gain and strip silence in their own group.
+        addCommand(menu, command::reverseAudio, "Reverse");
+        addCommand(menu, command::normaliseAudio, juce::String::fromUTF8("Normalise…"));
+        addCommand(menu, command::resetPartGain, "Reset Part Gain");
+        addCommand(menu, command::stripSilence, juce::String::fromUTF8("Strip Silence…"));
+        menu.addSeparator();
     }
     else if (identity.isValid())
     {
@@ -6650,7 +6840,8 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action == 6) renamePart(identity);
     if (action == 7 && onCommand) onCommand(command::splitChordIntoTracks); // D68: the selection showPartMenu made
     if (action == 8 && onCommand) onCommand(command::quantisePitchToScale); // D69
-    if (action >= command::fadeInToPlayhead && action <= command::antiClickFades && onCommand) { onCommand(action); return; } // D70
+    // The audio part menu's registry rows: D70 fades, D71 Reset Stretch, D72 Reverse … Strip Silence (contiguous ids).
+    if (action >= command::fadeInToPlayhead && action <= command::stripSilence && onCommand) { onCommand(action); return; }
     if (action >= 9 && action <= 13 && onCommand) // D102
         onCommand(action == 9 ? command::midiQuantize : action == 10 ? command::midiHumanize
                   : action == 11 ? command::midiTranspose : action == 12 ? command::midiNoteOperator : command::midiStrum);

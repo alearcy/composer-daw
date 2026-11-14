@@ -131,6 +131,25 @@ Approved boards: [D71 Part-Edge Stretch](https://claude.ai/artifact/MunZusFeJH89
 - The audio part menu adds **Reset Stretch** in its own group after the fade shape submenus, a registry command
   with its live binding (none by default), disabled unless a selected audio part is stretched.
 
+## Reverse, part gain, normalise and strip silence (D72)
+Approved boards: [D72 Strip Silence, Normalise, Reverse](https://claude.ai/artifact/WVbhEKQzLmSgenbcg1M35P).
+Snapshots: `snapshots/audio-reverse.png`, `audio-gain-badges.png`, `strip-silence-preview.png` (the call-outs:
+[callout](../components/callout.md)).
+- **Reversed**: the part's waveform draws its file region right to left; fades stay on the edges they were on.
+  While Tracktion renders the reversed copy the part shows the D71 preparing bar and its waveform at 41 % ink.
+- **Gain**: the waveform draws scaled by the part's gain, on top of the waveform zoom (peaks past a channel area
+  flatten at its edge); 0 dB draws as before.
+- **Badges** after the name, in the part's ink at 75 %, 6 px apart, in this order: the kit `reverse` glyph
+  (11 px), D71's `↔ 125 %`, the gain (`+4.2 dB`, `−6.0 dB`, one decimal, a true minus). The name ellipsises first;
+  badges then drop from the right (gain, stretch, reversed) once fewer than 24 px of row would remain.
+- **Tooltip**: an audio part with a badge names them all: "Cello take 3.wav · Reversed · Stretch 125 % · Gain +4.2 dB".
+- **Strip preview** (while the Strip Silence call-out is open): what would go is dimmed with `canvas` at 60 %, each
+  new piece edge is a 1-px `capLight` line across the part, and the threshold is a dashed 1-px `accent` pair around
+  each channel's centre, scaled like the waveform (zoom and gain). The document does not change until Strip.
+- The audio part menu adds **Reverse**, **Normalise…**, **Reset Part Gain**, **Strip Silence…** in their own group
+  after Reset Stretch, registry commands with their live bindings (none by default); Reset Part Gain is disabled
+  unless a selected audio part has a gain.
+
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse
 is view state.
