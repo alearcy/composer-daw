@@ -207,6 +207,7 @@ private:
     friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
     friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
     friend struct SlipUIChecks; // D104: the Cmd + Option slip, its ghosts, readout and snapshots
+    friend struct SampleZoomChecks; // D105: the axis window, sample drawing and sample snap
     friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
@@ -220,6 +221,9 @@ private:
     ImportProgressView& importProgressView() { return importProgress; }
     double timelineScale() const;
     float timelineX(double beat) const;
+    // D105: the view's left edge in whole-arrangement pixels (beat b at labelWidth + b × scale), and a scroll to it.
+    double horizontalView() const;
+    void scrollHorizontally(double wholeArrangementX);
     bool audioThumbnailsReady() const;
     // D70 check hooks: the handle and Option-drag targets under a point, and the dragged fade's length.
     bool fadeHandleAt(juce::Point<float>) const;
@@ -277,7 +281,10 @@ private:
     Fit fitState(bool width, const std::vector<juce::String>& tracks = {}) const;
     juce::ValueTree trackWithId(const juce::String&) const;
     std::vector<int> fitHeightRows() const;
-    void setScale(double pixelsPerBeat, int viewX);
+    void setScale(double pixelsPerBeat, double view);
+    // D105: sizes the axis window around `view` (whole-arrangement pixels) and scrolls to it.
+    void layoutAxis(double view);
+    bool layingAxis = false;
     bool restoreFit(int command);
     void addTrackNow();
     void addPartNow();

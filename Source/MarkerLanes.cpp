@@ -100,11 +100,12 @@ void MarkerLanes::setScale(double pixelsPerBeat)
     if (editor.isVisible()) finishEdit(false);
     repaint();
 }
-void MarkerLanes::setView(int width, int x)
+void MarkerLanes::setView(int width, int x, double offset)
 {
-    if (labelWidth == width && viewX == x) return;
+    if (labelWidth == width && viewX == x && axisOffset == offset) return;
     labelWidth = width;
     viewX = x;
+    axisOffset = offset;
     if (editor.isVisible()) finishEdit(false);
     repaint();
 }

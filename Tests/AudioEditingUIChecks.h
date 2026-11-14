@@ -274,6 +274,18 @@ struct AudioEditingUIChecks
                     && !main.commands.enabled(command::waveformZoomReset) && main.commands.enabled(command::waveformZoom),
                     "D05 UI: at x1 only In and the call-out are available");
             loadWaveforms(main);
+            {
+                // A finished waveform is saved, so the next open reads it back instead of the whole file.
+                const auto saved = directory.getChildFile("AudioEditingUI/Temporary/thumbnails");
+                for (int i = 0; i < 100 && saved.getNumberOfChildFiles(juce::File::findFiles, "thumbnail_*.thumb") == 0; ++i) pump(10);
+                require(saved.getNumberOfChildFiles(juce::File::findFiles, "thumbnail_*.thumb") > 0, "D05 UI: finished waveforms are saved in the engine's thumbnails folder");
+                juce::Component target;
+                const auto shown = session.audioPart(audioOn(session, tempTrack).front().identity)->file;
+                const auto reopened = session.createWaveformThumbnail(shown, target);
+                for (int i = 0; i < 10 && reopened->getTotalLength() <= 0; ++i) pump(10);
+                require(reopened->isFullyLoaded() && reopened->getTotalLength() > 1.0,
+                        "D05 UI: a reopened file draws from its saved waveform within 100 ms");
+            }
             const auto rows = rowsArea(main, { tempTrack, celloTrack, roomTrack });
             const auto before = main.arrangement.createComponentSnapshot(rows);
             const auto missingBefore = main.arrangement.createComponentSnapshot(rowsArea(main, { roomTrack }));

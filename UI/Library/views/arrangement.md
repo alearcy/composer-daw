@@ -166,6 +166,28 @@ No mockup (waived by the composer); every visual reuses an existing one. Snapsho
   (audio) or the part's start (MIDI's first event) stops it, "· grid" with Shift, which lights the grid line the
   grabbed point snapped to in `accent` as D71 does. Escape cancels.
 
+## Sample zoom (D105)
+Mockup: https://claude.ai/artifact/AcwED72hqk1mM1NRAivNJ2 (approved 2026-11-14). Snapshots:
+`snapshots/sample-zoom-dots.png`, `sample-zoom-peaks.png`, `sample-zoom-split.png`.
+- **Depth**: the horizontal zoom reaches 384 000 px per beat (16 px per sample at 48 kHz, 120 bpm). The axis is a
+  window of at most 4 194 304 px that moves with the view, so positions stay exact three hours in; the
+  [scroll bars](../components/scroll-zoom-bars.md) span the whole arrangement.
+- **Waveform**: from 256 samples per pixel up, the saved overview as before; from 1 to 256, the same filled shape
+  from the file's own peaks (a 5-column max keeps a single-sample click at full height); below 1 sample per pixel, a
+  1.25-px line through the samples in the waveform ink, a 0.5-px zero hairline at 37 % of the ink, and a 2.25-px
+  dot on each sample once samples are 6 px apart. Stereo halves draw one line each; the combined area draws the
+  channels' mean.
+- **Sample snap**: once a sample is 2 px wide, audio trims, resizes, moves, splits, slips, fade ends and edge
+  stretches land on whole samples of the project clock; Alt frees them (the slip's Shift still snaps to the grid);
+  MIDI keeps its grid.
+- **Readouts**: the trim chip adds the sample ("Start 2:59:10.0211 · sample 516 001 011 · offset +0.0021 s"); the
+  scissors at sample depth show the pointer as a dashed `text` line at 35 % beside the `accent` cut line and a
+  `peacock` chip "Split · h:mm:ss.ssss · sample n" at the cut. The mockup's ring at the cut point is not drawn: the
+  line and chip already mark it.
+- **Ruler**: rows keep their format; Bars adds beats, then sixteenths and ticks between bars ("24.3", "24.3.240");
+  Time reaches tenths of a millisecond; Timecode adds subframes (80 per frame, "…:ff.40"); Samples reaches single
+  samples.
+
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse
 is view state.

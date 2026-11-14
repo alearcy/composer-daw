@@ -59,12 +59,24 @@ inline void paintRow(juce::Graphics& g, const ProjectSession& session, timecode:
         for (auto frame = timecode::nextRoundFrame(timecode::frameAt(s0, rate, start), step, rate);
              timecode::secondsAt(frame, rate, start) <= s1; frame = timecode::nextRoundFrame(frame + 1, step, rate))
             mark(timecode::secondsAt(frame, rate, start), timecode::text(timecode::fieldsOf(frame, rate), rate));
+        // D105: once a frame is wide, subframes (80 per frame) label the row between frames as "…:ff.sf".
+        if (const auto framePixels = pixelsPerSecond / timecode::realFps(rate); step == 1 && framePixels >= 2 * minPixels)
+        {
+            std::int64_t sub = 40;
+            for (const std::int64_t candidate : { 1, 2, 5, 10, 20, 40 })
+                if (static_cast<double>(candidate) / 80.0 * framePixels >= minPixels) { sub = candidate; break; }
+            for (auto frame = timecode::frameAt(s0, rate, start); timecode::secondsAt(frame, rate, start) <= s1; ++frame)
+                for (auto k = sub; k < 80; k += sub)
+                    mark(timecode::secondsAt(frame, rate, start) + static_cast<double>(k) / 80.0 / timecode::realFps(rate),
+                         juce::String(timecode::text(timecode::fieldsOf(frame, rate), rate)) + "." + juce::String(k).paddedLeft('0', 2));
+        }
     }
     else if (format == timecode::Format::time)
     {
         const auto step = timecode::clockStep(pixelsPerSecond, minPixels);
-        for (auto t = std::ceil(s0 / step - 1.0e-9) * step; t <= s1; t += step)
-            mark(t, timecode::clock(t));
+        // Index the labels (never accumulate the step), so tenths of a millisecond stay exact three hours in.
+        for (auto i = static_cast<std::int64_t>(std::ceil(s0 / step - 1.0e-9)); static_cast<double>(i) * step <= s1; ++i)
+            mark(static_cast<double>(i) * step, timecode::clock(static_cast<double>(i) * step, step < 0.001 ? 4 : 3));
     }
     else
     {

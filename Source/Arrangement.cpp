@@ -47,7 +47,7 @@ juce::KeyPress partShortcut(int action)
     }
 }
 }
-struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTarget, juce::FileDragAndDropTarget, juce::ChangeListener, juce::TooltipClient
+struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTarget, juce::FileDragAndDropTarget, juce::TooltipClient
 {
     explicit Timeline(Arrangement& a)
         : lane(a.session, a.session.viewZoom().arrangementPixelsPerBeat, rulerBase),
@@ -76,10 +76,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         blocks.commandShortcut = [this](int id) { return owner.commandShortcut ? owner.commandShortcut(id) : juce::String(); };
         blocks.onReveal = [this](double start, double)
         {
-            const int x = juce::roundToInt(labelWidth + start * scale);
+            const auto x = xOfBeatExact(start);
             const int viewX = owner.viewport.getViewPositionX();
             if (x < viewX + labelWidth || x + 80 > viewX + owner.viewport.getMaximumVisibleWidth())
-                owner.viewport.setViewPosition(std::max(0, x - labelWidth - 24), owner.viewport.getViewPositionY());
+                owner.layoutAxis(x + axisOffset - labelWidth - 24);
         };
         blocks.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
         { owner.chooseColour(what, initial, std::move(apply)); };
@@ -700,12 +700,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         partKeyboardTarget = true;
         // Scroll the part label into view without moving the fixed track column.
         const int viewX = owner.viewport.getViewPositionX();
-        const int startX = juce::roundToInt(bounds(*part).getX());
+        const auto startX = xOfBeatExact(part->start);
         const int visibleWidth = owner.viewport.getMaximumVisibleWidth();
         if (startX < viewX + labelWidth)
-            owner.viewport.setViewPosition(std::max(0, startX - labelWidth), owner.viewport.getViewPositionY());
+            owner.layoutAxis(startX + axisOffset - labelWidth);
         else if (startX + 224 > viewX + visibleWidth)
-            owner.viewport.setViewPosition(std::max(0, startX + 224 - visibleWidth), owner.viewport.getViewPositionY());
+            owner.layoutAxis(startX + axisOffset + 224 - visibleWidth);
         partNameEditor.setText(owner.session.partName(target), false);
         partNameEditor.setDescription("Enter commits; Escape cancels. The track and other parts keep their names.");
         partNameEditor.setTooltip({});
@@ -846,18 +846,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         updateTakeControls();
         // D42: ruler and tempo row stay at the top of the visible area, above scrolled row controls.
         lane.setBounds(0, owner.viewport.getViewPositionY(), getWidth(), rulerHeight() + lane.laneHeight());
-        lane.setView(labelWidth, owner.viewport.getViewPositionX());
+        lane.setView(labelWidth, owner.viewport.getViewPositionX(), axisOffset);
         lane.toFront(false);
         // D45: the marker lanes sit under the tempo row in the same sticky header.
         markers.setBounds(0, lane.getBottom(), getWidth(), markers.totalHeight());
-        markers.setView(labelWidth, owner.viewport.getViewPositionX());
+        markers.setView(labelWidth, owner.viewport.getViewPositionX(), axisOffset);
         chords.setBounds(0, markers.getBottom(), getWidth(), chords.totalHeight());
         chords.setVisible(chords.totalHeight() > 0);
-        chords.setView(labelWidth, owner.viewport.getViewPositionX());
+        chords.setView(labelWidth, owner.viewport.getViewPositionX(), axisOffset);
         // D53: the arrangement track closes the sticky header.
         blocks.setBounds(0, chords.getBottom(), getWidth(), blocks.totalHeight());
         blocks.setVisible(blocks.totalHeight() > 0);
-        blocks.setView(labelWidth, owner.viewport.getViewPositionX());
+        blocks.setView(labelWidth, owner.viewport.getViewPositionX(), axisOffset);
         blocks.toFront(false);
         markers.toFront(false);
         chords.toFront(false);
@@ -1192,7 +1192,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const float bandTop = static_cast<float>(top(r) + automationLane::gutter + automationLane::padding);
         const float bandHeight = static_cast<float>(std::max(4, height(r) - automationLane::gutter - automationLane::padding * 2));
         return { { static_cast<float>(labelWidth), bandTop, static_cast<float>(std::max(1, getWidth() - labelWidth)), bandHeight },
-                 static_cast<float>(labelWidth), scale };
+                 xOfBeatExact(0), scale };
     }
     bool laneSteps(const juce::ValueTree& track, const juce::String& key) const
     {
@@ -1208,7 +1208,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     std::optional<PartInfo> partAt(int channel, float x) const
     {
-        const auto beat = (x - static_cast<float>(labelWidth)) / scale;
+        const auto beat = beatOfX(x);
         for (const auto& part : partsOn(channel))
             if (beat >= part.start - 1.0e-9 && beat <= part.start + part.length + 1.0e-9) return part;
         return {};
@@ -1222,7 +1222,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         automationLane::Editor::Context context { track, row.automation, frameFor(r), laneSteps(track, row.automation),
             [this](double beat) { return owner.session.snapToGrid(beat, scale); },
             [this](double from, double to) { return owner.session.gridLines(from, to, scale); } };
-        const auto beat = std::max(0.0, static_cast<double>((x - static_cast<float>(labelWidth)) / scale));
+        const auto beat = std::max(0.0, static_cast<double>(beatOfX(x)));
         std::tie(context.period, context.periodName) = automationLane::shapePeriod(owner.session, beat, scale);
         context.lanesIn = [this](juce::Rectangle<float> area) { return lanesIn(area); };
         if (!owner.session.automationLaneRegion(track, row.automation)) return context;
@@ -1259,7 +1259,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         const auto origin = part.start;
         context.part = part.identity;
-        context.frame.originX = static_cast<float>(labelWidth + origin * scale);
+        context.frame.originX = xOfBeatExact(origin);
         context.lowest = 0.0;
         context.highest = part.length;
         // The grid is the project's: snap in arrangement beats, then back to the part's.
@@ -1273,7 +1273,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     juce::String noPartMessage(int r, float x) const
     {
-        const auto beat = std::max(0.0, static_cast<double>((x - static_cast<float>(labelWidth)) / scale));
+        const auto beat = std::max(0.0, static_cast<double>(beatOfX(x)));
         const auto bar = owner.session.formatPosition(timecode::Format::bars, beat).upToFirstOccurrenceOf(".", false, false);
         return juce::String::fromUTF8("Region automation lives in a part \xe2\x80\x94 there is no part at bar ") + bar + " on "
              + owner.session.trackName(owner.session.trackIdentity(rows[static_cast<size_t>(r)].laneOf)) + ".";
@@ -1682,7 +1682,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // strength there and at 35 % elsewhere; the comp drag shows the shared range overlay and its readout.
     void paintTakeLanes(juce::Graphics& g, juce::Rectangle<int> area)
     {
-        const auto x = [this](double beat) { return static_cast<float>(labelWidth + beat * scale); };
+        const auto x = [this](double beat) { return static_cast<float>(xOfBeatExact(beat)); };
         for (int r = 0; r < (paintingTopBlock ? topEnd : static_cast<int>(rows.size())); ++r)
         {
             const auto& row = rows[static_cast<size_t>(r)];
@@ -1773,7 +1773,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const float dashes[] { 3.0f, 3.0f };
         for (const auto& [beat, take] : sections)
         {
-            const float sx = rect.getX() + static_cast<float>((beat - partStart) * scale);
+            juce::ignoreUnused(partStart);
+            const float sx = static_cast<float>(std::clamp(xOfBeatExact(beat), -farEdge, getWidth() + farEdge));
             g.setColour(ink.withAlpha(0.55f));
             if (sx > rect.getX() + 1.0f) g.drawDashedLine({ sx, rect.getY() + 16.0f, sx, rect.getBottom() - 2.0f }, dashes, 2, 1.0f);
             g.setColour(ink.withAlpha(0.9f));
@@ -2163,12 +2164,61 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         return juce::roundToInt(point.y) - owner.viewport.getViewPositionY() - rowsHeight();
     }
-    float xOfBeat(double beat) const { return static_cast<float>(labelWidth + beat * scale); }
+    // D105: the axis is a window of the whole arrangement, at most axisWindow px wide, so every position in it stays
+    // exact in float. axisOffset is the window's left edge in whole-arrangement pixels (whole pixels; 0 while the
+    // arrangement fits); content x of a beat is labelWidth + beat × scale − axisOffset.
+    static constexpr double axisWindow = 4194304.0;
+    double axisOffset = 0;
+    double axisEnd = 32; // the arrangement's end in beats, set by refresh(); the scroll bar spans to it
+    double xOfBeatExact(double beat) const { return labelWidth + beat * scale - axisOffset; }
+    static constexpr double farEdge = 8192.0;
+    // D105: sample depth, where one sample of the project clock is at least 2 px wide at `beat`. There audio edits
+    // land on whole samples instead of a grid that is far coarser; MIDI keeps its grid.
+    double pixelsPerSample(double beat) const
+    {
+        const auto secondsPerBeat = (owner.session.secondsAtBeat(beat + 1.0e-3) - owner.session.secondsAtBeat(beat)) / 1.0e-3;
+        const auto rate = owner.session.displaySampleRate();
+        return secondsPerBeat > 0 && rate > 0 ? scale / (secondsPerBeat * rate) : 0.0;
+    }
+    bool atSampleDepth(double beat) const { return pixelsPerSample(beat) >= 2.0; }
+    double toWholeSample(double beat) const
+    {
+        const auto rate = owner.session.displaySampleRate();
+        return owner.session.beatAtSeconds(std::round(owner.session.secondsAtBeat(beat) * rate) / rate);
+    }
+    // A beat delta whose length in seconds, measured from `from`, is a whole number of samples.
+    double wholeSampleDelta(double from, double delta) const
+    {
+        const auto rate = owner.session.displaySampleRate();
+        const auto seconds = owner.session.secondsAtBeat(from + delta) - owner.session.secondsAtBeat(from);
+        return owner.session.beatAtSeconds(owner.session.secondsAtBeat(from) + std::round(seconds * rate) / rate) - from;
+    }
+    // Where an audio edit lands: free with Alt, on a whole sample at sample depth, else on the grid.
+    double snapAudio(double beat, bool free) const
+    {
+        return free ? beat : atSampleDepth(beat) ? toWholeSample(beat) : owner.session.snapToGrid(beat, scale);
+    }
+    // "sample 4 013 701": the project clock's sample at a beat, digits in groups of three.
+    juce::String sampleText(double beat) const
+    {
+        const auto digits = juce::String(timecode::sampleAt(owner.session.secondsAtBeat(beat), owner.session.displaySampleRate()));
+        juce::String grouped;
+        for (int i = 0; i < digits.length(); ++i)
+        {
+            if (i > 0 && (digits.length() - i) % 3 == 0) grouped << ' ';
+            grouped << digits[i];
+        }
+        return "sample " + grouped;
+    }
+    double beatOfX(double x) const { return (x - labelWidth + axisOffset) / scale; }
+    float xOfBeat(double beat) const { return static_cast<float>(xOfBeatExact(beat)); }
+    // A whole-pixel x for lines, kept in int range for beats far outside the window (D105).
+    int xPixel(double beat) const { return juce::roundToInt(std::clamp(xOfBeatExact(beat), -farEdge, getWidth() + farEdge)); }
     std::optional<locatorBand::Gesture> locatorGesture;
     void scrubTo(float x, bool press)
     {
         // The press relocates through seek() (playback continues there); later drag positions use scrub().
-        const auto beat = std::max(0.0, (x - labelWidth) / scale);
+        const auto beat = std::max(0.0, beatOfX(x));
         const auto result = press ? owner.session.seek(beat) : owner.session.scrub(beat);
         if (result.failed()) { if (owner.onError) owner.onError(result.getErrorMessage()); }
         else if (owner.onSeek) owner.onSeek();
@@ -2178,9 +2228,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // Parts of a hidden (collapsed) channel keep their model position but render nowhere.
         const int row = rowOfTrack(p.track);
         if (row < 0 || (paintingTopBlock && row >= topEnd)) return { 0, -10000, 0, 0 };
-        return { static_cast<float>(labelWidth + p.start * scale),
-                 static_cast<float>(top(row) + 3),
-                 static_cast<float>(std::max(6.0, p.length * scale)), height(row) - 6.0f };
+        // D105: edges far outside the axis window are clipped to its neighbourhood, so the rect stays exact in
+        // float; anything drawn inside a part is placed from beats (xOfBeatExact), never from a clipped edge.
+        const auto left = xOfBeatExact(p.start), right = left + std::max(6.0, p.length * scale);
+        const auto l = std::max(left, -farEdge), r = std::min(right, getWidth() + farEdge);
+        return { static_cast<float>(l), static_cast<float>(top(row) + 3), static_cast<float>(std::max(0.0, r - l)), height(row) - 6.0f };
     }
     void paint(juce::Graphics& g) override
     {
@@ -2281,20 +2333,20 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // D61.3 review: the project grid draws here as in the piano roll (`grid` lines, bars in `barLine`), so a
         // snap change shows; a grid finer than 8 px (twice the roll's limit: rows of parts, not notes) is left undrawn
         // but still snaps.
-        const auto fromBeat = std::max(0.0, (area.getX() - labelWidth) / scale);
-        const auto toBeat = (area.getRight() - labelWidth) / scale + 1.0;
+        const auto fromBeat = std::max(0.0, beatOfX(area.getX()));
+        const auto toBeat = beatOfX(area.getRight()) + 1.0;
         if (const auto step = owner.session.gridStep(fromBeat, scale); step <= 0 || step * scale >= 8)
         {
             g.setColour(palette::grid);
             for (const auto beat : owner.session.gridLines(fromBeat, toBeat, scale))
-                g.drawVerticalLine(juce::roundToInt(labelWidth + beat * scale), static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
+                g.drawVerticalLine(xPixel(beat), static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
         }
         // D43: bar lines follow the document's meter map; the ruler band itself is painted by the
         // sticky tempo lane through paintRuler.
         const auto bars = meter::thinned(owner.session.barsInRange(fromBeat - 1.0, toBeat), scale, 8);
         for (const auto& bar : bars)
         {
-            const int x = juce::roundToInt(labelWidth + bar.start * scale);
+            const int x = xPixel(bar.start);
             g.setColour(palette::barLine);
             g.drawVerticalLine(x, static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
         }
@@ -2424,7 +2476,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         {
             const juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), getHeight());
-            drawPlayhead(g, static_cast<float>(labelWidth + playheadBeat * scale), 0, static_cast<float>(getHeight()), palette::accent);
+            drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), 0, static_cast<float>(getHeight()), palette::accent);
         }
         // Paint after musical content so scrolling parts and the playhead stay behind the fixed column.
         g.setColour(palette::surface);
@@ -2672,8 +2724,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         g.fillRect(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band);
         g.setColour(palette::surface);
         g.fillRect(left, 0, labelWidth, band);
-        const auto fromBeat = std::max(0.0, static_cast<double>(left) / scale - 1.0);
-        const auto toBeat = (left + owner.viewport.getMaximumVisibleWidth() - labelWidth) / scale + 1.0;
+        const auto fromBeat = std::max(0.0, beatOfX(left + labelWidth) - 1.0);
+        const auto toBeat = beatOfX(left + owner.viewport.getMaximumVisibleWidth()) + 1.0;
         const auto changes = owner.session.timeSignatures();
         for (const auto& row : timelineRows::layout(owner.session.rulerRows(), rulerBase))
         {
@@ -2681,7 +2733,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.setFont(13.0f);
             for (const auto& bar : meter::thinned(owner.session.barsInRange(fromBeat, toBeat), scale, 40))
             {
-                const int x = juce::roundToInt(labelWidth + bar.start * scale);
+                const int x = xPixel(bar.start);
                 if (x < left + labelWidth) continue;
                 g.setColour(palette::grid);
                 g.drawVerticalLine(x, static_cast<float>(row.top), static_cast<float>(row.top + row.height));
@@ -2692,17 +2744,39 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 if (startsChange) label += "  " + juce::String(bar.numerator) + "/" + juce::String(bar.denominator);
                 g.drawText(label, x + 4, row.top, 90, row.height, juce::Justification::centredLeft);
             }
+            // D105: when a beat is wide enough, beats, then sixteenths and ticks, label the row between the bars
+            // ("24.3", "24.3.240"), in the position format of the Bars clock; ticks are the finest.
+            const double steps[] { 1.0, 0.5, 0.25, 0.125, 60.0 / 960, 30.0 / 960, 10.0 / 960, 5.0 / 960, 2.0 / 960, 1.0 / 960 };
+            constexpr double minPixels = 92;
+            if (scale < minPixels) continue;
+            double step = steps[0];
+            for (const auto candidate : steps) if (candidate * scale >= minPixels) step = candidate;
+            g.setFont(11.0f);
+            for (auto i = static_cast<std::int64_t>(std::ceil(fromBeat / step - 1.0e-9)); static_cast<double>(i) * step <= toBeat; ++i)
+            {
+                const auto beat = static_cast<double>(i) * step;
+                meter::Bar bar;
+                if (meter::barAt(changes, beat, bar) && std::abs(beat - bar.start) < 1.0e-9) continue; // a bar's own label
+                const auto x = xOfBeatExact(beat);
+                if (x < left + labelWidth || x > left + owner.viewport.getMaximumVisibleWidth()) continue;
+                auto label = owner.session.formatPosition(timecode::Format::bars, beat);
+                if (step >= 0.25 && label.endsWith(".000")) label = label.dropLastCharacters(4);
+                g.setColour(palette::grid);
+                g.drawVerticalLine(juce::roundToInt(x), static_cast<float>(row.top + row.height / 2), static_cast<float>(row.top + row.height));
+                g.setColour(palette::secondary);
+                g.drawText(label, juce::roundToInt(x) + 3, row.top, 90, row.height, juce::Justification::centredLeft);
+            }
         }
         // D44: Timecode, Time and Samples stack under the first row with their names in the header column.
         timelineRows::paintExtraRows(g, owner.session, rulerBase, { left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band },
-                                     fromBeat, toBeat, [this](double beat) { return static_cast<float>(labelWidth + beat * scale); });
+                                     fromBeat, toBeat, [this](double beat) { return static_cast<float>(xOfBeatExact(beat)); });
         timelineRows::paintCaptions(g, owner.session, rulerBase, { left, 0, labelWidth, band });
         locatorBand::paint(g, owner.session, { left + labelWidth, rowsHeight(), std::max(0, getWidth() - left - labelWidth), locator::bandHeight },
                            [this](double beat) { return xOfBeat(beat); }, locatorGesture);
         locatorBand::paintCaptions(g, { left, rowsHeight(), labelWidth, locator::bandHeight });
         const juce::Graphics::ScopedSaveState saved(g);
         g.reduceClipRegion(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band);
-        drawPlayhead(g, static_cast<float>(labelWidth + playheadBeat * scale), 0, static_cast<float>(band), palette::accent);
+        drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), 0, static_cast<float>(band), palette::accent);
     }
     // D45: every marker crosses the rows from top to bottom, the pinned footer included.
     void paintMarkerLines(juce::Graphics& g, float top, float bottom)
@@ -2712,10 +2786,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (m.id == 0) continue; // the ghost of a marker being created
             const auto colour = MarkerLanes::colourOf(owner.session, m);
             g.setColour(colour.withAlpha(0.85f));
-            g.drawVerticalLine(juce::roundToInt(labelWidth + m.start * scale), top, bottom);
+            g.drawVerticalLine(xPixel(m.start), top, bottom);
             if (!m.range) continue;
             g.setColour(colour.withAlpha(0.45f));
-            g.drawVerticalLine(juce::roundToInt(labelWidth + m.end * scale), top, bottom);
+            g.drawVerticalLine(xPixel(m.end), top, bottom);
         }
     }
     // The pinned block is an opaque footer: scrolled music never shows through it, and the same
@@ -2731,11 +2805,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         g.fillRect(laneX, y, laneWidth, band);
         // D43: the footer's bar grid is the same meter map the ruler above it draws.
         const auto bars = meter::thinned(owner.session.barsInRange(
-            std::max(0.0, (owner.viewport.getViewPositionX() - labelWidth) / scale) - 1.0,
-            (owner.viewport.getViewPositionX() + owner.viewport.getMaximumVisibleWidth() - labelWidth) / scale + 1.0), scale, 8);
+            std::max(0.0, beatOfX(owner.viewport.getViewPositionX())) - 1.0,
+            beatOfX(owner.viewport.getViewPositionX() + owner.viewport.getMaximumVisibleWidth()) + 1.0), scale, 8);
         g.setColour(palette::grid);
         for (const auto& bar : bars)
-            g.drawVerticalLine(juce::roundToInt(labelWidth + bar.start * scale), static_cast<float>(y), static_cast<float>(y + band));
+            g.drawVerticalLine(xPixel(bar.start), static_cast<float>(y), static_cast<float>(y + band));
         for (int r = pinnedStart; r < count; ++r)
         {
             g.setColour(palette::divider);
@@ -2749,7 +2823,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.reduceClipRegion(laneX, y, laneWidth, band);
             paintMarkerLines(g, static_cast<float>(y), static_cast<float>(y + band));
         }
-        drawPlayhead(g, static_cast<float>(labelWidth + playheadBeat * scale), static_cast<float>(y),
+        drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), static_cast<float>(y),
                      static_cast<float>(y + band), palette::accent);
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override
@@ -2821,7 +2895,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (beat == playheadBeat) return;
         const auto invalidate = [this](double position)
         {
-            const auto x = labelWidth + position * scale;
+            const auto x = xOfBeatExact(position);
             if (x >= labelWidth - 4 && x <= getWidth() + 4)
                 repaint(juce::Rectangle<float>(static_cast<float>(x - 5), 0, 10, static_cast<float>(getHeight())).getSmallestIntegerContainer());
         };
@@ -2947,7 +3021,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 bool barsRow = false;
                 for (const auto& row : timelineRows::layout(owner.session.rulerRows(), rulerBase))
                     barsRow |= row.format == timecode::Format::bars && y >= row.top && y < row.top + row.height;
-                owner.showMeterMenu(std::max(0.0, (e.position.x - labelWidth) / scale), e.getScreenPosition(), barsRow);
+                owner.showMeterMenu(std::max(0.0, beatOfX(e.position.x)), e.getScreenPosition(), barsRow);
                 return;
             }
             if (popupRow >= 0 && inHeader && rows[static_cast<size_t>(popupRow)].isFolder)
@@ -2992,7 +3066,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     owner.session.selectTrack(row);
                     if (isShowing()) grabKeyboardFocus();
                     if (owner.onChanged) owner.onChanged();
-                    owner.showPartMenu({}, track, std::max(0.0, std::floor((e.position.x - labelWidth) / scale)), e.getScreenPosition());
+                    owner.showPartMenu({}, track, std::max(0.0, std::floor(beatOfX(e.position.x))), e.getScreenPosition());
                 }
             }
             return;
@@ -3191,7 +3265,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 && owner.session.canAcceptMidiParts(owner.session.trackIdentity(track)))
             {
                 partKeyboardTarget = true;
-                owner.apply(owner.session.addPart(track, std::max(0.0, std::floor((e.position.x - labelWidth) / scale))));
+                owner.apply(owner.session.addPart(track, std::max(0.0, std::floor(beatOfX(e.position.x)))));
             }
             else
             {
@@ -3313,8 +3387,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (fadeDrag || shapeDrag) { dragFade(e); return; } // D70
         if (trimmingPart.isValid())
         {
-            auto start = trimOriginal + (e.position.x - trimDownX) / scale;
-            if (!e.mods.isAltDown()) start = owner.session.snapToGrid(start, scale);
+            auto start = snapAudio(trimOriginal + (e.position.x - trimDownX) / scale, e.mods.isAltDown());
             trimPreview = std::clamp(start, std::min(trimEarliest, trimOriginal), std::max(trimEarliest, trimEnd - 1.0 / 960.0));
             // The peacock readout: the new start and the offset into the file.
             if (const auto view = owner.session.audioPart(trimmingPart))
@@ -3322,6 +3395,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 const auto seconds = owner.session.secondsAtBeat(trimPreview);
                 trimReadout = "Start " + clockText(seconds) + juce::String::fromUTF8(" · offset +")
                             + juce::String(std::max(0.0, view->offsetSeconds + seconds - view->startSeconds), 3) + " s";
+                if (atSampleDepth(trimPreview)) // D105: the start to a tenth of a millisecond, and its sample
+                    trimReadout = "Start " + clockText(seconds, 4) + juce::String::fromUTF8(" · ") + sampleText(trimPreview) + juce::String::fromUTF8(" · offset +")
+                                + juce::String(std::max(0.0, view->offsetSeconds + seconds - view->startSeconds), 4) + " s";
             }
             repaint();
             return;
@@ -3331,11 +3407,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto minimumEnd = partResizeStart + (partResizeLimits ? partResizeLimits->first : 1.0);
             const auto maximumEnd = std::max(minimumEnd, partResizeLimits ? partResizeStart + partResizeLimits->second : 1000000.0);
             auto end = partResizeStart + partResizeOriginal + (e.position.x - partResizeDownX) / scale;
-            // D39: the project grid at the sequencer scale; Alt bypasses it.
-            if (!e.mods.isAltDown()) end = owner.session.snapToGrid(end, scale);
+            // D39: the project grid at the sequencer scale; Alt bypasses it. D105: whole samples for audio at sample depth.
+            if (owner.session.isAudioPart(resizingPart)) end = snapAudio(end, e.mods.isAltDown());
+            else if (!e.mods.isAltDown()) end = owner.session.snapToGrid(end, scale);
             end = std::clamp(end, minimumEnd, maximumEnd);
             partResizePreview = end - partResizeStart;
-            setSize(std::max(getWidth(), juce::roundToInt(labelWidth + end * scale + 16)), getHeight());
+            if (const auto needed = end + 16 / scale; needed > axisEnd) { axisEnd = needed; owner.layoutAxis(owner.horizontalView()); }
             repaint();
             return;
         }
@@ -3376,7 +3453,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (groupDrag)
             for (const auto& part : owner.session.parts())
                 if (owner.session.isPartSelected(part.identity)) groupStart = std::min(groupStart, part.start);
-        previewStart = std::max(moving.start - groupStart, e.mods.isAltDown() ? start : owner.session.snapToGrid(start, scale));
+        const auto landed = moving.audio ? snapAudio(start, e.mods.isAltDown()) : e.mods.isAltDown() ? start : owner.session.snapToGrid(start, scale);
+        previewStart = std::max(moving.start - groupStart, landed);
         previewTrack = e.position.y < bodyTop() ? 0 : trackAt(e.position.y);
         // A part can only land on a musical channel: the pinned block is not a clip lane.
         if (previewTrack < 0) previewTrack = std::max(0, owner.session.musicalTrackCount() - 1);
@@ -4390,7 +4468,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     bool scrubbingPlayhead = false;
     // Paint and Erase are gesture tools: one Tracktion transaction per stroke, previewed here.
     static constexpr double barLength = 4, paintedLength = 16;
-    double beatAt(float x) const { return std::max(0.0, (x - labelWidth) / scale); }
+    double beatAt(float x) const { return std::max(0.0, beatOfX(x)); }
     std::optional<PartInfo> partEndAt(juce::Point<float> position) const
     {
         if (position.y < bodyTop()) return {};
@@ -4431,37 +4509,48 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto selected = owner.session.selectedArrangementParts();
         return contains(selected, part->identity) ? selected : std::vector<juce::ValueTree> { part->identity };
     }
-    double cutBeatAt(float x, bool alt) const
+    double cutBeatAt(juce::Point<float> at, bool alt) const
     {
-        const auto beat = beatAt(x);
+        const auto beat = beatAt(at.x);
+        // D105: at sample depth an audio part is cut on a whole sample (Alt: where the pointer is).
+        if (atSampleDepth(beat) && cutsAudio(at)) return alt ? beat : toWholeSample(beat);
         return alt ? std::round(beat * 960.0) / 960.0 : owner.session.snapToGrid(beat, scale);
+    }
+    bool cutsAudio(juce::Point<float> at) const
+    {
+        const auto targets = cutting ? cutTargets : cutTargetsAt(at);
+        for (const auto& target : targets) if (owner.session.isAudioPart(target)) return true;
+        return false;
     }
     void beginCut(const juce::MouseEvent& e)
     {
         partKeyboardTarget = true;
         cutTargets = cutTargetsAt(e.position);
         if (cutTargets.empty()) return;
-        cutBeats = { cutBeatAt(e.position.x, e.mods.isAltDown()) };
+        cutBeats = { cutBeatAt(e.position, e.mods.isAltDown()) };
+        cutPointerX = e.position.x;
         cutting = true;
         repaint();
     }
     void extendCut(const juce::MouseEvent& e)
     {
         const bool alt = e.mods.isAltDown();
-        const auto beat = cutBeatAt(e.position.x, alt), last = cutBeats.back();
+        const auto beat = cutBeatAt(e.position, alt), last = cutBeats.back();
+        cutPointerX = e.position.x;
         const auto add = [this](double value)
         {
             if (cutBeats.size() < 512 && std::none_of(cutBeats.begin(), cutBeats.end(), [&](double b) { return std::abs(b - value) < 1.0e-6; }))
                 cutBeats.push_back(value);
         };
-        if (alt || owner.session.gridSetting().mode == grid::Mode::free) { if (std::abs(beat - last) * scale >= 4.0) add(beat); }
+        if (alt || owner.session.gridSetting().mode == grid::Mode::free || (atSampleDepth(beat) && cutsAudio(e.position)))
+        { if (std::abs(beat - last) * scale >= 4.0) add(beat); }
         else
             for (const auto line : owner.session.gridLines(std::min(last, beat), std::max(last, beat), scale))
                 if (line >= std::min(last, beat) - 1.0e-6 && line <= std::max(last, beat) + 1.0e-6) add(line);
         repaint();
     }
     void cancelCut() { cutting = false; cutTargets.clear(); cutBeats.clear(); }
-    void paintCuts(juce::Graphics& g) const
+    void paintCuts(juce::Graphics& g)
     {
         if (owner.tool != Arrangement::Tool::cut) return;
         auto targets = cutTargets;
@@ -4471,20 +4560,38 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto point = getMouseXYRelative().toFloat();
             if (!isMouseOver()) return;
             targets = cutTargetsAt(point);
-            beats = { cutBeatAt(point.x, juce::ModifierKeys::currentModifiers.isAltDown()) };
+            beats = { cutBeatAt(point, juce::ModifierKeys::currentModifiers.isAltDown()) };
         }
         g.setColour(palette::accent);
+        std::optional<std::pair<double, juce::Rectangle<float>>> chip;
         for (const auto& part : owner.session.parts())
         {
             if (!contains(targets, part.identity)) continue;
             const auto rect = bounds(part);
             for (const auto beat : beats)
                 if (beat > part.start + 1.0e-6 && beat < part.start + part.length - 1.0e-6)
+                {
                     g.drawLine(xOfBeat(beat), rect.getY() - 1, xOfBeat(beat), rect.getBottom() + 1, 1.5f);
+                    if (part.audio && !chip && atSampleDepth(beat)) chip = std::pair { beat, rect };
+                }
         }
+        // D105 (mockup board 2): at sample depth the pointer shows as a dashed line beside the sample the cut lands
+        // on, with the split position and its sample number in a chip.
+        if (!chip || beats.empty()) return;
+        const auto [beat, rect] = *chip;
+        const auto pointer = cutting ? cutPointerX : getMouseXYRelative().toFloat().x;
+        if (std::abs(pointer - xOfBeat(beat)) >= 1.0f)
+        {
+            const float dashes[] { 3.0f, 3.0f };
+            g.setColour(palette::text.withAlpha(0.35f));
+            g.drawDashedLine({ pointer, rect.getY(), pointer, rect.getBottom() }, dashes, 2, 1.0f);
+        }
+        paintFadeChip(g, xOfBeat(beat) + 8.0f, chipTop(rect, 21.0f),
+            juce::String::fromUTF8("Split · ") + clockText(owner.session.secondsAtBeat(beat), 4) + juce::String::fromUTF8(" · ") + sampleText(beat));
     }
     std::vector<juce::ValueTree> cutTargets;
     std::vector<double> cutBeats;
+    float cutPointerX = 0;
     bool cutting = false;
     void beginPaint(juce::Point<float> position)
     {
@@ -4527,11 +4634,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     //==============================================================================
     // D05 audio parts: waveform, missing state, left trim, drops from Finder and the Browser, pending import.
-    juce::AudioFormatManager thumbnailFormats;
-    juce::AudioThumbnailCache thumbnailCache { 64 };
-    std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
+    juce::AudioFormatManager thumbnailFormats; // probes dropped files
+    // Tracktion's thumbnails, saved on disk, so a reopened project draws its waveforms at once.
+    std::map<juce::String, std::unique_ptr<juce::AudioThumbnailBase>> thumbnails;
     std::set<juce::String> thumbnailsOfMissingFiles; // read again once their file is back (a relink)
-    juce::AudioThumbnail* thumbnailFor(const juce::File& file)
+    juce::AudioThumbnailBase* thumbnailFor(const juce::File& file)
     {
         const auto key = file.getFullPathName();
         if (auto found = thumbnails.find(key); found != thumbnails.end())
@@ -4540,14 +4647,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             thumbnails.erase(found);
             thumbnailsOfMissingFiles.erase(key);
         }
-        if (thumbnailFormats.getNumKnownFormats() == 0) thumbnailFormats.registerBasicFormats();
         if (!file.existsAsFile()) thumbnailsOfMissingFiles.insert(key);
-        auto made = std::make_unique<juce::AudioThumbnail>(256, thumbnailFormats, thumbnailCache);
-        made->setSource(new juce::FileInputSource(file));
-        made->addChangeListener(this);
-        return thumbnails.emplace(key, std::move(made)).first->second.get();
+        return thumbnails.emplace(key, owner.session.createWaveformThumbnail(file, *this)).first->second.get();
     }
-    void changeListenerCallback(juce::ChangeBroadcaster*) override { repaint(); }
     void paintOverChildren(juce::Graphics& g) override
     {
         const juce::Graphics::ScopedSaveState saved(g);
@@ -4577,12 +4679,37 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 g.drawText(trimReadout, chip.toNearestInt(), juce::Justification::centred, false);
             }
     }
-    static juce::String clockText(double seconds)
+    // h:mm:ss.fff; D105: four decimals (tenths of a millisecond) where single samples are edited.
+    static juce::String clockText(double seconds, int decimals = 3)
     {
-        const auto ms = juce::roundToInt(seconds * 1000.0);
-        return juce::String(ms / 3600000) + ":" + juce::String((ms / 60000) % 60).paddedLeft('0', 2) + ":"
-             + juce::String((ms / 1000) % 60).paddedLeft('0', 2) + "." + juce::String(ms % 1000).paddedLeft('0', 3);
+        const auto unit = decimals == 4 ? 10000LL : 1000LL;
+        const auto ticks = static_cast<long long>(std::llround(seconds * static_cast<double>(unit)));
+        const auto whole = ticks / unit;
+        return juce::String(whole / 3600) + ":" + juce::String((whole / 60) % 60).paddedLeft('0', 2) + ":"
+             + juce::String(whole % 60).paddedLeft('0', 2) + "." + juce::String(ticks % unit).paddedLeft('0', decimals);
     }
+    // D105: a cached reader per file for the depths the overview cannot show; memory-mapped where the format
+    // allows (imported media is WAV/AIFF, D05). A file changed on disk since it was opened is opened again.
+    struct SampleSource { std::unique_ptr<juce::AudioFormatReader> reader; juce::Time modified; };
+    std::map<juce::String, SampleSource> sampleSources;
+    juce::AudioFormatReader* samplesFor(const juce::File& file)
+    {
+        if (!file.existsAsFile()) return nullptr;
+        auto& source = sampleSources[file.getFullPathName()];
+        if (source.reader == nullptr || source.modified != file.getLastModificationTime())
+        {
+            if (thumbnailFormats.getNumKnownFormats() == 0) thumbnailFormats.registerBasicFormats();
+            source.reader.reset();
+            source.modified = file.getLastModificationTime();
+            if (auto* format = thumbnailFormats.findFormatForFileExtension(file.getFileExtension()))
+                if (std::unique_ptr<juce::MemoryMappedAudioFormatReader> mapped { format->createMemoryMappedReader(file) }; mapped && mapped->mapEntireFile())
+                    source.reader = std::move(mapped);
+            if (source.reader == nullptr) source.reader.reset(thumbnailFormats.createReaderFor(file));
+        }
+        return source.reader.get();
+    }
+    // The overview keeps one point per 256 samples: below that the file itself is read (D105).
+    static constexpr double overviewSamplesPerPixel = 256.0;
     void paintWaveform(juce::Graphics& g, juce::Rectangle<float> area, const juce::File& file, double from, double to, juce::Colour ink, bool split,
                        float gain = 1.0f, bool flipped = false)
     {
@@ -4598,54 +4725,167 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // Only the columns inside the clip are read and drawn.
         const auto visible = box.getIntersection(g.getClipBounds());
         if (visible.isEmpty()) return;
+        const auto channels = thumb->getNumChannels();
+        const bool halves = split && channels >= 2;
+        auto upper = box, lower = box;
+        if (halves) lower = upper.removeFromBottom(box.getHeight() / 2);
         g.setColour(ink);
-        if (split && thumb->getNumChannels() >= 2)
+        auto* reader = samplesFor(file);
+        const auto samplesPerPixel = reader != nullptr ? (to - from) / area.getWidth() * reader->sampleRate : overviewSamplesPerPixel;
+        if (reader != nullptr && samplesPerPixel < 1.0)
+        {
+            // D105: single samples, a line through them; a dot on each once they are 6 px apart.
+            if (halves)
+            {
+                paintSampleLine(g, *reader, area.withTop(static_cast<float>(upper.getY())).withHeight(static_cast<float>(upper.getHeight())), visible, from, to, 0, 1, zoom, ink);
+                paintSampleLine(g, *reader, area.withTop(static_cast<float>(lower.getY())).withHeight(static_cast<float>(lower.getHeight())), visible, from, to, 1, 2, zoom, ink);
+            }
+            else paintSampleLine(g, *reader, area, visible, from, to, 0, static_cast<int>(reader->numChannels), zoom, ink);
+        }
+        else
+        {
+            // From 1 to 256 samples per pixel the column peaks come from the file, so transients stay exact.
+            const bool raw = reader != nullptr && samplesPerPixel < overviewSamplesPerPixel;
+            const auto paint = [&](juce::Rectangle<int> into, int first, int last)
+            {
+                if (raw) fillSmoothWaveform(g, into, visible, from, to, zoom, filePeaks(*reader, into, visible, from, to, first, last), 2);
+                else fillSmoothWaveform(g, into, visible, from, to, zoom, thumbnailPeaks(*thumb, first, last), 1);
+            };
+            if (halves) { paint(upper, 0, 1); paint(lower, 1, 2); }
+            else paint(box, 0, channels);
+        }
+        if (halves)
         {
             // From the Big height upward each channel takes its own half, a faint seam between them.
-            auto upper = box, lower = upper.removeFromBottom(box.getHeight() / 2);
-            fillSmoothWaveform(g, *thumb, upper, visible, from, to, 0, 1, zoom);
-            fillSmoothWaveform(g, *thumb, lower, visible, from, to, 1, 2, zoom);
             g.setColour(ink.withMultipliedAlpha(0.25f));
             g.fillRect(box.getX(), lower.getY(), box.getWidth(), 1);
-            return;
         }
-        fillSmoothWaveform(g, *thumb, box, visible, from, to, 0, thumb->getNumChannels(), zoom);
+    }
+    // Each pixel column's lowest and highest value over [start, end) seconds of the file, channels [first, last).
+    using ColumnPeaks = std::function<std::pair<float, float>(double start, double end)>;
+    static ColumnPeaks thumbnailPeaks(const juce::AudioThumbnailBase& thumb, int first, int last)
+    {
+        return [&thumb, first, last](double start, double end)
+        {
+            float least = 0.0f, most = 0.0f;
+            for (int channel = first; channel < last; ++channel)
+            {
+                float lo = 0.0f, hi = 0.0f;
+                thumb.getApproximateMinMax(start, end, channel, lo, hi);
+                most = std::max(most, hi);
+                least = std::min(least, lo);
+            }
+            return std::pair { least, most };
+        };
+    }
+    // D105: the file's own samples for the visible columns (plus the smoothing margin), read once per paint.
+    static ColumnPeaks filePeaks(juce::AudioFormatReader& reader, juce::Rectangle<int> into, juce::Rectangle<int> visible,
+                                 double from, double to, int first, int last)
+    {
+        const auto secondsPerPixel = (to - from) / into.getWidth();
+        const auto left = std::max(into.getX(), visible.getX() - 4), right = std::min(into.getRight(), visible.getRight() + 4);
+        const auto rate = reader.sampleRate;
+        const auto start = static_cast<juce::int64>(std::floor((from + (left - into.getX()) * secondsPerPixel) * rate));
+        const auto end = static_cast<juce::int64>(std::ceil((from + (right - into.getX()) * secondsPerPixel) * rate)) + 1;
+        const auto count = static_cast<int>(std::max<juce::int64>(0, end - start));
+        auto buffer = std::make_shared<juce::AudioBuffer<float>>(static_cast<int>(reader.numChannels), std::max(1, count));
+        buffer->clear();
+        if (count > 0) reader.read(buffer.get(), 0, count, start, true, true);
+        const auto channels = std::min(last, buffer->getNumChannels());
+        return [buffer, start, rate, first, channels, count](double a, double b)
+        {
+            const auto i0 = std::clamp<juce::int64>(static_cast<juce::int64>(std::floor(a * rate)) - start, 0, count);
+            const auto i1 = std::clamp<juce::int64>(std::max<juce::int64>(static_cast<juce::int64>(std::ceil(b * rate)) - start, i0 + 1), 0, count);
+            float least = 0.0f, most = 0.0f;
+            for (int channel = first; channel < channels; ++channel)
+                if (i1 > i0)
+                {
+                    const auto range = juce::FloatVectorOperations::findMinAndMax(buffer->getReadPointer(channel, static_cast<int>(i0)), static_cast<int>(i1 - i0));
+                    least = std::min(least, range.getStart());
+                    most = std::max(most, range.getEnd());
+                }
+            return std::pair { least, most };
+        };
+    }
+    // D105: below one sample per pixel, one line through the samples of channels [first, last) (their mean, when
+    // several share the area), a hairline at zero, and a dot on each sample once samples are 6 px apart. Values are
+    // scaled by zoom and flattened at the area's edge, like the filled shape.
+    static void paintSampleLine(juce::Graphics& g, juce::AudioFormatReader& reader, juce::Rectangle<float> into, juce::Rectangle<int> visible,
+                                double from, double to, int first, int last, float zoom, juce::Colour ink)
+    {
+        if (into.getHeight() < 2 || into.getWidth() <= 0) return;
+        const auto rate = reader.sampleRate;
+        const auto pixelsPerSecond = into.getWidth() / (to - from);
+        const auto pixelsPerSample = pixelsPerSecond / rate;
+        const auto xOf = [&](juce::int64 sample) { return static_cast<float>(into.getX() + (sample / rate - from) * pixelsPerSecond); };
+        // One sample past each visible edge, so the line runs off the clip instead of stopping short of it.
+        const auto left = std::max(static_cast<double>(visible.getX()), static_cast<double>(into.getX()));
+        const auto right = std::min(static_cast<double>(visible.getRight()), static_cast<double>(into.getRight()));
+        const auto firstSample = std::max<juce::int64>(0, static_cast<juce::int64>(std::floor((from + (left - into.getX()) / pixelsPerSecond) * rate)) - 1);
+        const auto lastSample = std::min<juce::int64>(reader.lengthInSamples - 1, static_cast<juce::int64>(std::ceil((from + (right - into.getX()) / pixelsPerSecond) * rate)) + 1);
+        const auto mid = into.getCentreY(), half = into.getHeight() * 0.5f - 1.0f;
+        g.setColour(ink.withMultipliedAlpha(0.37f));
+        g.fillRect(juce::Rectangle<float>(static_cast<float>(left), mid - 0.25f, static_cast<float>(right - left), 0.5f));
+        if (lastSample < firstSample) return;
+        const auto count = static_cast<int>(lastSample - firstSample + 1);
+        juce::AudioBuffer<float> buffer(static_cast<int>(reader.numChannels), count);
+        buffer.clear();
+        reader.read(&buffer, 0, count, firstSample, true, true);
+        const auto channels = std::min(last, buffer.getNumChannels());
+        const auto yOf = [&](int i)
+        {
+            float sum = 0.0f;
+            for (int channel = first; channel < channels; ++channel) sum += buffer.getSample(channel, i);
+            const auto value = juce::jlimit(-1.0f, 1.0f, sum / static_cast<float>(std::max(1, channels - first)) * zoom);
+            return mid - value * half;
+        };
+        juce::Path line;
+        for (int i = 0; i < count; ++i)
+        {
+            const juce::Point<float> point { xOf(firstSample + i), yOf(i) };
+            if (i == 0) line.startNewSubPath(point); else line.lineTo(point);
+        }
+        g.setColour(ink);
+        g.strokePath(line, juce::PathStrokeType(1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (pixelsPerSample < 6.0) return;
+        constexpr float radius = 2.25f;
+        g.setColour(ink.withAlpha(std::min(1.0f, ink.getFloatAlpha() * 1.2f)));
+        for (int i = 0; i < count; ++i)
+            g.fillEllipse(xOf(firstSample + i) - radius, yOf(i) - radius, radius * 2, radius * 2);
     }
     // Waveform refinement (2026-11-14, Smooth Waveform board, variant A): one filled, anti-aliased outline
-    // through each pixel column's peaks instead of a 1-pixel min/max line per column. A 3-column max before a
-    // 5-column average smooths the edge and keeps transients at their height. Channels [first, last) share
-    // the area as one envelope; values are scaled by zoom and flattened at the area's edge.
-    static void fillSmoothWaveform(juce::Graphics& g, const juce::AudioThumbnail& thumb, juce::Rectangle<int> into,
-                                   juce::Rectangle<int> visible, double from, double to, int first, int last, float zoom)
+    // through each pixel column's peaks instead of a 1-pixel min/max line per column. A max over the neighbouring
+    // columns before a 5-column average smooths the edge and keeps transients at their height (D105: the file's own
+    // peaks take a 5-column max, so a single-sample click keeps its full height). Values are scaled by zoom and
+    // flattened at the area's edge.
+    static void fillSmoothWaveform(juce::Graphics& g, juce::Rectangle<int> into, juce::Rectangle<int> visible, double from, double to,
+                                   float zoom, const ColumnPeaks& peaksOf, int peakRadius)
     {
         constexpr int radius = 2;
         const auto columns = into.getHorizontalRange().getIntersectionWith(visible.getHorizontalRange());
         if (columns.isEmpty() || into.getHeight() < 2) return;
         // Read a few columns past the visible ones so the smoothing at the clip edge matches its neighbours.
-        const auto readStart = std::max(into.getX(), columns.getStart() - radius - 1);
-        const auto readEnd = std::min(into.getRight(), columns.getEnd() + radius + 1);
+        const auto readStart = std::max(into.getX(), columns.getStart() - radius - peakRadius);
+        const auto readEnd = std::min(into.getRight(), columns.getEnd() + radius + peakRadius);
         const auto count = static_cast<size_t>(readEnd - readStart);
         const auto secondsPerPixel = (to - from) / into.getWidth();
         std::vector<float> high(count), low(count);
         for (size_t i = 0; i < count; ++i)
         {
             const auto start = from + (static_cast<int>(i) + readStart - into.getX()) * secondsPerPixel;
-            float most = 0.0f, least = 0.0f;
-            for (int channel = first; channel < last; ++channel)
-            {
-                float lo = 0.0f, hi = 0.0f;
-                thumb.getApproximateMinMax(start, start + secondsPerPixel, channel, lo, hi);
-                most = std::max(most, hi);
-                least = std::min(least, lo);
-            }
+            const auto [least, most] = peaksOf(start, start + secondsPerPixel);
             high[i] = most;
             low[i] = -least;
         }
-        const auto smooth = [count](std::vector<float>& values)
+        const auto smooth = [count, peakRadius](std::vector<float>& values)
         {
             std::vector<float> peaks(count);
             for (size_t i = 0; i < count; ++i)
-                peaks[i] = std::max({ values[i > 0 ? i - 1 : i], values[i], values[std::min(count - 1, i + 1)] });
+            {
+                const auto lo = i >= static_cast<size_t>(peakRadius) ? i - static_cast<size_t>(peakRadius) : 0;
+                const auto hi = std::min(count - 1, i + static_cast<size_t>(peakRadius));
+                peaks[i] = *std::max_element(values.begin() + static_cast<std::ptrdiff_t>(lo), values.begin() + static_cast<std::ptrdiff_t>(hi) + 1);
+            }
             for (size_t i = 0; i < count; ++i)
             {
                 const auto lo = i >= radius ? i - radius : 0, hi = std::min(count - 1, i + radius);
@@ -4727,7 +4967,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         double from = view->offsetSeconds;
         if (trimmingPart.isValid() && part.identity == trimmingPart)
             from += owner.session.secondsAtBeat(part.start) - view->startSeconds;
-        const auto to = from + owner.session.secondsAtBeat(part.start + part.length) - owner.session.secondsAtBeat(part.start);
+        auto to = from + owner.session.secondsAtBeat(part.start + part.length) - owner.session.secondsAtBeat(part.start);
+        // D105: a rect clipped to the axis window draws only its own share of the part's seconds.
+        if (const auto left = xOfBeatExact(part.start), right = left + part.length * scale; right > left)
+        {
+            const auto perPixel = (to - from) / (right - left);
+            from += std::max(0.0, rect.getX() - left) * perPixel;
+            to -= std::max(0.0, right - rect.getRight()) * perPixel;
+        }
         const int row = rowOfTrack(part.track);
         const bool split = row >= 0 && height(row) >= trackHeight::presets[3];
         paintPartWaveform(g, previewBounds(rect), *view, from, to, ink.withAlpha(view->preparing ? 0.41f : 0.75f), split);
@@ -4757,7 +5004,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (found == owner.stripPreview->parts.end()) return;
         const auto xAt = [&](double partSeconds)
         {
-            return static_cast<float>(labelWidth + owner.session.beatAtSeconds(view.startSeconds + partSeconds) * scale);
+            return static_cast<float>(xOfBeatExact(owner.session.beatAtSeconds(view.startSeconds + partSeconds)));
         };
         const auto& kept = found->second;
         std::vector<juce::Range<double>> gone;
@@ -4942,6 +5189,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         auto edge = std::max(0.0, (s.fromLeft ? s.start : s.end) + (e.position.x - s.downX) / scale);
         const bool snap = s.audio ? e.mods.isCommandDown() : !e.mods.isAltDown();
         if (snap) edge = session.snapToGrid(edge, scale);
+        else if (s.audio && atSampleDepth(edge)) edge = toWholeSample(edge); // D105
         s.snapped = snap && session.gridStep(edge, scale) > 0;
         s.snapBeat = edge;
         // The grabbed part's ratio, in seconds for audio (locked to real time), in beats for MIDI.
@@ -4962,7 +5210,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 const auto stretched = stretchedPart(*info);
                 furthest = std::max(furthest, stretched.start + stretched.length);
             }
-        setSize(std::max(getWidth(), juce::roundToInt(labelWidth + furthest * scale + 16)), getHeight());
+        if (const auto needed = furthest + 16 / scale; needed > axisEnd) { axisEnd = needed; owner.layoutAxis(owner.horizontalView()); }
         repaint();
     }
     void finishStretch()
@@ -5104,6 +5352,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto target = owner.session.snapToGrid(s.grabBeat + raw, scale);
             if (owner.session.gridStep(target, scale) > 0) { raw = target - s.grabBeat; s.snapped = true; s.snapBeat = target; }
         }
+        else if (s.audio && atSampleDepth(s.grabBeat + raw)) raw = wholeSampleDelta(s.grabBeat, raw); // D105: whole samples
         s.beats = std::clamp(raw, s.limits.low, s.limits.high);
         s.limited = raw < s.limits.low - 1.0e-9 || raw > s.limits.high + 1.0e-9;
         if (s.limited) s.snapped = false;
@@ -5326,12 +5575,16 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // preview keeps each fade on its edge.
         const auto width = [&](double from, double seconds)
         {
-            return static_cast<float>((owner.session.beatAtSeconds(from + seconds) - owner.session.beatAtSeconds(from)) * scale);
+            return (owner.session.beatAtSeconds(from + seconds) - owner.session.beatAtSeconds(from)) * scale;
         };
         const auto end = view->startSeconds + view->lengthSeconds;
-        l.inEnd = rect.getX() + width(view->startSeconds, l.fadeIn);
-        l.overlapEnd = rect.getX() + width(view->startSeconds, l.overlapIn);
-        l.outStart = rect.getRight() - width(end - l.fadeOut, l.fadeOut);
+        // D105: a clipped edge (far outside the window) is measured from the part's real start or end.
+        const auto left = rect.getX() <= -farEdge + 0.5 ? xOfBeatExact(owner.session.beatAtSeconds(view->startSeconds)) : static_cast<double>(rect.getX());
+        const auto right = rect.getRight() >= getWidth() + farEdge - 0.5 ? xOfBeatExact(owner.session.beatAtSeconds(end)) : static_cast<double>(rect.getRight());
+        const auto safe = [this](double x) { return static_cast<float>(std::clamp(x, -farEdge, getWidth() + farEdge)); };
+        l.inEnd = safe(left + width(view->startSeconds, l.fadeIn));
+        l.overlapEnd = safe(left + width(view->startSeconds, l.overlapIn));
+        l.outStart = safe(right - width(end - l.fadeOut, l.fadeOut));
         return l;
     }
     // A fade's curve from x0 to x1 (rising: a fade in); closed over the top it is the dimmed area outside it.
@@ -5517,6 +5770,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             auto beat = beatAt(fadeDrag->originX + e.position.x - fadeDrag->downX);
             fadeDrag->snapBeat.reset();
             if (e.mods.isCommandDown()) fadeDrag->snapBeat = beat = owner.session.snapToGrid(beat, scale);
+            else if (atSampleDepth(beat)) beat = toWholeSample(beat); // D105
             const auto at = owner.session.secondsAtBeat(beat);
             fadeDrag->preview = std::clamp(fadeDrag->fadeIn ? at - fadeDrag->start : fadeDrag->end - at, 0.0, fadeDrag->limit);
         }
@@ -5975,7 +6229,17 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
     addAndMakeVisible(viewport);
     addChildComponent(importProgress); // D05: over the viewport, so the timeline's ghost rows never cover it
     importProgress.onCancel = [this] { if (onCancelImport) onCancelImport(); };
-    viewport.onScroll = [this] { timeline->updateControls(); timeline->repaint(); updateFitButtons(); };
+    viewport.onScroll = [this]
+    {
+        // D105: a scroll near the axis window's edge moves the window (layoutAxis does nothing otherwise).
+        if (!layingAxis && timeline->getWidth() >= Timeline::axisWindow) layoutAxis(horizontalView());
+        timeline->updateControls();
+        timeline->repaint();
+        updateFitButtons();
+    };
+    scrollBars.horizontalAxis = [this]
+    { return std::pair<double, double>(std::max<double>(timeline->getWidth(), std::round(timeline->labelWidth + timeline->axisEnd * timeline->scale)), horizontalView()); };
+    scrollBars.onHorizontalScroll = [this](double x) { layoutAxis(x); };
     viewport.onWheel = [this](const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
     {
         // D49: a plain wheel over an inline part scrolls its track's pitches instead of the rows.
@@ -5983,10 +6247,10 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
         return scrollBars.wheel(e, wheel);
     };
     viewport.setViewedComponent(timeline.get(), false);
-    scrollBars.onZoom = [this](bool vertical, bool in, std::optional<juce::Point<int>> anchor)
+    scrollBars.onZoom = [this](bool vertical, double steps, std::optional<juce::Point<int>> anchor)
     {
-        if (vertical) zoomTracks(in, anchor ? std::optional<int>(anchor->y) : std::nullopt);
-        else zoom(in ? 1.25 : 1.0 / 1.25, anchor ? std::optional<int>(anchor->x) : std::nullopt);
+        if (vertical) zoomTracks(steps > 0, anchor ? std::optional<int>(anchor->y) : std::nullopt);
+        else zoom(std::pow(1.25, steps), anchor ? std::optional<int>(anchor->x) : std::nullopt);
     };
     refresh();
 }
@@ -6303,11 +6567,11 @@ juce::Button* Arrangement::takeLaneHeader(const juce::ValueTree& track, int take
 }
 juce::Point<float> Arrangement::takeLanePoint(int row, double beat) const
 {
-    return { static_cast<float>(timeline->labelWidth + beat * timeline->scale), static_cast<float>(timeline->top(row) + 20) };
+    return { static_cast<float>(timeline->xOfBeatExact(beat)), static_cast<float>(timeline->top(row) + 20) };
 }
 juce::Point<float> Arrangement::takeLaneSeam(int row, double beat) const
 {
-    return { static_cast<float>(timeline->labelWidth + beat * timeline->scale), static_cast<float>(timeline->top(row) + timeline->height(row)) };
+    return { static_cast<float>(timeline->xOfBeatExact(beat)), static_cast<float>(timeline->top(row) + timeline->height(row)) };
 }
 void Arrangement::takeLaneHeaderAction(const juce::ValueTree& track, int take, bool rename) const
 {
@@ -6733,7 +6997,7 @@ void Arrangement::automationClipboard(int id)
     refresh();
 }
 void Arrangement::updateShape() { shapeMenu.update(); }
-int Arrangement::gridValue() const { return session.gridValue(viewport.getViewPositionX() / std::max(1.0, timeline->scale), timeline->scale); }
+int Arrangement::gridValue() const { return session.gridValue(std::max(0.0, timeline->beatOfX(viewport.getViewPositionX() + timeline->labelWidth)), timeline->scale); }
 void Arrangement::syncGrid()
 {
     gridControls::sync(gridBox, gridFeelBox, session.gridSetting(), gridValue());
@@ -6909,7 +7173,10 @@ double Arrangement::timelineScale() const { return timeline->scale; }
 float Arrangement::timelineX(double beat) const { return timeline->xOfBeat(beat); }
 bool Arrangement::audioThumbnailsReady() const
 {
-    for (const auto& [path, thumb] : timeline->thumbnails) if (!thumb->isFullyLoaded()) return false;
+    // An empty thumbnail counts as loaded until Tracktion has opened its file, so that has to have happened too.
+    for (const auto& [path, thumb] : timeline->thumbnails)
+        if (auto* smart = dynamic_cast<const tracktion::SmartThumbnail*>(thumb.get());
+            !thumb->isFullyLoaded() || (smart != nullptr && smart->isOutOfDate() && juce::File(path).existsAsFile())) return false;
     return true;
 }
 void Arrangement::updatePendingImport()
@@ -7694,8 +7961,11 @@ void Arrangement::setPlayhead(double projectBeat)
     juce::Rectangle<int> area;
     if (const auto recording = session.recordingPreview())
     {
-        timeline->setSize(std::max(timeline->getWidth(), juce::roundToInt(timeline->labelWidth
-            + (recording->part.start + recording->part.length + 4) * timeline->scale)), timeline->getHeight());
+        if (const auto end = recording->part.start + recording->part.length + 4; end > timeline->axisEnd)
+        {
+            timeline->axisEnd = end;
+            layoutAxis(horizontalView());
+        }
         if (const auto rect = timeline->bounds(recording->part); !rect.isEmpty()) area = rect.getSmallestIntegerContainer().expanded(2);
     }
     // Only the growing take changes; its previous area also clears a shrink (a loop pass) and the end of recording.
@@ -7704,13 +7974,12 @@ void Arrangement::setPlayhead(double projectBeat)
 }
 void Arrangement::revealPlayhead(double projectBeat)
 {
-    const int x = juce::roundToInt(timeline->labelWidth + projectBeat * timeline->scale);
+    const auto x = timeline->xOfBeatExact(projectBeat);
     const int viewX = viewport.getViewPositionX();
     if (x >= viewX + timeline->labelWidth && x < viewX + viewport.getMaximumVisibleWidth() - 8) return;
     // Past the content the timeline grows by a page, as it does for a recording, so the view can follow.
-    if (const int needed = x + viewport.getMaximumVisibleWidth(); timeline->getWidth() < needed)
-        timeline->setSize(needed, timeline->getHeight());
-    viewport.setViewPosition(std::max(0, x - timeline->labelWidth - 24), viewport.getViewPositionY());
+    timeline->axisEnd = std::max(timeline->axisEnd, projectBeat + viewport.getMaximumVisibleWidth() / timeline->scale);
+    layoutAxis(x + timeline->axisOffset - timeline->labelWidth - 24);
 }
 void Arrangement::showNoteLength(double beats)
 {
@@ -7739,28 +8008,65 @@ void Arrangement::refresh()
     for (const auto& part : displayed)
         end = std::max(end, part.start + part.length + 16);
     timeline->rebuildRows();
-    timeline->setSize(std::max(viewport.getMaximumVisibleWidth(), juce::roundToInt(timeline->labelWidth + end * timeline->scale)),
-                      std::max(viewport.getMaximumVisibleHeight(), timeline->contentHeight()));
+    timeline->axisEnd = end;
+    timeline->setSize(timeline->getWidth(), std::max(viewport.getMaximumVisibleHeight(), timeline->contentHeight()));
+    layoutAxis(horizontalView());
     timeline->updateControls();
     timeline->repaint();
     updateFitButtons();
 }
-void Arrangement::setScale(double pixelsPerBeat, int viewX)
+void Arrangement::setScale(double pixelsPerBeat, double view)
 {
     auto zoom = session.viewZoom();
     zoom.arrangementPixelsPerBeat = pixelsPerBeat;
     session.setViewZoom(zoom);
     refresh();
-    viewport.setViewPosition(viewX, viewport.getViewPositionY());
+    layoutAxis(view);
+}
+double Arrangement::horizontalView() const { return viewport.getViewPositionX() + timeline->axisOffset; }
+void Arrangement::scrollHorizontally(double view) { layoutAxis(view); }
+void Arrangement::layoutAxis(double wanted)
+{
+    auto& t = *timeline;
+    const double visible = viewport.getMaximumVisibleWidth();
+    const double total = std::max(visible, std::round(t.labelWidth + t.axisEnd * t.scale));
+    const double view = std::clamp(std::round(wanted), 0.0, std::max(0.0, total - visible));
+    // While the arrangement fits in the window, the window is the arrangement (offset 0), as before D105.
+    double width = total, offset = 0;
+    if (total > Timeline::axisWindow)
+    {
+        // The window stays put while the view is at least a page inside it (or at the arrangement's end), so drags
+        // and scrolling keep their coordinates; past that it re-centres on the view by whole pixels. During a drag it
+        // moves only when the view would leave it.
+        width = Timeline::axisWindow;
+        offset = std::clamp(t.axisOffset, 0.0, total - width);
+        const auto at = view - offset;
+        const bool dragging = juce::Desktop::getInstance().getMainMouseSource().isDragging();
+        const auto margin = dragging ? 0.0 : visible;
+        const bool keep = (at >= margin || offset <= 0) && (at + visible + margin <= width || offset >= total - width)
+                       && at >= 0 && at + visible <= width;
+        if (!keep) offset = std::clamp(std::round(view - (width - visible) / 2), 0.0, total - width);
+    }
+    const bool moved = offset != t.axisOffset;
+    t.axisOffset = offset;
+    const juce::ScopedValueSetter<bool> laying(layingAxis, true);
+    if (t.getWidth() != static_cast<int>(width)) t.setSize(static_cast<int>(width), t.getHeight());
+    viewport.setViewPosition(static_cast<int>(view - offset), viewport.getViewPositionY());
+    if (moved)
+    {
+        t.updateControls();
+        t.repaint();
+    }
+    scrollBars.update();
 }
 void Arrangement::zoom(double factor, std::optional<int> anchorX)
 {
     // The track column is sticky, so viewport x maps to content x + scroll.
     const auto anchor = anchorX.value_or(timeline->labelWidth);
-    const auto beat = (viewport.getViewPositionX() + anchor - timeline->labelWidth) / timeline->scale;
+    const auto beat = timeline->beatOfX(viewport.getViewPositionX() + anchor);
     const auto scale = std::clamp(timeline->scale * factor, ProjectSession::ViewZoom::minArrangement,
                                   ProjectSession::ViewZoom::maxArrangement);
-    setScale(scale, juce::roundToInt(timeline->labelWidth + beat * scale - anchor));
+    setScale(scale, timeline->labelWidth + beat * scale - anchor);
 }
 void Arrangement::zoomTracks(bool in, std::optional<int> anchorY)
 {
@@ -7795,8 +8101,8 @@ juce::ValueTree Arrangement::trackWithId(const juce::String& id) const
 }
 Arrangement::Fit Arrangement::fitState(bool width, const std::vector<juce::String>& tracks) const
 {
-    if (width) return { timeline->scale, viewport.getViewPositionX(), viewport.getMaximumVisibleWidth(), {} };
-    Fit fit { 0, viewport.getViewPositionY(), viewport.getMaximumVisibleHeight(), {} };
+    if (width) return { timeline->scale, horizontalView(), viewport.getMaximumVisibleWidth(), {} };
+    Fit fit { 0, static_cast<double>(viewport.getViewPositionY()), viewport.getMaximumVisibleHeight(), {} };
     for (const auto& id : tracks)
         if (const auto track = trackWithId(id); track.isValid()) fit.heights.emplace_back(id, session.trackHeight(track));
     return fit;
@@ -7818,7 +8124,7 @@ bool Arrangement::restoreFit(int id)
             if (const auto tree = trackWithId(track); tree.isValid()) heights.emplace_back(tree, height);
         apply(session.setTrackHeights(heights));
         refresh();
-        viewport.setViewPosition(viewport.getViewPositionX(), fits.beforeHeight.view);
+        viewport.setViewPosition(viewport.getViewPositionX(), static_cast<int>(fits.beforeHeight.view));
     }
     updateFitButtons();
     return true;
@@ -7832,8 +8138,8 @@ void Arrangement::forgetEndedFits()
 void Arrangement::restoreFitView()
 {
     const auto& fits = session.arrangementFits();
-    viewport.setViewPosition(fits.afterWidth.active ? fits.afterWidth.view : viewport.getViewPositionX(),
-                             fits.afterHeight.active ? fits.afterHeight.view : viewport.getViewPositionY());
+    if (fits.afterWidth.active) layoutAxis(fits.afterWidth.view);
+    if (fits.afterHeight.active) viewport.setViewPosition(viewport.getViewPositionX(), static_cast<int>(fits.afterHeight.view));
     updateFitButtons();
 }
 void Arrangement::fitWidth()

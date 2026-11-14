@@ -19,9 +19,9 @@ inline constexpr double maximumBend = curve::maximumBend;
 struct Frame
 {
     juce::Rectangle<float> band; // the curve's area, inside the lane's padding
-    float originX = 0;           // x of beat 0
+    double originX = 0;          // x of beat 0 (D105: a double, far off-screen at sample zoom)
     double pixelsPerBeat = 1;
-    float x(double beat) const { return originX + static_cast<float>(beat * pixelsPerBeat); }
+    float x(double beat) const { return static_cast<float>(originX + beat * pixelsPerBeat); }
     double beat(float px) const { return std::max(0.0, (px - originX) / pixelsPerBeat); }
     float y(double value) const { return band.getBottom() - static_cast<float>(juce::jlimit(0.0, 1.0, value)) * band.getHeight(); }
     double value(float py) const { return juce::jlimit(0.0, 1.0, static_cast<double>((band.getBottom() - py) / std::max(1.0f, band.getHeight()))); }

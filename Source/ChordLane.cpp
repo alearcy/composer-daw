@@ -170,11 +170,12 @@ void ChordLane::setScale(double pixelsPerBeat)
     scale = pixelsPerBeat;
     repaint();
 }
-void ChordLane::setView(int width, int x)
+void ChordLane::setView(int width, int x, double offset)
 {
-    if (labelWidth == width && viewX == x) return;
+    if (labelWidth == width && viewX == x && axisOffset == offset) return;
     labelWidth = width;
     viewX = x;
+    axisOffset = offset;
     layoutPlayVia();
     repaint();
 }

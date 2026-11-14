@@ -63,11 +63,12 @@ void TempoLane::setScale(double pixelsPerBeat)
     if (editor.isVisible()) finishEdit(false);
     repaint();
 }
-void TempoLane::setView(int width, int x)
+void TempoLane::setView(int width, int x, double offset)
 {
-    if (labelWidth == width && viewX == x) return;
+    if (labelWidth == width && viewX == x && axisOffset == offset) return;
     labelWidth = width;
     viewX = x;
+    axisOffset = offset;
     if (editor.isVisible()) finishEdit(false);
     repaint();
 }

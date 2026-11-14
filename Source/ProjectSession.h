@@ -285,7 +285,8 @@ public:
     // D48: the zoom of both surfaces, document view state like the editor panel; the setter clamps.
     struct ViewZoom
     {
-        static constexpr double minArrangement = 2, maxArrangement = 120, minRoll = 2, maxRoll = 320;
+        // D105: the arrangement reaches 384 000 px per beat, 16 px per sample at 48 kHz and 120 bpm.
+        static constexpr double minArrangement = 2, maxArrangement = 384000, minRoll = 2, maxRoll = 320;
         static constexpr int minRow = 6, maxRow = 24;
         double arrangementPixelsPerBeat = 18, rollPixelsPerQuarter = 88;
         int rollRowHeight = 18;
@@ -307,7 +308,8 @@ public:
     struct ArrangementFit
     {
         double scale = 0;
-        int view = 0, visible = 0;
+        double view = 0; // D105: whole-arrangement pixels for width (past int range at sample zoom), y for height
+        int visible = 0;
         std::vector<std::pair<juce::String, int>> heights;
         bool active = false;
         bool operator==(const ArrangementFit&) const = default;
@@ -1528,6 +1530,10 @@ public:
     juce::Result setAntiClickFades(bool);
     // The folder whose Audio/ holds this document's media: its package, or the untitled media folder.
     juce::File mediaRoot() const;
+    // An audio file's waveform overview through Tracktion's thumbnail cache: generated off the message thread
+    // once, saved in the engine's temp folder and read back from it on the next open, so reopened projects
+    // draw at once. It repaints `repaintTarget` while it loads; destroy it before this session.
+    std::unique_ptr<juce::AudioThumbnailBase> createWaveformThumbnail(const juce::File&, juce::Component& repaintTarget);
     // D05 import: copies or converts the files off the message thread, then adds one part per file in
     // one undo step. The first file goes on `track` (an audio or MIDI track), the others on new audio
     // tracks directly below it; with no track every file gets a new audio track at the end. Refused files

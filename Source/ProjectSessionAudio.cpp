@@ -22,6 +22,14 @@ juce::String refusalFor(trackRole::Role role)
 }
 
 //==============================================================================
+// Waveform overviews
+std::unique_ptr<juce::AudioThumbnailBase> ProjectSession::createWaveformThumbnail(const juce::File& file, juce::Component& repaintTarget)
+{
+    // No Edit: the engine's thumbnails folder outlives any one document, so a file shared by two projects is read once.
+    return std::make_unique<tracktion::SmartThumbnail>(*engine, tracktion::AudioFile(*engine, file), repaintTarget, nullptr);
+}
+
+//==============================================================================
 // Media root
 juce::File ProjectSession::mediaRoot() const
 {

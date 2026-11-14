@@ -14,7 +14,8 @@ public:
     ChordLane(ProjectSession&, double pixelsPerBeat);
     ~ChordLane() override;
     int totalHeight() const;
-    void setView(int labelWidth, int viewX);
+    // D105: axisOffset is the arrangement axis window's left edge in whole-arrangement pixels.
+    void setView(int labelWidth, int viewX, double axisOffset = 0);
     void setScale(double pixelsPerBeat);
     void setPlayhead(double beat);
     void setTool(Tool);
@@ -97,8 +98,8 @@ private:
     std::optional<chord::ScaleEvent> scaleChangeAt(juce::Point<float>) const;
     juce::Rectangle<int> armButton() const;
     juce::Rectangle<int> playedBox() const;
-    float xOf(double beat) const { return static_cast<float>(labelWidth + beat * scale); }
-    double beatOf(float x) const { return std::max(0.0, (x - labelWidth) / scale); }
+    float xOf(double beat) const { return static_cast<float>(labelWidth + beat * scale - axisOffset); }
+    double beatOf(float x) const { return std::max(0.0, (x - labelWidth + axisOffset) / scale); }
     double snap(double beat, bool bypass) const { return std::max(0.0, bypass ? beat : session.snapToGrid(beat, scale)); }
     bool inHeader(juce::Point<float> p) const { return p.x < viewX + labelWidth; }
     chord::Chord defaultChordAt(double beat) const;
@@ -115,6 +116,7 @@ private:
     ProjectSession& session;
     double scale;
     int labelWidth = 260, viewX = 0;
+    double axisOffset = 0;
     double playheadBeat = 0;
     Tool tool = Tool::select;
     juce::MouseCursor toolCursor;

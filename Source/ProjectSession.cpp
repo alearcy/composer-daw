@@ -1986,7 +1986,7 @@ namespace
     // "active scale view visible id:height ...": EditItemIDs never contain spaces or colons.
     juce::String fitText(const ProjectSession::ArrangementFit& fit)
     {
-        juce::StringArray tokens { fit.active ? "1" : "0", juce::var(fit.scale).toString() /* round-trips exactly */, juce::String(fit.view), juce::String(fit.visible) };
+        juce::StringArray tokens { fit.active ? "1" : "0", juce::var(fit.scale).toString() /* round-trips exactly */, juce::String(static_cast<juce::int64>(std::llround(fit.view))), juce::String(fit.visible) };
         for (const auto& [id, height] : fit.heights) tokens.add(id + ":" + juce::String(height));
         return tokens.joinIntoString(" ");
     }
@@ -1994,7 +1994,7 @@ namespace
     {
         const auto tokens = juce::StringArray::fromTokens(text, " ", {});
         if (tokens.size() < 4) return {};
-        ProjectSession::ArrangementFit fit { tokens[1].getDoubleValue(), tokens[2].getIntValue(), tokens[3].getIntValue(), {}, tokens[0] == "1" };
+        ProjectSession::ArrangementFit fit { tokens[1].getDoubleValue(), tokens[2].getDoubleValue(), tokens[3].getIntValue(), {}, tokens[0] == "1" };
         for (int i = 4; i < tokens.size(); ++i)
             if (tokens[i].containsChar(':'))
                 fit.heights.emplace_back(tokens[i].upToFirstOccurrenceOf(":", false, false),

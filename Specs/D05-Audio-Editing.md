@@ -335,3 +335,17 @@ https://claude.ai/artifact/LrruWW7ssXFAu4AACZuzpf — "Audio part waveform · no
   combined envelope (the widest peak of any channel per column), not overlapping shapes.
 - Colour, alpha, waveform zoom, part gain, reverse, the trim preview and flattening at the area's edge are
   unchanged. Variant B (an RMS core) was not chosen.
+
+## Refinement: waveform loading and zoom speed (2026-11-14)
+
+- Reported: a reopened project took seconds to draw its waveforms, and ⌘-wheel zoom moved in jumps.
+- Waveforms come from Tracktion's `SmartThumbnail` (`ProjectSession::createWaveformThumbnail`) instead of
+  a private `juce::AudioThumbnail` cache. A finished overview is saved in the engine's
+  `Temporary/thumbnails` folder and read back on the next open; a file newer than its overview is read again.
+- A horizontal ⌘-wheel zoom applies each event's delta at once as a fractional step (×1.25 per 0.05 of
+  delta), in one rescale per event, instead of whole ×1.25 steps; buttons, commands and the vertical zoom
+  keep whole steps. The piano roll shares it through `ZoomScrollBars`.
+- Evidence: `ProjectSessionTests --audio-editing-ui` checks that a finished overview is saved and that a
+  second thumbnail of the same file is complete within 100 ms; the full `ctest` suite passes. A Debug zoom
+  step on the D05 fixture measured 2.8 ms of refresh and 6.3 ms of full-window paint (temporary timing,
+  not kept). Trackpad feel in the running app is not verified by these checks.
