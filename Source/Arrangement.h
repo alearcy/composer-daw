@@ -206,6 +206,7 @@ private:
     friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
     friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
     friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
+    friend struct SlipUIChecks; // D104: the Cmd + Option slip, its ghosts, readout and snapshots
     friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
@@ -235,6 +236,12 @@ private:
     std::optional<double> stretchPreview() const;
     juce::String stretchReadout() const;
     juce::Rectangle<float> stretchedBounds(const PartInfo&) const;
+    // D104 check hooks: whether Cmd + Option over a point would slip a part's body, the slip cursor's hover, and a
+    // started slip's delta in beats and readout.
+    bool slipBodyAt(juce::Point<float>) const;
+    bool slipHoverShown() const;
+    std::optional<double> slipPreview() const;
+    juce::String slipReadout() const;
     // D61 check hooks: the timeline component and its automation geometry, read only.
     juce::Component& timelineView() const;
     int automationRow(const juce::ValueTree& track, const juce::String& key) const;

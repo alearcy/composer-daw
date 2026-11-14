@@ -1494,6 +1494,14 @@ public:
     // Reset Stretch: the given audio parts back to 100 %, start fixed, fades scaled back, clamped to the file.
     juce::Result resetStretch(const std::vector<juce::ValueTree>& parts);
     bool canResetStretch(const std::vector<juce::ValueTree>& parts) const;
+    // D104 slip editing: every part's content slides by `beats` under its fixed edges (positive = later). Audio
+    // changes its file offset (the beats converted at the tempo at its start), MIDI moves its content in its own
+    // beats. One undo step. The limits are the deltas the parts accept together: an audio part's content stops
+    // at its file's start and end, MIDI is free; a missing audio part or a looped MIDI part refuses.
+    struct SlipLimits { double low = 0, high = 0; juce::String refusal; };
+    SlipLimits slipLimits(const std::vector<juce::ValueTree>& parts) const;
+    juce::Result slipParts(const std::vector<juce::ValueTree>& parts, double beats);
+    double secondsPerBeatAt(double seconds) const;
     // D72 reverse, part gain, normalise and strip silence. Non-destructive: the files in Audio/ never change. Each
     // edit is one undo step; MIDI and missing parts among `parts` are ignored.
     // An online audio part is among them and nothing is recording.
@@ -1931,6 +1939,7 @@ private:
     friend struct StartupStorageChecks; // D98: seeds D97-era application properties
     friend struct MidiFunctionChecks; // D102: reads the undo history the preview keeps
     friend struct StretchChecks; // D71: adds a take to a part as a recording leaves it
+    friend struct SlipChecks; // D104: adds a take to a part
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;
     // D102 preview state: the inhibitor keeps the preview's changes in one transaction.
     struct MidiPreviewState

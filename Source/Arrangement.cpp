@@ -2111,12 +2111,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (hoverCut && !draggingCut) { hoverCut.reset(); repaint(); }
         if (hoverAudio.isValid() || hoverCrossfade.isValid()) { hoverAudio = hoverCrossfade = {}; repaint(); } // D70
         if (stretchHover) { stretchHover.reset(); repaint(); } // D71
+        slipHover = false; // D104
     }
     void mouseMove(const juce::MouseEvent& e) override
     {
         hoverVelocity(e.position);
         updateFadeHover(e.position); // D70: handles and the crossfade chip of the part under the pointer
         if (updateStretchHover(e.position, e.mods)) return; // D71: Control over an edge band
+        if (updateSlipHover(e.position, e.mods)) return; // D104: Cmd + Option over a part's body
         if (owner.tool == Arrangement::Tool::cut) repaint();
         const bool partEnd = resizingPart.isValid() || trimmingPart.isValid() || (owner.tool != Arrangement::Tool::paint
             && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut
@@ -2383,10 +2385,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                        std::max(0.0f, rect.getWidth() - 14), 13).toNearestInt(), juce::Justification::centredLeft);
             const juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(rect.toNearestInt());
-            if (inlinePart(part) && !stretched) { paintInline(g, part, colour); continue; }
+            const bool slipped = slipping(part.identity); // D104: the notes as the slip moves them
+            if (inlinePart(part) && !stretched && !slipped) { paintInline(g, part, colour); continue; }
             const auto previewArea = previewBounds(rect);
-            for (const auto& mark : notePreview(owner.session.notes(part.identity), stretched ? unstretchedLength : part.length, previewArea))
+            for (const auto& mark : notePreview(slippedNotes(part.identity), stretched ? unstretchedLength : part.length, previewArea))
                 g.fillRect(mark);
+            if (slipped) continue;
             if (!stretched) paintCompMarks(g, part.identity, it->start, rect, foregroundOn(colour));
             else paintStretchOrigin(g, *it, rect, foregroundOn(colour));
         }
@@ -2918,6 +2922,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // D71: Control on a part's edge band arms a stretch; released without moving, it opens the part menu.
         if (e.mods.isCtrlDown() && !e.mods.isRightButtonDown() && !inHeader && stretchTool())
             if (const auto hit = stretchEdgeAt(e.position)) { armStretch(hit->first, hit->second, e); return; }
+        // D104: Cmd + Option on a part's body arms a slip; released without moving, it toggles the part as Cmd does.
+        if (slipModifiers(e.mods) && e.mods.isLeftButtonDown() && !inHeader && stretchTool())
+            if (const auto part = slipBodyAt(e.position)) { armSlip(*part, e); return; }
         if (e.mods.isPopupMenu())
         {
             const auto row = trackAt(e.position.y);
@@ -3210,7 +3217,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (key == juce::KeyPress(juce::KeyPress::escapeKey)) cancelNoteGesture();
             return true; // Do not let editing shortcuts mutate the project mid-gesture.
         }
-        if (resizingPart.isValid() || stretchDrag)
+        if (resizingPart.isValid() || stretchDrag || slipDrag)
         {
             if (key == juce::KeyPress(juce::KeyPress::escapeKey))
             {
@@ -3259,6 +3266,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (stretchDrag) { dragStretch(e); return; } // D71
+        if (slipDrag) { dragSlip(e); return; } // D104
         if (automationEditor.active()) { automationEditor.drag(e); repaint(); return; }
         if (compRow >= 0)
         {
@@ -3377,6 +3385,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     void mouseUp(const juce::MouseEvent&) override
     {
         if (stretchDrag) { finishStretch(); return; } // D71
+        if (slipDrag) { finishSlip(); return; } // D104
         if (draggingCut)
         {
             const auto cut = *draggingCut;
@@ -3565,6 +3574,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (trimmingPart.isValid()) { trimmingPart = {}; repaint(); } // D05
         if (fadeDrag || shapeDrag) { fadeDrag.reset(); shapeDrag.reset(); repaint(); } // D70
         if (stretchDrag || stretchHover) { stretchDrag.reset(); stretchHover.reset(); repaint(); } // D71
+        if (slipDrag) { slipDrag.reset(); repaint(); } // D104
+        slipHover = false;
         if (resizingTrack.isValid() || resizingFolder.isNotEmpty())
         {
             resizingTrack = {};
@@ -4546,6 +4557,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         paintTrimReadout(g);
         paintFadeOverlay(g); // D70
         paintStretchOverlay(g); // D71
+        paintSlipOverlay(g); // D104
     }
     void paintTrimReadout(juce::Graphics& g)
     {
@@ -4634,7 +4646,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             return;
         }
         const auto ink = foregroundOn(colour);
-        const auto view = stretchedView(part.identity, owner.session.audioPart(part.identity));
+        const auto view = slippedView(part.identity, stretchedView(part.identity, owner.session.audioPart(part.identity)));
         paintAudioCaption(g, part.name, caption, ink, view);
         if (!view) return;
         // D71: offsets and lengths are in the part's (stretched) time; the file's own seconds divide by the stretch.
@@ -4806,6 +4818,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     void modifierKeysChanged(const juce::ModifierKeys& mods) override
     {
+        // D104: Shift pressed or released mid-slip snaps or frees the grabbed point at once.
+        if (slipDrag) { slipDrag->shift = mods.isShiftDown(); updateSlip(); return; }
         if (stretchDrag || !isMouseOver(true)) return;
         const auto position = getMouseXYRelative().toFloat();
         if (updateStretchHover(position, mods)) return;
@@ -4937,6 +4951,159 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         g.setColour(ink.withAlpha(0.5f));
         for (float y = rect.getY(); y < rect.getBottom(); y += 6.0f)
             g.fillRect(x - 0.5f, y, 1.0f, std::min(3.0f, rect.getBottom() - y));
+    }
+    // D104 slip editing. Cmd + Option over a part's body (not its edge bands or D70 fade handles) shows the slip
+    // cursor; Cmd + Option + drag slides the content of the part, or of every selected part when it is selected,
+    // under fixed edges. Free; Shift puts the grabbed content point on the nearest grid line. Audio stops at its
+    // file. Only the content inside the edges shows (no ghost beyond them, by the composer's choice), with a readout chip.
+    // Released without moving it is the Cmd-click it was before (toggle the part). One undo step.
+    struct SlipDrag
+    {
+        juce::ValueTree grabbed;
+        bool audio = false, started = false, snapped = false, limited = false, shift = false;
+        std::vector<juce::ValueTree> parts;
+        ProjectSession::SlipLimits limits;
+        double grabBeat = 0, beats = 0, snapBeat = 0;
+        float downX = 0, lastX = 0;
+    };
+    std::optional<SlipDrag> slipDrag;
+    bool slipHover = false;
+    static bool slipModifiers(juce::ModifierKeys mods) { return mods.isCommandDown() && mods.isAltDown() && !mods.isCtrlDown(); }
+    // The part whose body is under the pointer: inside it, clear of the edge bands and the fade handles.
+    std::optional<PartInfo> slipBodyAt(juce::Point<float> position) const
+    {
+        if (position.y < bodyTop() || position.x < owner.viewport.getViewPositionX() + labelWidth || inlineAreaAt(position) || fadeHandleAt(position)) return {};
+        const auto parts = owner.session.parts();
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+        {
+            const auto rect = bounds(*it);
+            if (!rect.expanded(3.0f, 0.0f).contains(position)) continue;
+            if (position.x <= rect.getX() + 6.0f || position.x >= rect.getRight() - 6.0f) return {};
+            return *it;
+        }
+        return {};
+    }
+    // True while Cmd + Option is held over a part's body (the slip cursor is set) or a slip is armed.
+    bool updateSlipHover(juce::Point<float> position, juce::ModifierKeys mods)
+    {
+        slipHover = slipModifiers(mods) && !mods.isAnyMouseButtonDown() && stretchTool() && slipBodyAt(position).has_value();
+        if (slipHover || slipDrag) setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        return slipHover || slipDrag.has_value();
+    }
+    void armSlip(const PartInfo& part, const juce::MouseEvent& e)
+    {
+        partKeyboardTarget = true;
+        SlipDrag s;
+        s.grabbed = part.identity;
+        s.audio = part.audio;
+        // A selected part slips the whole selection; an unselected one slips alone and leaves the selection.
+        s.parts = owner.session.isPartSelected(part.identity) ? owner.session.selectedArrangementParts() : std::vector<juce::ValueTree>();
+        if (!contains(s.parts, part.identity)) s.parts = { part.identity };
+        s.limits = owner.session.slipLimits(s.parts);
+        s.grabBeat = beatAt(e.position.x);
+        s.downX = s.lastX = e.position.x;
+        slipDrag = s;
+        slipHover = false;
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+    }
+    void dragSlip(const juce::MouseEvent& e)
+    {
+        auto& s = *slipDrag;
+        if (!s.started)
+        {
+            if (std::abs(e.position.x - s.downX) < stretchThreshold) return;
+            s.started = true;
+            if (s.limits.refusal.isNotEmpty() && owner.onError) owner.onError(s.limits.refusal);
+        }
+        s.lastX = e.position.x;
+        s.shift = e.mods.isShiftDown();
+        updateSlip();
+    }
+    void updateSlip()
+    {
+        auto& s = *slipDrag;
+        if (!s.started || s.limits.refusal.isNotEmpty()) return;
+        auto raw = (s.lastX - s.downX) / scale;
+        s.snapped = false;
+        if (s.shift)
+        {
+            const auto target = owner.session.snapToGrid(s.grabBeat + raw, scale);
+            if (owner.session.gridStep(target, scale) > 0) { raw = target - s.grabBeat; s.snapped = true; s.snapBeat = target; }
+        }
+        s.beats = std::clamp(raw, s.limits.low, s.limits.high);
+        s.limited = raw < s.limits.low - 1.0e-9 || raw > s.limits.high + 1.0e-9;
+        if (s.limited) s.snapped = false;
+        repaint();
+    }
+    void finishSlip()
+    {
+        const auto s = *slipDrag;
+        slipDrag.reset();
+        repaint();
+        if (!s.started)
+        {
+            togglePart(s.grabbed);
+            if (owner.onChanged) owner.onChanged();
+            return;
+        }
+        if (s.limits.refusal.isNotEmpty() || std::abs(s.beats) < 1.0e-9) return;
+        const auto result = owner.session.slipParts(s.parts, s.beats);
+        owner.apply(result);
+        if (result.failed()) owner.refresh();
+    }
+    bool slipping(const juce::ValueTree& identity) const
+    {
+        return slipDrag && slipDrag->started && slipDrag->limits.refusal.isEmpty() && contains(slipDrag->parts, identity);
+    }
+    // An audio part's view with its offset as the slip would leave it.
+    std::optional<ProjectSession::AudioPartView> slippedView(const juce::ValueTree& identity, std::optional<ProjectSession::AudioPartView> view) const
+    {
+        if (!view || !slipping(identity)) return view;
+        const auto seconds = slipDrag->beats * owner.session.secondsPerBeatAt(view->startSeconds);
+        view->offsetSeconds = std::clamp(view->offsetSeconds - seconds, 0.0, std::max(0.0, view->sourceSeconds - view->lengthSeconds));
+        return view;
+    }
+    // A MIDI part's notes in its own beats, moved as the slip would move them.
+    std::vector<NoteEdit> slippedNotes(const juce::ValueTree& identity) const
+    {
+        auto notes = owner.session.notes(identity);
+        if (slipping(identity))
+            for (auto& note : notes) note.value.start += slipDrag->beats;
+        return notes;
+    }
+    // "Slip +0.1.240 · grid" (MIDI: bars.beats.ticks) or "Slip −0.512 s · −0.1.024 · limit" (audio).
+    juce::String slipReadout() const
+    {
+        if (!slipDrag || !slipping(slipDrag->grabbed)) return {};
+        const auto& s = *slipDrag;
+        const auto info = findPartInfo(s.grabbed);
+        if (!info) return {};
+        const auto sign = s.beats > 1.0e-9 ? juce::String("+") : s.beats < -1.0e-9 ? juce::String::fromUTF8("−") : juce::String();
+        auto text = "Slip " + sign;
+        if (s.audio)
+        {
+            const auto seconds = std::abs(s.beats) * owner.session.secondsPerBeatAt(owner.session.secondsAtBeat(info->start));
+            text << juce::String(seconds, 3) << " s" << juce::String::fromUTF8(" · ") << sign;
+        }
+        text << barsLength(info->start, std::abs(s.beats));
+        if (s.limited) text << juce::String::fromUTF8(" · limit");
+        if (s.snapped) text << juce::String::fromUTF8(" · grid");
+        return text;
+    }
+    // The grid line the grabbed point snapped to and the readout above the grabbed part.
+    void paintSlipOverlay(juce::Graphics& g)
+    {
+        if (!slipDrag || !slipping(slipDrag->grabbed)) return;
+        const auto info = findPartInfo(slipDrag->grabbed);
+        if (!info) return;
+        const auto rect = bounds(*info);
+        if (slipDrag->snapped)
+        {
+            g.setColour(palette::accent);
+            g.fillRect(xOfBeat(slipDrag->snapBeat) - 0.5f, rect.getY() - 3.0f, 1.0f, rect.getHeight() + 6.0f);
+        }
+        g.setFont(style::font(10.0f));
+        paintFadeChip(g, rect.getX(), chipTop(rect, 21.0f), slipReadout());
     }
     // An audio part's name row: its name, the ratio badge when it is stretched, and the preparing bar.
     void paintAudioCaption(juce::Graphics& g, const juce::String& name, juce::Rectangle<float> caption, juce::Colour ink,
@@ -6633,6 +6800,13 @@ std::optional<double> Arrangement::stretchPreview() const
 }
 juce::String Arrangement::stretchReadout() const { return timeline->stretchReadout(); }
 juce::Rectangle<float> Arrangement::stretchedBounds(const PartInfo& part) const { return timeline->bounds(timeline->stretchedPart(part)); }
+bool Arrangement::slipBodyAt(juce::Point<float> point) const { return timeline->slipBodyAt(point).has_value(); }
+bool Arrangement::slipHoverShown() const { return timeline->slipHover; }
+std::optional<double> Arrangement::slipPreview() const
+{
+    return timeline->slipDrag && timeline->slipping(timeline->slipDrag->grabbed) ? std::optional<double>(timeline->slipDrag->beats) : std::nullopt;
+}
+juce::String Arrangement::slipReadout() const { return timeline->slipReadout(); }
 std::optional<double> Arrangement::fadeDragPreview() const
 {
     return timeline->fadeDrag ? std::optional<double>(timeline->fadeDrag->preview) : std::nullopt;

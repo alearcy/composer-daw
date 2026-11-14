@@ -86,6 +86,7 @@ void require(bool condition, const char* message)
 #include "AudioFadeUIChecks.h"
 #include "StretchChecks.h"
 #include "StretchUIChecks.h"
+#include "SlipChecks.h"
 #include "AudioProcessChecks.h"
 #include "AudioProcessUIChecks.h"
 #include "StepInput.h"
@@ -139,6 +140,18 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--audio-process")
         {
             composer::AudioProcessChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--slip")
+        {
+            composer::SlipChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--slip-ui")
+        {
+            composer::SlipUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }

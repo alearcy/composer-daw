@@ -150,6 +150,18 @@ Snapshots: `snapshots/audio-reverse.png`, `audio-gain-badges.png`, `strip-silenc
   after Reset Stretch, registry commands with their live bindings (none by default); Reset Part Gain is disabled
   unless a selected audio part has a gain.
 
+## Slip editing (D104)
+No mockup (waived by the composer); every visual reuses an existing one. Snapshots: `snapshots/slip-midi.png`,
+`slip-audio.png`, `slip-audio-limit.png`.
+- **Target**: with Cmd + Option held (no Control), a part's body, clear of its 6-pixel edge bands and the D70 fade
+  handles, shows the JUCE dragging-hand cursor. Without both keys the body behaves as before.
+- **Drag**: Cmd + Option + drag past 3 px slides the content under fixed edges; Cmd + Option-click without moving
+  is the Cmd-click toggle. The part's own notes or waveform draw where the slip puts them, clipped to its edges
+  (no ghost beyond them: it overlapped neighbouring parts). The D71 readout chip sits above the part's left edge:
+  "Slip +0.1.240" for MIDI (bars.beats.ticks), "Slip −0.512 s · −0.1.024" for audio, "· limit" once the file
+  (audio) or the part's start (MIDI's first event) stops it, "· grid" with Shift, which lights the grid line the
+  grabbed point snapped to in `accent` as D71 does. Escape cancels.
+
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse
 is view state.
