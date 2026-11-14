@@ -2880,8 +2880,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     dragging = false;
                     // D46: double-clicking a selected part opens the whole selection with it active.
                     if (!owner.session.setActivePart(part.identity)) owner.session.selectPart(part.identity);
-                    // D05: an audio part has no editor in this version.
-                    if (!part.audio && owner.onOpenEditor) owner.onOpenEditor();
+                    // D05: an audio part has no editor; D87: an ARA part opens its plugin's editor.
+                    if ((!part.audio || owner.session.isAraPart(part.identity)) && owner.onOpenEditor) owner.onOpenEditor();
                     return;
                 }
         // D100: double-click on empty track-column space creates a MIDI track (Cmd+click an audio track).
@@ -5435,9 +5435,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         g.setColour(ink);
         // After the name, in this order: D72's reversed glyph, D71's stretch ratio, D72's gain. Badges drop from the
         // right once fewer than 24 px of row would remain for the name, which ellipsises first.
-        struct Badge { juce::String text; float width; };
+        struct Badge { juce::String text; float width; bool problem = false; float alpha = 0.75f; };
         std::vector<Badge> badges;
         const auto font = g.getCurrentFont();
+        // D87: an ARA part whose plugin is unavailable leads with it (dropped last): a `field` pill with the
+        // D88 danger outline, the warning glyph and the plugin's name.
+        const auto smallFont = style::font(10.0f);
+        if (view && view->araProblem.isNotEmpty())
+            badges.push_back({ view->araPlugin, juce::GlyphArrangement::getStringWidth(smallFont, view->araPlugin) + 10.0f + 4.0f + 12.0f, true });
         if (view && view->reversed) badges.push_back({ {}, 11.0f });
         if (view && std::abs(view->stretch - 1.0) > 1.0e-6)
         {
@@ -5449,6 +5454,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto text = gainText(view->gainDb);
             badges.push_back({ text, juce::GlyphArrangement::getStringWidth(font, text) + 2.0f });
         }
+        // D87: the ARA plugin's name closes the row, as plain as the other badges.
+        if (view && view->araPlugin.isNotEmpty() && view->araProblem.isEmpty())
+            badges.push_back({ view->araPlugin, juce::GlyphArrangement::getStringWidth(font, view->araPlugin) + 2.0f });
+        // A rendered part that can still return to the plugin's edits keeps the name, fainter.
+        if (view && view->araRenderedFrom.isNotEmpty())
+            badges.push_back({ view->araRenderedFrom, juce::GlyphArrangement::getStringWidth(font, view->araRenderedFrom) + 2.0f, false, 0.45f });
         const auto badgesWidth = [&badges] { float w = 0; for (const auto& b : badges) w += b.width + 6.0f; return w; };
         while (!badges.empty() && caption.getWidth() < badgesWidth() + 24.0f) badges.pop_back();
         if (badges.empty())
@@ -5461,10 +5472,25 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             for (const auto& b : badges)
             {
                 const auto box = juce::Rectangle<float>(x, caption.getY(), b.width, caption.getHeight());
-                if (b.text.isEmpty()) style::drawIcon(g, style::Icon::reverse, box.withSizeKeepingCentre(11, 11), ink.withAlpha(0.75f));
+                if (b.problem)
+                {
+                    auto pill = box.withSizeKeepingCentre(b.width, 14.0f);
+                    g.setColour(palette::field);
+                    g.fillRoundedRectangle(pill, 2.0f);
+                    g.setColour(palette::danger);
+                    g.drawRoundedRectangle(pill.reduced(0.75f), 2.0f, 1.5f);
+                    pill = pill.reduced(6.0f, 0.0f);
+                    style::drawIcon(g, style::Icon::warning, pill.removeFromLeft(10.0f).withSizeKeepingCentre(10, 10), palette::danger);
+                    pill.removeFromLeft(4.0f);
+                    g.setFont(smallFont);
+                    g.drawText(b.text, pill.toNearestInt(), juce::Justification::centredLeft, false);
+                    g.setFont(font);
+                    g.setColour(ink);
+                }
+                else if (b.text.isEmpty()) style::drawIcon(g, style::Icon::reverse, box.withSizeKeepingCentre(11, 11), ink.withAlpha(0.75f));
                 else
                 {
-                    g.setColour(ink.withAlpha(0.75f));
+                    g.setColour(ink.withAlpha(b.alpha));
                     g.drawText(b.text, box.toNearestInt(), juce::Justification::centredLeft, false);
                 }
                 x += b.width + 6.0f;
@@ -6420,6 +6446,13 @@ juce::String Arrangement::audioPartTooltip(const juce::ValueTree& identity) cons
     if (view->reversed) text << juce::String::fromUTF8(" · Reversed");
     if (std::abs(view->stretch - 1.0) > 1.0e-6) text << juce::String::fromUTF8(" · Stretch ") << juce::roundToInt(view->stretch * 100.0) << " %";
     if (std::abs(view->gainDb) >= 0.05) text << juce::String::fromUTF8(" · Gain ") << Timeline::gainText(view->gainDb);
+    // D87: "… · ARA: Melodyne", or "… · ARA: VocAlign Ultra is not installed · Plays the original audio".
+    if (view->araPlugin.isNotEmpty())
+    {
+        text << juce::String::fromUTF8(" · ARA: ") << view->araPlugin;
+        if (view->araProblem.isNotEmpty()) text << " " << view->araProblem << juce::String::fromUTF8(" · Plays the original audio");
+    }
+    if (view->araRenderedFrom.isNotEmpty()) text << juce::String::fromUTF8(" · ARA: ") << view->araRenderedFrom << ", rendered";
     return text == name ? juce::String() : text;
 }
 AudioProcessView* Arrangement::audioProcessView() const
@@ -7225,6 +7258,36 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
             if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
             into.addItem(std::move(item));
         };
+        // D87 board 4: one scanned ARA plugin names the row; several open a submenu, the part's own ticked.
+        {
+            const auto plugins = session.araPlugins();
+            const auto parts = session.selectedArrangementParts();
+            if (plugins.size() <= 1)
+                addCommand(menu, command::araEdit, plugins.empty() ? juce::String("Edit with ARA Plugin") : "Edit with " + plugins.front().name);
+            else
+            {
+                juce::PopupMenu sub;
+                const auto own = session.audioPart(identity);
+                for (size_t i = 0; i < plugins.size(); ++i)
+                {
+                    juce::PopupMenu::Item item(plugins[i].name);
+                    item.itemID = araPluginAction + static_cast<int>(i);
+                    item.isTicked = own && own->araPlugin == plugins[i].name && own->araProblem.isEmpty();
+                    item.isEnabled = session.canEditWithAra(parts, plugins[i].id);
+                    sub.addItem(std::move(item));
+                }
+                menu.addSubMenu("Edit with ARA Plugin", sub, !commandEnabled || commandEnabled(command::araEdit));
+            }
+            addCommand(menu, command::araRender, "Render ARA to Audio");
+            addCommand(menu, command::araRemove, "Remove ARA");
+            // D88 for an ARA plugin, which lives in no slot: the part stands for it.
+            if (const auto own = session.audioPart(identity); own && own->araPlugin.isNotEmpty())
+            {
+                if (own->araProblem == "is quarantined") addCommand(menu, command::pluginReleaseQuarantined, "Release plugin from quarantine");
+                else if (own->araProblem.isEmpty()) addCommand(menu, command::pluginQuarantine, "Quarantine plugin");
+            }
+            menu.addSeparator();
+        }
         addCommand(menu, command::fadeInToPlayhead, "Fade In to Playhead");
         addCommand(menu, command::fadeOutFromPlayhead, "Fade Out from Playhead");
         addCommand(menu, command::crossfadeSelectedParts, "Crossfade Selected Parts");
@@ -7356,7 +7419,14 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action == 7 && onCommand) onCommand(command::splitChordIntoTracks); // D68: the selection showPartMenu made
     if (action == 8 && onCommand) onCommand(command::quantisePitchToScale); // D69
     // The audio part menu's registry rows: D70 fades, D71 Reset Stretch, D72 Reverse … Strip Silence (contiguous ids).
-    if (action >= command::fadeInToPlayhead && action <= command::stripSilence && onCommand) { onCommand(action); return; }
+    if (action >= command::fadeInToPlayhead && action <= command::araRemove && onCommand) { onCommand(action); return; }
+    if ((action == command::pluginQuarantine || action == command::pluginReleaseQuarantined) && onCommand) { onCommand(action); return; }
+    if (action >= araPluginAction && action < araPluginAction + 256) // D87: the submenu's plugin rows
+    {
+        const auto plugins = session.araPlugins();
+        if (const auto index = static_cast<size_t>(action - araPluginAction); index < plugins.size() && onEditWithAra) onEditWithAra(plugins[index].id);
+        return;
+    }
     if (action >= 9 && action <= 13 && onCommand) // D102
         onCommand(action == 9 ? command::midiQuantize : action == 10 ? command::midiHumanize
                   : action == 11 ? command::midiTranspose : action == 12 ? command::midiNoteOperator : command::midiStrum);

@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::DetachButton
 status: kit
 tokens: [text, accent]
-used-in: [fx-rack]
+used-in: [fx-rack, ara-editor]
 snapshot: snapshots/shared-controls.png
 ---
 
@@ -12,3 +12,8 @@ snapshot: snapshots/shared-controls.png
 
 ## Purpose
 Opens the current panel in its own resizable window: a frame with an arrow leaving its top right.
+
+## States
+Toggled on (the panel is detached, D87's ARA editor): the arrow's head is at the frame's centre, pointing back
+in: the button attaches the panel again. The tooltip says which ("Open the editor in its own window", "Attach the
+editor to the panel").

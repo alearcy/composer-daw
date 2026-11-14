@@ -967,6 +967,7 @@ struct ChromeChecks
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.
         const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,
                                         command::duplicate, command::deleteSelection, command::legato, // D47
+                                        command::araEdit, command::araRender, command::araRemove, // D87
                                         command::addMarkerTrack, command::addMarkerAtPlayhead, command::showMarkerList, // D45
                                         command::showChordTrack, command::addChordAtPlayhead, command::addScaleChangeAtPlayhead, // D06.1
                                         command::toggleChordLaneArm,

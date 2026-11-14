@@ -802,6 +802,22 @@ void ModChip::paintButton(juce::Graphics& g, bool over, bool down)
 }
 
 DetachButton::DetachButton(const juce::String& accessibleName) : juce::Button(accessibleName) { setTitle(accessibleName); }
+void paintSweepBar(juce::Graphics& g, juce::Rectangle<float> bar, double phase)
+{
+    g.setColour(colours::field);
+    g.fillRoundedRectangle(bar, 2.0f);
+    juce::Graphics::ScopedSaveState clip(g);
+    juce::Path track;
+    track.addRoundedRectangle(bar, 2.0f);
+    g.reduceClipRegion(track);
+    const auto eased = phase * phase * (3.0 - 2.0 * phase);
+    const auto width = bar.getWidth() * 0.3f;
+    const auto x = bar.getX() - width + static_cast<float>(eased) * (bar.getWidth() + width);
+    juce::ColourGradient glow(colours::accent.withAlpha(0.0f), x, 0, colours::accent.withAlpha(0.0f), x + width, 0, false);
+    glow.addColour(0.5, colours::accent);
+    g.setGradientFill(glow);
+    g.fillRect(bar.withX(x).withWidth(width));
+}
 void DetachButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
     const auto area = getLocalBounds().toFloat().reduced(3.0f);
@@ -816,9 +832,19 @@ void DetachButton::paintButton(juce::Graphics& g, bool over, bool down)
     juce::Path arrow;
     arrow.startNewSubPath(area.getCentreX() - 1, area.getCentreY() + 1);
     arrow.lineTo(area.getRight(), area.getY());
-    arrow.startNewSubPath(area.getRight() - 5, area.getY());
-    arrow.lineTo(area.getRight(), area.getY());
-    arrow.lineTo(area.getRight(), area.getY() + 5);
+    if (getToggleState())
+    {
+        // Detached: the arrow comes back into the frame (attach).
+        arrow.startNewSubPath(area.getCentreX() + 4, area.getCentreY() + 1);
+        arrow.lineTo(area.getCentreX() - 1, area.getCentreY() + 1);
+        arrow.lineTo(area.getCentreX() - 1, area.getCentreY() - 4);
+    }
+    else
+    {
+        arrow.startNewSubPath(area.getRight() - 5, area.getY());
+        arrow.lineTo(area.getRight(), area.getY());
+        arrow.lineTo(area.getRight(), area.getY() + 5);
+    }
     g.strokePath(arrow, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
@@ -885,7 +911,8 @@ juce::Rectangle<int> NoticeBox::box() const
 {
     const int count = static_cast<int>(notice.rows.size());
     const int rows = std::min(count, shownRows) + (count > shownRows ? 1 : 0);
-    return getLocalBounds().withSizeKeepingCentre(std::min(width, getWidth() - 24), 16 + 24 + 8 + 40 + 12 + 18 + rows * 22 + 16 + 24 + 16);
+    return getLocalBounds().withSizeKeepingCentre(std::min(width, getWidth() - 24),
+                                                  16 + 24 + 8 + 40 + (notice.question ? 0 : 12 + 18 + rows * 22) + 16 + 24 + 16);
 }
 void NoticeBox::resized()
 {
@@ -905,8 +932,11 @@ void NoticeBox::paint(juce::Graphics& g)
     g.drawRect(frame, 1);
     auto area = frame.reduced(16);
     auto title = area.removeFromTop(24);
-    drawIcon(g, Icon::warning, title.removeFromLeft(16).withSizeKeepingCentre(16, 16).toFloat(), colours::danger);
-    title.removeFromLeft(8);
+    if (!notice.question)
+    {
+        drawIcon(g, Icon::warning, title.removeFromLeft(16).withSizeKeepingCentre(16, 16).toFloat(), colours::danger);
+        title.removeFromLeft(8);
+    }
     g.setColour(colours::text);
     g.setFont(font(metrics::heading).boldened());
     g.drawText(notice.heading, title, juce::Justification::centredLeft, true);
@@ -914,6 +944,7 @@ void NoticeBox::paint(juce::Graphics& g)
     g.setColour(colours::secondary);
     g.setFont(font());
     g.drawFittedText(notice.body, area.removeFromTop(40), juce::Justification::topLeft, 2, 1.0f);
+    if (notice.question) return;
     area.removeFromTop(12);
     const auto columns = [](juce::Rectangle<int> row)
     {

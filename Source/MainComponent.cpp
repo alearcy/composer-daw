@@ -324,6 +324,12 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     racksButton.setClickingTogglesState(false);
     racksButton.onClick = [this] { commands.invoke(command::showFxRacks); };
     addChildComponent(rackEditor);
+    // D87: the ARA editor in the editor panel. The plugin's editor is the window Tracktion creates for it.
+    addChildComponent(araPanel);
+    session.embeddedPluginEditor = [this](tracktion::Plugin& plugin) { return araPanel.createEmbedded(plugin); };
+    araPanel.onRemoveAra = [this] { commands.invoke(command::araRemove); };
+    araPanel.removeShortcut = [this] { return commands.shortcut(command::araRemove); };
+    araPanel.onMinimumChanged = [this] { resized(); repaint(); };
     rackEditor.onResult = [this](const juce::Result& result) { showResult(result); };
     rackEditor.onChanged = [this] { refresh(); };
     rackEditor.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
@@ -384,11 +390,12 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     {
         if (delta == 0) dragStartHeight = lowerPanelHeight();
         const int height = std::clamp(dragStartHeight - delta, editorMinimum(), std::max(editorMinimum(), getHeight() - 394));
-        (session.racksShown() ? racksHeight : editorHeight) = height;
+        (session.racksShown() ? racksHeight : araShown() ? araHeight : editorHeight) = height;
         resized();
         repaint();
     };
-    arrangement.onOpenEditor = [this] { session.setMixerShown(false); setEditorOpen(true); };
+    arrangement.onOpenEditor = [this] { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); };
+    arrangement.onEditWithAra = [this](const juce::String& plugin) { editWithAra(plugin); };
     arrangement.onError = [this](auto text) { showStatus(text, true); };
     roll.onLocatorsChanged = [this] { refresh(); };
     roll.onSeek = arrangement.onSeek = [this]
@@ -839,6 +846,8 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::copy, true); add(command::paste);
         add(command::duplicate); add(command::deleteSelection);
         add(command::legato, true);
+        // D87: ARA on the selected audio parts.
+        add(command::araEdit, true); add(command::araRender); add(command::araRemove);
         // D45: marker tracks are reachable from the menu bar, not only from Commands search.
         add(command::addMarkerTrack, true); add(command::addMarkerAtPlayhead); add(command::showMarkerList);
         // D06.1: the chord track.
@@ -2145,6 +2154,9 @@ juce::String MainComponent::quarantineTarget(bool quarantined) const
     { return plugin.isNotEmpty() && session.quarantineReason(plugin).isNotEmpty() == quarantined; };
     const auto track = session.selectedTrackIdentity();
     if ((pluginFocus.anyTrack || pluginFocus.track == track) && fits(pluginFocus.plugin)) return pluginFocus.plugin;
+    // D87: an ARA plugin lives in no slot; the selected ARA part stands for it.
+    if (const auto part = araEditorPart(); part.isValid())
+        if (const auto plugin = session.araPluginIdentifier(part); fits(plugin)) return plugin;
     if (!track.isValid()) return {};
     if (const auto plugin = session.instrumentPluginIdentifier(track); fits(plugin)) return plugin;
     if (quarantined)
@@ -2174,8 +2186,8 @@ void MainComponent::addQuarantineItems(juce::PopupMenu& menu, const juce::String
 void MainComponent::quarantineFocusedPlugin()
 {
     const auto plugin = quarantineTarget(false);
-    const auto name = session.pluginDisplayName(plugin);
-    if (showResult(session.quarantinePlugin(plugin))) showStatus(name + " is quarantined. Its slots keep their settings.");
+    // The name is read once it is quarantined: an ARA plugin (D87) is in no slot to read it from.
+    if (showResult(session.quarantinePlugin(plugin))) showStatus(session.pluginDisplayName(plugin) + " is quarantined. Its slots keep their settings.");
     refresh();
     if (quarantineList) quarantineList->refresh();
 }
@@ -2218,6 +2230,115 @@ void MainComponent::showQuarantineNotice()
     showStatus(juce::String(count) + (count == 1 ? " slot holds a quarantined plugin in this project." : " slots hold quarantined plugins in this project."), true);
 }
 void MainComponent::openFromFinder(const juce::File& file) { openRecent(file); }
+// D87: Edit with ARA plugin. With one plugin able to take the selection it is used; with several, the caller
+// names one or a menu asks. Parts already in another ARA plugin are switched only after a confirmation.
+void MainComponent::editWithAra(juce::String plugin)
+{
+    const auto parts = session.selectedArrangementParts();
+    std::vector<ProjectSession::AraPlugin> usable;
+    for (const auto& candidate : session.araPlugins())
+        if (session.canEditWithAra(parts, candidate.id) && (plugin.isEmpty() || candidate.id == plugin)) usable.push_back(candidate);
+    if (usable.empty()) { showStatus("Select an audio part to edit with an ARA plugin.", true); return; }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    if (usable.size() > 1)
+    {
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < usable.size(); ++i) menu.addItem(static_cast<int>(i) + 1, usable[i].name);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(arrangement), [safe, usable](int chosen)
+        { if (safe && chosen > 0) safe->editWithAra(usable[static_cast<size_t>(chosen) - 1].id); });
+        return;
+    }
+    const auto chosen = usable.front();
+    const auto enter = [safe, parts, chosen]
+    {
+        if (!safe) return;
+        safe->araPanel.release(); // a part that changes plugin closes the first one's editor
+        if (safe->showResult(safe->session.editWithAra(parts, chosen.id)))
+        {
+            safe->session.setMixerShown(false);
+            safe->session.setRacksShown(false);
+            safe->setEditorOpen(true);
+        }
+        else safe->refresh();
+    };
+    if (!session.araEditSwitchesPlugin(parts, chosen.id)) { enter(); return; }
+    style::NoticeContent content;
+    content.question = true;
+    content.heading = "Edit with " + chosen.name + "?";
+    content.body = "Some selected parts are edited in another ARA plugin. Their edits there are discarded; Undo brings them back.";
+    content.secondary = "Cancel";
+    content.primary = "Edit with " + chosen.name + juce::String::fromUTF8(" \xe2\x86\xa9");
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->araQuestion.reset(); safe->araPanel.setCovered(false); safe->focusEditor(); } }); };
+    araPanel.setCovered(true); // the plugin's native view would sit above the question
+    araQuestion = std::make_unique<style::NoticeBox>(content, nullptr, [close, enter] { close(); juce::MessageManager::callAsync(enter); }, close);
+    addAndMakeVisible(*araQuestion);
+    araQuestion->setBounds(getLocalBounds());
+    araQuestion->toFront(true);
+    // After the command's own focus move: Return and Escape belong to the question while it shows.
+    juce::MessageManager::callAsync([safe] { if (safe && safe->araQuestion && safe->araQuestion->isShowing()) safe->araQuestion->grabKeyboardFocus(); });
+}
+// Render ARA to audio blocks while the plugin renders and runs the message loop for it: the window takes no
+// input and every command is suspended until it returns.
+bool MainComponent::renderAraParts(const std::vector<juce::ValueTree>& parts)
+{
+    if (araRendering) return false;
+    araPanel.release(); // the editor of a part that leaves ARA closes first
+    juce::Result result = juce::Result::ok();
+    {
+        const juce::ScopedValueSetter<bool> busy(araRendering, true);
+        juce::StringArray names;
+        for (const auto& part : parts) if (session.canRenderAra({ part })) names.add(session.partName(part));
+        araRenderView = std::make_unique<AraRenderOverlay>(names);
+        addAndMakeVisible(*araRenderView);
+        araRenderView->setBounds(getLocalBounds());
+        araRenderView->toFront(false);
+        setEnabled(false);
+        juce::MouseCursor::showWaitCursor();
+        showStatus(juce::String::fromUTF8("Rendering ARA to audio\xe2\x80\xa6"));
+        result = session.renderAra(parts);
+        juce::MouseCursor::hideWaitCursor();
+        setEnabled(true);
+        araRenderView.reset();
+    }
+    const bool ok = showResult(result);
+    if (ok) showStatus(parts.size() > 1 ? "The ARA parts are rendered to audio." : "The ARA part is rendered to audio.");
+    refresh();
+    return ok;
+}
+// Reverse, Normalise and Strip Silence work on the audio file: an ARA part among the selection is rendered
+// first, after a question (board 4 of the D87 mockup).
+void MainComponent::afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then)
+{
+    std::vector<juce::ValueTree> ara;
+    for (const auto& part : session.selectedArrangementParts()) if (session.isAraPart(part)) ara.push_back(part);
+    if (ara.empty()) { then(); return; }
+    for (const auto& part : ara)
+        if (!session.canRenderAra({ part }))
+        {
+            const auto view = session.audioPart(part);
+            showStatus(session.partName(part) + ": " + (view ? view->araPlugin + " " + view->araProblem : juce::String("its ARA plugin is unavailable"))
+                       + ". Remove ARA from the part first.", true);
+            return;
+        }
+    const auto view = session.audioPart(ara.front());
+    const auto plugin = view ? view->araPlugin : juce::String("the plugin");
+    style::NoticeContent content;
+    content.question = true;
+    content.heading = "Render ARA edits first?";
+    content.body = reason + " Rendering writes " + plugin + "'s edits into a new file in the project, then " + outcome + ".";
+    content.secondary = "Cancel";
+    content.primary = "Render and " + verb + juce::String::fromUTF8(" \xe2\x86\xa9");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->araQuestion.reset(); safe->araPanel.setCovered(false); safe->focusEditor(); } }); };
+    const auto render = [safe, ara, then] { if (safe && safe->renderAraParts(ara)) then(); };
+    araPanel.setCovered(true); // the plugin's native view would sit above the question
+    araQuestion = std::make_unique<style::NoticeBox>(content, nullptr, [close, render] { close(); juce::MessageManager::callAsync(render); }, close);
+    addAndMakeVisible(*araQuestion);
+    araQuestion->setBounds(getLocalBounds());
+    araQuestion->toFront(true);
+    // After the command's own focus move: Return and Escape belong to the question while it shows.
+    juce::MessageManager::callAsync([safe] { if (safe && safe->araQuestion && safe->araQuestion->isShowing()) safe->araQuestion->grabKeyboardFocus(); });
+}
 // D05: the audio files the File menu's Import Audio… chooses go to the selected audio or MIDI track at the
 // playhead; with no such track selected, each file gets a new audio track.
 void MainComponent::chooseAudioToImport()
@@ -2661,6 +2782,8 @@ void MainComponent::resized()
     if (commandPalette) commandPalette->setBounds(getLocalBounds());
     if (chooserView) chooserView->setBounds(getLocalBounds());
     if (quarantineNotice) quarantineNotice->setBounds(getLocalBounds());
+    if (araQuestion) araQuestion->setBounds(getLocalBounds());
+    if (araRenderView) araRenderView->setBounds(getLocalBounds());
     if (missingAudioNotice) missingAudioNotice->setBounds(getLocalBounds());
     if (loadingView) { loadingView->setBounds(getLocalBounds()); loadingView->toFront(false); }
     // One chrome order for every surface: menu row, transport bar, then the editing area.
@@ -2835,6 +2958,8 @@ void MainComponent::resized()
     status.setBounds(racksButton.getRight() + 12, getHeight() - 33, browserButton.getX() - racksButton.getRight() - 24, 24);
     // Both tabs keep their geometry while hidden, so commands that read it stay meaningful.
     mixer.setBounds(seqX, rollY, centreWidth, getHeight() - rollY - 44);
+    // D87: the ARA editor's header takes the tool row's place, right under the divider.
+    araPanel.setBounds(seqX, panelTop + 12, centreWidth, std::max(0, getHeight() - panelTop - 12 - 44));
     rackEditor.setBounds(mixer.getBounds());
     // The note inspector column keeps the roll's right edge, inside the shared width.
     const int inspectorX = seqX + centreWidth - 218;
@@ -3074,14 +3199,36 @@ bool MainComponent::showResult(const juce::Result& result)
 // The mixer tab never gets shorter than its strips' fixed bottom (48: the tab row above it).
 int MainComponent::editorMinimum() const
 {
+    if (araShown()) return std::max(360, 12 + araPanel.minimumHeight()); // D87: never shorter than the plugin's editor
     return session.mixerShown() ? std::max(360, 48 + mixer.minimumHeight()) : 360;
+}
+juce::ValueTree MainComponent::araEditorPart() const
+{
+    if (session.selectedPart().isValid()) return {};
+    const auto part = session.activeArrangementPart();
+    return session.isAraPart(part) ? part : juce::ValueTree();
+}
+bool MainComponent::handleAraEditorKey(const juce::KeyPress& key)
+{
+    // D17 for plugin editors: the plugin keeps every key but play/stop, stop and go to start, under their live
+    // bindings. Record (a plain letter by default) stays with the plugin, which may be taking text.
+    if (!araShown() || araPanel.embeddedEditor() == nullptr) return false;
+    const auto id = commands.manager.getKeyMappings()->findCommandForKeyPress(key);
+    for (const auto transport : { command::playStop, command::stop, command::start })
+        if (id == transport) return commands.invoke(id);
+    return false;
+}
+bool MainComponent::araShown() const
+{
+    return editorOpen && !session.mixerShown() && !session.racksShown() && araEditorPart().isValid();
 }
 
 int MainComponent::lowerPanelHeight() const
 {
     // FX Racks keeps its own height, apart from the editor's and the mixer's; it opens at the tallest allowed.
     const int tallest = std::max(editorMinimum(), getHeight() - 394);
-    return std::clamp(session.racksShown() ? (racksHeight > 0 ? racksHeight : tallest) : editorHeight, editorMinimum(), tallest);
+    const int own = araShown() && araHeight > 0 ? araHeight : editorHeight;
+    return std::clamp(session.racksShown() ? (racksHeight > 0 ? racksHeight : tallest) : own, editorMinimum(), tallest);
 }
 
 void MainComponent::showLowerTab(LowerTab tab)
@@ -3113,8 +3260,9 @@ juce::PopupMenu MainComponent::mixerSectionsMenu() const
 void MainComponent::setEditorOpen(bool open)
 {
     roll.cancelGesture();
-    editorOpen = open && (session.mixerShown() || session.racksShown() || session.selectedPart().isValid());
+    editorOpen = open && (session.mixerShown() || session.racksShown() || session.selectedPart().isValid() || araEditorPart().isValid());
     refresh();
+    if (editorOpen && araShown()) return; // D87: the plugin's editor takes the keyboard when clicked
     if (editorOpen) roll.focusEditor();
     else editorButton.grabKeyboardFocus();
 }
@@ -3448,12 +3596,17 @@ void MainComponent::refresh()
     syncGridControls();
     const bool hasPart = session.selectedPart().isValid();
     const bool mixerTab = session.mixerShown(), racksTab = session.racksShown();
-    if (!hasPart && !mixerTab && !racksTab) editorOpen = false;
+    const auto araPart = araEditorPart(); // D87: an ARA audio part's editor takes the roll's place
+    if (!hasPart && !araPart.isValid() && !mixerTab && !racksTab) editorOpen = false;
     const bool visible = editorOpen;
-    const bool rollShown = visible && !mixerTab && !racksTab;
-    editorButton.setEnabled(hasPart);
+    const bool araTab = visible && !mixerTab && !racksTab && araPart.isValid();
+    const bool rollShown = visible && !mixerTab && !racksTab && !araTab;
+    editorButton.setEnabled(hasPart || araPart.isValid());
     inspectorButton.setToggleState(inspectorVisible, juce::dontSendNotification);
-    editorButton.setToggleState(rollShown, juce::dontSendNotification);
+    editorButton.setToggleState(rollShown || araTab, juce::dontSendNotification);
+    araPanel.setVisible(araTab);
+    if (araTab) { araPanel.show(araPart); closeEditorButton.toFront(false); }
+    else if (!araPanel.isDetached()) araPanel.release(); // a floating ARA editor stays open
     mixerButton.setToggleState(visible && mixerTab, juce::dontSendNotification);
     racksButton.setToggleState(visible && racksTab, juce::dontSendNotification);
     editorDivider.setVisible(visible);
@@ -3728,20 +3881,7 @@ struct StartupLoadingView final : juce::Component, private juce::Timer
         area.removeFromTop(6);
         auto bar = area.removeFromTop(4).toFloat();
         barArea = bar;
-        g.setColour(palette::field); g.fillRoundedRectangle(bar, 2.0f);
-        {
-            juce::Graphics::ScopedSaveState clip(g);
-            juce::Path track; track.addRoundedRectangle(bar, 2.0f);
-            g.reduceClipRegion(track);
-            const auto t = phase();
-            const auto eased = t * t * (3.0 - 2.0 * t);
-            const auto width = bar.getWidth() * 0.3f;
-            const auto x = bar.getX() - width + static_cast<float>(eased) * (bar.getWidth() + width);
-            juce::ColourGradient glow(palette::accent.withAlpha(0.0f), x, 0, palette::accent.withAlpha(0.0f), x + width, 0, false);
-            glow.addColour(0.5, palette::accent);
-            g.setGradientFill(glow);
-            g.fillRect(bar.withX(x).withWidth(width));
-        }
+        style::paintSweepBar(g, bar, phase());
         area.removeFromTop(14);
         line(18, plugins.empty() ? juce::String("No plugins to load")
                                  : "Loading " + juce::String(plugins.size()) + (plugins.size() == 1 ? " active plugin" : " active plugins"),

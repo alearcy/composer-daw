@@ -90,6 +90,7 @@ void require(bool condition, const char* message)
 #include "SampleZoomChecks.h"
 #include "AudioProcessChecks.h"
 #include "AudioProcessUIChecks.h"
+#include "AraUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
 
@@ -137,6 +138,12 @@ int main(int argc, char** argv)
             composer::AudioProcessUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--ara-ui")
+        {
+            const int result = composer::AraUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return result; // 77: Melodyne is not installed
         }
         if (argc > 1 && juce::String(argv[1]) == "--audio-process")
         {

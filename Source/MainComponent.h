@@ -1,5 +1,7 @@
 #pragma once
 #include "Arrangement.h"
+#include "AraEditorPanel.h"
+#include "AraKeyMonitor.h"
 #include "MidiFunctionsDrawer.h"
 #include "StepInput.h"
 #include "ChannelStrip.h"
@@ -40,6 +42,7 @@ private:
     friend struct SlipUIChecks;
     friend struct SampleZoomChecks;
     friend struct AudioProcessUIChecks;
+    friend struct AraUIChecks;
     friend struct CommandChecks;
     friend struct QuarantineUIChecks;
     friend struct LibrarySnapshotChecks;
@@ -83,6 +86,13 @@ private:
     enum class LowerTab { roll, mixer, racks };
     void showLowerTab(LowerTab);
     int editorMinimum() const;
+    // D87: the ARA part the editor panel shows (the selected ARA audio part while no MIDI part is active), the
+    // three ARA commands, and the "Render ARA edits first?" question before Reverse, Normalise and Strip Silence.
+    juce::ValueTree araEditorPart() const;
+    bool araShown() const;
+    void editWithAra(juce::String plugin);
+    bool renderAraParts(const std::vector<juce::ValueTree>& parts);
+    void afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then);
     juce::PopupMenu mixerSectionsMenu() const;
     void updateTransport();
     // F03: keys a focused plugin window leaves unhandled reach the same command registry.
@@ -320,6 +330,14 @@ private:
     style::TextToggle mixerButton { "MIXER", palette::secondary, style::metrics::body };
     juce::TextButton mixerSectionsButton { "Sections" };
     RackEditor rackEditor { session };
+    AraEditorPanel araPanel { session };
+    int araHeight = 0; // the panel's height while it shows an ARA editor; 0 = the editor's
+    bool araRendering = false;
+    std::unique_ptr<style::NoticeBox> araQuestion;
+    std::unique_ptr<juce::Component> araRenderView; // shown while Render ARA to Audio runs
+    // The plugin's native view takes the keyboard: the transport keys are picked up before it (macOS).
+    bool handleAraEditorKey(const juce::KeyPress&);
+    AraKeyMonitor araKeys { *this, [this](const juce::KeyPress& key) { return handleAraEditorKey(key); } };
     style::TextToggle racksButton { "FX RACKS", palette::secondary, style::metrics::body };
     // D53: the playlist docked right of the arrangement; view state, not saved.
     PlaylistPanel playlistPanel { session };

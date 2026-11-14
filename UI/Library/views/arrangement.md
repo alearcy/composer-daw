@@ -154,6 +154,30 @@ Snapshots: `snapshots/audio-reverse.png`, `audio-gain-badges.png`, `strip-silenc
   after Reset Stretch, registry commands with their live bindings (none by default); Reset Part Gain is disabled
   unless a selected audio part has a gain.
 
+## ARA parts (D87)
+Approved board 1 and 4 of [ARA Support (D87)](https://claude.ai/artifact/348XW3KKYWjvwpLsSwXPtH). Snapshot:
+`snapshots/ara-parts.png`. The editor is the [ARA editor](ara-editor.md).
+- **Badge**: an audio part edited in an ARA plugin closes its name row with the plugin's name ("Melodyne") in the
+  part's ink at 75 %, after the D71 and D72 badges; it is the first badge to drop on a narrow part. The waveform
+  stays the original file's.
+- **Plugin unavailable** (not scanned, or quarantined): the part plays its original file and the badge leads the
+  row instead (it drops last): a 14-px `field` pill, 2-px corners, with the D88 1.5-px `danger` outline, the kit
+  `warning` glyph (10 px) and the plugin's name at 10 px, both in `danger`.
+- **Rendered** (Render ARA to Audio, while the part can still return to the plugin's edits): the plugin's name
+  stays, in the part's ink at 45 %; the tooltip ends "· ARA: Melodyne, rendered" (`snapshots/ara-rendered-part.png`).
+  Edit with that plugin returns the part to its edits; Remove ARA forgets them and the badge goes.
+- **Tooltip**: "Verse take 3.wav · ARA: Melodyne" after the other badges; unavailable,
+  "BV double.wav · ARA: VocAlign Ultra is not installed · Plays the original audio" (or "is quarantined").
+- The audio part menu adds, in their own group after Delete: **Edit with <plugin>** when one ARA plugin is scanned
+  ("Edit with ARA Plugin", disabled, when none is), or the submenu **Edit with ARA Plugin** with one row per
+  plugin, the part's own ticked; **Render ARA to Audio**; **Remove ARA** (`danger`, as every Remove row). They are
+  registry commands with their live bindings (none by default). Commands search lists "Edit with <plugin>" once
+  per plugin in place of the generic row.
+- An ARA plugin is in no slot, so the same group ends with D88's **Quarantine plugin** on a live ARA part and
+  **Release plugin from quarantine** on a part whose plugin is quarantined.
+- Double-click on an ARA part opens its editor; on any other audio part it does nothing, as before.
+- An edge stretch (D71) of an ARA part shows no preparing bar: the plugin stretches, no proxy is rendered.
+
 ## Slip editing (D104)
 No mockup (waived by the composer); every visual reuses an existing one. Snapshots: `snapshots/slip-midi.png`,
 `slip-audio.png`, `slip-audio-limit.png`.

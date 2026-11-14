@@ -123,6 +123,7 @@ Code. Omit a section only when it would be empty.
 | [range-overlay](components/range-overlay.md) | Marquee and range selection | kit |
 | [selection-edge](components/selection-edge.md) | The one selected-row/strip cue | kit |
 | [shadows](components/shadows.md) | Lift and region shadows | kit |
+| [sweep-bar](components/sweep-bar.md) | Indeterminate progress bar (loading screen, ARA render) |
 | [hierarchy-rail](components/hierarchy-rail.md) | Folder rails in the header gutter | kit |
 | [caption-and-heading](components/caption-and-heading.md) | Section heading, caption, readout text | app-local |
 
@@ -146,6 +147,7 @@ Code. Omit a section only when it would be empty.
 | [mixer](views/mixer.md) | Mixer bank and strips |
 | [fx-rack](views/fx-rack.md) | FX Racks tab: boxes, nodes, cables, macros, modulators |
 | [plugin-window](views/plugin-window.md) | Plugin editor host and sidechain bar |
+| [ara-editor](views/ara-editor.md) | ARA plugin editor in the lower panel, unavailable notice, render question (D87) |
 | [side-drawers](views/side-drawers.md) | Browser (Tracks, Racks, Plugins, Audio), Playlist, Monitor FX |
 | [settings](views/settings.md) | Settings window |
 | [startup](views/startup.md) | Session chooser and loading screen |

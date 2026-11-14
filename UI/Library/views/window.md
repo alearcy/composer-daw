@@ -18,7 +18,7 @@ snapshot: snapshots/window.png
    - **Left drawer**: the [channel strip](channel-strip.md) at `inspectorWidth` 208, full height from
      below the transport to the status row. Hidden, it gives its width back.
    - **Centre**: the [arrangement](arrangement.md) with its [tool row](tool-row.md) (28), and below a
-     6-pixel drag divider the **lower panel**: Editor (piano roll), Mixer or FX Racks, one at a time,
+     6-pixel drag divider the **lower panel**: Editor (piano roll, or the [ARA editor](ara-editor.md) for an ARA audio part), Mixer or FX Racks, one at a time,
      chosen by the [tabs](../components/tabs.md) centred in the status row. The lower panel closes, maximises and keeps its working state;
      Editor and Mixer share a height of at most 42 % of the body (never below 160); FX Racks keeps
      its own height (the window minus 394 when opened), saved with the project.

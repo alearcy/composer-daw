@@ -76,6 +76,8 @@ void stretchAudio(te::WaveAudioClip& wave, double ratio, bool fromLeft)
 }
 }
 
+void ProjectSession::prepareStretch(te::WaveAudioClip& wave) { prepareNow(wave); }
+
 ProjectSession::StretchLimits ProjectSession::stretchLimits(const std::vector<juce::ValueTree>& identities, bool fromLeft) const
 {
     // MIDI keeps no ratio, so 25–400 % bounds each gesture; an audio part's bound is its total stretch.
@@ -155,7 +157,7 @@ juce::Result ProjectSession::stretchParts(const std::vector<juce::ValueTree>& id
         scaleRegionAutomation(*wave, ratio, edit->getUndoManager());
     }
     if (!audio.empty()) reconcileCrossfades(); // D70: a stretch into a neighbour crossfades, away from it ends one
-    for (auto* wave : audio) prepareNow(*wave);
+    for (auto* wave : audio) if (!wave->isUsingARA()) prepareNow(*wave); // D87: an ARA part's plugin stretches, no proxy
     if (loopFollows) applyLoopRange();
     modified = true;
     return juce::Result::ok();
@@ -198,7 +200,7 @@ juce::Result ProjectSession::resetStretch(const std::vector<juce::ValueTree>& id
                 wave->setFadeOut(te::TimeDuration::fromSeconds(fadeOut * scale));
             }
         }
-        prepareNow(*wave);
+        if (!wave->isUsingARA()) prepareNow(*wave);
     }
     reconcileCrossfades();
     modified = true;

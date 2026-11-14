@@ -32,6 +32,10 @@ rtk proxy ctest --test-dir build-tracktion-matched -R TracktionFeasibility --out
 
 La configurazione principale continua a funzionare senza impostare `TRACKTION_ENGINE_SOURCE_DIR`.
 
+Since D87 the app hosts ARA 2 plugins, so configuring with `TRACKTION_ENGINE_SOURCE_DIR` also requires
+`-DARA_SDK_DIR="$PWD/.dependencies/ARA_SDK"` (the checkout described under "ARA 2 probe (E02)" below); the
+configure step stops with a message when it is missing.
+
 ## Cosa deve dimostrare la prova
 
 Il programma crea file, preferenze e cache in una cartella temporanea univoca e la rimuove alla fine. Non apre dispositivi audio o MIDI.

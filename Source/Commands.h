@@ -165,7 +165,9 @@ enum ID
     resetStretch,
     // D72: reverse, normalise, part gain and strip silence on audio parts. The audio part menu dispatches the ids
     // from fadeInToPlayhead to stripSilence as one range (Arrangement::performPartAction): keep them contiguous.
-    reverseAudio, normaliseAudio, resetPartGain, stripSilence
+    reverseAudio, normaliseAudio, resetPartGain, stripSilence,
+    // D87: ARA 2 on audio parts. Contiguous with the range above: the audio part menu dispatches them too.
+    araEdit, araRender, araRemove
 };
 }
 
@@ -228,7 +230,8 @@ public:
     std::function<void()> onDismiss;
     // D61.3: results a command offers for the query (Automation: add parameter… lists the selected channel's
     // parameters). They follow the command matches and run through onChooseOffer.
-    struct Offer { juce::String name; int command = 0; std::function<void()> run; };
+    // An offer with `replaces` set stands in for its command's own row (D87: "Edit with Melodyne").
+    struct Offer { juce::String name; int command = 0; std::function<void()> run; bool replaces = false; };
     std::function<std::vector<Offer>(const juce::String& query)> offers;
     std::function<void(std::function<void()>)> onChooseOffer;
     const std::vector<Offer>& offerMatches() const { return offered; }

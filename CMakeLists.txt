@@ -35,9 +35,15 @@ endif()
 # The Tracktion app is optional; the historical editing-only tests still build without it.
 set(TRACKTION_ENGINE_SOURCE_DIR "" CACHE PATH "Path to a Tracktion Engine checkout for the app and probe")
 if(TRACKTION_ENGINE_SOURCE_DIR)
+    # D87: the app hosts ARA 2 plugins through Tracktion, so the Celemony ARA SDK is a required dependency
+    # (ARA_SDK releases/2.3.0 with its ARA_API and ARA_Library submodules, as pinned in Research/TracktionProbe/README.md).
+    set(ARA_SDK_DIR "" CACHE PATH "Path to a Celemony ARA_SDK checkout (required by the app)")
+    if(NOT EXISTS "${ARA_SDK_DIR}/ARA_API/ARAInterface.h" OR NOT EXISTS "${ARA_SDK_DIR}/ARA_Library/Dispatch/ARAHostDispatch.h")
+        message(FATAL_ERROR "Set ARA_SDK_DIR to an ARA_SDK checkout with the ARA_API and ARA_Library submodules.")
+    endif()
     add_subdirectory(Research/TracktionProbe)
     include(cmake/TracktionMidiSafety.cmake)
-    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionAudioProcess.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp)
+    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp)
     if(APPLE)
         target_sources(ComposerSession PRIVATE Source/AudioInputPermission.mm)
         target_link_libraries(ComposerSession PUBLIC "-framework AVFoundation")
@@ -47,7 +53,12 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     target_compile_definitions(ComposerSession PUBLIC
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 TRACKTION_LOG_ENABLED=0
         # D71: Signalsmith Stretch (MIT, bundled with Tracktion) stretches audio parts, pitch preserved.
-        TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
+        TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1
+        # D87: Tracktion's ARA 2 host; JUCE's flag makes the plugin descriptions carry hasARAExtension.
+        JUCE_PLUGINHOST_ARA=1 TRACKTION_ENABLE_ARA=1)
+    # Tracktion's ARA host includes the ARA SDK and JUCE's bundled VST3 interfaces by SDK-relative path.
+    target_include_directories(ComposerSession PUBLIC "${ARA_SDK_DIR}"
+        "${JUCE_SOURCE_DIR}/modules/juce_audio_processors_headless/format_types/VST3_SDK")
     target_link_libraries(ComposerSession PUBLIC
         tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph)
     target_link_libraries(ComposerSession PUBLIC Composer::Style)
@@ -75,10 +86,16 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         </dict></plist>]])
     target_sources(ComposerDAWApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp)
     target_link_libraries(ComposerDAWApp PRIVATE ComposerSession Composer::Style)
+    if(APPLE)
+        target_sources(ComposerDAWApp PRIVATE Source/AraKeyMonitor.mm) # D87: transport keys from an embedded plugin editor
+    endif()
     if(BUILD_TESTING)
         juce_add_console_app(ProjectSessionTests PRODUCT_NAME "Composer Session Tests")
         target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp)
         target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style)
+        if(APPLE)
+            target_sources(ProjectSessionTests PRIVATE Source/AraKeyMonitor.mm)
+        endif()
         add_test(NAME ProjectSession COMMAND ProjectSessionTests)
         set_tests_properties(ProjectSession PROPERTIES TIMEOUT 90)
         add_test(NAME ChordLane COMMAND ProjectSessionTests --chords)
@@ -104,6 +121,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         set_tests_properties(AudioProcessSession PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         add_test(NAME AudioProcessUI COMMAND ProjectSessionTests --audio-process-ui)
         set_tests_properties(AudioProcessUI PROPERTIES TIMEOUT 120)
+        # D87: ARA in the window. 77 = Melodyne not installed: the live checks are skipped, never passed.
+        add_test(NAME AraUI COMMAND ProjectSessionTests --ara-ui)
+        set_tests_properties(AraUI PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
         add_test(NAME StretchUI COMMAND ProjectSessionTests --stretch-ui)
         set_tests_properties(StretchUI PROPERTIES TIMEOUT 90)
         # D104: slip editing; the session checks fail on any assertion.
@@ -134,6 +154,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         add_test(NAME AudioFadesPlayback COMMAND TransportTests --audio-fades)
         add_test(NAME StretchPlayback COMMAND TransportTests --stretch)
         add_test(NAME AudioProcessPlayback COMMAND TransportTests --audio-process)
+        # D87: ARA parts through Melodyne. 77 = Melodyne not installed: reported as skipped, never as passed.
+        add_test(NAME AraPlayback COMMAND TransportTests --ara)
+        set_tests_properties(AraPlayback PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         set_tests_properties(AudioProcessPlayback PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         set_tests_properties(StretchPlayback PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         set_tests_properties(AudioFadesPlayback PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")

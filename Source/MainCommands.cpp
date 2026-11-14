@@ -768,7 +768,9 @@ void MainComponent::initialiseCommands()
         if (commandContext() == CommandContext::chords) return arrangement.chordHasSelection();
         return rollAutomation() || laneAutomation()
         || (commandContext() == CommandContext::notes && roll.hasControllerSelection()); });
-    add(command::openPart, "Open part in Piano Roll", "Arrangement", "Open MIDI editor for selected part", {key(juce::KeyPress::returnKey)}, arrange(command::openPart), [this, hasPart] { return hasPart() && commandContext() == CommandContext::parts; });
+    add(command::openPart, "Open part in Piano Roll", "Arrangement", "Open the editor for the selected part: the piano roll, or an ARA part's plugin", {key(juce::KeyPress::returnKey)},
+        [this] { if (araEditorPart().isValid()) { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); } else arrangement.performCommand(command::openPart); },
+        [this, hasPart, editable] { return (hasPart() || (editable() && araEditorPart().isValid())) && commandContext() == CommandContext::parts; });
     add(command::duplicate, "Duplicate selection", "Edit", "Duplicate selected part, notes or controller points according to focus", {key('D', cmd)}, [this]
     {
         if (commandContext() == CommandContext::racks) rackEditor.duplicateSelection();
@@ -827,7 +829,8 @@ void MainComponent::initialiseCommands()
         else roll.selectAll();
     }, notes);
     add(command::toggleEditor, "Toggle editor", "View", "Show or hide the editor (piano roll) in the lower panel", {key('E', cmd)}, [this]
-    { if (editorOpen && !session.mixerShown() && !session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::roll); }, hasPart);
+    { if (editorOpen && !session.mixerShown() && !session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::roll); },
+        [this, hasPart, editable] { return hasPart() || (editable() && araEditorPart().isValid()); });
     add(command::closeEditor, "Close MIDI editor", "View", "Hide lower piano-roll panel", {key('E', cmd | shift)}, [this] { setEditorOpen(false); }, [this] { return editorOpen; });
     // D56: the lower panel's two tabs, and the mixer bank's sections.
     add(command::showPianoRoll, "Show piano roll", "View", "Show the piano roll in the lower panel", {},
@@ -1216,16 +1219,37 @@ void MainComponent::initialiseCommands()
     // D72: non-destructive processing of the selected audio parts; the call-outs measure before they apply.
     const auto processable = [this, audioEditable] { return audioEditable() && session.canProcessAudioParts(session.selectedArrangementParts()); };
     add(command::reverseAudio, "Reverse", "Arrangement", "Play each selected audio part's visible region backwards; again plays it forwards", {},
-        [this, fades] { fades(session.reverseAudioParts(session.selectedArrangementParts())); }, processable);
+        [this, fades] { afterAraRender("Reverse", "Reverse works on the audio file.", "reverses it", [this, fades] { fades(session.reverseAudioParts(session.selectedArrangementParts())); }); }, processable);
     add(command::normaliseAudio, juce::String::fromUTF8("Normalise…"), "Arrangement",
         "Set the gain of the selected audio parts so their peak or loudness reaches a target; the files are unchanged", {},
-        [this] { arrangement.showNormalise(); }, [this, processable] { return processable() && !arrangement.audioProcessOpen(); });
+        [this] { afterAraRender("Normalise", "Normalise measures the audio file.", "opens Normalise", [this] { arrangement.showNormalise(); }); },
+        [this, processable] { return processable() && !arrangement.audioProcessOpen(); });
     add(command::resetPartGain, "Reset Part Gain", "Arrangement", "Return the selected audio parts to 0 dB", {},
         [this, fades] { fades(session.resetAudioPartGain(session.selectedArrangementParts())); },
         [this, audioEditable] { return audioEditable() && session.canResetAudioPartGain(session.selectedArrangementParts()); });
     add(command::stripSilence, juce::String::fromUTF8("Strip Silence…"), "Arrangement",
         "Split the selected audio parts into their sounding pieces and remove the silence between them", {},
-        [this] { arrangement.showStripSilence(); }, [this, processable] { return processable() && !arrangement.audioProcessOpen(); });
+        [this] { afterAraRender("Strip Silence", "Strip Silence measures the audio file.", "opens Strip Silence", [this] { arrangement.showStripSilence(); }); },
+        [this, processable] { return processable() && !arrangement.audioProcessOpen(); });
+    // D87: ARA 2 on the selected audio parts. No default keystroke.
+    add(command::araEdit, "Edit with ARA Plugin", "Arrangement",
+        "Edit the selected audio parts in an ARA plugin such as Melodyne, in the editor panel", {},
+        [this] { editWithAra({}); },
+        [this, audioEditable]
+        {
+            if (!audioEditable()) return false;
+            const auto parts = session.selectedArrangementParts();
+            for (const auto& plugin : session.araPlugins()) if (session.canEditWithAra(parts, plugin.id)) return true;
+            return false;
+        });
+    add(command::araRender, "Render ARA to Audio", "Arrangement",
+        "Write the ARA plugin's edits of the selected parts into new audio files in the project; the parts leave ARA", {},
+        [this] { renderAraParts(session.selectedArrangementParts()); },
+        [this, audioEditable] { return audioEditable() && session.canRenderAra(session.selectedArrangementParts()); });
+    add(command::araRemove, "Remove ARA", "Arrangement",
+        "Return the selected parts to their original audio and discard the ARA plugin's edits", {},
+        [this, fades] { araPanel.release(); fades(session.removeAra(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canRemoveAra(session.selectedArrangementParts()); });
     add(command::crossfadeSelectedParts, "Crossfade Selected Parts", "Arrangement",
         "Crossfade selected audio parts that touch or overlap on a track; touching parts overlap by 20 ms", {},
         [this, fades] { fades(session.crossfadeAudioParts(session.selectedArrangementParts())); },
@@ -1297,7 +1321,7 @@ void MainComponent::initialiseCommands()
     add(command::addNote, "Add MIDI note", "Piano Roll", "Insert a note at the visible grid start", {key('N')}, [this] { roll.addNote(); }, notes);
 
     commands.onError = [this](auto message) { showStatus(message, true); };
-    commands.suspended = [this] { return loadingView != nullptr; };
+    commands.suspended = [this] { return loadingView != nullptr || araRendering; }; // D87: or an ARA render is running
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
     commands.initialise(std::move(entries));
     installMacMenu();
@@ -1340,9 +1364,18 @@ void MainComponent::initialiseCommands()
     commandPalette->offers = [this](const juce::String& query)
     {
         std::vector<CommandPalette::Offer> offers;
+        const auto words = juce::StringArray::fromTokens(query.toLowerCase(), " \t", "");
+        // D87: "Edit with Melodyne": one result per ARA plugin that can take the selected parts.
+        for (const auto& plugin : session.araPlugins())
+        {
+            const auto name = "Edit with " + plugin.name;
+            const auto haystack = (name + " ara").toLowerCase();
+            bool match = session.canEditWithAra(session.selectedArrangementParts(), plugin.id);
+            for (const auto& word : words) match &= haystack.contains(word);
+            if (match) offers.push_back({ name, command::araEdit, [this, id = plugin.id] { editWithAra(id); }, true });
+        }
         const auto track = session.selectedTrackIdentity();
         if (!track.isValid()) return offers;
-        const auto words = juce::StringArray::fromTokens(query.toLowerCase(), " \t", "");
         juce::StringArray open;
         for (const auto& lane : session.automationLanes(track)) open.add(lane.key);
         for (const auto& target : session.automationTargets(track))
@@ -1379,6 +1412,7 @@ void MainComponent::showCommandPalette()
 {
     if (commandPalette->isVisible()) { dismissCommandPalette(); return; }
     roll.cancelGesture();
+    araPanel.setCovered(true); // D87: a plugin's native view would sit above the palette
     paletteContext = commandContext();
     palettePreviousFocus = juce::Component::getCurrentlyFocusedComponent();
     if (paletteContext == CommandContext::text)
@@ -1395,6 +1429,7 @@ void MainComponent::showCommandPalette()
 void MainComponent::dismissCommandPalette()
 {
     commandPalette->setVisible(false);
+    araPanel.setCovered(false);
     if (palettePreviousFocus && palettePreviousFocus->isShowing()) palettePreviousFocus->grabKeyboardFocus();
     else arrangement.focusTimeline();
     palettePreviousFocus = nullptr;

@@ -75,6 +75,10 @@ enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown,
     sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden, triplet, dotted,
     trackMidi, trackAudio, reverse };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
+// The indeterminate progress bar (D97 loading screen, D87 ARA render): a `field` track with 2-px corners and a 30 %
+// `accent` highlight crossing it, eased at both ends. `phase` is 0…1 through one sweep (1.6 s).
+inline constexpr double sweepSeconds = 1.6;
+void paintSweepBar(juce::Graphics&, juce::Rectangle<float> bar, double phase);
 // D58: a slot button outlined in `colours::sidechain` while its plugin hears a sidechain.
 void setSidechainOutline(juce::Button&, bool);
 // D88: a slot button whose plugin is quarantined: a 1.5-pixel `colours::danger` outline, the warning
@@ -333,6 +337,8 @@ private:
 struct NoticeContent
 {
     juce::String title, heading, body, secondary, primary;
+    // D87: a question (Render ARA edits first?) has no warning glyph, no columns and no rows.
+    bool question = false;
     std::array<juce::String, 3> captions;
     std::vector<std::array<juce::String, 3>> rows;
 };

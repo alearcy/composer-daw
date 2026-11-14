@@ -124,11 +124,13 @@ struct EditorUI : te::UIBehaviour
         = std::make_shared<std::function<bool(const juce::KeyPress&)>>();
     std::function<std::unique_ptr<juce::Component>(const juce::ValueTree&)> header;
     std::function<void(te::Plugin&)> shown;
+    std::function<std::unique_ptr<juce::Component>(te::Plugin&)> embed; // D87: the ARA editor panel
     std::unique_ptr<juce::Component> createPluginWindow(te::PluginWindowState& state) override
     {
         if (auto* window = dynamic_cast<te::Plugin::WindowState*>(&state))
         {
             if (shown) shown(window->plugin);
+            if (embed) if (auto embedded = embed(window->plugin)) return embedded;
             const auto forward = key;
             return std::make_unique<InstrumentWindow>(window->plugin,
                 [forward](const juce::KeyPress& press) { return *forward && (*forward)(press); },
@@ -871,9 +873,11 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
         ui->header = [this](const juce::ValueTree& plugin) -> std::unique_ptr<juce::Component>
         { return pluginWindowHeader && canSidechain(plugin) ? pluginWindowHeader(plugin) : nullptr; };
         ui->shown = [this](te::Plugin& plugin) { pluginsShownSinceSave.addIfNotAlreadyThere(plugin.itemID); };
+        ui->embed = [this](te::Plugin& plugin) { return embeddedPluginEditor ? embeddedPluginEditor(plugin) : nullptr; };
     }
     engine->getDeviceManager().addChangeListener(this);
     engine->getDeviceManager().deviceManager.addChangeListener(this);
+    engine->getPluginManager().knownPluginList.addChangeListener(this); // D87: a scan can bring an ARA plugin back
     monitor = std::make_unique<MonitorFx>(*engine, [this] { return masterOutputPair(); });
     monitor->forwardKey = [this](const juce::KeyPress& key) { return onPluginWindowKey && onPluginWindowKey(key); };
 }
@@ -885,6 +889,7 @@ ProjectSession::~ProjectSession()
     if (pendingOpen) { const std::scoped_lock hold(pendingOpen->lock); pendingOpen->edit.reset(); }
     cancelAudioImport(); // D05: the job's thread stops and removes what it wrote
     monitor.reset();
+    engine->getPluginManager().knownPluginList.removeChangeListener(this);
     engine->getDeviceManager().removeChangeListener(this);
     engine->getDeviceManager().deviceManager.removeChangeListener(this);
     resetMeterClient();
@@ -899,8 +904,9 @@ ProjectSession::~ProjectSession()
     lowLatencyAuto = false; lowLatencyManual = false; updateLowLatency();
     forgetUntitledMedia();
 }
-void ProjectSession::changeListenerCallback(juce::ChangeBroadcaster*)
+void ProjectSession::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
+    if (source == &engine->getPluginManager().knownPluginList) { reconcileAra(); return; }
     audioInputCacheDirty = true;
     const auto result = updateLowLatency();
     if (result.failed()) lowLatencyError = result.getErrorMessage();
@@ -5169,7 +5175,7 @@ juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
 {
     if (auto* audio = findAudioPart(identity))
     {
-        partClipboard = te::ClipCopy::fromClip(*audio);
+        partClipboard = te::ClipCopy::fromClipboardState(araCopyState(*audio), false); // D87: with its ARA edits
         audioClipboardFile = projectPackage::resolve(mediaRoot(), audio->state[te::IDs::source].toString());
         articulationClipboard.reset();
         clipboardLength = clipBeats(*audio);
@@ -5206,6 +5212,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
         const auto at = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(start));
         added->setPosition({ { at, at + seconds }, added->getPosition().offset });
         reconcileCrossfades(); // D70
+        reconcileAra(); // D87: a pasted ARA part is live at once
         partSelection = { added->state };
         clip = nullptr;
         setActiveTrack(added->getTrack()->state);
@@ -5240,12 +5247,13 @@ juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
         const auto position = audio->getPosition();
         if (position.getEnd() + position.getLength() > te::Edit::getMaximumEditEnd()) return juce::Result::fail("The copy exceeds the project limit.");
         edit->getUndoManager().beginNewTransaction("Duplicate audio part");
-        const auto copied = te::ClipCopy::fromClip(*audio).withNewItemID(*edit);
+        const auto copied = te::ClipCopy::fromClipboardState(araCopyState(*audio), false).withNewItemID(*edit); // D87: with its ARA edits
         auto* added = te::insertClipCopy(*audio->getClipTrack(), te::ClipCopy::fromClipboardState(copied.getState().createCopy(), copied.wasInLauncher()));
         if (!added) return juce::Result::fail("Could not duplicate the part.");
         added->setName(audio->getName() + " copy");
         added->setPosition({ { position.getEnd(), position.getEnd() + position.getLength() }, position.getOffset() });
         reconcileCrossfades(); // D70
+        reconcileAra(); // D87: the copy of an ARA part is live at once
         partSelection = { added->state };
         clip = nullptr;
         setActiveTrack(added->getTrack()->state);
@@ -5986,6 +5994,8 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
     // D05: Tracktion's split keeps each audio piece's offset into the file, so the pieces play as the whole did.
     for (const auto& job : audioJobs)
     {
+        // D87: every piece of an ARA part keeps the plugin's edits; Tracktion restores them from this capture.
+        if (auto* audio = dynamic_cast<te::AudioClipBase*>(job.part); audio != nullptr && audio->isUsingARA()) audio->captureARAStateToValueTree();
         te::Clip* piece = job.part;
         for (const auto cut : job.cuts)
         {
@@ -6046,6 +6056,7 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
                     }
         }
     }
+    if (!audioJobs.empty()) reconcileAra(); // D87: the pieces of an ARA part are live at once
     restoreSelection();
     modified = true;
     return juce::Result::ok();
@@ -6059,7 +6070,12 @@ bool ProjectSession::undo()
     endTrackStateGesture();
     stop();
     edit->getUndoManager().beginNewTransaction();
-    if (!edit->getUndoManager().undo()) return false;
+    {
+        // D87: an undone step may take a part out of ARA; its proxy must not outlive it in the playback graph.
+        const std::optional<AraGraphRelease> release = captureAraEdits() ? std::optional<AraGraphRelease>(std::in_place, *this) : std::nullopt;
+        if (!edit->getUndoManager().undo()) return false;
+        reconcileAra(); // restored ARA parts get their plugin and its edits back
+    }
     // Restored state can carry ordinal route numbers from another track order.
     reconcileRouting();
     reconnectRegionAutomation();
@@ -6082,7 +6098,11 @@ bool ProjectSession::redo()
     endTrackStateGesture();
     cancelInstrumentLoad();
     stop();
-    if (!edit->getUndoManager().redo()) return false;
+    {
+        const std::optional<AraGraphRelease> release = captureAraEdits() ? std::optional<AraGraphRelease>(std::in_place, *this) : std::nullopt;
+        if (!edit->getUndoManager().redo()) return false;
+        reconcileAra();
+    }
     reconcileRouting();
     reconnectRegionAutomation();
     restoreSelection();
@@ -6342,6 +6362,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     // F03: the view state saved with the document comes back: selected part, editor panel, play mode.
     restoreDocumentViewState();
     documentFile = file;
+    reconcileAra(); // D87: ARA parts whose plugin is not here play their original file (after the media root is known)
     rememberDocument(file);
     reconcileRouting();
     updateAudioInputs();

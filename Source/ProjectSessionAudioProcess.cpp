@@ -34,6 +34,8 @@ juce::Result ProjectSession::reverseAudioParts(const std::vector<juce::ValueTree
     for (const auto& identity : identities)
         if (auto* wave = findAudioPart(identity); wave && !mediaMissing(wave->state[te::IDs::source].toString()))
             waves.push_back(wave);
+    // D87: the plugin reads the file forwards; the part is rendered first (the command asks).
+    if (hasAraPart(identities)) return juce::Result::fail("Render the part's ARA edits to audio before reversing it.");
     edit->getUndoManager().beginNewTransaction(waves.size() > 1 ? "Reverse audio parts" : "Reverse audio part");
     for (auto* wave : waves)
     {
@@ -121,6 +123,8 @@ juce::Result ProjectSession::stripSilence(const std::vector<StripPlan>& plans, d
     if (!std::isfinite(fadeIn) || !std::isfinite(fadeOut)) return juce::Result::fail("Invalid fade length.");
     fadeIn = std::max(0.0, fadeIn);
     fadeOut = std::max(0.0, fadeOut);
+    for (const auto& plan : plans) // D87: measured on the original file, so the part is rendered first (the command asks)
+        if (isAraPart(plan.part)) return juce::Result::fail("Render the part's ARA edits to audio before stripping silence.");
     struct Work { te::WaveAudioClip* wave; std::vector<juce::Range<double>> kept; };
     std::vector<Work> work;
     std::vector<juce::ValueTree> selection;

@@ -1,5 +1,22 @@
 # Provare la GUI
 
+## ARA con Melodyne (D87)
+
+Prima volta soltanto: Settings › Plugins, togliere Melodyne dall'elenco e rifare la scansione VST3 (la scansione fatta prima di D87 non registra l'estensione ARA; finché non si rifà, "Edit with ARA Plugin" resta grigio).
+
+1. Importare una voce o uno strumento solista su una traccia audio. Tasto destro sulla parte › **Edit with Melodyne**: sulla parte compare "Melodyne" dopo il nome, il pannello inferiore si apre con l'editor di Melodyne e le note analizzate; intestazione con nome del plugin, traccia e parte.
+2. Play: il cursore di Melodyne segue il trasporto; Spazio fa Play/Stop anche con il fuoco dentro Melodyne. Trascinare l'altezza di una nota: si sente subito in riproduzione.
+3. Ascolto del gain: alzare una nota con lo strumento ampiezza di Melodyne, è più forte delle vicine; poi Normalise o il gain della parte abbassano tutte le note insieme e la differenza resta.
+4. Pulsante detach nell'intestazione: l'editor passa in una finestra plugin e l'icona mostra la freccia che rientra; chiuderla (o ripremere il pulsante) lo riporta nel pannello. Selezionare una parte MIDI: torna il piano roll con la sua altezza di prima.
+5. Mettere in ARA una seconda parte e selezionarla: la vista di Melodyne passa a quella parte.
+6. Control-drag sul bordo della parte ARA (stretch): niente barra di preparazione, la parte suona allungata da Melodyne.
+7. Copia, duplica e taglia (T) una parte con modifiche di Melodyne: ogni pezzo conserva le modifiche. Annulla e Ripeti funzionano un passo alla volta.
+8. **Reverse** su una parte ARA: compare "Render ARA edits first?" sopra l'editor (Melodyne si nasconde finché la domanda è aperta); Escape annulla, "Render and Reverse" scrive un nuovo file "… ARA.wav" e inverte.
+9. **Render ARA to Audio**: durante il render compare il riquadro "Rendering ARA to audio…" con la barra; poi la parte suona come prima da un file nuovo e il nome "Melodyne" resta, più tenue. **Edit with Melodyne** sulla stessa parte la riporta in Melodyne con tutte le modifiche, anche dopo salva/riapri e dopo averla accorciata o allungata; se nel frattempo è stata invertita va prima invertita di nuovo. **Remove ARA** su una parte renderizzata dimentica le modifiche e tiene il file renderizzato; su una parte ARA torna al file originale.
+10. Salvare, chiudere e riaprire: le parti ARA tornano con le note e le modifiche, senza nuova analisi.
+11. Plugin non disponibile: tasto destro su una parte ARA › **Quarantine plugin**: tutte le parti di Melodyne suonano l'audio originale, mostrano il badge rosso con il nome del plugin, il pannello mostra l'avviso con Remove ARA. Tasto destro › **Release plugin from quarantine**: le parti tornano in Melodyne con le modifiche.
+12. Commands (lente): "ara" mostra Edit with Melodyne, Render ARA to Audio, Remove ARA; in Settings › Keyboard shortcuts si può assegnare un tasto e i menu lo mostrano.
+
 ## Quarantena dei plugin (D88, stadio A)
 
 1. Tasto destro su uno slot insert con un plugin caricato › **Quarantine plugin**: lo slot diventa grigio con contorno e triangolo rossi e nome in rosso, il power è spento e non cliccabile, l'audio passa come se l'effetto non ci fosse. Sullo slot dello strumento (FX 1) la traccia tace. Stesso aspetto sulla strip del mixer e, per un plugin dentro un rack, sul nodo.

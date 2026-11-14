@@ -38,6 +38,7 @@ void checkTrackKindPlayback();
 void checkAudioEditingPlayback();
 void checkAudioFadePlayback();
 void checkStretchPlayback();
+int checkAraPlayback();
 void checkAudioProcessPlayback();
 void checkPlaybackStartup();
 #include "TapTempoChecks.h"
@@ -472,6 +473,7 @@ int main(int argc, char** argv)
             checkStretchPlayback();
             return 0;
         }
+        if (argc > 1 && juce::String(argv[1]) == "--ara") return checkAraPlayback(); // 77: Melodyne is not installed
         if (argc > 1 && juce::String(argv[1]) == "--audio-process")
         {
             checkAudioProcessPlayback();

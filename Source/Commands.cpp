@@ -164,7 +164,11 @@ void CommandPalette::updateSearch()
     // Only a typed query lists per-command results: a channel has hundreds of plugin parameters.
     if (offers && searchField.getText().trim().isNotEmpty())
         for (auto& offer : offers(searchField.getText()))
-            if (commands.enabled(offer.command)) offered.push_back(std::move(offer));
+            if (commands.enabled(offer.command))
+            {
+                if (offer.replaces) filtered.erase(std::remove(filtered.begin(), filtered.end(), offer.command), filtered.end());
+                offered.push_back(std::move(offer));
+            }
     results.updateContent();
     results.selectRow(filtered.empty() && offered.empty() ? -1 : 0);
     hint.setText(filtered.empty() && offered.empty() ? "No matching actions. Try another search."

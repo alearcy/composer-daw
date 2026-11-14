@@ -25,7 +25,6 @@ A spec in `Specs/` that this list does not link is done.
 **7b MIDI functions.** Done.
 
 **8 Audio** — needs its own `UI/` pass before implementation
-- D87 — ARA 2 support: Melodyne pitch correction, ARA alignment tools (replaces an in-house pitch editor)
 - D73 — Audio quantise and groove extraction/apply
 - D75 — Audio stretch algorithms
 - D76 — Audio takes and playlists with crossfaded comping

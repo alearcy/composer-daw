@@ -529,6 +529,9 @@ public:
     void stopChordAudition();
     // Host hook: keys a focused plugin window does not consume reach the project's command registry.
     std::function<bool(const juce::KeyPress&)> onPluginWindowKey;
+    // Host hook (D87): the component that shows this plugin's editor inside the app instead of a plugin window
+    // (the ARA editor panel), or null for the usual window. Tracktion owns it as the plugin's window.
+    std::function<std::unique_ptr<juce::Component>(tracktion::Plugin&)> embeddedPluginEditor;
     // Host hook (D58): the header bar a sidechain-capable plugin's window shows above its editor.
     std::function<std::unique_ptr<juce::Component>(const juce::ValueTree& plugin)> pluginWindowHeader;
     // Loop on/off is transport view state. Without loop locators the loop follows the selected part,
@@ -1446,6 +1449,11 @@ public:
         // and the part's gain in dB (Normalise; 0 = unity).
         bool reversed = false;
         double gainDb = 0;
+        // D87: the ARA plugin the part is edited in (empty outside ARA), and why it is not live ("is not
+        // installed", "is quarantined"; empty when it is). A part with a problem plays its original file.
+        juce::String araPlugin, araProblem;
+        // The ARA plugin a rendered part came from, while Edit with that plugin can still bring its edits back.
+        juce::String araRenderedFrom;
     };
     std::optional<AudioPartView> audioPart(const juce::ValueTree&) const;
     // D70: an audio part's view as moving `moving` by trackOffset tracks and beatOffset beats would leave it: its
@@ -1522,6 +1530,38 @@ public:
     // piece removes the part; a piece covering the whole part leaves it unchanged.
     struct StripPlan { juce::ValueTree part; std::vector<juce::Range<double>> kept; };
     juce::Result stripSilence(const std::vector<StripPlan>&, double fadeIn, double fadeOut);
+    // D87 ARA 2: audio parts edited in an ARA plugin (Melodyne) through Tracktion's ARA host. The plugin's edits
+    // are project state but not undo steps; entering, leaving and every arrangement edit are, and keep them.
+    struct AraPlugin { juce::String id, name; };
+    // The scanned ARA 2 plugins that are not quarantined.
+    std::vector<AraPlugin> araPlugins() const;
+    bool isAraPart(const juce::ValueTree&) const;
+    bool hasAraPart(const std::vector<juce::ValueTree>& parts) const;
+    // Edit with ARA plugin: the online audio parts among `parts` not already in that plugin enter it, keeping
+    // position, length, offset, stretch, fades and gain. One undo step.
+    bool canEditWithAra(const std::vector<juce::ValueTree>& parts, const juce::String& plugin) const;
+    // A part among them is in another ARA plugin, whose edits entering this one discards (undoable).
+    bool araEditSwitchesPlugin(const std::vector<juce::ValueTree>& parts, const juce::String& plugin) const;
+    juce::Result editWithAra(const std::vector<juce::ValueTree>& parts, const juce::String& plugin);
+    // Render ARA to audio: each live ARA part becomes a normal part on a new file in the package holding the
+    // plugin's output (stretch included; gain and fades stay on the part). The part keeps its plugin, its edits
+    // and what it played: Edit with that plugin again returns it to them (not while it is reversed), through any
+    // trim, slip or stretch made since. Remove ARA on a rendered part discards that way back. Blocks while it renders, running the
+    // message loop: the caller keeps the user out. One undo step.
+    bool canRenderAra(const std::vector<juce::ValueTree>& parts) const;
+    juce::Result renderAra(const std::vector<juce::ValueTree>& parts);
+    // Remove ARA: back to the original file, the plugin's edits discarded. One undo step.
+    bool canRemoveAra(const std::vector<juce::ValueTree>& parts) const;
+    juce::Result removeAra(const std::vector<juce::ValueTree>& parts);
+    // The plugin instance whose editor shows the part, or null when the part is not live in ARA.
+    tracktion::ExternalPlugin* araEditorPlugin(const juce::ValueTree& part);
+    // The identifier (as D88's quarantine knows plugins) of the ARA plugin a part names, live or unavailable.
+    juce::String araPluginIdentifier(const juce::ValueTree& part) const;
+    // Tells the open ARA editors that this part is the arrangement's selection.
+    void showAraSelection(const juce::ValueTree& part);
+    // Puts every ARA part in the state its plugin's availability asks for (live or dormant). After a document
+    // opens, undo and redo, a quarantine change and a plugin scan.
+    void reconcileAra();
     // The application's settings file (never a document): the D72 call-outs' last values.
     juce::PropertiesFile& applicationSettings() const;
     // D70 Settings › Editing: a 5 ms fade on every audio part edge that has none, in playback and render.
@@ -2010,6 +2050,24 @@ private:
     void reconcileCrossfades();
     void adoptCrossfades(tracktion::Edit&);
     void describeFades(AudioPartView&, const tracktion::WaveAudioClip&) const;
+    // D87.
+    void describeAra(AudioPartView&, tracktion::WaveAudioClip&) const;
+    void leaveAra(tracktion::WaveAudioClip&, bool keepPlugin);
+    juce::Result renderAraPart(tracktion::WaveAudioClip&, const juce::File& target);
+    static juce::ValueTree araCopyState(tracktion::WaveAudioClip&);
+    bool setUpAra(tracktion::WaveAudioClip&);
+    // While it lives the Edit has no playback graph. Tracktion's graph keeps each ARA part's proxy alive; a part
+    // leaving ARA must lose its proxy while it still names its plugin, or the plugin's objects are destroyed
+    // later, outside an ARA editing scope.
+    struct AraGraphRelease
+    {
+        explicit AraGraphRelease(ProjectSession&);
+        ~AraGraphRelease();
+        ProjectSession& session;
+        bool active = false;
+    };
+    bool captureAraEdits(); // true when a part is live in ARA
+    static void prepareStretch(tracktion::WaveAudioClip&); // D71's proxy render, started now
     // D70's fade writer: both fades fitted to the part, without Tracktion's proportional rescale.
     static void writeAudioFades(tracktion::AudioClipBase&, double in, double out);
     // D05: tempo and meter edits keep audio parts in real time; restores what Tracktion's remap moved.

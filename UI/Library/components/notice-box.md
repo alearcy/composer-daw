@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::NoticeBox, composer::style::NoticeContent
 status: kit
 tokens: [panel, divider, text, secondary, danger, peacock]
-used-in: [quarantine-notice, arrangement]
+used-in: [quarantine-notice, arrangement, ara-editor]
 snapshot: snapshots/audio-missing-notice.png
 ---
 
@@ -19,6 +19,12 @@ A solid `panel` box, 560 wide and centred, with a 1-pixel `divider` edge and no 
 `warning` glyph (16, `danger`) and the heading at 16 bold; two lines of `secondary` body text; 11-px uppercase
 column captions; one 22-pixel row per entry (first column `danger`, second `text`, third `secondary`), at most
 twelve, then "… and N more"; bottom right a secondary text button and the primary `peacock` button.
+
+## Question form (D87)
+`NoticeContent::question = true`: no warning glyph, no columns and no rows; the heading, two lines of `secondary`
+text and the two buttons. Used only for a question that stands between a command and its effect ("Render ARA
+edits first?", snapshot `snapshots/ara-render-question.png`); the primary button names what will happen
+("Render and Reverse ↩").
 
 ## Behaviour
 Return runs the primary button; Escape, a click outside the box or the secondary button closes it (the

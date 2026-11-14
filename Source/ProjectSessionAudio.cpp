@@ -122,6 +122,7 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
         }
     }
     describeFades(view, *wave);
+    describeAra(view, *wave);
     return view;
 }
 std::vector<juce::ValueTree> ProjectSession::selectedArrangementParts() const
@@ -336,6 +337,7 @@ ProjectSession::ImportReport ProjectSession::completeAudioImport()
         ++report.imported;
     }
     reconcileCrossfades(); // D70: an import over a part crossfades with it
+    reconcileAra(); // D87: a file carrying an ARA chunk comes in as an ARA part, which never uses a proxy
     if (last)
     {
         partSelection = { last->state };

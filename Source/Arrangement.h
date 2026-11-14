@@ -127,6 +127,9 @@ public:
     // D44: the registry's timeline-row entries, appended to every ruler menu; chosen IDs go to onCommand.
     std::function<juce::PopupMenu()> rulerRowsMenu;
     std::function<void(int)> onCommand;
+    // D87: the audio part menu's "Edit with <plugin>" rows; the id is ProjectSession::AraPlugin::id.
+    std::function<void(const juce::String& plugin)> onEditWithAra;
+    static constexpr int araPluginAction = 0x7a00; // + the plugin's index in ProjectSession::araPlugins()
     // D100: a right-click on empty track-column space; the owner shows the creation menu at the point.
     std::function<void(juce::Point<int>)> onEmptySpaceMenu;
     void showMeterMenuAtPlayhead();
@@ -208,6 +211,7 @@ private:
     friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
     friend struct SlipUIChecks; // D104: the Cmd + Option slip, its ghosts, readout and snapshots
     friend struct SampleZoomChecks; // D105: the axis window, sample drawing and sample snap
+    friend struct AraUIChecks; // D87: the ARA rows of the part menu and its actions
     friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
