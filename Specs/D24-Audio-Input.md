@@ -8,7 +8,7 @@ The user confirmed that audio recording/takes belong to a separate future task. 
 
 - Configure enabled interface input channels globally; choose None, mono or a stereo pair per hybrid track, independently of MIDI input and audio output.
 - Explicit, default-off audio monitoring. No automatic arming or audio recording. Changing the selected source resets audio monitoring off in the same undo transaction.
-- VirtualExternal retains ownership of its MIDI/audio return; no plugin port/channel settings are read or changed. Enabling DAW monitoring warns against selecting that same return or duplicating interface direct monitoring, and against feedback.
+- VirtualExternal retains ownership of its MIDI/audio return; no plugin port/channel settings are read or changed. Enabling DAW monitoring warns against selecting that same return or duplicating interface direct monitoring, and against feedback. (Changed 2026-11-15, D106 acceptance: at the composer's request the confirmation dialog is gone; the warning lives in the monitoring command's description.)
 - Tracktion owns musical state/history and native input destinations. New actions use the shared command registry, searchable Actions/Commands and assignable keystrokes. Older schema-1/2 projects remain readable.
 
 ## Implementation

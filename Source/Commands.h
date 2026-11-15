@@ -167,7 +167,10 @@ enum ID
     // from fadeInToPlayhead to stripSilence as one range (Arrangement::performPartAction): keep them contiguous.
     reverseAudio, normaliseAudio, resetPartGain, stripSilence,
     // D87: ARA 2 on audio parts. Contiguous with the range above: the audio part menu dispatches them too.
-    araEdit, araRender, araRemove
+    araEdit, araRender, araRemove,
+    // D106: mute or unmute the selected parts (audio or MIDI). Contiguous with the range above: the part menus
+    // dispatch it too.
+    mutePart
 };
 }
 

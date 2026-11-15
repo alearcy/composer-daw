@@ -45,7 +45,7 @@ public:
         latencyModeLabel.setText("Low latency", juce::dontSendNotification);
         latencyBufferLabel.setText("Low-latency buffer", juce::dontSendNotification);
         manualMode.setTitle("Manual low-latency activation");
-        automaticMode.setTitle("Low latency when a track is armed");
+        automaticMode.setTitle("Low latency while recording");
         latencyToggle.setTitle("Toggle low latency");
         latencyBuffer.setTitle("Low-latency buffer size");
         latencyBuffer.setTooltip("Supported device buffers. A smaller buffer can underrun; plugins and PDC remain active.");
@@ -152,7 +152,7 @@ public:
 private:
     bool keyPressed(const juce::KeyPress& key, juce::Component*) override { return onCommandKey && onCommandKey(key); }
     juce::Label guidance, feedback, latencyModeLabel, latencyBufferLabel, latencyStatus;
-    juce::TextButton manualMode {"Manual"}, automaticMode {"When armed"}, latencyToggle {"Turn on"};
+    juce::TextButton manualMode {"Manual"}, automaticMode {"While recording"}, latencyToggle {"Turn on"};
     juce::ComboBox latencyBuffer;
     juce::String bufferItems;
 };

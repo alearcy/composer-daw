@@ -298,7 +298,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const bool masterRow = isMaster();
             resized();
             const auto name = s.trackName(target);
-            const bool recording = s.recordingOn(target), armed = s.armedTrackIdentity() == target;
+            const bool recording = s.recordingOn(target), armed = s.recordArmed(target);
             arm.setCapturing(recording);
             arm.setToggleState(armed || recording, juce::dontSendNotification);
             arm.repaint();
@@ -310,7 +310,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 monitorState = "Audio Monitoring: " + juce::String(s.audioMonitoring(target) ? "On" : "Off") + " | " + s.audioInputName(target);
             }
             else monitorState = showMonitorState(monitor, s, target);
-            arm.setEnabled(!s.isRecording() && !audio()); monitor.setEnabled(!s.isRecording()); input.setEnabled(!s.isRecording());
+            arm.setEnabled(!s.isRecording()); monitor.setEnabled(!s.isRecording()); input.setEnabled(!s.isRecording());
             const auto hint = [&](juce::Button& b, int id, juce::String text)
             {
                 b.setTitle(name + ": " + text);
@@ -353,8 +353,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             hint(solo, command::trackSolo, s.trackSoloed(target) ? "Solo on" : "Solo off");
             mute.setDescription("Toggle Track Mute. Hold and sweep the M column to apply the same state.");
             solo.setDescription("Toggle Track Solo. Solo is additive. Hold and sweep the S column to apply the same state.");
-            hint(arm, command::trackArm, audio() ? "Audio recording is not available yet"
-                                                 : recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
+            hint(arm, command::trackArm, recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
             hint(monitor, audio() ? command::trackAudioMonitor : command::monitor, monitorState);
             notes.setToggleState(s.inlineEditing(target), juce::dontSendNotification);
             hint(notes, command::inlineEditing, s.inlineEditing(target) ? "Inline note editing on" : "Inline note editing off");
@@ -2358,6 +2357,16 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // UI09: parts displaced by a move drag lift: they paint last, over one shared shadow.
         const bool lifting = dragging && (previewStart != moving.start || previewTrack != moving.track);
         auto parts = owner.session.parts();
+        // D106: a muted part paints first, under the parts that cover it.
+        std::stable_partition(parts.begin(), parts.end(), [](const auto& part) { return part.muted; });
+        const bool anyMuted = !parts.empty() && parts.front().muted;
+        const auto mutedBelow = [&](const PartInfo& over)
+        {
+            if (!anyMuted || over.muted) return 0;
+            return static_cast<int>(std::count_if(parts.begin(), parts.end(), [&](const auto& under)
+            { return under.muted && under.track == over.track && under.start >= over.start - 1.0e-6
+                  && under.start + under.length <= over.start + over.length + 1.0e-6; }));
+        };
         const auto isMoving = [&](const auto& part)
         { return dragging && (part.identity == moving.identity || (groupDrag && contains(selection, part.identity))); };
         const auto firstLifted = std::stable_partition(parts.begin(), parts.end(),
@@ -2405,9 +2414,19 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
             const auto rect = bounds(part);
             // Selection keeps the track colour and adds an outline; the hue is never replaced.
-            g.setColour(part.missing ? colour.withAlpha(0.20f) : colour);
+            g.setColour(part.missing ? colour.withAlpha(0.20f) : part.muted ? colour.withAlpha(0.22f) : colour);
             g.fillRoundedRectangle(rect, 2);
-            g.setColour(part.missing ? colour : foregroundOn(colour));
+            if (part.muted && !part.missing)
+            {
+                // D106: a muted part keeps a dashed outline in its track colour.
+                juce::Path outline, dashed;
+                outline.addRoundedRectangle(rect.reduced(0.5f), 2.0f);
+                const float dashes[] { 3.0f, 3.0f };
+                juce::PathStrokeType(1.0f).createDashedStroke(dashed, outline, dashes, 2);
+                g.setColour(colour);
+                g.fillPath(dashed);
+            }
+            g.setColour(part.missing ? colour : part.muted ? palette::text : foregroundOn(colour));
             if (selected || part.missing) g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
             if (stretchHover && stretchHover->part == part.identity)
             {
@@ -2429,12 +2448,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             {
                 paintAudioPart(g, part, rect, colour);
                 if (stretched) paintStretchOrigin(g, *it, rect, foregroundOn(colour));
+                if (const auto below = mutedBelow(part); below > 0) paintMutedBelow(g, rect, below, palette::text);
                 audioPainted.push_back({ part, rect, colour });
                 continue;
             }
             g.setFont(11.0f);
-            g.drawText(part.name, juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2,
-                       std::max(0.0f, rect.getWidth() - 14), 13).toNearestInt(), juce::Justification::centredLeft);
+            if (part.muted)
+            {
+                paintMutedCaption(g, part.name, juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2, std::max(0.0f, rect.getWidth() - 14), 13));
+                g.setColour(palette::text.withAlpha(0.4f));
+            }
+            else g.drawText(part.name, juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2,
+                            std::max(0.0f, rect.getWidth() - 14), 13).toNearestInt(), juce::Justification::centredLeft);
             const juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(rect.toNearestInt());
             const bool slipped = slipping(part.identity); // D104: the notes as the slip moves them
@@ -2462,6 +2487,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.setFont(11.0f);
             g.drawText("Recording", rect.reduced(5, 0).removeFromTop(16).toNearestInt(), juce::Justification::centredLeft);
         }
+        for (const auto& recording : owner.session.audioRecordingPreviews()) paintAudioRecording(g, recording);
         {
             const juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(static_cast<int>(labelWidth), 0, std::max(0, getWidth() - static_cast<int>(labelWidth)), getHeight());
@@ -4959,9 +4985,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             paintFades(g, part, rect, colour);
             return;
         }
-        const auto ink = foregroundOn(colour);
+        const auto ink = part.muted ? palette::text : foregroundOn(colour);
         const auto view = slippedView(part.identity, stretchedView(part.identity, owner.session.audioPart(part.identity)));
-        paintAudioCaption(g, part.name, caption, ink, view);
+        if (part.muted) paintMutedCaption(g, part.name, caption);
+        else paintAudioCaption(g, part.name, caption, ink, view);
         if (!view) return;
         // D71: offsets and lengths are in the part's (stretched) time; the file's own seconds divide by the stretch.
         double from = view->offsetSeconds;
@@ -4977,7 +5004,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         const int row = rowOfTrack(part.track);
         const bool split = row >= 0 && height(row) >= trackHeight::presets[3];
-        paintPartWaveform(g, previewBounds(rect), *view, from, to, ink.withAlpha(view->preparing ? 0.41f : 0.75f), split);
+        paintPartWaveform(g, previewBounds(rect), *view, from, to, ink.withAlpha(part.muted ? 0.4f : view->preparing ? 0.41f : 0.75f), split);
         paintStripPreview(g, part, rect, *view, split);
         paintFades(g, part, rect, colour);
     }
@@ -5429,6 +5456,92 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         paintFadeChip(g, rect.getX(), chipTop(rect, 21.0f), slipReadout());
     }
     // An audio part's name row: its name, the ratio badge when it is stretched, and the preparing bar.
+    // D106: an audio take's region as D15's (selection at 35 %, danger outline and label) with the incoming
+    // waveform in the danger ink, the latest stretch of the file (a loop take shows its current pass).
+    void paintAudioRecording(juce::Graphics& g, const ProjectSession::AudioRecordingPreview& recording)
+    {
+        const auto rect = bounds(recording.part);
+        if (rect.isEmpty() || recording.thumbnail == nullptr) return;
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(rect.toNearestInt());
+        g.setColour(palette::selection.withAlpha(0.35f));
+        g.fillRoundedRectangle(rect, 2);
+        g.setColour(palette::danger);
+        g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+        g.setFont(11.0f);
+        g.drawText(juce::String::fromUTF8("Recording · ") + recording.part.name + ".wav", rect.reduced(5, 0).removeFromTop(16).toNearestInt(),
+                   juce::Justification::centredLeft);
+        auto& thumb = *recording.thumbnail->thumb;
+        const auto seconds = owner.session.secondsAtBeat(recording.part.start + recording.part.length) - owner.session.secondsAtBeat(recording.part.start);
+        const auto area = previewBounds(rect);
+        if (seconds <= 0 || area.getWidth() <= 0) return;
+        // Each column reads a fixed stretch of the file from the part's start, so the waveform never shifts as
+        // the file grows; columns past what has been written stay empty until their audio arrives.
+        const auto perPixel = seconds / area.getWidth();
+        const int row = rowOfTrack(recording.part.track);
+        const bool split = recording.channels > 1 && row >= 0 && height(row) >= trackHeight::presets[3];
+        const auto lanes = split ? recording.channels : 1;
+        const auto columns = std::min(static_cast<int>(area.getWidth()),
+            static_cast<int>(std::floor((thumb.getTotalLength() - recording.fileStart) / perPixel)));
+        if (columns <= 0) return;
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            const auto band = area.withHeight(area.getHeight() / static_cast<float>(lanes)).withY(area.getY() + area.getHeight() * static_cast<float>(lane) / static_cast<float>(lanes));
+            const auto mid = band.getCentreY(), half = band.getHeight() * 0.5f - 1.0f;
+            juce::Path shape;
+            std::vector<float> lows(static_cast<size_t>(columns));
+            for (int x = 0; x < columns; ++x)
+            {
+                const auto t0 = recording.fileStart + perPixel * x, t1 = t0 + perPixel;
+                float lo = 0, hi = 0;
+                for (int channel = split ? lane : 0; channel < (split ? lane + 1 : recording.channels); ++channel)
+                {
+                    float clo = 0, chi = 0;
+                    thumb.getApproximateMinMax(t0, t1, channel, clo, chi);
+                    lo = std::min(lo, clo); hi = std::max(hi, chi);
+                }
+                const auto px = area.getX() + static_cast<float>(x) + 0.5f;
+                const auto top = mid - std::max(0.25f, std::min(1.0f, hi) * half);
+                if (x == 0) shape.startNewSubPath(px, top); else shape.lineTo(px, top);
+                lows[static_cast<size_t>(x)] = mid + std::max(0.25f, std::min(1.0f, -lo) * half);
+            }
+            for (int x = columns - 1; x >= 0; --x) shape.lineTo(area.getX() + static_cast<float>(x) + 0.5f, lows[static_cast<size_t>(x)]);
+            shape.closeSubPath();
+            g.setColour(palette::danger.withAlpha(0.75f));
+            g.fillPath(shape);
+            if (split && lane > 0)
+            {
+                g.setColour(palette::danger.withAlpha(0.25f));
+                g.fillRect(band.getX(), band.getY(), band.getWidth(), 1.0f);
+            }
+        }
+    }
+    // D106: " · Muted" and the crossed speaker after a muted part's name, in `text`.
+    void paintMutedCaption(juce::Graphics& g, const juce::String& name, juce::Rectangle<float> caption)
+    {
+        g.setFont(11.0f);
+        const auto text = name + juce::String::fromUTF8(" · Muted");
+        const auto width = std::min(std::max(0.0f, caption.getWidth() - 14.0f), juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) + 2.0f);
+        g.setColour(palette::text);
+        g.drawText(text, caption.withWidth(width).toNearestInt(), juce::Justification::centredLeft, true);
+        if (caption.getWidth() >= width + 14.0f)
+            style::drawIcon(g, style::Icon::muted, { caption.getX() + width + 2.0f, caption.getCentreY() - 5.5f, 11.0f, 11.0f }, palette::text);
+    }
+    // D106: "N muted below" in a part's lower-left corner when it covers muted pieces; drops on a narrow or short part.
+    void paintMutedBelow(juce::Graphics& g, juce::Rectangle<float> rect, int count, juce::Colour ink)
+    {
+        const auto text = juce::String(count) + " muted below";
+        const auto font = style::font(10.0f);
+        const auto box = juce::Rectangle<float>(rect.getX() + 4.0f, rect.getBottom() - 19.0f,
+                                                juce::GlyphArrangement::getStringWidth(font, text) + 26.0f, 15.0f);
+        if (rect.getHeight() < 34.0f || box.getRight() > rect.getRight() - 4.0f) return;
+        g.setColour(palette::background.withAlpha(0.55f));
+        g.fillRoundedRectangle(box, 2.0f);
+        style::drawIcon(g, style::Icon::layers, box.withWidth(12.0f).withX(box.getX() + 4.0f).withSizeKeepingCentre(11.0f, 11.0f), ink.withAlpha(0.75f));
+        g.setColour(ink.withAlpha(0.75f));
+        g.setFont(font);
+        g.drawText(text, box.withTrimmedLeft(19.0f).toNearestInt(), juce::Justification::centredLeft, false);
+    }
     void paintAudioCaption(juce::Graphics& g, const juce::String& name, juce::Rectangle<float> caption, juce::Colour ink,
                            const std::optional<ProjectSession::AudioPartView>& view)
     {
@@ -7239,6 +7352,16 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
             item.shortcutKeyDescription += " / " + juce::KeyPress(juce::KeyPress::deleteKey).getTextDescriptionWithIcons();
         menu.addItem(std::move(item));
     };
+    // D106: Mute Part, ticked while the part is muted, under its registry id with its live binding.
+    const auto addMuteItem = [&]
+    {
+        juce::PopupMenu::Item item("Mute Part");
+        item.itemID = command::mutePart;
+        item.isTicked = session.partMuted(identity);
+        item.isEnabled = !commandEnabled || commandEnabled(command::mutePart);
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(command::mutePart);
+        menu.addItem(std::move(item));
+    };
     if (identity.isValid() && session.isAudioPart(identity))
     {
         // D05: an audio part has the arrangement's part actions only; no editor and no MIDI functions.
@@ -7246,6 +7369,7 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(6, "Rename Part...");
         addAction(3, "Duplicate");
         menu.addSeparator();
+        addMuteItem();
         addAction(4, "Delete");
         menu.addSeparator();
         // D70: the fade commands under their registry ids, with their live bindings and availability.
@@ -7328,6 +7452,7 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(2, "Open in Piano Roll");
         addAction(6, "Rename Part...");
         addAction(3, "Duplicate");
+        addMuteItem();
         addAction(7, juce::String::fromUTF8("Split chord into tracks…"),
                   !session.isRecording() && (!commandEnabled || commandEnabled(command::splitChordIntoTracks))); // D68
         addAction(8, "Quantise pitch to scale", !session.isRecording()); // D69
@@ -7419,7 +7544,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action == 7 && onCommand) onCommand(command::splitChordIntoTracks); // D68: the selection showPartMenu made
     if (action == 8 && onCommand) onCommand(command::quantisePitchToScale); // D69
     // The audio part menu's registry rows: D70 fades, D71 Reset Stretch, D72 Reverse … Strip Silence (contiguous ids).
-    if (action >= command::fadeInToPlayhead && action <= command::araRemove && onCommand) { onCommand(action); return; }
+    if (action >= command::fadeInToPlayhead && action <= command::mutePart && onCommand) { onCommand(action); return; }
     if ((action == command::pluginQuarantine || action == command::pluginReleaseQuarantined) && onCommand) { onCommand(action); return; }
     if (action >= araPluginAction && action < araPluginAction + 256) // D87: the submenu's plugin rows
     {
@@ -7509,7 +7634,7 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
     else add(command::trackSolo, "Solo", true, session.trackSoloed(identity));
     if (hybrid)
     {
-        add(command::trackArm, "Record Enable", !recording && midiTrack, session.armedTrackIdentity() == identity);
+        add(command::trackArm, "Record Enable", !recording, session.recordArmed(identity));
         if (midiTrack) add(command::monitor, "MIDI Monitoring", !recording, session.monitoring(identity));
         else add(command::trackAudioMonitor, "Audio Monitoring", !recording, session.audioMonitoring(identity));
     }
@@ -8037,6 +8162,17 @@ void Arrangement::setPlayhead(double projectBeat)
             layoutAxis(horizontalView());
         }
         if (const auto rect = timeline->bounds(recording->part); !rect.isEmpty()) area = rect.getSmallestIntegerContainer().expanded(2);
+    }
+    // D106: each recording audio track's region grows the same way.
+    for (const auto& recording : session.audioRecordingPreviews())
+    {
+        if (const auto end = recording.part.start + recording.part.length + 4; end > timeline->axisEnd)
+        {
+            timeline->axisEnd = end;
+            layoutAxis(horizontalView());
+        }
+        if (const auto rect = timeline->bounds(recording.part); !rect.isEmpty())
+            area = area.isEmpty() ? rect.getSmallestIntegerContainer().expanded(2) : area.getUnion(rect.getSmallestIntegerContainer().expanded(2));
     }
     // Only the growing take changes; its previous area also clears a shrink (a loop pass) and the end of recording.
     if (!area.isEmpty() || !recordingArea.isEmpty()) timeline->repaint(area.getUnion(recordingArea));

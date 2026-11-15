@@ -342,6 +342,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     rackEditor.onInstrumentDropped = [this](const juce::ValueTree& track, const juce::PluginDescription& plugin) { dropInstrument(track, plugin); };
     rackEditor.invokeCommand = [this](int id) { return commands.invoke(id); };
     rackEditor.onPluginFocused = [this](const juce::String& plugin) { focusPlugin(plugin); };
+    session.onLowLatencyFailed = [this](const juce::String& text) { showStatus(text, true); refresh(); };
     // D88: a failed load quarantined a plugin while the project was open: the status row says so.
     session.onPluginQuarantined = [this](const juce::String& text)
     {
@@ -643,7 +644,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
         showStatus("Stopped | Notes released");
     };
     rewindButton.onClick = [this] { showResult(session.seek(session.projectRange().start)); updateTransport(); };
-    recordButton.setDescription("Record MIDI on armed track (selected track if none armed)");
+    recordButton.setDescription("Record the armed MIDI track and armed audio tracks (selected track if none armed)");
     recordButton.onClick = [this] { showResult(session.record()); wasRecording = session.isRecording(); refresh(); };
     captureButton.setDescription("Capture the last phrase played on the armed track (selected track if none armed)");
     captureButton.onClick = [this] { if (showResult(session.captureMidi())) showStatus("Captured MIDI"); refresh(); };
@@ -994,7 +995,7 @@ void MainComponent::showSettings(int category)
         Setting { "Input and output channels", "Enable channels, Select all", "channels inputs outputs" },
         Setting { "Audio input groups", "Mono or stereo inputs", "groups mono stereo pair" },
         Setting { "Metronome click level", "dB", "click metronome level volume" },
-        Setting { "Low latency", "Manual or when armed", "latency low monitoring" },
+        Setting { "Low latency", "Manual or while recording", "latency low monitoring recording" },
         Setting { "Low-latency buffer", "samples", "latency buffer" } },
         [safe]() -> std::unique_ptr<juce::Component> { return safe ? safe->makeAudioSettingsPanel() : nullptr; } });
     categories.push_back({ "MIDI", {
@@ -2412,6 +2413,28 @@ void MainComponent::showMissingAudioNotice()
     juce::MessageManager::callAsync([safe] { if (safe && safe->missingAudioNotice && safe->missingAudioNotice->isShowing()) safe->missingAudioNotice->grabKeyboardFocus(); });
     showStatus(juce::String(count) + (count == 1 ? " audio file is missing in this project." : " audio files are missing in this project."), true);
 }
+// D106 board 3: a take the disk stopped is already in the project; the notice says where it stopped and what was kept.
+void MainComponent::showRecordingStopped(const ProjectSession::AudioRecordingStop& stopped)
+{
+    recordingStoppedNotice.reset();
+    style::NoticeContent content;
+    content.title = "Recording stopped";
+    content.heading = stopped.heading;
+    content.body = stopped.cause + " The take is in the project, one Undo step as usual.";
+    content.captions = { "Track", "File", "Kept" };
+    for (const auto& row : stopped.rows) content.rows.push_back({ row.track, row.file, row.kept });
+    content.primary = juce::String::fromUTF8("OK ↩");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe]
+    { juce::MessageManager::callAsync([safe] { if (safe) { safe->recordingStoppedNotice.reset(); safe->focusEditor(); } }); };
+    recordingStoppedNotice = std::make_unique<style::NoticeBox>(std::move(content), nullptr, nullptr, close);
+    addAndMakeVisible(*recordingStoppedNotice);
+    recordingStoppedNotice->setBounds(getLocalBounds());
+    recordingStoppedNotice->toFront(true);
+    juce::MessageManager::callAsync([safe] { if (safe && safe->recordingStoppedNotice && safe->recordingStoppedNotice->isShowing()) safe->recordingStoppedNotice->grabKeyboardFocus(); });
+    showStatus(stopped.heading + ". " + stopped.cause, true);
+    refresh();
+}
 void MainComponent::relinkMissingAudio()
 {
     const auto missing = session.missingAudio();
@@ -2538,25 +2561,9 @@ void MainComponent::toggleAudioMonitoring()
 {
     const auto target = session.selectedTrackIdentity();
     if (!target.isValid() || session.isRecording()) return;
-    if (session.audioMonitoring(target))
-    {
-        showResult(session.setAudioMonitoring(false, target)); refresh(); return;
-    }
-    if (session.audioInputID(target).isEmpty() || session.audioInputName(target).startsWith("Unavailable:"))
-    {
-        showResult(session.setAudioMonitoring(true, target)); return;
-    }
-    // Every explicit enable acknowledges the risk; callbacks keep the original track identity.
-    juce::Component::SafePointer<MainComponent> safe(this);
-    messageBox = juce::NativeMessageBox::showScopedAsync(
-        juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle("Enable audio input monitoring?")
-            .withMessage("Use headphones or an isolated input to avoid loud feedback. Do not select the hardware return already monitored by VirtualExternal or your interface mixer.\n\nInput: " + session.audioInputName(target))
-            .withButton("Cancel", 0).withButton("Enable monitoring", 1).withAssociatedComponent(this),
-        [safe, target](int result)
-        {
-            if (safe && result == 1) { safe->showResult(safe->session.setAudioMonitoring(true, target)); safe->refresh(); }
-        });
+    // No confirmation (the composer's choice, 2026-11-15): the command's description names the feedback risk.
+    showResult(session.setAudioMonitoring(!session.audioMonitoring(target), target));
+    refresh();
 }
 void MainComponent::showInstrumentMenu(juce::Component* clicked)
 {
@@ -2785,6 +2792,7 @@ void MainComponent::resized()
     if (araQuestion) araQuestion->setBounds(getLocalBounds());
     if (araRenderView) araRenderView->setBounds(getLocalBounds());
     if (missingAudioNotice) missingAudioNotice->setBounds(getLocalBounds());
+    if (recordingStoppedNotice) recordingStoppedNotice->setBounds(getLocalBounds());
     if (loadingView) { loadingView->setBounds(getLocalBounds()); loadingView->toFront(false); }
     // One chrome order for every surface: menu row, transport bar, then the editing area.
     const int pad = style::metrics::workspacePadding;
@@ -2992,6 +3000,7 @@ void MainComponent::timerCallback()
 {
     updateStepInput();
     session.updateRecordingPreview();
+    if (auto stopped = session.checkAudioRecording()) showRecordingStopped(*stopped); // D106
     session.updateChordRecording();
     session.updateCaptureClock();
     // D65: about 4 Hz; the session copies the input buffer only when it changed.
@@ -3148,10 +3157,7 @@ void MainComponent::updateTransport()
 {
     refreshAudioSettingsHints();
     session.updateMidiInputs();
-    const auto target = session.recordingTarget();
-    bool inputAvailable = false;
-    for (const auto& d : session.midiInputs()) if (d.identifier == session.midiInputID(target)) inputAvailable = true;
-    recordButton.setEnabled(((target.isValid() && inputAvailable) || session.chordLaneArmed()) && !session.isRecording());
+    recordButton.setEnabled(session.canRecord());
     recordButton.setToggleState(session.isRecording(), juce::dontSendNotification);
     recordButton.setTooltip(withShortcut(commands.find(command::record)->name, commands.shortcut(command::record), "  ("));
     updateCaptureButton();

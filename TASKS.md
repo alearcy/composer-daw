@@ -27,7 +27,7 @@ A spec in `Specs/` that this list does not link is done.
 **8 Audio** — needs its own `UI/` pass before implementation
 - D73 — Audio quantise and groove extraction/apply
 - D75 — Audio stretch algorithms
-- D76 — Audio takes and playlists with crossfaded comping
+- D76 — Audio takes and playlists with crossfaded comping, on D106 recording
 - D77 — Gain-trim automation with live waveform resizing
 - D78 — Global pitch/key change on the timeline
 - D79 — Glue tool: MIDI to MIDI, audio to bounce, hybrid asks

@@ -343,7 +343,7 @@ void MainComponent::initialiseCommands()
         [this, editable] { return editable() && !session.lowLatencyAutomatic() && !session.isRecording(); });
     add(command::lowLatencyManual, "Low latency: manual activation", "Settings", "Activate low latency with its command or Audio settings control", {},
         [this] { showResult(session.setLowLatencyAutomatic(false)); refreshAudioSettingsHints(); }, [this] { return !session.isRecording(); });
-    add(command::lowLatencyAutomatic, "Low latency: when armed", "Settings", "Use the low-latency buffer while a recording track is armed", {},
+    add(command::lowLatencyAutomatic, "Low latency: while recording", "Settings", "Use the low-latency buffer from Record to Stop", {},
         [this] { showResult(session.setLowLatencyAutomatic(true)); refreshAudioSettingsHints(); }, [this] { return !session.isRecording(); });
     add(command::lowLatencyBuffer, "Choose low-latency buffer", "Settings", "Choose a supported device buffer in Audio settings", {},
         [this]
@@ -459,7 +459,7 @@ void MainComponent::initialiseCommands()
     // D31: chase is an application setting, not musical state: it never dirties the document.
     add(command::chaseMidiState, "Chase MIDI state on locate", "Transport", "Restore controllers, pitch bend, channel pressure and aftertouch from the parts before the play position", {},
         [this] { showResult(session.setMidiChaseEnabled(!session.midiChaseEnabled())); refresh(); }, editable);
-    add(command::record, "Record MIDI", "Transport", "Start a MIDI take on the armed track, or selected track if none armed", {key('R')}, [this] { recordButton.onClick(); }, [this, editable] { return editable() && recordButton.isEnabled(); });
+    add(command::record, "Record", "Transport", "Record the armed MIDI track and every armed audio track in one take, or the selected track if none is armed", {key('R')}, [this] { recordButton.onClick(); }, [this, editable] { return editable() && recordButton.isEnabled(); });
     // D65: Capture MIDI recovers the last phrase played on the record target without Record.
     add(command::captureMidi, "Capture MIDI", "Transport", "Add the last phrase played on the armed track, or selected track if none armed, without recording it", {},
         [this] { captureButton.onClick(); }, [this, editable] { return editable() && !session.isRecording() && session.pendingCapture().has_value(); });
@@ -545,14 +545,14 @@ void MainComponent::initialiseCommands()
         [this] { arrangement.performCommand(command::resetTrackColour); }, hasTrack);
     add(command::randomTrackColours, "Random Track Colours", "Track", "Give each selected track a distinct random colour, in one undo step", {},
         [this] { showResult(session.randomiseTrackColours(session.selectedTrackIdentities())); refresh(); }, hasTrack);
-    add(command::trackArm, "Toggle track record enable", "Track", "Arm one recording target without starting transport", {},
+    add(command::trackArm, "Toggle track record enable", "Track", "Arm a track to record without starting transport; audio tracks arm independently, a MIDI arm replaces the previous one", {},
         [this] { showResult(session.toggleRecordArm(session.selectedTrackIdentity())); refresh(); },
-        [this, midiTrack] { return midiTrack() && !session.isRecording(); });
+        [this, musicalTrack] { return musicalTrack() && !session.isRecording(); });
     add(command::trackInput, "Choose Track Input", "Track", "Choose the MIDI input of a MIDI track or the physical audio input of an audio track", {},
         [this] { showTrackRouting(true); }, [this, musicalTrack] { return musicalTrack() && !session.isRecording(); });
     add(command::trackAudioInput, "Choose Track Audio Input", "Track", "Choose None or an enabled physical mono/stereo input for the audio track", {},
         [this] { showAudioInputMenu(); }, [this, audioTrack] { return audioTrack() && !session.isRecording(); });
-    add(command::trackAudioMonitor, "Toggle Track Audio Input Monitoring", "Track", "Monitor the audio track's physical input; avoid feedback and duplicated plugin returns", {},
+    add(command::trackAudioMonitor, "Toggle Track Audio Input Monitoring", "Track", "Monitor the audio track's physical input; use headphones to avoid feedback, and never monitor a return already heard through a plugin or the interface mixer", {},
         [this] { toggleAudioMonitoring(); }, [this, audioTrack] { return audioTrack() && !session.isRecording(); });
     add(command::audioInputGroups, "Configure Audio Input Groups", "Settings", "Split an enabled input into mono channels or combine adjacent channels into stereo", {},
         [this] { showAudioInputMenu(true); }, [this] { return !session.isRecording(); });
@@ -1250,6 +1250,17 @@ void MainComponent::initialiseCommands()
         "Return the selected parts to their original audio and discard the ARA plugin's edits", {},
         [this, fades] { araPanel.release(); fades(session.removeAra(session.selectedArrangementParts())); },
         [this, audioEditable] { return audioEditable() && session.canRemoveAra(session.selectedArrangementParts()); });
+    // D106: a recording's covered pieces are muted parts; this unmutes (or mutes) the selection in one step.
+    add(command::mutePart, "Mute Part", "Arrangement",
+        "Mute the selected parts, or unmute them when all are muted; a muted part stays in place and plays nothing", {},
+        [this]
+        {
+            const auto parts = session.selectedArrangementParts();
+            const bool all = std::all_of(parts.begin(), parts.end(), [this](const auto& p) { return session.partMuted(p); });
+            showResult(session.setPartsMuted(parts, !all));
+            refresh();
+        },
+        [this] { return !session.isRecording() && !session.selectedArrangementParts().empty(); });
     add(command::crossfadeSelectedParts, "Crossfade Selected Parts", "Arrangement",
         "Crossfade selected audio parts that touch or overlap on a track; touching parts overlap by 20 ms", {},
         [this, fades] { fades(session.crossfadeAudioParts(session.selectedArrangementParts())); },

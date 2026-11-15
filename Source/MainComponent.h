@@ -367,7 +367,7 @@ private:
         // F03: the caret beside Play opens the play-start modes; it is a registry projection.
         playModeButton { style::Icon::chevronDown, "Play start mode" },
         stopButton { style::Icon::stop, "Stop" },
-        recordButton { style::Icon::record, "Record MIDI" },
+        recordButton { style::Icon::record, "Record" },
         // D65: lit (accent) while a phrase played without Record can be captured.
         captureButton { style::Icon::capture, "Capture MIDI" }, punchButton { style::Icon::punch, "Punch" },
         loopButton { style::Icon::loop, "Loop" },
@@ -435,6 +435,8 @@ private:
     PluginFocus pluginFocus;
     std::unique_ptr<QuarantineNotice> quarantineNotice;
     std::unique_ptr<style::NoticeBox> missingAudioNotice;
+    std::unique_ptr<style::NoticeBox> recordingStoppedNotice; // D106
+    void showRecordingStopped(const ProjectSession::AudioRecordingStop&);
     juce::Component::SafePointer<juce::CallOutBox> refusedCallout;
     juce::Component::SafePointer<QuarantineList> quarantineList;
     int statusTicks = 0;

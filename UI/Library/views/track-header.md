@@ -58,7 +58,8 @@ route slots on a second line: a MIDI track's `In: MIDI <input>`, `Out:` and `Plu
 (the Plugin slot); an audio track's `In: <audio input>`, `Out:` and `FX: <inserts>` (D100). Each track
 has one monitor button: MIDI monitoring on a MIDI track, audio monitoring on an audio track (lit while
 monitoring, `A!` badge when its input is unavailable). An audio track shows no notes glyph and no T n;
-its arm stays in its column, unavailable until audio recording exists. Folders show M, S and A n; routing rows no arm, monitor,
+its arm stays in its column and arms it for audio recording (D106): audio tracks arm independently, any number at
+once, while a MIDI arm replaces the previous MIDI arm only; a recording track squares its target. Folders show M, S and A n; routing rows no arm, monitor,
 notes or T n; the master shows MONO across the arm and monitor columns, M, the mode and A n. The
 default header column is 320 pixels (user decision, 2026-11-11). Hidden controls stay in the
 track context menu as the same commands.
@@ -67,7 +68,7 @@ track context menu as the same commands.
 Right-click on a header (or a mixer strip) opens one menu, `Arrangement::trackMenu`, in sections:
 the track's name (Rename, Track Height ▸, colours); **Play and Record** (Mute, Solo or MONO on the
 master; Record Enable, MIDI Monitoring, Record Mode ▸, take lanes and New Take on MIDI tracks; Record
-Enable (unavailable) and Audio Monitoring on audio tracks); **Input** (MIDI Input… on MIDI tracks;
+Enable and Audio Monitoring on audio tracks); **Input** (MIDI Input… on MIDI tracks;
 Audio Input… and Configure Audio Input Groups… on audio tracks); **Routing** (Plugin… on MIDI tracks,
 Audio Effects…, Sends…, Output…, Audio Interface Output… on MIDI and audio tracks, Route to New Bus,
 Send to New FX Track; the master only its effects and output); **Editing** on MIDI tracks (Inline

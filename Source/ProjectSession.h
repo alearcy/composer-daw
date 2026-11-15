@@ -63,6 +63,7 @@ struct PartInfo
     double start = 0, length = 16;
     // D05: an audio part (a Tracktion wave clip, locked to real time); missing when its file is not found.
     bool audio = false, missing = false;
+    bool muted = false; // D106: Tracktion clip mute; a muted part plays nothing
 };
 
 struct NoteEdit
@@ -103,6 +104,8 @@ public:
     juce::Result setLowLatencyEnabled(bool);
     juce::Result setLowLatencyBufferSize(int);
     juce::Result updateLowLatency();
+    // D38: automatic low latency holds for a take (Record to Stop).
+    void setTakeLowLatency(bool taking);
     juce::String lowLatencyStatus() const;
 
     std::vector<juce::MidiDeviceInfo> audioInputs() const;
@@ -156,6 +159,7 @@ public:
     void settlePluginLoads();
     // A plugin was quarantined by a failed load: its name and reason, for the status row.
     std::function<void(const juce::String&)> onPluginQuarantined;
+    std::function<void(const juce::String&)> onLowLatencyFailed; // a take's automatic buffer change failed
     bool isLoadingInstrument() const { return pendingInstrument != nullptr; }
     juce::String instrumentLoadStatus() const { return loadStatus; }
     std::vector<juce::MidiDeviceInfo> midiInputs() const;
@@ -186,6 +190,33 @@ public:
     void updateMidiInputs();
     void updateRecordingPreview();
     std::optional<RecordingPreview> recordingPreview() const;
+    // D106 audio recording. Audio tracks arm independently, any number of them; a MIDI track's arm stays
+    // exclusive among MIDI tracks (D19). Record records the armed MIDI track and every armed audio track in
+    // one pass, each audio track into a WAV 24-bit file in the package's Audio/ folder.
+    bool recordArmed(const juce::ValueTree&) const;
+    std::vector<juce::ValueTree> armedAudioTracks() const;
+    // The tracks Record would record now: an armed MIDI track, armed audio tracks, or the selected track.
+    bool canRecord() const;
+    struct AudioRecordingPreview
+    {
+        PartInfo part;
+        tracktion::RecordingThumbnailManager::Thumbnail::Ptr thumbnail; // the live waveform from the part's start
+        int channels = 1;
+        double fileStart = 0; // seconds into the file at the part's start (a loop take: of the current pass)
+    };
+    std::vector<AudioRecordingPreview> audioRecordingPreviews() const;
+    // Polled by the UI timer: when the disk could not keep up, filled or failed during a take, stops it
+    // (keeping what was recorded, one undo step as usual) and says what to tell the composer.
+    struct AudioRecordingStop
+    {
+        juce::String heading, cause;
+        struct Row { juce::String track, file, kept; };
+        std::vector<Row> rows;
+    };
+    std::optional<AudioRecordingStop> checkAudioRecording();
+    // D106 Mute Part: Tracktion's clip mute on the given parts, one undoable step.
+    bool partMuted(const juce::ValueTree& part) const;
+    juce::Result setPartsMuted(const std::vector<juce::ValueTree>& parts, bool muted);
     // D65 Capture MIDI: the last phrase played into the record target's input without Record.
     // updateCaptureClock samples the transport (UI timer); the phrase is transient, never saved.
     void updateCaptureClock();
@@ -1839,6 +1870,7 @@ private:
     // Turns a saved folder route (channel identity or device id) into a live output.
     void restoreSavedOutput(tracktion::AudioTrack&, const juce::String& folderID);
     bool lowLatencyAuto = false, lowLatencyManual = false, lowLatencyActive = false, changingLatencyBuffer = false;
+    bool lowLatencyTake = false; // D38: a take is running or starting (automatic mode)
     int lowLatencyBuffer = 128, normalBuffer = 0, appliedLowBuffer = 0, failedLatencyBuffer = 0;
     juce::String lowLatencyDevice, lowLatencyError;
     void loadLatencySettings();
@@ -1952,6 +1984,20 @@ private:
     AutoMonitoring autoMonitoringState = AutoMonitoring::onArmOrSelection;
     juce::Array<juce::MidiDeviceInfo> recordingInputs, recordingOutputs;
     juce::ValueTree recordingTrack;
+    // D106: the audio tracks of the running take and their parts before it; the take's files as recorded.
+    std::vector<juce::ValueTree> recordingAudioTracks;
+    std::vector<std::vector<juce::ValueTree>> audioClipsBeforeTake;
+    std::optional<locator::Range> audioTakeLoop;
+    std::vector<juce::ValueTree> lastAudioTakeParts; // the parts the last take placed, for its stop notice
+    mutable std::map<juce::String, tracktion::RecordingThumbnailManager::Thumbnail::Ptr> recordingThumbnails;
+    juce::Result checkAudioTargets(const std::vector<juce::ValueTree>&) const;
+    // The audio device a take started on (type, name, rate, buffer, active inputs): a change stops the take.
+    juce::String audioTakeDevice;
+    juce::String deviceFingerprint() const;
+    void prepareAudioTake(const std::vector<juce::ValueTree>&);
+    // Stop: the take's audio parts, placed and named, then the covered pieces of older parts muted.
+    std::vector<juce::ValueTree> finishAudioTake();
+    juce::File newRecordingFile(tracktion::Track&, const juce::String& extension) const;
     void refreshAutoMonitoringAfterSelection(const juce::ValueTree& before, bool folderBefore);
     juce::ValueTree autoMonitorSelectionAtRecord; // D67: Auto keeps this selection during a take
     // D65: transport segments in stream time, and what is consumed or belongs to a take.

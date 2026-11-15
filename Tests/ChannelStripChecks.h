@@ -418,6 +418,27 @@ struct ChannelStripChecks
     stripArm = stripChild<style::TrackStateButton>(main.strip, "Arm");
     require(main.session.armedTrackIdentity() == uiHybrid && stripArm != nullptr && stripArm->getToggleState(),
         "Arming from the track header lights the strip control");
+    // D106 acceptance: the strip follows an audio track's input monitoring, from the strip and from elsewhere.
+    {
+        const auto selected = main.session.selectedTrackIndex();
+        require(main.session.addAudioTrack().wasOk(), "Audio track for the monitor state");
+        auto audio = main.session.selectedTrackIdentity();
+        main.refresh();
+        auto* stripMonitor = stripChild<style::TrackStateButton>(main.strip, "Monitor");
+        require(stripMonitor != nullptr && !stripMonitor->getToggleState(), "Audio monitoring starts off in the strip");
+        audio.setProperty("composerAudioMonitor", true, nullptr); // as an enable from the track header leaves it
+        main.refresh();
+        stripMonitor = stripChild<style::TrackStateButton>(main.strip, "Monitor");
+        require(stripMonitor != nullptr && stripMonitor->getToggleState(), "The strip shows audio monitoring turned on elsewhere");
+        stripMonitor->onClick();
+        main.refresh();
+        stripMonitor = stripChild<style::TrackStateButton>(main.strip, "Monitor");
+        require(!main.session.audioMonitoring(audio) && stripMonitor != nullptr && !stripMonitor->getToggleState(),
+            "Strip Monitor turns audio monitoring off and shows it");
+        require(main.session.deleteTracks({ audio }).wasOk(), "Remove the audio track");
+        main.session.selectTrack(selected);
+        main.refresh();
+    }
 
     // ---- Stereo width is a real mid/side stage, not a display value ---------------------
     require(main.session.setTrackWidth(uiBus, 0.75).wasOk() && main.session.hasWidthStage(uiBus),

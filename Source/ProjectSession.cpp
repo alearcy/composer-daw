@@ -1,4 +1,5 @@
 #include "ProjectSession.h"
+#include "AudioRecordQueue.h"
 #include "TrackFilter.h"
 #include "ChordPlayback.h"
 #include "ChordInput.h"
@@ -160,6 +161,12 @@ struct EditorBehaviour : te::EngineBehaviour
         return true;
     }
     void doAdditionalInitialisation(te::ExternalPlugin& plugin) override { if (quarantine != nullptr) quarantine->didCreate(plugin); }
+    // D106: a recorded take's file, in the package's Audio/ folder (the session decides the name).
+    std::function<juce::File(te::Track&, const juce::String&)> recordingFile;
+    juce::File getFileForNewAudioRecording(te::Track& track, const juce::String& extension) override
+    {
+        return recordingFile ? recordingFile(track, extension) : juce::File();
+    }
     // D58: a muted source keeps feeding its sidechains; every other send stays silent while muted.
     bool shouldProcessAuxSendWhenTrackIsMuted(te::AuxSendPlugin& send) override { return sidechain::tagged(send.state); }
     // D28: controller segments ramp (and bend) in every sequence Tracktion builds to play or export a clip.
@@ -838,6 +845,8 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
     quarantine = std::make_shared<PluginQuarantine>(engine->getPropertyStorage().getPropertiesFile(),
         engine->getPropertyStorage().getAppCacheFolder().getChildFile("PluginLoadGuard"));
     static_cast<EditorBehaviour&>(engine->getEngineBehaviour()).quarantine = quarantine.get();
+    static_cast<EditorBehaviour&>(engine->getEngineBehaviour()).recordingFile
+        = [this](te::Track& track, const juce::String& extension) { return newRecordingFile(track, extension); };
     quarantine->onFailure = [this](const PluginQuarantine::Entry& entry)
     { if (onPluginQuarantined) onPluginQuarantined(entry.name + " is quarantined: " + entry.reason.toLowerCase() + ". Its slots keep their settings."); };
     if (quarantine->adoptedAtLaunch()) markStartupLoad({});
@@ -907,6 +916,8 @@ ProjectSession::~ProjectSession()
 void ProjectSession::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
     if (source == &engine->getPluginManager().knownPluginList) { reconcileAra(); return; }
+    // D106: a device, rate or input change stops an audio take first, keeping what it recorded.
+    if (!recordingAudioTracks.empty() && isRecording() && deviceFingerprint() != audioTakeDevice) stop();
     audioInputCacheDirty = true;
     const auto result = updateLowLatency();
     if (result.failed()) lowLatencyError = result.getErrorMessage();
@@ -1126,24 +1137,28 @@ void ProjectSession::updateAudioInputs()
             [&](const auto& entry) { return entry.first == wave->getDeviceID(); });
         const auto key = cached == cachedAudioInputKeys.end() ? juce::String() : cached->second;
         const bool connected = key.isNotEmpty() && std::any_of(available.begin(), available.end(), [&](const auto& d) { return d.identifier == key; });
+        // D106: a track of the running take records its input whether or not it monitors it; the graph
+        // hears the input only when it monitors (composer::audioInputMatches).
+        const auto takes = [&](te::AudioTrack& track)
+        { return std::find(recordingAudioTracks.begin(), recordingAudioTracks.end(), track.state) != recordingAudioTracks.end(); };
         const auto matches = [&](te::AudioTrack& track)
         {
             return trackKind::isAudio(track.state) && track.state["composerAudioInput"].toString() == key
-                && static_cast<bool>(track.state["composerAudioMonitor"]);
+                && (static_cast<bool>(track.state["composerAudioMonitor"]) || takes(track));
         };
         for (auto target : input->getTargets())
         {
             auto* track = dynamic_cast<te::AudioTrack*>(te::findTrackForID(*edit, target));
             if (!connected || !track || !matches(*track))
             { const auto result = input->removeTarget(target, nullptr); routingChanged |= result.wasOk(); }
-            else input->setRecordingEnabled(target, false);
+            else input->setRecordingEnabled(target, takes(*track));
         }
         for (auto* track : tracks)
             if (connected && matches(*track))
             {
                 if (!input->getTargets().contains(track->itemID))
                 { const auto result = input->setTarget(track->itemID, false, nullptr); routingChanged |= static_cast<bool>(result); }
-                input->setRecordingEnabled(track->itemID, false);
+                input->setRecordingEnabled(track->itemID, takes(*track));
             }
         input->owner.setMonitorMode(te::InputDevice::MonitorMode::on);
     }
@@ -1495,9 +1510,22 @@ te::AudioTrack* ProjectSession::resolveTrack(const juce::ValueTree& target) cons
 }
 juce::ValueTree ProjectSession::armedTrackIdentity() const
 {
+    // D106: the armed MIDI track; audio tracks arm independently (armedAudioTracks).
     for (auto* track : channelTracks(*edit))
-        if (static_cast<bool>(track->state["composerRecordArm"])) return track->state;
+        if (static_cast<bool>(track->state["composerRecordArm"]) && !trackKind::isAudio(track->state)) return track->state;
     return {};
+}
+bool ProjectSession::recordArmed(const juce::ValueTree& target) const
+{
+    auto* track = target.isValid() ? resolveTrack(target) : nullptr;
+    return track && static_cast<bool>(track->state["composerRecordArm"]);
+}
+std::vector<juce::ValueTree> ProjectSession::armedAudioTracks() const
+{
+    std::vector<juce::ValueTree> result;
+    for (auto* track : channelTracks(*edit))
+        if (static_cast<bool>(track->state["composerRecordArm"]) && trackKind::isAudio(track->state)) result.push_back(track->state);
+    return result;
 }
 juce::ValueTree ProjectSession::recordingTarget() const
 {
@@ -1506,7 +1534,8 @@ juce::ValueTree ProjectSession::recordingTarget() const
 }
 bool ProjectSession::recordingOn(const juce::ValueTree& target) const
 {
-    return isRecording() && target == recordingTrack;
+    return isRecording() && target.isValid() && (target == recordingTrack
+        || std::find(recordingAudioTracks.begin(), recordingAudioTracks.end(), target) != recordingAudioTracks.end());
 }
 juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
 {
@@ -1515,27 +1544,44 @@ juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
     if (!targetTrack) return juce::Result::fail("Track no longer exists.");
     if (!trackRole::acceptsClips(trackRole::read(targetTrack->state)))
         return juce::Result::fail("Routing channels and the master cannot be record targets.");
-    // D100: recording is MIDI recording; audio recording arrives with audio takes (D76).
-    if (trackKind::isAudio(targetTrack->state)) return juce::Result::fail("Audio recording is not available yet.");
     if (isRecording()) return juce::Result::fail("Stop recording before changing the armed track.");
-    const bool enable = armedTrackIdentity() != target;
     edit->getUndoManager().beginNewTransaction("Arm recording track");
-    for (auto* track : channelTracks(*edit))
-        track->state.setProperty("composerRecordArm", enable && track->state == target, &edit->getUndoManager());
+    // D106: an audio track arms on its own; arming a MIDI track replaces the previous MIDI arm only.
+    if (trackKind::isAudio(targetTrack->state))
+        targetTrack->state.setProperty("composerRecordArm", !recordArmed(target), &edit->getUndoManager());
+    else
+    {
+        const bool enable = armedTrackIdentity() != target;
+        for (auto* track : channelTracks(*edit))
+            if (!trackKind::isAudio(track->state))
+                track->state.setProperty("composerRecordArm", enable && track->state == target, &edit->getUndoManager());
+    }
     modified = true;
     updateMidiInputs(); // D67: Auto tracks follow the arm
-    return updateLowLatency();
+    // Automatic low latency follows the take, not the arm: reopening the device stalls the UI (about a second
+    // on Core Audio), so an arm never touches it.
+    return juce::Result::ok();
+}
+void ProjectSession::setTakeLowLatency(bool taking)
+{
+    if (std::exchange(lowLatencyTake, taking) == taking || !lowLatencyAuto) return;
+    if (const auto result = updateLowLatency(); result.failed() && onLowLatencyFailed) onLowLatencyFailed(result.getErrorMessage());
 }
 juce::Result ProjectSession::record()
 {
     if (isRecording()) return juce::Result::ok();
     cancelMidiPreview(); // D102: recording ends a pending MIDI function preview
     monitor->applyCompensation(); // D60: the master's route may have changed since the last publish.
-    const auto target = recordingTarget();
-    auto* track = resolveTrack(target);
-    // D06: an armed chord lane records on its own when no MIDI track is armed: the transport plays
+    // D106: the armed audio tracks record with the armed MIDI track. With nothing armed, the selected track
+    // records (D15), whichever kind it is.
+    auto audioTargets = armedAudioTracks();
+    auto target = armedTrackIdentity();
+    if (!target.isValid() && audioTargets.empty() && !chordLaneArmed()) target = selectedTrackIdentity();
+    if (target.isValid() && trackKind::isAudio(target)) { audioTargets = { target }; target = {}; }
+    auto* track = target.isValid() ? resolveTrack(target) : nullptr;
+    // D06: an armed chord lane records on its own when no track is armed: the transport plays
     // and only chords are written.
-    if (chordLaneArmed() && !armedTrackIdentity().isValid())
+    if (chordLaneArmed() && !track && audioTargets.empty())
     {
         stop();
         if (auto result = play(); result.failed()) return result;
@@ -1544,56 +1590,64 @@ juce::Result ProjectSession::record()
         chordTakeOnly = true;
         return juce::Result::ok();
     }
-    if (track && trackKind::isAudio(track->state)) return juce::Result::fail("Audio recording is not available yet.");
-    if (!track || !trackKind::isMidi(track->state))
-        return juce::Result::fail("Choose a MIDI track to record into.");
-    if (midiInputID(target).isEmpty()) return juce::Result::fail("Choose a MIDI input for the recording track.");
-    const auto available = midiInputs();
-    if (std::none_of(available.begin(), available.end(), [&](const auto& d) { return d.identifier == midiInputID(target); }))
-        return juce::Result::fail("MIDI input disconnected. Choose an available input.");
-    auto* plugin = instrument(track);
-    const bool sounds = instrumentRackOf(*track) != nullptr || (plugin && plugin->getAudioPluginInstance());
-    if (!sounds && midiRoute(*track).isEmpty())
-        return juce::Result::fail("Load an instrument or choose a MIDI output for the recording track.");
+    if (!track && audioTargets.empty()) return juce::Result::fail("Choose a MIDI track to record into.");
+    if (track)
+    {
+        if (!trackKind::isMidi(track->state)) return juce::Result::fail("Choose a MIDI track to record into.");
+        if (midiInputID(target).isEmpty()) return juce::Result::fail("Choose a MIDI input for the recording track.");
+        const auto available = midiInputs();
+        if (std::none_of(available.begin(), available.end(), [&](const auto& d) { return d.identifier == midiInputID(target); }))
+            return juce::Result::fail("MIDI input disconnected. Choose an available input.");
+        auto* plugin = instrument(track);
+        const bool sounds = instrumentRackOf(*track) != nullptr || (plugin && plugin->getAudioPluginInstance());
+        if (!sounds && midiRoute(*track).isEmpty())
+            return juce::Result::fail("Load an instrument or choose a MIDI output for the recording track.");
+    }
+    if (auto result = checkAudioTargets(audioTargets); result.failed()) return result;
     if (punchOn && !punchRange()) return juce::Result::fail("Punch is on but has no range. Set punch in and out first.");
     stop();
-    if (auto result = preparePlayback(); result.failed()) return result;
+    setTakeLowLatency(true); // D38: before the take's buffers and pool are sized
+    if (auto result = preparePlayback(); result.failed()) { setTakeLowLatency(false); return result; }
     // D90: remember what the track holds, so Stop keeps only what the take punched in.
     takePunch = punchOn ? punchRange() : std::nullopt;
     notesBeforeTake.clear();
     partsBeforeTake.clear();
-    // D66: Replace and New take let Tracktion record into a new part (one take per loop pass), which Stop
-    // then places; Merge keeps Tracktion's own merge.
-    takeMode = effectiveRecordMode(target);
     clipsBeforeTake.clear();
-    for (auto* item : track->getClips()) clipsBeforeTake.push_back(item->state);
-    if (takePunch)
-        for (auto* item : track->getClips())
-            if (auto* midi = dynamic_cast<te::MidiClip*>(item))
-            {
-                partsBeforeTake.push_back(midi->state);
-                for (auto* note : midi->getSequence().getNotes()) notesBeforeTake.push_back(note->state);
-            }
+    if (track)
+    {
+        // D66: Replace and New take let Tracktion record into a new part (one take per loop pass), which Stop
+        // then places; Merge keeps Tracktion's own merge.
+        takeMode = effectiveRecordMode(target);
+        for (auto* item : track->getClips()) clipsBeforeTake.push_back(item->state);
+        if (takePunch)
+            for (auto* item : track->getClips())
+                if (auto* midi = dynamic_cast<te::MidiClip*>(item))
+                {
+                    partsBeforeTake.push_back(midi->state);
+                    for (auto* note : midi->getSequence().getNotes()) notesBeforeTake.push_back(note->state);
+                }
+    }
     stopAtEnd = false;
     recordingInputs = juce::MidiInput::getAvailableDevices();
     recordingOutputs = juce::MidiOutput::getAvailableDevices();
     engine->getDeviceManager().setMidiDeviceScanIntervalSeconds(0);
-    recordingTrack = track->state;
+    recordingTrack = track ? track->state : juce::ValueTree();
     autoMonitorSelectionAtRecord = selectedFolderID.isEmpty() ? selectedTrackIdentity() : juce::ValueTree();
     recordingStartBeat = positionInBeats();
     liveNotes.clear();
+    prepareAudioTake(audioTargets);
     updateMidiInputs();
     // Recreate instances from their state before capture so pending route updates cannot stop a new take.
     edit->getTransport().freePlaybackContext();
     edit->getTransport().ensureContextAllocated();
-    edit->getUndoManager().beginNewTransaction("Record MIDI");
+    edit->getUndoManager().beginNewTransaction(track && audioTargets.empty() ? "Record MIDI" : "Record");
     // A take starts by locating too: the instrument needs the state in force at that position.
     refreshMidiChase();
     // D66: Replace and New take do not play what the take will replace: the target's parts still ahead of the
     // playhead (or under the loop) are muted while it records, and Stop unmutes them before placing it.
     // With punch they keep playing, so the lead-in before punch in is heard.
     takeMuted.clear();
-    if (takeMode != takes::Mode::merge && !takePunch)
+    if (track && takeMode != takes::Mode::merge && !takePunch)
     {
         const auto loop = loopRangeInBeats();
         for (auto* item : track->getClips())
@@ -1608,7 +1662,7 @@ juce::Result ProjectSession::record()
     }
     // Set last: rebuilding the inputs above reloads their saved merge settings.
     restoreTakeInput();
-    if (takeMode != takes::Mode::merge)
+    if (track && takeMode != takes::Mode::merge)
         if (auto device = captureInput(target))
         {
             takeInput = device;
@@ -1635,8 +1689,12 @@ juce::Result ProjectSession::record()
         restoreTakeInput();
         unmuteTakeParts();
         recordingTrack = {};
+        recordingAudioTracks.clear();
+        audioClipsBeforeTake.clear();
+        recording::Queue::instance().endTake();
         engine->getDeviceManager().setMidiDeviceScanIntervalSeconds(1);
         updateMidiInputs();
+        setTakeLowLatency(false);
         return juce::Result::fail("Recording could not start. Check the input and Audio settings.");
     }
     modified = true;
@@ -1706,8 +1764,20 @@ void ProjectSession::stop()
         if (auto* context = edit->getTransport().getCurrentPlaybackContext()) context->postPosition(*audibleStop);
     }
     stopAtEnd = false;
-    // D06: the chords heard join the MIDI take's undo step; a chord-only take is a step of its own.
-    if (chordTake) commitChordTake(wasRecording && !chordOnly && recordingTrack.isValid());
+    // D06: the chords heard join the take's undo step; a chord-only take is a step of its own.
+    if (chordTake) commitChordTake(wasRecording && !chordOnly && (recordingTrack.isValid() || !recordingAudioTracks.empty()));
+    // D106: Tracktion has written the audio parts on Stop; place them, then the MIDI take as before.
+    if (!recordingAudioTracks.empty())
+    {
+        finishAudioTake();
+        if (wasRecording) modified = true;
+        if (!recordingTrack.isValid())
+        {
+            takePunch.reset();
+            engine->getDeviceManager().setMidiDeviceScanIntervalSeconds(1);
+            updateMidiInputs();
+        }
+    }
     if (recordingTrack.isValid())
     {
         restoreTakeInput();
@@ -1730,6 +1800,7 @@ void ProjectSession::stop()
         updateMidiInputs();
     }
     endAutomationPass();
+    setTakeLowLatency(false); // D38: the normal buffer returns once the take is placed
     for (auto* p : te::getAllPlugins(*edit, false)) p->midiPanic();
     for (auto* track : channelTracks(*edit))
         if (auto* device = outputDevice(midiRoute(*track)))
@@ -3076,6 +3147,7 @@ std::vector<PartInfo> ProjectSession::parts() const
                 result.push_back({ wave->state, wave->getName(), i,
                     edit->tempoSequence.toBeats(wave->getPosition().time.getStart()).inBeats(), clipBeats(*wave), true,
                     mediaMissing(wave->state[te::IDs::source].toString()) });
+    for (auto& part : result) part.muted = static_cast<bool>(part.identity[te::IDs::mute]); // D106
     return result;
 }
 juce::StringArray ProjectSession::trackNames() const

@@ -406,12 +406,13 @@ int main(int argc, char** argv)
                 if (!it.getItem().isSeparator)
                 {
                     labels.add(it.getItem().text);
-                    // D68's split, D69's quantise and D102's four functions have no default key: they show their
-                    // live binding once one is assigned.
-                    require(it.getItem().shortcutKeyDescription.isNotEmpty() || (it.getItem().itemID >= 7 && it.getItem().itemID <= 13),
+                    // D68's split, D69's quantise, D102's four functions and D106's Mute Part have no default key: they
+                    // show their live binding once one is assigned.
+                    require(it.getItem().shortcutKeyDescription.isNotEmpty() || (it.getItem().itemID >= 7 && it.getItem().itemID <= 13)
+                                || it.getItem().itemID == command::mutePart,
                             "Every part menu action displays its shortcut");
                 }
-            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
+            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", "Mute Part", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
                 "Part menu exposes the requested actions and Paste");
             require(!session.canPastePart() && session.pastePart(0, 0).failed(), "Empty clipboard cannot paste");
             ArrangementChecks::act(arrangement, 1, source);

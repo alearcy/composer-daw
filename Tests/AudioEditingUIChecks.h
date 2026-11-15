@@ -126,7 +126,7 @@ struct AudioEditingUIChecks
             juce::StringArray rows;
             for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
                 if (!it.getItem().isSeparator) rows.add(it.getItem().text);
-            require(rows == juce::StringArray { "Copy", "Rename Part...", "Duplicate", "Delete",
+            require(rows == juce::StringArray { "Copy", "Rename Part...", "Duplicate", "Mute Part", "Delete", // D106
                                                 "Edit with ARA Plugin", "Render ARA to Audio", "Remove ARA", // D87
                                                 "Fade In to Playhead", "Fade Out from Playhead", "Crossfade Selected Parts", "Remove Fades",
                                                 "Fade In Shape", "Fade Out Shape", "Crossfade Shape", "Reset Stretch",

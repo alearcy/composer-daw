@@ -23,7 +23,9 @@ crossed out, a view-preset-hidden track shown by a search), triplet and dotted (
 a 3, and a note with its dot — the feel toggles of the MIDI functions drawer and step input), trackMidi
 and trackAudio (D100: a keyboard with two black keys and a waveform stroke, the track kind leading the
 name in a track header, drawn in `secondary`; never a lamp), and reverse (D72: an arrow running back to a start
-bar, the reversed audio part's name-row badge in the part's ink at 75 %, 11 px).
+bar, the reversed audio part's name-row badge in the part's ink at 75 %, 11 px), muted (D106: a speaker
+crossed out, after a muted part's name) and layers (D106: two stacked parts, the "N muted below" badge of a
+part that covers muted pieces).
 `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
 
 ## Metrics

@@ -80,6 +80,23 @@ Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYY
   [fader](../components/fader.md) on a log₂ scale with ×1 … ×16 marks in 9-px `secondary`, and the ×-readout
   (12 px). It follows the fader live; double-click or Option-click resets to ×1.
 
+## Audio recording and muted parts (D106)
+Approved board: [D106 Audio Recording](https://claude.ai/artifact/Fog4bUWpYRKwRA6v371uyw), boards 1–3.
+- **Recording region**: each recording audio track shows D15's region (`selection` at 35 %, 1-pixel `danger` outline,
+  "Recording · <file>.wav" in 11-px `danger`) with the incoming waveform filled in `danger` at 75 %, growing to the
+  playhead; from the Big height a stereo input draws its two channels with a 25 % seam. A loop take draws its current
+  pass. With punch on, the region spans only punch in to punch out. Each pixel column reads a fixed stretch of the file
+  (the waveform never slides while the file grows); columns not yet written stay empty. Stop replaces it with the
+  committed part.
+- **Muted part** (Mute Part, or the covered piece of an older part after a recording): the track colour at 22 % with a
+  dashed 1-pixel outline (3 on, 3 off) in the track colour, its waveform or notes in `text` at 40 %, the name in `text`
+  followed by " · Muted" and the `muted` glyph (11 px). Muted parts paint first, under the parts that cover them; they
+  neither overlap nor crossfade (D70 ignores them). Both part menus (audio and MIDI) list **Mute Part** after Duplicate,
+  ticked while the part is muted, a registry command with its live binding (unassigned by default).
+- **"N muted below"**: a part that covers muted pieces shows, in its lower-left corner, a `background` 55 % box (15 high,
+  4 in) with the `layers` glyph and "N muted below" in 10-px `text` at 75 %. It drops on a part under 34 px or too
+  narrow for it.
+
 ## Fades and crossfades (D70)
 Approved boards: [Fades and Crossfades (D70)](https://claude.ai/artifact/8cNxVaNrXFtBMAjsB4rSW2). Snapshots:
 `snapshots/fade-drag.png`, `fade-shape.png`, `crossfades.png`, `crossfade-move.png`, `settings-anti-click.png`.

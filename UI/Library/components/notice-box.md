@@ -12,7 +12,8 @@ snapshot: snapshots/audio-missing-notice.png
 
 ## Purpose
 The notice shown once over the workspace when a project opens with something the composer must know about:
-quarantined plugins (D88) and missing audio files (D05). It is not a general dialog.
+quarantined plugins (D88) and missing audio files (D05), and when the disk stopped a recording (D106). It is not a
+general dialog.
 
 ## Anatomy
 A solid `panel` box, 560 wide and centred, with a 1-pixel `divider` edge and no shadow, padded 16: the
@@ -25,6 +26,11 @@ twelve, then "… and N more"; bottom right a secondary text button and the prim
 text and the two buttons. Used only for a question that stands between a command and its effect ("Render ARA
 edits first?", snapshot `snapshots/ara-render-question.png`); the primary button names what will happen
 ("Render and Reverse ↩").
+
+## Stopped form (D106)
+A take the disk stopped (it could not keep up, filled or failed) is already committed, so the box has nothing to choose:
+`secondary` left empty hides that button, and the primary "OK ↩" only closes it. Heading "Recording stopped at bar N",
+the cause and "The take is in the project, one Undo step as usual." as body, columns Track · File · Kept.
 
 ## Behaviour
 Return runs the primary button; Escape, a click outside the box or the secondary button closes it (the

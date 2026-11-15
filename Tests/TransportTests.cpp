@@ -4,6 +4,7 @@
 #include "AudioRecoveryChecks.h"
 #include "MonitorFxChecks.h"
 #include "AudioInputChecks.h"
+#include "AudioRecordingChecks.h"
 #include "AudioInputDeviceChecks.h"
 #include "LatencyChecks.h"
 #include <tracktion_engine/testing/tracktion_EnginePlayer.h>
@@ -482,6 +483,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--track-kinds")
         {
             checkTrackKindPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-recording")
+        {
+            checkAudioRecording(directory);
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--takes")

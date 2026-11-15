@@ -73,8 +73,10 @@ struct TrackKindChecks
                 "Dropping a MIDI part on an audio track is refused");
         require(session.copyPart(part).wasOk() && session.pastePart(audioIndex, 8).getErrorMessage() == trackKind::midiPartRefusal,
                 "Pasting a MIDI part on an audio track is refused");
-        require(session.toggleRecordArm(audio).getErrorMessage() == juce::String("Audio recording is not available yet."),
-                "An audio track is not a MIDI recording target");
+        // D106: an audio track arms for audio recording, independently of the MIDI arm.
+        require(session.toggleRecordArm(audio).wasOk() && session.recordArmed(audio) && !session.armedTrackIdentity().isValid()
+                && session.toggleRecordArm(audio).wasOk() && !session.recordArmed(audio),
+                "An audio track arms for audio recording, never as the MIDI recording target");
         require(!session.canAcceptMidiParts(audio) && session.canHoldParts(audio) && session.canAcceptMidiParts(midi),
                 "Both kinds hold parts; MIDI parts go on MIDI tracks");
         session.setMonitorMode(ProjectSession::MonitorMode::on, audio);
@@ -158,8 +160,8 @@ struct TrackKindChecks
         require(trackKind::isAudio(audio) && main.commands.enabled(command::trackAudioInput) && main.commands.enabled(command::trackAudioMonitor)
                 && main.commands.enabled(command::trackInput) && !main.commands.enabled(command::instruments)
                 && !main.commands.enabled(command::newInstrumentRack) && !main.commands.enabled(command::monitor)
-                && !main.commands.enabled(command::trackArm) && !main.commands.search("Choose track FX slot 1").empty(),
-                "An audio track takes audio input commands; MIDI ones stay listed but unavailable");
+                && main.commands.enabled(command::trackArm) && !main.commands.search("Choose track FX slot 1").empty(),
+                "An audio track takes audio input commands and arms (D106); MIDI ones stay listed but unavailable");
         const auto menu = main.arrangement.trackMenu(audio);
         bool instrumentRow = false, midiRow = false, audioRow = false;
         for (juce::PopupMenu::MenuItemIterator it(menu, true); it.next();)

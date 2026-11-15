@@ -177,6 +177,13 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             p.startNewSubPath(17.6f, 10); p.lineTo(4, 10);
             p.startNewSubPath(8, 5.2f); p.lineTo(3.2f, 10); p.lineTo(8, 14.8f);
             p.startNewSubPath(1.6f, 4.4f); p.lineTo(1.6f, 15.6f); break;
+        // D106: a speaker crossed out after a muted part's name; two stacked parts, the "muted below" badge.
+        case Icon::muted:
+            p.startNewSubPath(2, 7.5f); p.lineTo(5.5f, 7.5f); p.lineTo(10, 3.5f); p.lineTo(10, 16.5f); p.lineTo(5.5f, 12.5f);
+            p.lineTo(2, 12.5f); p.closeSubPath();
+            p.startNewSubPath(13, 7.5f); p.lineTo(18, 12.5f); p.startNewSubPath(18, 7.5f); p.lineTo(13, 12.5f); break;
+        case Icon::layers:
+            p.addRectangle(2.5f, 8, 11, 8); p.startNewSubPath(6.5f, 4); p.lineTo(17.5f, 4); p.lineTo(17.5f, 12); break;
         case Icon::chord:
             solid.addEllipse(4, 13, 6, 4); solid.addEllipse(4, 8.5f, 6, 4); solid.addEllipse(4, 4, 6, 4);
             p.startNewSubPath(10, 15); p.lineTo(10, 2); break;
@@ -906,6 +913,7 @@ NoticeBox::NoticeBox(NoticeContent content, std::function<void()> onSecondary, s
     primary.setColour(juce::TextButton::buttonColourId, colours::peacock);
     primary.onClick = [this] { const auto run = runPrimary; const auto done = dismiss; if (run) run(); if (done) done(); };
     for (auto* button : { &secondary, &primary }) { button->setWantsKeyboardFocus(false); addAndMakeVisible(*button); }
+    secondary.setVisible(notice.secondary.isNotEmpty()); // D106: a notice with nothing to choose has one button
 }
 juce::Rectangle<int> NoticeBox::box() const
 {

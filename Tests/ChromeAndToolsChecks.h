@@ -1095,7 +1095,7 @@ struct ChromeChecks
 
         // Transport glyphs use the kit icons and reflect transport state rather than text.
         require(main.playButton.getTitle() == "Play" && main.stopButton.getTitle() == "Stop"
-            && main.recordButton.getTitle() == "Record MIDI" && main.rewindButton.getTitle() == "Back to start"
+            && main.recordButton.getTitle() == "Record" && main.rewindButton.getTitle() == "Back to start"
             && main.loopButton.getTitle() == "Loop", "Transport controls expose icon names, not text labels");
         require(!main.loopButton.getToggleState(), "Loop glyph starts off");
         // The play lamp is the accent green and the record lamp the readable red, so the running

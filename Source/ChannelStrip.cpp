@@ -495,7 +495,7 @@ void ChannelStrip::rebuild()
     // master has no input section, no input trim and no stereo-width stage; it keeps ordinary pan.
     const bool master = role == ProjectSession::TrackRole::master;
     const bool recording = session.recordingOn(target);
-    const bool armed = session.armedTrackIdentity() == target;
+    const bool armed = session.recordArmed(target);
 
     // ---- Identity: name and, for hybrid channels, the record/monitor pair on one line -------
     nameLabel.setText(renderedName, juce::dontSendNotification);
@@ -506,7 +506,7 @@ void ChannelStrip::rebuild()
         monitorButton.setVisible(true);
         armButton.setCapturing(recording);
         armButton.setToggleState(armed || recording, juce::dontSendNotification);
-        armButton.setEnabled(!session.isRecording() && !trackKind::isAudio(target));
+        armButton.setEnabled(!session.isRecording());
         armButton.repaint();
         if (trackKind::isAudio(target))
         {
@@ -954,8 +954,9 @@ juce::String ChannelStrip::modelSignature() const
         + "|" + session.instrumentName(identity) + "|" + session.audioOutputName(identity)
         + "|ib" + juce::String(session.instrumentBypassed(identity) ? "1" : "0") + "|iq" + session.slotQuarantine(-1, identity)
         + "|" + session.midiInputID(identity) + "|" + session.audioInputID(identity) + session.audioInputName(identity)
-        + "|arm" + juce::String(session.armedTrackIdentity() == identity ? "1" : "0")
+        + "|arm" + juce::String(session.recordArmed(identity) ? "1" : "0")
         + "|mon" + juce::String(session.monitoring(identity) ? "1" : "0") + juce::String(static_cast<int>(session.monitorMode(identity)))
+        + (session.audioMonitoring(identity) ? "a" : "")
         + "|rec" + juce::String(session.recordingOn(identity) ? "1" : "0")
         + "|busy" + juce::String(session.isRecording() ? "1" : "0");
     const auto effects = session.effectNames(identity);

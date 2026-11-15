@@ -56,7 +56,7 @@ replaced by the instrument output (to confirm with a fixture as the first implem
 
 ## Non-goals
 
-Audio import, waveform display and editing ([D05](D05-Audio-Editing.md)); audio recording and takes (D76);
+Audio import, waveform display and editing ([D05](D05-Audio-Editing.md)); audio recording (D106) and takes (D76);
 bounce in place (D82) and reverse (D72) themselves; audio into the instrument; track-to-track audio input;
 converting a track's kind; automatic monitoring (D67).
 
@@ -139,7 +139,7 @@ Cmd+click on empty space collides with an existing selection gesture.
   unavailable with none. No second folder command.
 - Cmd+click on empty space collided with nothing: empty space had no single-click gesture in either view.
 - The audio track's record button stays in its column, as drawn, but is unavailable ("Audio recording is not
-  available yet") until audio recording exists (D76); Record Enable is listed unavailable in its menu.
+  available yet") until audio recording exists (D106); Record Enable is listed unavailable in its menu.
 - Compact rows keep today's control columns (the mockup's M, S, ··· row was drawn from the control list);
   the notes glyph shows on MIDI rows when the header width keeps its column, as before.
 - The disabled Instrument row of Add Multiple Tracks says "MIDI tracks only" in its tooltip, not in the field.

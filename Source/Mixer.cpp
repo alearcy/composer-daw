@@ -398,17 +398,17 @@ public:
         const bool recording = session.recordingOn(track);
         const bool audioTrack = trackKind::isAudio(track);
         arm.setCapturing(recording);
-        arm.setToggleState(session.armedTrackIdentity() == track || recording, juce::dontSendNotification);
+        arm.setToggleState(session.recordArmed(track) || recording, juce::dontSendNotification);
         if (audioTrack)
         {
             // D100: an audio track's monitor is its audio input monitoring; it records no MIDI.
             monitor.setToggleState(session.audioMonitoring(track), juce::dontSendNotification);
             monitor.setMonitorMark(style::TrackStateButton::MonitorMark::manual);
             monitor.setTooltip("Audio Monitoring: " + juce::String(session.audioMonitoring(track) ? "On" : "Off"));
-            arm.setTooltip("Audio recording is not available yet");
+            arm.setTooltip(recording ? "Recording" : session.recordArmed(track) ? juce::String::fromUTF8("Armed — disarm recording") : "Arm recording");
         }
         else monitor.setTooltip(showMonitorState(monitor, session, track));
-        arm.setEnabled(!session.isRecording() && !audioTrack);
+        arm.setEnabled(!session.isRecording());
         monitor.setEnabled(!session.isRecording());
         output.setButtonText(session.audioOutputName(track));
         output.setTooltip("Output: " + session.audioOutputName(track));

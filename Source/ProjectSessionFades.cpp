@@ -48,10 +48,11 @@ Overlap overlapAmong(const std::vector<Span>& spans, const te::WaveAudioClip* se
 Overlap overlapOf(const te::WaveAudioClip& part)
 {
     auto* track = part.getClipTrack();
-    if (!track) return {};
+    // D106: a muted part plays nothing, so it neither overlaps nor crossfades a part over it.
+    if (!track || part.isMuted()) return {};
     std::vector<Span> spans;
     for (auto* item : track->getClips())
-        if (auto* other = dynamic_cast<te::WaveAudioClip*>(item))
+        if (auto* other = dynamic_cast<te::WaveAudioClip*>(item); other && !other->isMuted())
             spans.push_back({ other, other->getPosition().getStart().inSeconds(), other->getPosition().getEnd().inSeconds() });
     return overlapAmong(spans, &part, part.getPosition().getStart().inSeconds(), part.getPosition().getEnd().inSeconds());
 }
@@ -160,7 +161,7 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPartMoved(cons
     std::vector<Span> spans;
     for (auto* channel : tracks)
         for (auto* item : channel->getClips())
-            if (auto* other = dynamic_cast<te::WaveAudioClip*>(item))
+            if (auto* other = dynamic_cast<te::WaveAudioClip*>(item); other && (!other->isMuted() || other == part))
                 if (const auto [t, span] = placed(*other); t == track) spans.push_back(span);
     const auto overlap = overlapAmong(spans, part, self.start, self.end);
     const auto in = followOverlap(part->state.getProperty(crossfadeInID, 0.0), overlap.in, { view->fadeInSeconds, view->fadeInShape });

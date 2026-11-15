@@ -212,7 +212,7 @@ Mockup: board 4 of the same canvas ("File details and waveform zoom").
 ## Out of scope
 
 Fades and crossfades (D70), time stretch (D71, D75), strip silence, normalise and reverse (D72), audio
-quantise (D73), takes and comping (D76), gain-trim automation (D77), audio recording to disk (D76). Also out:
+quantise (D73), takes and comping (D76), gain-trim automation (D77), audio recording to disk (D106). Also out:
 auditioning in the Browser, placing a file at its BWF timestamp, audio from video files, files with more than
 two channels, cleaning up unused media, and exporting the project as a single-file archive.
 
