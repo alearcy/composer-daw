@@ -2238,6 +2238,7 @@ private:
     WarpCache& warpCacheFor(const tracktion::WaveAudioClip&) const;
     float warpRenderProgress(const juce::String& reference) const;
     void resumeWarpRenders();
+    void removeUnusedWarpCopies();
     void stretchAudioClip(tracktion::WaveAudioClip&, double ratio, bool fromLeft);
     bool lengthenByWarp(tracktion::WaveAudioClip&, double ratio);
     void cancelQuantiseJobs();

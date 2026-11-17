@@ -235,8 +235,18 @@ Debug build with the paired `.dependencies/tracktion_engine/modules/juce` checko
 
 ## Remaining gaps
 
-- Warped copies no longer referenced (after a preview moved on, or Reset warp) stay in the package's Audio/ folder
-  until removed by hand.
+- None known. (Closed 2026-11-17: warped copies no longer referenced stayed in the package's Audio/ folder.)
+
+## Unused warped copies — 2026-11-17
+
+Every save, once the document is written, deletes from its Audio/ folder the files named like a warped copy
+("<stem> warp <hex key>.wav", or a render's hidden ".….rendering" left by a crash) that the saved edit does not
+name, that no part expects and that no render in flight writes (`removeUnusedWarpCopies`). Originals, recordings
+and other media are never touched; Save As cleans the new package only, so the earlier document keeps what it
+names. A copy undo or redo names again is rendered again, as on reopen, while the copy playing now (or the
+original) keeps playing. Checked in `AudioQuantiseSession` (a planted stale copy and a crash leftover go, the
+playing copy, the original and an imported "Time warp take.wav" stay, a render in flight keeps its hidden file);
+`ctest` 39/39.
 
 
 ## Acceptance feedback — 2026-11-15

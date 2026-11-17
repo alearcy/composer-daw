@@ -6286,6 +6286,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->editFileRetriever = [xml = projectPackage::editFile(file)] { return xml; };
     documentFile = file;
     adoptMediaRoot(previousRoot);
+    removeUnusedWarpCopies(); // D73
     rememberDocument(file);
     edit->resetChangedStatus();
     modified = false;
