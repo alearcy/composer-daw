@@ -104,13 +104,28 @@ te::AudioFadeCurve::Type crossfadeShape(te::AudioFadeCurve::Type shape) { return
 void ProjectSession::writeAudioFades(te::AudioClipBase& part, double in, double out) { writeFades(part, in, out); }
 void ProjectSession::describeFades(AudioPartView& view, const te::WaveAudioClip& part) const
 {
-    const auto overlap = overlapOf(part);
     view.fadeInSeconds = part.getFadeIn().inSeconds();
     view.fadeOutSeconds = part.getFadeOut().inSeconds();
     view.fadeInShape = part.getFadeInType();
     view.fadeOutShape = part.getFadeOutType();
-    view.overlapInSeconds = overlap.in;
-    view.overlapOutSeconds = overlap.out;
+    // An overlap compares the part with every other part of its track, and a view is asked on every paint: with
+    // the hundreds of pieces a Slice leaves on one track that is the paint. Kept until the edit changes.
+    const auto read = [&part] { const auto overlap = overlapOf(part); return std::pair { overlap.in, overlap.out }; };
+    auto seconds = std::pair { 0.0, 0.0 };
+    if (!juce::MessageManager::existsAndIsCurrentThread()) seconds = read();
+    else
+    {
+        if (const auto generation = editGeneration(); overlapsGeneration != generation)
+        {
+            overlapsRead.clear();
+            overlapsGeneration = generation;
+        }
+        const auto [found, added] = overlapsRead.try_emplace(&part);
+        if (added) found->second = read();
+        seconds = found->second;
+    }
+    view.overlapInSeconds = seconds.first;
+    view.overlapOutSeconds = seconds.second;
 }
 void ProjectSession::reconcileCrossfades()
 {

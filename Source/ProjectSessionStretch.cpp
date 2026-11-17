@@ -77,6 +77,7 @@ void stretchAudio(te::WaveAudioClip& wave, double ratio, bool fromLeft)
 }
 
 void ProjectSession::prepareStretch(te::WaveAudioClip& wave) { prepareNow(wave); }
+void ProjectSession::stretchAudioClip(te::WaveAudioClip& wave, double ratio, bool fromLeft) { stretchAudio(wave, ratio, fromLeft); } // D73 Slice
 
 ProjectSession::StretchLimits ProjectSession::stretchLimits(const std::vector<juce::ValueTree>& identities, bool fromLeft) const
 {

@@ -1052,9 +1052,12 @@ void ChannelStrip::timerCallback()
     if (++tick % 4 == 0 && !gestureActive() && modelSignature() != renderedSignature) rebuild();
     syncMode();
     const auto reading = session.trackMeter(target);
+    const auto shown = [this] { return std::tuple(ballistics.peakL, ballistics.peakR, ballistics.holdL, ballistics.holdR, clipTicks > 0); };
+    const auto before = shown();
     ballistics.update(reading);
     if (reading.clipped) clipTicks = 30;
     else if (clipTicks > 0) --clipTicks;
+    if (before == shown()) return; // a resting meter repaints nothing
     if (meterArea.isEmpty()) repaint();
     else repaint(meterArea.expanded(0, 18));
 }

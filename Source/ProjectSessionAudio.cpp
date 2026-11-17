@@ -33,7 +33,25 @@ std::unique_ptr<juce::AudioThumbnailBase> ProjectSession::createWaveformThumbnai
 // Media root
 juce::File ProjectSession::mediaRoot() const
 {
-    if (projectPackage::isPackage(documentFile)) return documentFile;
+    // Asked several times per audio part on every paint. Only a yes is kept, and for half a second: a document
+    // that is not a package yet (a first save in progress) is asked again every time. Tracktion resolves media
+    // paths from its own threads too: those ask the disk and touch nothing kept here.
+    if (!juce::MessageManager::existsAndIsCurrentThread())
+    {
+        if (projectPackage::isPackage(documentFile)) return documentFile;
+    }
+    else
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (documentFile != juce::File() && packageSeen == documentFile && now - packageSeenAt < 500.0) return documentFile;
+        if (projectPackage::isPackage(documentFile))
+        {
+            packageSeen = documentFile;
+            packageSeenAt = now;
+            return documentFile;
+        }
+        packageSeen = juce::File();
+    }
     if (untitledMedia == juce::File())
         untitledMedia = juce::File::getSpecialLocation(juce::File::tempDirectory)
                             .getChildFile("Composer DAW media").getChildFile(juce::Uuid().toString());
@@ -121,6 +139,24 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
             view.prepared = job != nullptr ? juce::jlimit(0.0f, 1.0f, job->getCurrentTaskProgress()) : 0.0f;
         }
     }
+    // D73: a warped part plays its rendered copy; while it is rendered the file is missing and the part is silent.
+    view.warped = wave->state.getChildWithName("COMPOSER_WARP").isValid();
+    ensureWarpRendered(*wave);
+    const auto expected = expectedWarpReference(*wave);
+    view.warpPending = expected != wave->state[te::IDs::source].toString();
+    if (view.warped)
+    {
+        view.originalFile = audioOriginalFile(identity);
+        view.originalSeconds = audioFileSeconds(identity);
+        view.warpMarkers = warpMarkers(identity);
+    }
+    if ((view.warpPending || view.warped) && !view.file.existsAsFile())
+    {
+        // Nothing to play meanwhile (a copy deleted outside the app): silent until rendered.
+        view.missing = false;
+        view.preparing = true;
+        view.prepared = warpRenderProgress(expected);
+    }
     describeFades(view, *wave);
     describeAra(view, *wave);
     return view;
@@ -139,6 +175,7 @@ juce::ValueTree ProjectSession::activeArrangementPart() const
 {
     if (clip) return clip->state;
     const auto selection = selectedArrangementParts();
+    if (std::find(selection.begin(), selection.end(), activeAudioPart) != selection.end()) return activeAudioPart;
     return selection.empty() ? juce::ValueTree() : selection.front();
 }
 juce::Result ProjectSession::trimPartStart(const juce::ValueTree& identity, double startBeat)

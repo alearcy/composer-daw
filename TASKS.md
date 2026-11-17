@@ -25,7 +25,7 @@ A spec in `Specs/` that this list does not link is done.
 **7b MIDI functions.** Done.
 
 **8 Audio** — needs its own `UI/` pass before implementation
-- D73 — Audio quantise and groove extraction/apply
+- [D73 — Audio quantise: warp or slice at transients, phase-coherent groups, in a dedicated audio editor](Specs/D73-Audio-Quantise.md)
 - D75 — Audio stretch algorithms
 - D76 — Audio takes and playlists with crossfaded comping, on D106 recording
 - D77 — Gain-trim automation with live waveform resizing
@@ -50,6 +50,7 @@ A spec in `Specs/` that this list does not link is done.
 
 **Nice to have** — not in the first release
 - D64 — MPE with per-note automation
+- D107 — Groove: extract from audio or MIDI, apply to MIDI and audio, a groove library across projects (split from D73)
 - D89 — AI/MCP command server driving the DAW
 - E07 — Probe: whisper.cpp word timestamps on sung vocals, local model
 - D95 — Lyric lane: words extracted from a vocal clip, edges snapped to transients, a word selects its range for editing

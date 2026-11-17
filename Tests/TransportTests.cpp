@@ -39,6 +39,7 @@ void checkTrackKindPlayback();
 void checkAudioEditingPlayback();
 void checkAudioFadePlayback();
 void checkStretchPlayback();
+void checkAudioQuantisePlayback();
 int checkAraPlayback();
 void checkAudioProcessPlayback();
 void checkPlaybackStartup();
@@ -472,6 +473,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--stretch")
         {
             checkStretchPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-quantise")
+        {
+            checkAudioQuantisePlayback();
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--ara") return checkAraPlayback(); // 77: Melodyne is not installed

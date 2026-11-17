@@ -1,6 +1,7 @@
 #pragma once
 #include "Arrangement.h"
 #include "AraEditorPanel.h"
+#include "AudioEditorPanel.h"
 #include "AraKeyMonitor.h"
 #include "MidiFunctionsDrawer.h"
 #include "StepInput.h"
@@ -39,6 +40,7 @@ private:
     friend struct AudioEditingUIChecks;
     friend struct AudioFadeUIChecks;
     friend struct StretchUIChecks;
+    friend struct AudioQuantiseUIChecks;
     friend struct SlipUIChecks;
     friend struct SampleZoomChecks;
     friend struct AudioProcessUIChecks;
@@ -90,6 +92,9 @@ private:
     // three ARA commands, and the "Render ARA edits first?" question before Reverse, Normalise and Strip Silence.
     juce::ValueTree araEditorPart() const;
     bool araShown() const;
+    juce::ValueTree audioEditorPart() const; // D73: the active plain audio part, when no MIDI part is selected
+    std::vector<juce::ValueTree> audioEditorParts() const;
+    bool audioEditorShown() const;
     void editWithAra(juce::String plugin);
     bool renderAraParts(const std::vector<juce::ValueTree>& parts);
     void afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then);
@@ -331,6 +336,7 @@ private:
     juce::TextButton mixerSectionsButton { "Sections" };
     RackEditor rackEditor { session };
     AraEditorPanel araPanel { session };
+    AudioEditorPanel audioPanel { session }; // D73: the editor of plain audio parts
     int araHeight = 0; // the panel's height while it shows an ARA editor; 0 = the editor's
     bool araRendering = false;
     std::unique_ptr<style::NoticeBox> araQuestion;

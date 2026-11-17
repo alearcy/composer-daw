@@ -119,6 +119,11 @@ inline juce::String label(Type type) { return type == Type::preFader ? "Pre-fade
 namespace sidechain
 {
 inline constexpr const char* property = "composerSidechainFor";
-inline bool tagged(const juce::ValueTree& state) { return state.hasProperty(property); }
+inline bool tagged(const juce::ValueTree& state)
+{
+    // Asked of every track on every track lookup: the identifier is pooled once, not on each call.
+    static const juce::Identifier id(property);
+    return state.hasProperty(id);
+}
 }
 }

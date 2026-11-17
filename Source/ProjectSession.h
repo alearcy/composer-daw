@@ -22,6 +22,7 @@
 #include "RetrospectiveCapture.h"
 #include "AudioMedia.h"
 #include "AudioAnalysis.h"
+#include "AudioQuantise.h"
 #include "MidiTakes.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <vector>
@@ -29,6 +30,7 @@
 #include <mutex>
 #include <set>
 #include <map>
+#include <unordered_map>
 #include <array>
 #include <atomic>
 
@@ -1485,6 +1487,12 @@ public:
         juce::String araPlugin, araProblem;
         // The ARA plugin a rendered part came from, while Edit with that plugin can still bring its edits back.
         juce::String araRenderedFrom;
+        // D73: the part has warp markers; warpPending: their copy is being rendered while the previous one plays.
+        bool warped = false, warpPending = false;
+        // A warped part's original file, its length and markers: views draw it through the map at once.
+        juce::File originalFile;
+        double originalSeconds = 0;
+        std::vector<audioQuantise::Marker> warpMarkers;
     };
     std::optional<AudioPartView> audioPart(const juce::ValueTree&) const;
     // D70: an audio part's view as moving `moving` by trackOffset tracks and beatOffset beats would leave it: its
@@ -1535,6 +1543,75 @@ public:
     // Reset Stretch: the given audio parts back to 100 %, start fixed, fades scaled back, clamped to the file.
     juce::Result resetStretch(const std::vector<juce::ValueTree>& parts);
     bool canResetStretch(const std::vector<juce::ValueTree>& parts) const;
+    // D73 audio quantise (Specs/D73-Audio-Quantise.md). Transients and warp markers are in the part's original
+    // file seconds ("source"); the part plays a warped copy of that file, rendered off the message thread
+    // (preparing until it exists). Part seconds count from the part's start, through its offset, D71 stretch,
+    // D72 reverse and the warp map.
+    struct Transient { double seconds = 0; bool hand = false; float peak = 1; };
+    // The transients used: hand-placed ones and the detected candidates whose peak reaches the part's threshold.
+    std::vector<Transient> transients(const juce::ValueTree& part) const;
+    // The detected candidates below the threshold (drawn grey; raising or lowering the threshold detects nothing).
+    std::vector<Transient> ignoredTransients(const juce::ValueTree& part) const;
+    double transientThreshold(const juce::ValueTree& part) const; // dB of the file's level, -60…0
+    // Live while dragging (`undoable` false), then once with undo when the drag ends.
+    void setTransientThreshold(const juce::ValueTree& part, double db, bool undoable);
+    // Guide parts give the transients of a quantize group; several are merged. One undo step.
+    bool isGuidePart(const juce::ValueTree& part) const;
+    juce::Result setGuideParts(const std::vector<juce::ValueTree>& parts, bool guide);
+    bool detectingTransients(const juce::ValueTree& part) const;
+    float transientProgress(const juce::ValueTree& part) const;
+    // Find markers: detects the candidates in the background; the detected ones are replaced when it finishes, hand
+    // edits kept. Not an undo step: the detection is derived from the file. A part is never detected on its own.
+    juce::Result detectTransients(const std::vector<juce::ValueTree>& parts);
+    // Hand edits, one undo step each. A removed detected transient stays removed after another detection.
+    juce::Result addTransient(const juce::ValueTree& part, double seconds);
+    juce::Result moveTransient(const juce::ValueTree& part, double from, double to);
+    juce::Result removeTransients(const juce::ValueTree& part, const std::vector<double>& seconds);
+    // The markers that pull the part's audio: its edges, guided ones and its own whose transient is active. An
+    // inactive own marker stays stored and pulls again when its transient comes back (feedback 6).
+    std::vector<audioQuantise::Marker> warpMarkers(const juce::ValueTree& part) const;
+    // The part's markers as the user sees them: one per active transient, at the warp seconds it plays now.
+    std::vector<audioQuantise::Marker> audioMarkers(const juce::ValueTree& part) const;
+    // A pentagon drag: the marker at `source` plays at `warp` (warped-file seconds), its neighbours kept; the first
+    // one pins the part's edges. One undo step.
+    juce::Result moveWarpMarker(const juce::ValueTree& part, double source, double warp, audioQuantise::MarkerKind);
+    // Removes the stored markers at `sources` (edges stay), one undo step.
+    juce::Result removeWarpMarkers(const juce::ValueTree& part, const std::vector<double>& sources);
+    // A warp written before markers were the transients: once, its markers get their transients (no undo).
+    void adoptEarlierWarp(const juce::ValueTree& part);
+    // No warp copy is rendered while held (a threshold drag); releasing renders what changed.
+    void holdWarpRenders(bool held);
+    double audioFileSeconds(const juce::ValueTree& part) const;
+    bool isWarped(const juce::ValueTree& part) const;
+    juce::File audioOriginalFile(const juce::ValueTree& part) const; // the file the markers refer to
+    // Replaces the part's markers (normalised) in one undo step named `undoName`; no markers is Reset warp.
+    juce::Result setWarpMarkers(const juce::ValueTree& part, const std::vector<audioQuantise::Marker>&, const juce::String& undoName);
+    bool canResetWarp(const std::vector<juce::ValueTree>& parts) const;
+    juce::Result resetWarp(const std::vector<juce::ValueTree>& parts);
+    double partSecondsOf(const juce::ValueTree& part, double sourceSeconds) const;
+    double sourceSecondsOf(const juce::ValueTree& part, double partSeconds) const;
+    // The warp marker that would put `sourceSeconds` at `partSeconds` of the part (its warped-file seconds).
+    double warpSecondsAt(const juce::ValueTree& part, double partSeconds) const;
+    struct AudioQuantiseRequest
+    {
+        std::vector<juce::ValueTree> parts;
+        // The parts flagged guide give the transients, merged; with none, each part follows its own.
+        bool slice = false;             // Warp otherwise
+        bool move = true;               // false: Slice at markers, the pieces stay where they are
+        midifn::QuantizeSettings settings;
+        double crossfade = 0.005;       // Slice, seconds
+    };
+    // Why the parts cannot be quantized (empty when they can).
+    juce::String audioQuantiseRefusal(const std::vector<juce::ValueTree>& parts) const;
+    // One undo step, "Quantize audio"; `moved` counts the guide transients that move.
+    juce::Result runAudioQuantise(const AudioQuantiseRequest&, int& moved);
+    // Cuts the parts at their markers (the guides', merged, as Quantize), nothing moves. One undo step.
+    juce::Result sliceAtMarkers(const std::vector<juce::ValueTree>& parts, double crossfade, int& cuts);
+    // As runAudioQuantise, but rewritten in place on every call until applied or cancelled (D102's preview).
+    juce::Result previewAudioQuantise(const AudioQuantiseRequest&, int& moved);
+    void applyAudioQuantisePreview();
+    bool cancelAudioQuantisePreview();
+    bool audioQuantisePreviewing() const { return audioPreviewState.has_value(); }
     // D104 slip editing: every part's content slides by `beats` under its fixed edges (positive = later). Audio
     // changes its file offset (the beats converted at the tempo at its start), MIDI moves its content in its own
     // beats. One undo step. The limits are the deltas the parts accept together: an audio part's content stops
@@ -2069,6 +2146,8 @@ private:
     tracktion::MidiClip::Ptr clip;
     // D46: stale entries are dropped on read; a selection that lost the active clip reads as {clip}.
     std::vector<juce::ValueTree> partSelection;
+    // D73: the part chosen active in a selection of audio parts (the MIDI editor's `clip` stays empty then).
+    juce::ValueTree activeAudioPart;
     juce::ValueTree activeTrack, trackAnchor;
     std::vector<juce::ValueTree> trackSelection;
     juce::File documentFile;
@@ -2084,6 +2163,84 @@ private:
     mutable std::map<juce::String, std::pair<bool, double>> mediaPresence;
     juce::File audioClipboardFile; // D05: the file the copied audio part plays, so a paste never picks another
     std::unique_ptr<audioMedia::ImportJob> audioImportJob;
+    // D73: warp renders and transient detections in flight; polled on the message thread.
+    struct AudioQuantiseJobs;
+    struct AudioQuantiseJobsDeleter { void operator()(AudioQuantiseJobs*) const; }; // complete only in its own file
+    std::unique_ptr<AudioQuantiseJobs, AudioQuantiseJobsDeleter> quantiseJobs;
+    friend struct AudioQuantiseJobs;
+    struct AudioPreviewState
+    {
+        std::unique_ptr<tracktion::Edit::UndoTransactionInhibitor> inhibitor;
+        int depth = 0;
+        bool written = false;
+    };
+    std::optional<AudioPreviewState> audioPreviewState;
+    bool audioPreviewIsCurrent() const;
+    juce::Result writeAudioQuantise(const AudioQuantiseRequest&, int& moved);
+    std::vector<Transient> transientsOf(const juce::ValueTree& part, bool ignored) const;
+    juce::Result writeQuantiseGroup(const AudioQuantiseRequest&, const std::vector<juce::ValueTree>& group,
+                                    const std::vector<juce::ValueTree>& guides, int& moved);
+    void writeWarp(tracktion::WaveAudioClip&, const std::vector<audioQuantise::Marker>&);
+    void ensureWarpRendered(const tracktion::WaveAudioClip&) const;
+    void syncWarp(tracktion::WaveAudioClip&);
+    bool warpRendersHeld = false;
+    juce::String expectedWarpReference(const tracktion::WaveAudioClip&) const;
+    std::map<juce::String, std::vector<audioQuantise::Marker>> renderedWarps; // the markers each copy was rendered with
+    // Every change anywhere in the edit's state bumps the generation, so derived warp data (the pulling markers, the
+    // expected copy, whether the part's source was synced to it) is computed once per change, not on every paint:
+    // a Slice leaves hundreds of parts, each asked for several times per frame.
+    struct StateGeneration final : juce::ValueTree::Listener
+    {
+        std::atomic<std::uint64_t> value { 0 };
+        juce::ValueTree watched;
+        ~StateGeneration() override { watched.removeListener(this); }
+        bool watch(const juce::ValueTree& state)
+        {
+            if (watched == state) return false;
+            watched.removeListener(this);
+            watched = state;
+            watched.addListener(this);
+            ++value;
+            return true;
+        }
+        void valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property) override
+        {
+            // Tracktion writes the transport's position here many times a second while it plays: not a change of
+            // the edit's content, and counting it would read everything again on every tick of a playback.
+            if (property == tracktion::IDs::position && tree.hasType(tracktion::IDs::TRANSPORT)) return;
+            ++value;
+        }
+        void valueTreeChildAdded(juce::ValueTree&, juce::ValueTree&) override { ++value; }
+        void valueTreeChildRemoved(juce::ValueTree&, juce::ValueTree&, int) override { ++value; }
+        void valueTreeChildOrderChanged(juce::ValueTree&, int, int) override { ++value; }
+        void valueTreeRedirected(juce::ValueTree&) override { ++value; }
+    };
+    struct WarpCache
+    {
+        std::uint64_t generation = ~std::uint64_t {};
+        juce::String expected;
+        std::vector<audioQuantise::Marker> markers;
+        bool synced = false;
+    };
+    mutable StateGeneration stateGeneration;
+    // Counts every change of the open edit's state (and a change of edit): what is derived from the edit alone
+    // is read again only when this moves. Message thread only.
+    std::uint64_t editGeneration() const;
+    std::vector<PartInfo> readParts() const;
+    mutable std::vector<PartInfo> partsRead;
+    mutable std::uint64_t partsGeneration = ~std::uint64_t {};
+    // D70: each audio part's overlap at its start and its end, in seconds, as describeFades reads them.
+    mutable std::unordered_map<const tracktion::WaveAudioClip*, std::pair<double, double>> overlapsRead;
+    mutable std::uint64_t overlapsGeneration = ~std::uint64_t {};
+    mutable juce::File packageSeen; // the document last found to be a package, and when (mediaRoot)
+    mutable double packageSeenAt = 0;
+    mutable std::map<juce::String, WarpCache> warpCache; // by clip item ID
+    WarpCache& warpCacheFor(const tracktion::WaveAudioClip&) const;
+    float warpRenderProgress(const juce::String& reference) const;
+    void resumeWarpRenders();
+    void stretchAudioClip(tracktion::WaveAudioClip&, double ratio, bool fromLeft);
+    bool lengthenByWarp(tracktion::WaveAudioClip&, double ratio);
+    void cancelQuantiseJobs();
     std::optional<PendingImport> audioImportPlan;
     std::vector<std::pair<juce::String, juce::String>> audioImportRefused;
     std::vector<juce::String> audioImportReplaces; // relink: the stored reference each file answers to

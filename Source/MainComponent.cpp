@@ -330,6 +330,9 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     araPanel.onRemoveAra = [this] { commands.invoke(command::araRemove); };
     araPanel.removeShortcut = [this] { return commands.shortcut(command::araRemove); };
     araPanel.onMinimumChanged = [this] { resized(); repaint(); };
+    addChildComponent(audioPanel);
+    audioPanel.onStatus = [this](const juce::String& text) { showStatus(text); };
+    audioPanel.onDeleteKey = [this] { commands.invoke(command::deleteAudioMarkers); };
     rackEditor.onResult = [this](const juce::Result& result) { showResult(result); };
     rackEditor.onChanged = [this] { refresh(); };
     rackEditor.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
@@ -2968,6 +2971,7 @@ void MainComponent::resized()
     mixer.setBounds(seqX, rollY, centreWidth, getHeight() - rollY - 44);
     // D87: the ARA editor's header takes the tool row's place, right under the divider.
     araPanel.setBounds(seqX, panelTop + 12, centreWidth, std::max(0, getHeight() - panelTop - 12 - 44));
+    audioPanel.setBounds(araPanel.getBounds()); // D73: the audio editor's header takes the same place
     rackEditor.setBounds(mixer.getBounds());
     // The note inspector column keeps the roll's right edge, inside the shared width.
     const int inspectorX = seqX + centreWidth - 218;
@@ -3161,11 +3165,11 @@ void MainComponent::updateTransport()
     recordButton.setToggleState(session.isRecording(), juce::dontSendNotification);
     recordButton.setTooltip(withShortcut(commands.find(command::record)->name, commands.shortcut(command::record), "  ("));
     updateCaptureButton();
-    recordModeButton.mode = session.recordMode();
+    const bool modeChanged = std::exchange(recordModeButton.mode, session.recordMode()) != session.recordMode();
     recordModeButton.setEnabled(!session.isRecording());
     recordModeButton.setTitle("Record mode: " + takes::name(session.recordMode()));
     recordModeButton.setTooltip("Record mode: " + takes::name(session.recordMode()) + " (tracks on Global follow it)");
-    recordModeButton.repaint();
+    if (modeChanged) recordModeButton.repaint();
     updateCountInButton();
     if (!session.checkMidiConnection()) showStatus("Legacy MIDI unavailable; route retained. Load VirtualExternal in FX 1 and configure its MIDI/audio return.", true);
     if (const auto warning = session.takeArticulationPlaybackError(); warning.isNotEmpty()) showStatus(warning, true);
@@ -3224,6 +3228,25 @@ bool MainComponent::handleAraEditorKey(const juce::KeyPress& key)
         if (id == transport) return commands.invoke(id);
     return false;
 }
+juce::ValueTree MainComponent::audioEditorPart() const
+{
+    if (session.selectedPart().isValid()) return {};
+    const auto part = session.activeArrangementPart();
+    return session.isAudioPart(part) && !session.isAraPart(part) ? part : juce::ValueTree();
+}
+std::vector<juce::ValueTree> MainComponent::audioEditorParts() const
+{
+    std::vector<juce::ValueTree> shown;
+    if (!audioEditorPart().isValid()) return shown;
+    for (const auto& part : session.selectedArrangementParts())
+        if (session.isAudioPart(part) && !session.isAraPart(part)) shown.push_back(part);
+    if (shown.empty()) shown.push_back(audioEditorPart());
+    return shown;
+}
+bool MainComponent::audioEditorShown() const
+{
+    return editorOpen && !session.mixerShown() && !session.racksShown() && audioEditorPart().isValid();
+}
 bool MainComponent::araShown() const
 {
     return editorOpen && !session.mixerShown() && !session.racksShown() && araEditorPart().isValid();
@@ -3266,9 +3289,11 @@ juce::PopupMenu MainComponent::mixerSectionsMenu() const
 void MainComponent::setEditorOpen(bool open)
 {
     roll.cancelGesture();
-    editorOpen = open && (session.mixerShown() || session.racksShown() || session.selectedPart().isValid() || araEditorPart().isValid());
+    editorOpen = open && (session.mixerShown() || session.racksShown() || session.selectedPart().isValid() || araEditorPart().isValid()
+                          || audioEditorPart().isValid());
     refresh();
     if (editorOpen && araShown()) return; // D87: the plugin's editor takes the keyboard when clicked
+    if (editorOpen && audioEditorShown()) { audioPanel.grabKeyboardFocus(); return; }
     if (editorOpen) roll.focusEditor();
     else editorButton.grabKeyboardFocus();
 }
@@ -3603,13 +3628,18 @@ void MainComponent::refresh()
     const bool hasPart = session.selectedPart().isValid();
     const bool mixerTab = session.mixerShown(), racksTab = session.racksShown();
     const auto araPart = araEditorPart(); // D87: an ARA audio part's editor takes the roll's place
-    if (!hasPart && !araPart.isValid() && !mixerTab && !racksTab) editorOpen = false;
+    const auto audioPart = audioEditorPart(); // D73: and a plain audio part's, the audio editor
+    if (!hasPart && !araPart.isValid() && !audioPart.isValid() && !mixerTab && !racksTab) editorOpen = false;
     const bool visible = editorOpen;
     const bool araTab = visible && !mixerTab && !racksTab && araPart.isValid();
-    const bool rollShown = visible && !mixerTab && !racksTab && !araTab;
-    editorButton.setEnabled(hasPart || araPart.isValid());
+    const bool audioTab = visible && !mixerTab && !racksTab && audioPart.isValid();
+    const bool rollShown = visible && !mixerTab && !racksTab && !araTab && !audioTab;
+    editorButton.setEnabled(hasPart || araPart.isValid() || audioPart.isValid());
     inspectorButton.setToggleState(inspectorVisible, juce::dontSendNotification);
-    editorButton.setToggleState(rollShown || araTab, juce::dontSendNotification);
+    editorButton.setToggleState(rollShown || araTab || audioTab, juce::dontSendNotification);
+    audioPanel.setVisible(audioTab);
+    if (audioTab) { audioPanel.show(audioEditorParts(), session.activeArrangementPart()); closeEditorButton.toFront(false); }
+    else if (!session.audioQuantisePreviewing()) audioPanel.release();
     araPanel.setVisible(araTab);
     if (araTab) { araPanel.show(araPart); closeEditorButton.toFront(false); }
     else if (!araPanel.isDetached()) araPanel.release(); // a floating ARA editor stays open

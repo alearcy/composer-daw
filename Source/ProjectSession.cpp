@@ -897,6 +897,7 @@ ProjectSession::~ProjectSession()
     // handle (joining its thread) before destroying the session.
     if (pendingOpen) { const std::scoped_lock hold(pendingOpen->lock); pendingOpen->edit.reset(); }
     cancelAudioImport(); // D05: the job's thread stops and removes what it wrote
+    quantiseJobs.reset(); // D73: render and detection threads stop
     monitor.reset();
     engine->getPluginManager().knownPluginList.removeChangeListener(this);
     engine->getDeviceManager().removeChangeListener(this);
@@ -911,6 +912,9 @@ ProjectSession::~ProjectSession()
     automationTouch.reset();
     if (tapController) engine->getExternalControllerManager().deleteController(tapController);
     lowLatencyAuto = false; lowLatencyManual = false; updateLowLatency();
+    // The edit is destroyed after the members declared below it, and resolves its clips' files while it goes:
+    // from here it resolves against the root as it is now, and reads no member that is already gone.
+    if (edit) edit->filePathResolver = [root = mediaRoot()](const juce::String& stored) { return projectPackage::resolve(root, stored); };
     forgetUntitledMedia();
 }
 void ProjectSession::changeListenerCallback(juce::ChangeBroadcaster* source)
@@ -3108,6 +3112,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     edit = std::move(candidate);
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -3135,6 +3140,21 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
 }
 
 std::vector<PartInfo> ProjectSession::parts() const
+{
+    // Asked on every paint, hit test and pointer move: the list is read again only once the edit has changed.
+    if (!juce::MessageManager::existsAndIsCurrentThread()) return readParts();
+    if (const auto generation = editGeneration(); partsGeneration != generation)
+    {
+        partsRead = readParts();
+        partsGeneration = generation;
+    }
+    auto result = partsRead;
+    // A file's presence is not in the edit: it is asked again (at most twice a second per file).
+    for (auto& part : result)
+        if (part.audio) part.missing = mediaMissing(part.identity[te::IDs::source].toString());
+    return result;
+}
+std::vector<PartInfo> ProjectSession::readParts() const
 {
     std::vector<PartInfo> result;
     auto tracks = channelTracks(*edit);
@@ -3271,6 +3291,7 @@ bool ProjectSession::selectParts(const std::vector<juce::ValueTree>& identities,
     takeInEditor.reset();
     partSelection = valid;
     const auto chosen = std::find(valid.begin(), valid.end(), active) != valid.end() ? active : valid.front();
+    activeAudioPart = chosen;
     // D05: the active part is the MIDI editor's; with audio parts only, the editor shows none.
     juce::ValueTree editorPart = findPart(chosen) ? chosen : juce::ValueTree();
     for (const auto& identity : valid) if (!editorPart.isValid() && findPart(identity)) editorPart = identity;
@@ -3281,8 +3302,9 @@ bool ProjectSession::selectParts(const std::vector<juce::ValueTree>& identities,
 }
 bool ProjectSession::setActivePart(const juce::ValueTree& identity)
 {
+    // The whole selection, audio parts included (D73: double-click on one of several audio parts makes it the guide).
     if (!isPartSelected(identity)) return false;
-    const auto selection = selectedParts();
+    const auto selection = selectedArrangementParts();
     return selectParts(selection, identity);
 }
 namespace
@@ -6152,6 +6174,7 @@ bool ProjectSession::undo()
     reconcileRouting();
     reconnectRegionAutomation();
     restoreSelection();
+    resumeWarpRenders(); // D73: a part's source follows its restored warp markers
     stop();
     // D90: restored loop locators reach the transport now, not only at the next play.
     if (loopEnabled) applyLoopRange();
@@ -6178,6 +6201,7 @@ bool ProjectSession::redo()
     reconcileRouting();
     reconnectRegionAutomation();
     restoreSelection();
+    resumeWarpRenders(); // D73: a part's source follows its restored warp markers
     stop();
     // D90: restored loop locators reach the transport now, not only at the next play.
     if (loopEnabled) applyLoopRange();
@@ -6400,6 +6424,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     edit = std::move(candidate);
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -6618,6 +6643,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     edit = std::move(candidate);
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;

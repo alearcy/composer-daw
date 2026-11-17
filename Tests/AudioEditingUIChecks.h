@@ -119,7 +119,7 @@ struct AudioEditingUIChecks
         auto& timeline = main.arrangement.timelineView();
         const auto partRect = [&](const PartInfo& part) { return main.arrangement.partBounds(part); };
 
-        // ---- The part menu: the arrangement's actions only; double-click opens no editor ----
+        // ---- The part menu: the arrangement's actions; double-click opens the D73 audio editor ----
         const auto bouncePart = audioOn(session, strings).front();
         {
             const auto menu = main.arrangement.partMenu(bouncePart.identity);
@@ -130,15 +130,16 @@ struct AudioEditingUIChecks
                                                 "Edit with ARA Plugin", "Render ARA to Audio", "Remove ARA", // D87
                                                 "Fade In to Playhead", "Fade Out from Playhead", "Crossfade Selected Parts", "Remove Fades",
                                                 "Fade In Shape", "Fade Out Shape", "Crossfade Shape", "Reset Stretch",
+                                                juce::String::fromUTF8("Quantize Audio…"), "Reset Warp", "Guide Part", // D73
                                                 "Reverse", juce::String::fromUTF8("Normalise…"), "Reset Part Gain", juce::String::fromUTF8("Strip Silence…"), "Paste" },
-                    "D05 UI: an audio part's menu: Copy, Rename, Duplicate, Delete, the D87 ARA rows, the D70 fade rows, the D71 Reset Stretch, the D72 rows, Paste");
+                    "D05 UI: an audio part's menu: Copy, Rename, Duplicate, Delete, the D87 ARA rows, the D70 fade rows, the D71 Reset Stretch, the D73 rows, the D72 rows, Paste");
         }
         int opened = 0;
         const auto previousOpen = main.arrangement.onOpenEditor;
         main.arrangement.onOpenEditor = [&opened] { ++opened; };
         timeline.mouseDoubleClick(event(timeline, partRect(bouncePart).getCentre(), juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 2));
-        require(opened == 0 && session.selectedArrangementParts() == std::vector<juce::ValueTree> { bouncePart.identity },
-                "D05 UI: double-clicking an audio part selects it and opens no editor");
+        require(opened == 1 && session.selectedArrangementParts() == std::vector<juce::ValueTree> { bouncePart.identity },
+                "D05 UI: double-clicking an audio part selects it and opens its editor (D73)");
         main.arrangement.onOpenEditor = previousOpen;
 
         // ---- Keys act on the selected audio part ----

@@ -170,7 +170,12 @@ enum ID
     araEdit, araRender, araRemove,
     // D106: mute or unmute the selected parts (audio or MIDI). Contiguous with the range above: the part menus
     // dispatch it too.
-    mutePart
+    mutePart,
+    // D73: audio quantise and the audio editor. Contiguous with the range above: the audio part menu dispatches
+    // them too.
+    quantizeAudio, resetWarp, addWarpMarkerAtPlayhead, addTransientAtPlayhead, deleteAudioMarkers, setGuidePart,
+    // D73 feedback 6: finding markers apart from quantizing.
+    findAudioMarkers, sliceAtAudioMarkers
 };
 }
 

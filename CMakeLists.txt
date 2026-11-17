@@ -9,6 +9,9 @@ if(NOT EXISTS "${JUCE_SOURCE_DIR}/modules/juce_core/juce_core.h")
     message(FATAL_ERROR "Set JUCE_SOURCE_DIR to an existing JUCE 9 checkout.")
 endif()
 add_compile_definitions(JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=$<BOOL:${APPLE}>)
+# macOS merges separate dirty rectangles into their bounding box, so two small repaints far apart (a meter and the
+# playhead) repaint everything between them. JUCE's Metal layer renderer paints each dirty rectangle on its own.
+add_compile_definitions(JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1)
 add_subdirectory("${JUCE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/JUCE" EXCLUDE_FROM_ALL)
 # One rendering authority: the Composer style kit. Its preview/tests stay off when imported.
 add_subdirectory(UI/ComposerStyleKit)
@@ -43,13 +46,16 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     endif()
     add_subdirectory(Research/TracktionProbe)
     include(cmake/TracktionMidiSafety.cmake)
-    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp)
+    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp Source/AudioQuantise.cpp Source/ProjectSessionQuantise.cpp)
     if(APPLE)
         target_sources(ComposerSession PRIVATE Source/AudioInputPermission.mm)
         target_link_libraries(ComposerSession PUBLIC "-framework AVFoundation")
     endif()
     target_compile_features(ComposerSession PUBLIC cxx_std_20)
     target_include_directories(ComposerSession PUBLIC Source)
+    # D73: the warp renderer instantiates Signalsmith Stretch's inline templates; the linker keeps one copy for the
+    # whole program, so this file is built optimised like Tracktion's stretcher (D71), or D71 renders slow too.
+    set_source_files_properties(Source/AudioQuantise.cpp PROPERTIES COMPILE_OPTIONS "-O3")
     target_compile_definitions(ComposerSession PUBLIC
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 TRACKTION_LOG_ENABLED=0
         # D71: Signalsmith Stretch (MIT, bundled with Tracktion) stretches audio parts, pitch preserved.
@@ -84,14 +90,14 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
                 </dict>
             </dict></array>
         </dict></plist>]])
-    target_sources(ComposerDAWApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp)
+    target_sources(ComposerDAWApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp)
     target_link_libraries(ComposerDAWApp PRIVATE ComposerSession Composer::Style)
     if(APPLE)
         target_sources(ComposerDAWApp PRIVATE Source/AraKeyMonitor.mm) # D87: transport keys from an embedded plugin editor
     endif()
     if(BUILD_TESTING)
         juce_add_console_app(ProjectSessionTests PRODUCT_NAME "Composer Session Tests")
-        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp)
+        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp)
         target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style)
         if(APPLE)
             target_sources(ProjectSessionTests PRIVATE Source/AraKeyMonitor.mm)
@@ -117,6 +123,11 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         # D71: part-edge time stretch; the session checks fail on any assertion, the window checks share the app's.
         add_test(NAME StretchSession COMMAND ProjectSessionTests --stretch)
         set_tests_properties(StretchSession PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
+        # D73: audio quantise; the session checks fail on any assertion.
+        add_test(NAME AudioQuantiseSession COMMAND ProjectSessionTests --audio-quantise)
+        set_tests_properties(AudioQuantiseSession PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
+        add_test(NAME AudioQuantiseUI COMMAND ProjectSessionTests --audio-quantise-ui)
+        set_tests_properties(AudioQuantiseUI PROPERTIES TIMEOUT 120)
         add_test(NAME AudioProcessSession COMMAND ProjectSessionTests --audio-process)
         set_tests_properties(AudioProcessSession PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         add_test(NAME AudioProcessUI COMMAND ProjectSessionTests --audio-process-ui)
@@ -153,6 +164,8 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         add_test(NAME AudioEditingPlayback COMMAND TransportTests --audio-editing)
         add_test(NAME AudioFadesPlayback COMMAND TransportTests --audio-fades)
         add_test(NAME StretchPlayback COMMAND TransportTests --stretch)
+        add_test(NAME AudioQuantisePlayback COMMAND TransportTests --audio-quantise)
+        set_tests_properties(AudioQuantisePlayback PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         add_test(NAME AudioProcessPlayback COMMAND TransportTests --audio-process)
         # D106: audio recording to disk through the hosted software device; fails on any assertion.
         add_test(NAME AudioRecording COMMAND TransportTests --audio-recording)

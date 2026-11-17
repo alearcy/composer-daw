@@ -151,6 +151,10 @@ Approved boards: [D71 Part-Edge Stretch](https://claude.ai/artifact/MunZusFeJH89
   2-pixel bar runs under the name row, the track at 22 % ink, the done fraction in full ink.
 - The audio part menu adds **Reset Stretch** in its own group after the fade shape submenus, a registry command
   with its live binding (none by default), disabled unless a selected audio part is stretched.
+- D73 adds **Quantize Audio…** (⌥Q, opens the [audio editor](audio-editor.md) or applies its drawer), **Reset
+  Warp** and **Guide Part** (ticked while every selected part guides; toggles the flag) right after Reset Stretch, registry commands with their live bindings.
+  Double-click on a plain audio part opens the audio editor; a Slice leaves separate parts crossfaded by D70.
+  A warped part's waveform is drawn from its original file through the warp map, so it never waits for its copy.
 
 ## Reverse, part gain, normalise and strip silence (D72)
 Approved boards: [D72 Strip Silence, Normalise, Reverse](https://claude.ai/artifact/WVbhEKQzLmSgenbcg1M35P).

@@ -148,6 +148,7 @@ Code. Omit a section only when it would be empty.
 | [fx-rack](views/fx-rack.md) | FX Racks tab: boxes, nodes, cables, macros, modulators |
 | [plugin-window](views/plugin-window.md) | Plugin editor host and sidechain bar |
 | [ara-editor](views/ara-editor.md) | ARA plugin editor in the lower panel, unavailable notice, render question (D87) |
+| [audio-editor](views/audio-editor.md) | Audio editor for plain audio parts: transients, warp markers, Audio functions drawer (D73) |
 | [side-drawers](views/side-drawers.md) | Browser (Tracks, Racks, Plugins, Audio), Playlist, Monitor FX |
 | [settings](views/settings.md) | Settings window |
 | [startup](views/startup.md) | Session chooser and loading screen |

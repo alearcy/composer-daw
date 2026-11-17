@@ -769,8 +769,8 @@ void MainComponent::initialiseCommands()
         return rollAutomation() || laneAutomation()
         || (commandContext() == CommandContext::notes && roll.hasControllerSelection()); });
     add(command::openPart, "Open part in Piano Roll", "Arrangement", "Open the editor for the selected part: the piano roll, or an ARA part's plugin", {key(juce::KeyPress::returnKey)},
-        [this] { if (araEditorPart().isValid()) { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); } else arrangement.performCommand(command::openPart); },
-        [this, hasPart, editable] { return (hasPart() || (editable() && araEditorPart().isValid())) && commandContext() == CommandContext::parts; });
+        [this] { if (araEditorPart().isValid() || audioEditorPart().isValid()) { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); } else arrangement.performCommand(command::openPart); },
+        [this, hasPart, editable] { return (hasPart() || (editable() && (araEditorPart().isValid() || audioEditorPart().isValid()))) && commandContext() == CommandContext::parts; });
     add(command::duplicate, "Duplicate selection", "Edit", "Duplicate selected part, notes or controller points according to focus", {key('D', cmd)}, [this]
     {
         if (commandContext() == CommandContext::racks) rackEditor.duplicateSelection();
@@ -830,7 +830,7 @@ void MainComponent::initialiseCommands()
     }, notes);
     add(command::toggleEditor, "Toggle editor", "View", "Show or hide the editor (piano roll) in the lower panel", {key('E', cmd)}, [this]
     { if (editorOpen && !session.mixerShown() && !session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::roll); },
-        [this, hasPart, editable] { return hasPart() || (editable() && araEditorPart().isValid()); });
+        [this, hasPart, editable] { return hasPart() || (editable() && (araEditorPart().isValid() || audioEditorPart().isValid())); });
     add(command::closeEditor, "Close MIDI editor", "View", "Hide lower piano-roll panel", {key('E', cmd | shift)}, [this] { setEditorOpen(false); }, [this] { return editorOpen; });
     // D56: the lower panel's two tabs, and the mixer bank's sections.
     add(command::showPianoRoll, "Show piano roll", "View", "Show the piano roll in the lower panel", {},
@@ -1216,6 +1216,55 @@ void MainComponent::initialiseCommands()
     add(command::resetStretch, "Reset Stretch", "Arrangement", "Play the selected stretched audio parts at their original speed again (100 %), start fixed", {},
         [this, fades] { fades(session.resetStretch(session.selectedArrangementParts())); },
         [this, audioEditable] { return audioEditable() && session.canResetStretch(session.selectedArrangementParts()); });
+    // D73: audio quantise. Quantize Audio opens the audio editor, or applies its drawer's values when it shows.
+    add(command::quantizeAudio, "Quantize audio", "Arrangement", "Quantize the selected audio parts' transients to the grid (Warp or Slice), from the guide part",
+        {key('Q', alt)},
+        [this] { afterAraRender("Quantize", "Quantize audio works on the audio file.", "opens the audio editor", [this]
+                 { if (audioEditorShown()) audioPanel.quantize(); else { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); } }); },
+        [this, audioEditable]
+        {
+            // D87: an ARA part is rendered first (the question), then edited as plain audio.
+            if (!audioEditable() || session.selectedPart().isValid() || !session.isAudioPart(session.activeArrangementPart())) return false;
+            return audioEditorPart().isValid() ? session.audioQuantiseRefusal(audioEditorParts()).isEmpty() : session.canRenderAra(session.selectedArrangementParts());
+        });
+    add(command::resetWarp, "Reset warp", "Arrangement", "Remove every warp marker of the selected audio parts: they play their original file again", {},
+        [this, fades] { audioPanel.cancelPreview(); fades(session.resetWarp(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canResetWarp(session.selectedArrangementParts()); });
+    // D73 feedback 6: a marker is a transient, so both add the same point (each keeps its own binding).
+    add(command::addWarpMarkerAtPlayhead, "Add audio marker at playhead", "Arrangement", "Add a marker (a transient) to the focused audio part where the playhead is",
+        {key('M', alt | shift)},
+        [this] { audioPanel.addMarkerAtPlayhead(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.canAddAtPlayhead(); });
+    add(command::addTransientAtPlayhead, "Add transient at playhead", "Arrangement", "Add a transient (a marker) to the focused audio part where the playhead is",
+        {key('T', alt | shift)},
+        [this] { audioPanel.addMarkerAtPlayhead(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.canAddAtPlayhead(); });
+    add(command::findAudioMarkers, "Find markers", "Arrangement", "Detect the transients of the audio parts in the audio editor again (hand edits kept)", {},
+        [this] { audioPanel.findMarkers(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.canQuantize(); });
+    add(command::sliceAtAudioMarkers, "Slice at markers", "Arrangement", "Cut the audio parts in the audio editor at every marker; nothing moves", {},
+        [this] { audioPanel.sliceAtMarkers(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.canSliceAtMarkers(); });
+    add(command::deleteAudioMarkers, "Delete selected markers", "Arrangement", "Delete the transients or warp markers selected in the audio editor", {},
+        [this] { audioPanel.deleteSelection(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.hasSelection(); });
+    // D73: toggles the guide flag of the selected plain audio parts (on for all unless all are guides already).
+    const auto guideCandidates = [this]
+    {
+        std::vector<juce::ValueTree> result;
+        for (const auto& part : session.selectedArrangementParts())
+            if (session.isAudioPart(part) && !session.isAraPart(part)) result.push_back(part);
+        return result;
+    };
+    add(command::setGuidePart, "Guide part", "Arrangement", "Toggle whether the selected audio parts give the transients a quantize group follows", {},
+        [this, guideCandidates]
+        {
+            const auto chosen = guideCandidates();
+            const bool all = std::all_of(chosen.begin(), chosen.end(), [this](const juce::ValueTree& p) { return session.isGuidePart(p); });
+            if (const auto result = session.setGuideParts(chosen, !all); result.failed()) showStatus(result.getErrorMessage());
+            refresh();
+        },
+        [this, audioEditable, guideCandidates] { return audioEditable() && !guideCandidates().empty(); });
     // D72: non-destructive processing of the selected audio parts; the call-outs measure before they apply.
     const auto processable = [this, audioEditable] { return audioEditable() && session.canProcessAudioParts(session.selectedArrangementParts()); };
     add(command::reverseAudio, "Reverse", "Arrangement", "Play each selected audio part's visible region backwards; again plays it forwards", {},
@@ -1346,6 +1395,13 @@ void MainComponent::initialiseCommands()
     };
     arrangement.commandShortcut = [this](int id) { return commands.shortcut(id); };
     arrangement.commandEnabled = [this](int id) { return commands.enabled(id); };
+    arrangement.selectionIsGuide = [this]
+    {
+        bool any = false;
+        for (const auto& part : session.selectedArrangementParts())
+            if (session.isAudioPart(part) && !session.isAraPart(part)) { if (!session.isGuidePart(part)) return false; any = true; }
+        return any;
+    };
     strip.commandShortcut = mixer.commandShortcut = arrangement.commandShortcut; // D61 automation menus
     arrangement.onTrackCommand = [this](int id, const juce::ValueTree& target)
     {
