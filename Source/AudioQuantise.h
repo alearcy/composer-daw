@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
+#include "StretchMode.h"
 #include <atomic>
 #include <cstdint>
 #include <vector>
@@ -51,16 +52,41 @@ double sourceOf(const std::vector<Marker>&, double length, double warp);
 // A stable name for a warped file: the source reference and the markers.
 juce::String warpKey(const juce::String& sourceReference, const std::vector<Marker>&);
 
-// Renders `source` warped by `markers` into `destination` (32-bit float WAV, same rate and channels), pitch
-// preserved, through Signalsmith Stretch fed as one continuous stream, so a ratio change never clicks; around each
-// marker the source's own samples keep the attack exact. With a `base` (an earlier copy and its markers) only the
-// range where the map changed is rendered, 0.25 s past both ends and blended over 10 ms; the rest is copied.
-// Writes nothing on failure or when `cancel` is set. Any thread.
+// D75: everything a part's played copy is rendered from. The warp map (source → warp seconds, equal lengths), then
+// the part's edge stretch (D71: the copy is `ratio` times as long, output = warp × ratio), with the part's stretch
+// mode. Rhythmic also keeps `attacks` (source seconds, the part's transients) at speed 1 with their own samples.
+struct Plan
+{
+    std::vector<Marker> markers;
+    double ratio = 1;
+    stretch::Mode mode = stretch::Mode::polyphonic;
+    std::vector<double> attacks;
+    bool operator==(const Plan&) const = default;
+};
+// A stable name for a played copy. A plain warp (ratio 1, Polyphonic) keeps warpKey, so pre-D75 copies stay valid.
+juce::String stretchKey(const juce::String& sourceReference, const Plan&);
+// The copy's length in samples for a file of `sourceSamples`.
+juce::int64 stretchedLength(juce::int64 sourceSamples, double ratio);
+
+// Renders `source` through `plan` into `destination` (32-bit float WAV, same rate and channels). Polyphonic, Light
+// and Rhythmic: pitch preserved, through Signalsmith Stretch fed as one continuous stream, so a ratio change never
+// clicks; around each marker (and, Rhythmic, each attack) the source's own samples keep the attack exact, and
+// every output sample plays the source moment the map puts there (no stretcher latency). Tape: resampled through
+// the map (windowed sinc, band-limited when it plays faster), so speed and pitch change together. With a `base`
+// (an earlier copy and its plan, the same ratio, mode and attacks) only the range where the map changed is
+// rendered, 0.25 s past both ends and blended over 10 ms; the rest is copied. Writes nothing on failure or when
+// `cancel` is set. Any thread.
 struct Base
 {
     juce::File file;
     std::vector<Marker> markers;
+    double ratio = 1;
+    stretch::Mode mode = stretch::Mode::polyphonic;
+    std::vector<double> attacks;
 };
+bool renderStretch(const juce::File& source, const juce::File& destination, const Plan& plan,
+                   const std::atomic<bool>& cancel, std::atomic<float>& progress, const Base& base = {});
+// D73's warp alone: renderStretch at ratio 1, Polyphonic.
 bool renderWarp(const juce::File& source, const juce::File& destination, const std::vector<Marker>& markers,
                 const std::atomic<bool>& cancel, std::atomic<float>& progress, const Base& base = {});
 // The warp seconds where two maps differ (low ≥ high when they are the same).

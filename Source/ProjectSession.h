@@ -1487,12 +1487,17 @@ public:
         juce::String araPlugin, araProblem;
         // The ARA plugin a rendered part came from, while Edit with that plugin can still bring its edits back.
         juce::String araRenderedFrom;
-        // D73: the part has warp markers; warpPending: their copy is being rendered while the previous one plays.
+        // D73: the part has warp markers; warpPending: its copy (D75: warped or stretched) is being rendered while
+        // the previous one plays (`prepared` gives the progress).
         bool warped = false, warpPending = false;
-        // A warped part's original file, its length and markers: views draw it through the map at once.
+        // A part that plays a prepared copy (warped or stretched, D75): its original file, its length and markers;
+        // views draw it through the map and the stretch at once. originalSeconds is 0 for a part playing its file.
         juce::File originalFile;
         double originalSeconds = 0;
         std::vector<audioQuantise::Marker> warpMarkers;
+        // D75: the mode the part plays with, and whether it is the part's own (not Auto).
+        stretch::Mode stretchMode = stretch::Mode::polyphonic;
+        bool stretchModeOwn = false;
     };
     std::optional<AudioPartView> audioPart(const juce::ValueTree&) const;
     // D70: an audio part's view as moving `moving` by trackOffset tracks and beatOffset beats would leave it: its
@@ -1532,8 +1537,9 @@ public:
     juce::Result crossfadeAudioParts(const std::vector<juce::ValueTree>& parts);
     // D71 part-edge time stretch. The ratio is new length / old length; every part is anchored at its end
     // (fromLeft) or its start. MIDI parts scale their content in beats (notes, controllers, takes and comp,
-    // articulation directions, region automation) and keep no ratio; audio parts change their speed through
-    // Tracktion's stretcher, pitch preserved, and their fades scale. One undo step.
+    // articulation directions, region automation) and keep no ratio; an audio part keeps its total ratio (D75:
+    // composerStretch) and plays a copy prepared through its stretch mode (an ARA part: its plugin stretches, at
+    // Tracktion's speed ratio), and its fades scale. One undo step.
     static constexpr double minimumStretch = 0.25, maximumStretch = 4.0;
     struct StretchLimits { double low = 1, high = 1; juce::String refusal; };
     // The gesture ratios the given parts accept together (an audio part's total stays within 25–400 %), or why
@@ -1543,6 +1549,29 @@ public:
     // Reset Stretch: the given audio parts back to 100 %, start fixed, fades scaled back, clamped to the file.
     juce::Result resetStretch(const std::vector<juce::ValueTree>& parts);
     bool canResetStretch(const std::vector<juce::ValueTree>& parts) const;
+    // D75 stretch modes (Specs/D75-Audio-Stretch-Algorithms.md). A part or a track without a mode of its own is
+    // Auto: a part follows its track, a track the project; the project always has one (Polyphonic until chosen).
+    // Each setter is one undo step; parts that follow a changed default prepare their audio again, playing the
+    // previous copy meanwhile. Not on ARA parts (their plugin stretches) nor while recording.
+    std::optional<stretch::Mode> partStretchMode(const juce::ValueTree& part) const;   // nullopt: Auto
+    std::optional<stretch::Mode> trackStretchMode(const juce::ValueTree& track) const; // nullopt: Auto
+    stretch::Mode projectStretchMode() const;
+    stretch::Mode effectiveStretchMode(const juce::ValueTree& part) const;
+    stretch::Mode effectiveTrackStretchMode(const juce::ValueTree& track) const;
+    // The parts a mode can be set on (plain audio parts), or why none can.
+    juce::String stretchModeRefusal(const std::vector<juce::ValueTree>& parts) const;
+    juce::Result setPartStretchMode(const std::vector<juce::ValueTree>& parts, std::optional<stretch::Mode>);
+    // What a default change did, for the status row: stretched or warped parts that follow it, those preparing a new
+    // copy (the others had theirs on disk) and those keeping a mode of their own.
+    struct StretchModeChange { int following = 0, preparing = 0, ownMode = 0; };
+    juce::Result setTrackStretchMode(const std::vector<juce::ValueTree>& tracks, std::optional<stretch::Mode>, StretchModeChange* = nullptr);
+    juce::Result setProjectStretchMode(stretch::Mode, StretchModeChange* = nullptr);
+    // An audio part's total edge stretch (1 = none), and the file its markers and stretch refer to (its source,
+    // unless it plays a prepared copy of it).
+    static double stretchRatioOf(const tracktion::WaveAudioClip&);
+    static juce::String originalReferenceOf(const tracktion::WaveAudioClip&);
+    // Writes the part's ratio; Tracktion's speed follows it only in ARA (live or dormant), where Tracktion stretches.
+    static void setStretchRatio(tracktion::WaveAudioClip&, double ratio, juce::UndoManager*);
     // D73 audio quantise (Specs/D73-Audio-Quantise.md). Transients and warp markers are in the part's original
     // file seconds ("source"); the part plays a warped copy of that file, rendered off the message thread
     // (preparing until it exists). Part seconds count from the part's start, through its offset, D71 stretch,
@@ -2108,6 +2137,7 @@ private:
     friend struct StartupStorageChecks; // D98: seeds D97-era application properties
     friend struct MidiFunctionChecks; // D102: reads the undo history the preview keeps
     friend struct StretchChecks; // D71: adds a take to a part as a recording leaves it
+    friend struct StretchModeChecks; // D75: writes a pre-D75 stretch into a part
     friend struct SlipChecks; // D104: adds a take to a part
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;
     // D102 preview state: the inhibitor keeps the preview's changes in one transaction.
@@ -2185,7 +2215,17 @@ private:
     void syncWarp(tracktion::WaveAudioClip&);
     bool warpRendersHeld = false;
     juce::String expectedWarpReference(const tracktion::WaveAudioClip&) const;
-    std::map<juce::String, std::vector<audioQuantise::Marker>> renderedWarps; // the markers each copy was rendered with
+    std::map<juce::String, audioQuantise::Base> renderedWarps; // the plan each copy was rendered with (its file unset)
+    // D75: what the part's copy is rendered from, and its total edge stretch (1 = none).
+    audioQuantise::Plan stretchPlanOf(const tracktion::WaveAudioClip&) const;
+    static void applyStretchSpeed(tracktion::WaveAudioClip&, juce::UndoManager*);
+    // The whole file as the part plays it, in the part's stretched time (the copy's length, ready or not).
+    tracktion::TimeDuration playedLength(tracktion::WaveAudioClip&) const;
+    // After a stretch change: a plain part prepares its copy, a dormant ARA part Tracktion's proxy.
+    void prepareStretched(tracktion::WaveAudioClip&);
+    // Pre-D75 documents kept an audio part's stretch as Tracktion's speed ratio: once, without undo.
+    void adoptEarlierStretch(tracktion::Edit&);
+    StretchModeChange reprepare(const std::function<bool(const tracktion::WaveAudioClip&)>& follows);
     // Every change anywhere in the edit's state bumps the generation, so derived warp data (the pulling markers, the
     // expected copy, whether the part's source was synced to it) is computed once per change, not on every paint:
     // a Slice leaves hundreds of parts, each asked for several times per frame.
@@ -2220,6 +2260,7 @@ private:
         std::uint64_t generation = ~std::uint64_t {};
         juce::String expected;
         std::vector<audioQuantise::Marker> markers;
+        audioQuantise::Plan plan; // D75: what the expected copy is rendered from
         bool synced = false;
     };
     mutable StateGeneration stateGeneration;
@@ -2271,7 +2312,7 @@ private:
         bool active = false;
     };
     bool captureAraEdits(); // true when a part is live in ARA
-    static void prepareStretch(tracktion::WaveAudioClip&); // D71's proxy render, started now
+    static void prepareStretch(tracktion::WaveAudioClip&); // Tracktion's proxy render, started now (a dormant ARA part)
     // D70's fade writer: both fades fitted to the part, without Tracktion's proportional rescale.
     static void writeAudioFades(tracktion::AudioClipBase&, double in, double out);
     // D05: tempo and meter edits keep audio parts in real time; restores what Tracktion's remap moved.

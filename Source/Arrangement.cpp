@@ -5131,7 +5131,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto ink = part.muted ? palette::text : foregroundOn(colour);
         const auto view = slippedView(part.identity, stretchedView(part.identity, audioView(part.identity)));
         if (part.muted) paintMutedCaption(g, part.name, caption);
-        else paintAudioCaption(g, part.name, caption, ink, view);
+        else paintAudioCaption(g, part.name + modeSuffix(view), caption, ink, view);
         if (!view) return;
         // D71: offsets and lengths are in the part's (stretched) time; the file's own seconds divide by the stretch.
         double from = view->offsetSeconds;
@@ -5171,9 +5171,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto whole = view.sourceSeconds / view.stretch;
             std::tie(fileFrom, fileTo) = std::pair { whole - fileTo, whole - fileFrom };
         }
-        if (view.warped && view.originalSeconds > 0)
+        if (view.originalSeconds > 0)
         {
-            // D73: from the original through the warp map, at once, whichever copy is playing meanwhile.
+            // D73: from the original through the warp map (D75: and the stretch), at once, whichever copy is playing
+            // meanwhile.
             const auto markers = view.warpMarkers;
             const auto length = view.originalSeconds;
             paintWaveform(g, area, view.originalFile, fileFrom, fileTo, ink, split, static_cast<float>(audioAnalysis::dbToGain(view.gainDb)), view.reversed,
@@ -5720,7 +5721,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (view && view->reversed) badges.push_back({ {}, 11.0f });
         if (view && std::abs(view->stretch - 1.0) > 1.0e-6)
         {
-            const auto text = juce::String::fromUTF8("↔ ") + juce::String(juce::roundToInt(view->stretch * 100.0)) + " %";
+            auto text = juce::String::fromUTF8("↔ ") + juce::String(juce::roundToInt(view->stretch * 100.0)) + " %";
+            if (view->stretchMode == stretch::Mode::tape) text << juce::String::fromUTF8(" · ") << semitonesText(view->stretch); // D75
             badges.push_back({ text, juce::GlyphArrangement::getStringWidth(font, text) + 2.0f });
         }
         if (view && std::abs(view->gainDb) >= 0.05)
@@ -5770,9 +5772,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 x += b.width + 6.0f;
             }
         }
-        if (view && view->preparing)
+        if (view && (view->preparing || view->warpPending))
         {
-            // Tracktion is rendering the stretched audio; the part is silent until it is ready.
+            // The stretched (or warped) copy is being prepared: the previous copy plays meanwhile (D75), or the part
+            // is silent when there is none.
             audioPreparing = true;
             const auto bar = juce::Rectangle<float>(caption.getX(), caption.getBottom() + 2.0f, std::max(0.0f, caption.getWidth() - 5.0f), 2.0f);
             g.setColour(ink.withAlpha(0.22f));
@@ -5780,6 +5783,21 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.setColour(ink);
             g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * view->prepared), 1.0f);
         }
+    }
+    // D75: " · Tape" after the name of a part that plays a copy (stretched or warped) in a mode other than Polyphonic.
+    static juce::String modeSuffix(const std::optional<ProjectSession::AudioPartView>& view)
+    {
+        if (!view || view->stretchMode == stretch::Mode::polyphonic || view->originalSeconds <= 0 || view->araPlugin.isNotEmpty()) return {};
+        return juce::String::fromUTF8(" · ") + stretch::nameOf(view->stretchMode);
+    }
+    // D75: Tape's pitch change at a ratio: "−12 st", "+7.0 st" (one decimal when not whole), a true minus sign.
+    static juce::String semitonesText(double ratio)
+    {
+        const auto st = stretch::tapeSemitones(ratio);
+        const auto tenth = std::round(st * 10.0) / 10.0;
+        const auto whole = std::abs(tenth - std::round(tenth)) < 1.0e-9;
+        const auto sign = tenth < -1.0e-9 ? juce::String::fromUTF8("−") : tenth > 1.0e-9 ? juce::String("+") : juce::String();
+        return sign + (whole ? juce::String(juce::roundToInt(std::abs(tenth))) : juce::String(std::abs(tenth), 1)) + " st";
     }
     // "+4.2 dB", "−3.0 dB": one decimal, a true minus sign.
     static juce::String gainText(double db)
@@ -6725,6 +6743,10 @@ juce::String Arrangement::audioPartTooltip(const juce::ValueTree& identity) cons
     auto text = name;
     if (view->reversed) text << juce::String::fromUTF8(" · Reversed");
     if (std::abs(view->stretch - 1.0) > 1.0e-6) text << juce::String::fromUTF8(" · Stretch ") << juce::roundToInt(view->stretch * 100.0) << " %";
+    // D75: a mode other than Polyphonic, as the name row shows it, and what it does.
+    if (view->originalSeconds > 0 && view->araPlugin.isEmpty() && view->stretchMode != stretch::Mode::polyphonic)
+        text << juce::String::fromUTF8(" · ") << stretch::nameOf(view->stretchMode) << (view->stretchModeOwn ? "" : " (Auto)")
+             << juce::String::fromUTF8(" — ") << stretch::engineOf(view->stretchMode);
     if (std::abs(view->gainDb) >= 0.05) text << juce::String::fromUTF8(" · Gain ") << Timeline::gainText(view->gainDb);
     // D87: "… · ARA: Melodyne", or "… · ARA: VocAlign Ultra is not installed · Plays the original audio".
     if (view->araPlugin.isNotEmpty())
@@ -7605,6 +7627,7 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
                         session.hasAudioFade(selection, Edge::crossfade));
         menu.addSeparator();
         addCommand(menu, command::resetStretch, "Reset Stretch"); // D71
+        menu.addSubMenu("Stretch Mode", stretchModeMenu(), !commandEnabled || commandEnabled(command::stretchModeAuto)); // D75
         // D73 board 4: quantise in the audio editor.
         addCommand(menu, command::quantizeAudio, juce::String::fromUTF8("Quantize Audio…"));
         addCommand(menu, command::resetWarp, "Reset Warp");
@@ -7678,6 +7701,35 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
     addAction(5, "Paste", session.canPastePart());
     return menu;
 }
+juce::PopupMenu Arrangement::stretchModeMenu() const
+{
+    // D75 board 1: the selected plain parts' own mode is ticked (Auto when they have none); Auto names what it
+    // resolves to; a selection whose parts differ ticks nothing.
+    std::set<juce::String> own, follows;
+    for (const auto& part : session.selectedArrangementParts())
+        if (session.isAudioPart(part) && !session.isAraPart(part))
+        {
+            const auto mode = session.partStretchMode(part);
+            own.insert(mode ? stretch::idOf(*mode) : juce::String());
+            follows.insert(stretch::nameOf(session.effectiveTrackStretchMode(part.getParent())));
+        }
+    const auto shared = own.size() == 1 ? std::optional(*own.begin()) : std::nullopt;
+    juce::PopupMenu modes;
+    const auto row = [&](int id, const juce::String& label, bool ticked)
+    {
+        juce::PopupMenu::Item item(label);
+        item.itemID = id;
+        item.isTicked = ticked;
+        item.isEnabled = !commandEnabled || commandEnabled(id);
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+        modes.addItem(std::move(item));
+    };
+    row(command::stretchModeAuto, follows.size() == 1 ? "Auto (Track: " + *follows.begin() + ")" : juce::String("Auto (each track)"), shared && shared->isEmpty());
+    modes.addSeparator();
+    for (const auto mode : stretch::modes)
+        row(command::stretchModePolyphonic + static_cast<int>(mode), stretch::nameOf(mode), shared && *shared == stretch::idOf(mode));
+    return modes;
+}
 void Arrangement::showPartMenu(const juce::ValueTree& identity, const juce::ValueTree& track,
                                double start, juce::Point<int> position)
 {
@@ -7716,6 +7768,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action == 8 && onCommand) onCommand(command::quantisePitchToScale); // D69
     // The audio part menu's registry rows: D70 fades, D71 Reset Stretch, D72 Reverse … Strip Silence (contiguous ids).
     if (action >= command::fadeInToPlayhead && action <= command::setGuidePart && onCommand) { onCommand(action); return; }
+    if (action >= command::stretchModeAuto && action <= command::stretchModeTape && onCommand) { onCommand(action); return; } // D75
     if ((action == command::pluginQuarantine || action == command::pluginReleaseQuarantined) && onCommand) { onCommand(action); return; }
     if (action >= araPluginAction && action < araPluginAction + 256) // D87: the submenu's plugin rows
     {
@@ -7838,6 +7891,25 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
 
     // D05: audio files onto this track at the playhead (the command imports onto the selected track).
     if (hybrid) add(command::importAudio, juce::String::fromUTF8("Import Audio…"), single && !recording);
+    if (hybrid)
+    {
+        // D75 board 2: the stretch mode the track's audio parts in Auto play with; Auto names the project's.
+        juce::PopupMenu modes;
+        const auto own = session.trackStretchMode(identity);
+        const auto row = [&](int id, const juce::String& label, bool ticked)
+        {
+            juce::PopupMenu::Item item(label);
+            item.itemID = id;
+            item.isTicked = ticked;
+            item.isEnabled = !recording;
+            if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+            modes.addItem(std::move(item));
+        };
+        row(command::trackStretchModeAuto, "Auto (Project: " + stretch::nameOf(session.projectStretchMode()) + ")", !own);
+        modes.addSeparator();
+        for (const auto mode : stretch::modes) row(command::trackStretchModePolyphonic + static_cast<int>(mode), stretch::nameOf(mode), own == mode);
+        menu.addSubMenu("Default Stretch Mode", modes, !recording);
+    }
     if (midiTrack)
     {
         menu.addSectionHeader("Input");

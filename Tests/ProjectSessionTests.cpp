@@ -88,6 +88,8 @@ void require(bool condition, const char* message)
 #include "AudioQuantiseChecks.h"
 #include "AudioQuantiseUIChecks.h"
 #include "StretchUIChecks.h"
+#include "StretchModeChecks.h"
+#include "StretchModeUIChecks.h"
 #include "SlipChecks.h"
 #include "SampleZoomChecks.h"
 #include "AudioProcessChecks.h"
@@ -132,6 +134,18 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--audio-quantise")
         {
             composer::AudioQuantiseChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--stretch-modes-ui")
+        {
+            composer::StretchModeUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--stretch-modes")
+        {
+            composer::StretchModeChecks::run(directory);
             directory.deleteRecursively();
             return 0;
         }

@@ -27,6 +27,8 @@ public:
     std::function<bool(const juce::KeyPress&, bool partTarget)> onCommandKey;
     std::function<juce::String(int)> commandShortcut;
     std::function<bool(int)> commandEnabled; // registry availability of a command; unset means enabled
+    // D75: the selected audio parts' Stretch Mode rows (the part menu's submenu and the audio editor drawer's Mode).
+    juce::PopupMenu stretchModeMenu() const;
     std::function<bool()> selectionIsGuide;   // D73: every selected audio part is a guide (ticks Guide Part)
     std::function<void(int, const juce::ValueTree&)> onTrackCommand;
     // D59.2: a pinned macro moved in a header.
@@ -208,6 +210,7 @@ private:
     friend struct ChordChecks; // D06.2: the timeline as a drop target for chords
     friend struct TrackKindChecks; // D100: empty-space gestures and the track menu
     friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
+    friend struct StretchModeUIChecks; // D75: the Stretch Mode submenus
     friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
     friend struct AudioQuantiseUIChecks; // D73: the audio part menu rows
     friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots

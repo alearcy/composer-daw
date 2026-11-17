@@ -1216,6 +1216,63 @@ void MainComponent::initialiseCommands()
     add(command::resetStretch, "Reset Stretch", "Arrangement", "Play the selected stretched audio parts at their original speed again (100 %), start fixed", {},
         [this, fades] { fades(session.resetStretch(session.selectedArrangementParts())); },
         [this, audioEditable] { return audioEditable() && session.canResetStretch(session.selectedArrangementParts()); });
+    // D75: stretch modes. A part follows its track and a track the project until given a mode (Auto).
+    {
+        const auto modeName = [](std::optional<stretch::Mode> mode) { return mode ? stretch::nameOf(*mode) : juce::String("Auto"); };
+        const auto partModes = std::array { std::optional<stretch::Mode>(), std::optional(stretch::Mode::polyphonic), std::optional(stretch::Mode::rhythmic),
+                                            std::optional(stretch::Mode::light), std::optional(stretch::Mode::tape) };
+        for (size_t i = 0; i < partModes.size(); ++i)
+        {
+            const auto mode = partModes[i];
+            add(command::stretchModeAuto + static_cast<int>(i), "Stretch Mode: " + modeName(mode), "Arrangement",
+                mode ? stretch::tooltipOf(*mode) : juce::String("The selected audio parts follow their track's stretch mode"), {},
+                [this, mode] { showResult(session.setPartStretchMode(session.selectedArrangementParts(), mode)); refresh(); },
+                [this, audioEditable] { return audioEditable() && session.stretchModeRefusal(session.selectedArrangementParts()).isEmpty(); });
+        }
+        const auto chosenTracks = [this]
+        {
+            auto tracks = session.selectedTrackIdentities();
+            if (tracks.empty() && session.selectedTrackIdentity().isValid()) tracks.push_back(session.selectedTrackIdentity());
+            return tracks;
+        };
+        const auto report = [this](const juce::String& subject, stretch::Mode mode, const ProjectSession::StretchModeChange& change)
+        {
+            auto text = subject + "stretch mode " + stretch::nameOf(mode);
+            if (change.following == 0) text << juce::String::fromUTF8(" · no stretched part follows it");
+            else if (change.preparing == 0) text << juce::String::fromUTF8(" · ") << change.following << (change.following == 1 ? " part follows it" : " parts follow it");
+            else text << juce::String::fromUTF8(" · ") << change.preparing << (change.preparing == 1 ? " part" : " parts") << " preparing";
+            if (change.ownMode > 0) text << ", " << change.ownMode << (change.ownMode == 1 ? " keeps its" : " keep their") << " own mode";
+            showStatus(text);
+        };
+        for (size_t i = 0; i < partModes.size(); ++i)
+        {
+            const auto mode = partModes[i];
+            add(command::trackStretchModeAuto + static_cast<int>(i), "Track Stretch Mode: " + modeName(mode), "Track",
+                mode ? "The selected tracks' audio parts in Auto play as " + stretch::nameOf(*mode) : juce::String("The selected tracks follow the project's stretch mode"), {},
+                [this, mode, chosenTracks, report]
+                {
+                    const auto tracks = chosenTracks();
+                    ProjectSession::StretchModeChange change;
+                    if (showResult(session.setTrackStretchMode(tracks, mode, &change)) && !tracks.empty())
+                        report((tracks.size() == 1 ? session.trackName(tracks.front()) : juce::String(static_cast<int>(tracks.size())) + " tracks") + ": ",
+                               mode ? *mode : session.projectStretchMode(), change);
+                   
+                    refresh();
+                },
+                [this, editable, chosenTracks] { return editable() && !session.isRecording() && !chosenTracks().empty(); });
+        }
+        for (const auto mode : stretch::modes)
+            add(command::projectStretchModePolyphonic + static_cast<int>(mode), "Project Stretch Mode: " + stretch::nameOf(mode), "Arrangement",
+                "Audio parts and tracks in Auto play as " + stretch::nameOf(mode), {},
+                [this, mode, report]
+                {
+                    ProjectSession::StretchModeChange change;
+                    if (showResult(session.setProjectStretchMode(mode, &change))) report("Project ", mode, change);
+                   
+                    refresh();
+                },
+                [this, editable] { return editable() && !session.isRecording(); });
+    }
     // D73: audio quantise. Quantize Audio opens the audio editor, or applies its drawer's values when it shows.
     add(command::quantizeAudio, "Quantize audio", "Arrangement", "Quantize the selected audio parts' transients to the grid (Warp or Slice), from the guide part",
         {key('Q', alt)},

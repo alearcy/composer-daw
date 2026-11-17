@@ -216,7 +216,8 @@ int checkAraPlayback()
         check(largestDifference(renderBuffer(araEdit(), rate, 512, 6.0), araRender, rate, 2.05, 4.95) < 0.02f, "D87 the restored part renders as before");
 
         // ---- Remove ARA ----
-        check(session.removeAra({ reopened }).wasOk() && !session.isAraPart(reopened) && session.audioPart(reopened)->reference == original
+        // D75: a stretched plain part plays a copy prepared from its original (at once when that copy exists).
+        check(session.removeAra({ reopened }).wasOk() && !session.isAraPart(reopened) && composer::ProjectSession::originalReferenceOf(*araClip(reopened)) == original
               && araClip(reopened)->canUseProxy() && std::abs(session.audioPart(reopened)->stretch - 1.5) < 1.0e-6, "D87 Remove ARA returns a normal part on the original file");
         waitForStretch(session, reopened);
         check(std::abs(soundingUntil(renderBuffer(araEdit(), rate, 512, 6.0), rate, 0.05f) - 5.0) < 0.06, "D87 the part plays stretched through the DAW again");

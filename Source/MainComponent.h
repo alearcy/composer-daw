@@ -40,6 +40,7 @@ private:
     friend struct AudioEditingUIChecks;
     friend struct AudioFadeUIChecks;
     friend struct StretchUIChecks;
+    friend struct StretchModeUIChecks;
     friend struct AudioQuantiseUIChecks;
     friend struct SlipUIChecks;
     friend struct SampleZoomChecks;

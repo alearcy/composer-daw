@@ -37,7 +37,7 @@ ProjectSession::SlipLimits ProjectSession::slipLimits(const std::vector<juce::Va
             if (mediaMissing(wave->state[te::IDs::source].toString())) return refuse("A missing audio part cannot be slipped; relink it first.");
             const auto position = wave->getPosition();
             const auto start = position.getStart().inSeconds(), length = position.getLength().inSeconds();
-            const auto offset = position.getOffset().inSeconds(), source = wave->getMaximumLength().inSeconds();
+            const auto offset = position.getOffset().inSeconds(), source = playedLength(*wave).inSeconds();
             // Later content lowers the offset to the file's start; earlier content raises it to the file's end.
             const auto perBeat = secondsPerBeatAt(start);
             limits.high = std::min(limits.high, offset / perBeat);
@@ -99,7 +99,7 @@ juce::Result ProjectSession::slipParts(const std::vector<juce::ValueTree>& ident
         const auto position = wave->getPosition();
         const auto start = position.getStart().inSeconds();
         const auto seconds = beats * secondsPerBeatAt(start);
-        const auto source = wave->getMaximumLength().inSeconds(), length = position.getLength().inSeconds();
+        const auto source = playedLength(*wave).inSeconds(), length = position.getLength().inSeconds();
         const auto offset = std::clamp(position.getOffset().inSeconds() - seconds, 0.0, std::max(0.0, source - length));
         wave->setPosition({ position.time, te::TimeDuration::fromSeconds(offset) });
     }

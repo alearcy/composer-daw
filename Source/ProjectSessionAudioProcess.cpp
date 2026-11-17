@@ -42,7 +42,7 @@ juce::Result ProjectSession::reverseAudioParts(const std::vector<juce::ValueTree
         // The reversed file is the original backwards, so the region the part shows starts as far from the file's
         // end as it ended from its start. All in the part's (stretched) time.
         const auto position = wave->getPosition();
-        const auto whole = wave->getMaximumLength().inSeconds();
+        const auto whole = playedLength(*wave).inSeconds();
         const auto offset = std::max(0.0, whole - position.getOffset().inSeconds() - position.getLength().inSeconds());
         wave->setIsReversed(!wave->getIsReversed());
         wave->setPosition({ position.time, te::TimeDuration::fromSeconds(offset) });
@@ -60,14 +60,17 @@ std::vector<std::pair<juce::ValueTree, audioAnalysis::Region>> ProjectSession::a
         if (std::find(identities.begin(), identities.end(), part.identity) == identities.end()) continue;
         auto* wave = findAudioPart(part.identity);
         if (!wave) continue;
-        const auto reference = wave->state[te::IDs::source].toString();
+        // D75: a stretched part without markers plays its original file uniformly stretched: measured there. An ARA
+        // part stretches at Tracktion's speed; a warped part is measured in the copy it plays (stretch included).
+        const auto warped = isWarped(part.identity) && !wave->isUsingARA();
+        const auto reference = warped ? wave->state[te::IDs::source].toString() : originalReferenceOf(*wave);
         if (mediaMissing(reference)) continue;
         audioAnalysis::Region region;
         region.file = projectPackage::resolve(mediaRoot(), reference);
-        region.stretch = 1.0 / wave->getSpeedRatio();
+        region.stretch = warped ? 1.0 : stretchRatioOf(*wave);
         region.reversed = wave->getIsReversed();
         const auto position = wave->getPosition();
-        const auto source = wave->getSourceLength().inSeconds(); // the original file, reversed or not
+        const auto source = te::AudioFile(*engine, region.file).getLength(); // the measured file, reversed or not
         auto from = position.getOffset().inSeconds() / region.stretch;
         auto to = (position.getOffset() + position.getLength()).inSeconds() / region.stretch;
         if (region.reversed) std::tie(from, to) = std::pair { source - to, source - from };

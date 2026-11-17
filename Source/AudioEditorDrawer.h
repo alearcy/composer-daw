@@ -1,8 +1,8 @@
 #pragma once
 #include "AudioEditorPanel.h"
 
-// D73: the Audio functions drawer of the audio editor, D102's anatomy with one section (Quantize). Its own header
-// so the window checks reach its controls.
+// D73: the Audio functions drawer of the audio editor, D102's anatomy with its Markers and Quantize sections and
+// D75's Stretch section. Its own header so the window checks reach its controls.
 namespace composer
 {
 // ---- The Audio functions drawer -----------------------------------------------------------------
@@ -65,6 +65,15 @@ struct AudioEditorPanel::Drawer final : juce::Component, private juce::ScrollBar
         applyButton.setColour(juce::TextButton::buttonOnColourId, palette::content);
         addChildComponent(cancelButton);
         addAndMakeVisible(applyButton);
+        // D75: the shown parts' stretch mode, the part menu's Stretch Mode rows under it.
+        modeButton.setTooltip("The stretch mode of the selected audio parts");
+        modeButton.onClick = [this]
+        {
+            if (!owner.stretchModeMenu) return;
+            auto menu = owner.stretchModeMenu();
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&modeButton));
+        };
+        addAndMakeVisible(modeButton);
         // Taller than the panel, the drawer scrolls (wheel, or the bar at the right), as the lanes do.
         bar.addListener(this);
         bar.setAutoHide(false);
@@ -104,6 +113,8 @@ struct AudioEditorPanel::Drawer final : juce::Component, private juce::ScrollBar
         for (juce::Component* c : std::initializer_list<juce::Component*> { &warpButton, &sliceButton, &gridBox, &triplet, &dotted, &strength, &swing, &window, &deadZone, &crossfade, &applyButton })
             c->setEnabled(hasMarkers);
         sliceMarkersButton.setEnabled(hasMarkers);
+        modeButton.setButtonText(modeText + juce::String::fromUTF8(" ▾"));
+        modeButton.setEnabled(stretchAvailable);
         resized();
         repaint();
     }
@@ -151,6 +162,31 @@ struct AudioEditorPanel::Drawer final : juce::Component, private juce::ScrollBar
                        guidesRow, juce::Justification::centredLeft, true);
         }
         g.drawFittedText(hasMarkers ? readout : juce::String("Find or add markers first."), padX, readoutY, getWidth() - 2 * padX, 30, juce::Justification::topLeft, 2);
+        // D75: Stretch.
+        g.setColour(palette::divider);
+        g.fillRect(padX, stretchY, getWidth() - 2 * padX, 1);
+        style::drawIcon(g, style::Icon::chevronDown, { static_cast<float>(padX), stretchY + 8.0f, 12.0f, 12.0f }, palette::secondary);
+        g.setColour(stretchAvailable ? palette::text : palette::secondary);
+        g.setFont(style::font(12.0f).boldened());
+        g.drawText("Stretch", padX + 18, stretchY, 120, rowHeight, juce::Justification::centredLeft);
+        g.setFont(style::font(12.0f));
+        g.setColour(palette::text);
+        g.drawText(stretchText, stretchRow, juce::Justification::centredLeft, true);
+        g.setColour(palette::secondary);
+        g.setFont(style::font(11.0f));
+        const auto textX = padX + captionWidth, textWidth = getWidth() - 2 * padX - captionWidth;
+        g.drawFittedText(engineText, textX, engineY, textWidth, 30, juce::Justification::topLeft, 2);
+        if (preparingText.isNotEmpty())
+        {
+            g.drawText(preparingText, textX, preparingY, textWidth, 16, juce::Justification::centredLeft, true);
+            const auto bar = juce::Rectangle<float>(static_cast<float>(textX), preparingY + 19.0f, static_cast<float>(textWidth), 3.0f);
+            g.setColour(palette::field);
+            g.fillRoundedRectangle(bar, 1.5f);
+            g.setColour(palette::accent);
+            g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * juce::jlimit(0.0f, 1.0f, prepared)), 1.5f);
+            g.setColour(palette::secondary);
+            g.drawText("Plays the previous audio until ready.", textX, preparingY + 26, textWidth, 16, juce::Justification::centredLeft, true);
+        }
     }
     void resized() override
     {
@@ -187,7 +223,17 @@ struct AudioEditorPanel::Drawer final : juce::Component, private juce::ScrollBar
         y += 36;
         applyButton.setBounds(getWidth() - padX - 64, y, 64, 24);
         cancelButton.setBounds(applyButton.getX() - 70, y, 64, 24);
-        contentHeight = y + 24 + 10;
+        // D75 Stretch: the mode, the stretch, the engine and the preparing line.
+        y += 24 + 12;
+        stretchY = y;
+        y += rowHeight;
+        modeButton.setBounds(control("Mode"));
+        stretchRow = control("Stretch");
+        engineY = y + 2;
+        y += 32;
+        preparingY = y;
+        if (preparingText.isNotEmpty()) y += 44;
+        contentHeight = y + 10;
         scroll = std::clamp(scroll, 0, std::max(0, contentHeight - getHeight()));
         for (auto* child : getChildren())
             if (child != &bar) child->setTopLeftPosition(child->getX(), child->getY() - scroll);
@@ -213,7 +259,13 @@ struct AudioEditorPanel::Drawer final : juce::Component, private juce::ScrollBar
 
     AudioEditorPanel& owner;
     juce::TextButton warpButton { "Warp" }, sliceButton { "Slice" }, cancelButton { "Cancel" }, applyButton { "Apply" },
-                     findButton { "Find markers" }, sliceMarkersButton { "Slice at markers" };
+                     findButton { "Find markers" }, sliceMarkersButton { "Slice at markers" }, modeButton;
+    // D75, set by the panel (describeStretch).
+    juce::String modeText = "None", stretchText, engineText, preparingText;
+    float prepared = 0;
+    bool stretchAvailable = false;
+    int stretchY = 0, engineY = 0, preparingY = 0;
+    juce::Rectangle<int> stretchRow;
     juce::ComboBox gridBox;
     style::GlyphToggle triplet { style::Icon::triplet, "Triplet" }, dotted { style::Icon::dotted, "Dotted" };
     juce::Slider threshold, strength, swing, window, deadZone, crossfade;

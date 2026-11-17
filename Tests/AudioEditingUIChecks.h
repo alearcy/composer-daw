@@ -129,7 +129,7 @@ struct AudioEditingUIChecks
             require(rows == juce::StringArray { "Copy", "Rename Part...", "Duplicate", "Mute Part", "Delete", // D106
                                                 "Edit with ARA Plugin", "Render ARA to Audio", "Remove ARA", // D87
                                                 "Fade In to Playhead", "Fade Out from Playhead", "Crossfade Selected Parts", "Remove Fades",
-                                                "Fade In Shape", "Fade Out Shape", "Crossfade Shape", "Reset Stretch",
+                                                "Fade In Shape", "Fade Out Shape", "Crossfade Shape", "Reset Stretch", "Stretch Mode", // D75
                                                 juce::String::fromUTF8("Quantize Audio…"), "Reset Warp", "Guide Part", // D73
                                                 "Reverse", juce::String::fromUTF8("Normalise…"), "Reset Part Gain", juce::String::fromUTF8("Strip Silence…"), "Paste" },
                     "D05 UI: an audio part's menu: Copy, Rename, Duplicate, Delete, the D87 ARA rows, the D70 fade rows, the D71 Reset Stretch, the D73 rows, the D72 rows, Paste");

@@ -24,7 +24,14 @@ const juce::Identifier renderedIds[] { renderedId, renderedSourceId, renderedSpe
 bool rendered(const te::WaveAudioClip& wave) { return wave.state.hasProperty(renderedId) && !wave.isUsingARA(); }
 const juce::Identifier archiveIds[] { te::IDs::araArchive, te::IDs::araArchiveSourceID, te::IDs::araArchiveModID, te::IDs::araDocumentArchiveID };
 
-bool stretched(const te::WaveAudioClip& wave) { return std::abs(wave.getSpeedRatio() - 1.0) > 1.0e-6; }
+bool stretched(const te::WaveAudioClip& wave) { return std::abs(ProjectSession::stretchRatioOf(wave) - 1.0) > 1.0e-6; }
+// D73/D75: the copy a plain part played is bookkeeping of ProjectSessionQuantise.cpp; ARA reads the original.
+const juce::Identifier warpPlayingId { "composerWarpPlaying" }, warpOriginalId { "composerWarpOriginal" };
+void forgetCopy(te::WaveAudioClip& wave)
+{
+    wave.state.removeProperty(warpPlayingId, nullptr);
+    wave.state.removeProperty(warpOriginalId, nullptr);
+}
 bool dormant(const te::WaveAudioClip& wave) { return wave.state.hasProperty(dormantId); }
 bool inAra(const te::WaveAudioClip& wave) { return wave.isUsingARA() || dormant(wave); }
 juce::String pluginId(te::WaveAudioClip& wave) { return wave.araPluginDescription.get().createIdentifierString(); }
@@ -115,7 +122,7 @@ juce::Result ProjectSession::editWithAra(const std::vector<juce::ValueTree>& ide
         if (candidate.pluginFormatName == "VST3" && candidate.createIdentifierString() == plugin) description = candidate;
     std::vector<te::WaveAudioClip*> waves;
     for (const auto& identity : identities)
-        if (auto* wave = findAudioPart(identity); wave && !mediaMissing(wave->state[te::IDs::source].toString())
+        if (auto* wave = findAudioPart(identity); wave && !mediaMissing(originalReferenceOf(*wave))
                                                   && !(wave->isUsingARA() && pluginId(*wave) == plugin))
             waves.push_back(wave);
     const AraGraphRelease release(*this); // a part switching plugin loses its first proxy here
@@ -142,26 +149,38 @@ juce::Result ProjectSession::editWithAra(const std::vector<juce::ValueTree>& ide
                 reconcileAra();
                 return juce::Result::fail("The original file of " + wave->getName() + " is missing; relink it first.");
             }
-            const double since = 1.0 / wave->getSpeedRatio(); // the stretch applied after the render
+            const double since = stretchRatioOf(*wave); // the stretch applied after the render
             const double speed = static_cast<double>(wave->state[renderedSpeedId]) / since;
             const auto position = wave->getPosition();
             const auto offset = te::TimeDuration::fromSeconds(static_cast<double>(wave->state[renderedOffsetId]) * since) + position.getOffset();
             const bool wasReversed = wave->state[renderedReversedId];
             wave->state.setProperty(te::IDs::source, reference, &history);
+            forgetCopy(*wave);
             wave->sourceMediaChanged();
             wave->setIsReversed(wasReversed);
-            wave->setSpeedRatio(speed);
+            setStretchRatio(*wave, 1.0 / speed, &history);
             wave->setPosition({ position.time, offset });
         }
         else
         {
             // Edits discarded by an earlier Remove ARA (or made in another plugin) never come back on entering.
             for (const auto& id : archiveIds) wave->state.removeProperty(id, &history);
+            // D75: a plain part playing a prepared copy enters with its original file; its stretch moves to
+            // Tracktion's speed for the plugin, its warp markers wait unplayed until it leaves ARA.
+            if (const auto original = originalReferenceOf(*wave); original != wave->state[te::IDs::source].toString())
+            {
+                const auto position = wave->getPosition();
+                wave->state.setProperty(te::IDs::source, original, &history);
+                wave->sourceMediaChanged();
+                wave->setPosition(position);
+            }
+            forgetCopy(*wave);
         }
         for (const auto& id : renderedIds) wave->state.removeProperty(id, &history);
         wave->setUsesProxy(false); // before the mode: an ARA clip with proxies on queues a stretch job that cannot run
         wave->araPluginDescription = description;
         wave->setTimeStretchMode(te::TimeStretcher::ara);
+        applyStretchSpeed(*wave, &history); // D75: the plugin stretches at Tracktion's speed, set before it opens
         if (!wave->setupARA(true))
         {
             history.undoCurrentTransactionOnly();
@@ -183,6 +202,7 @@ void ProjectSession::leaveAra(te::WaveAudioClip& wave, bool keepPlugin)
     wave.setTimeStretchMode(static_cast<te::TimeStretcher::Mode>(plainMode()));
     if (!keepPlugin) wave.araPluginDescription.resetToDefault();
     wave.setUsesProxy(true);
+    applyStretchSpeed(wave, history); // D75: a plain part plays its prepared copy at speed 1
 }
 
 bool ProjectSession::canRemoveAra(const std::vector<juce::ValueTree>& identities) const
@@ -214,7 +234,7 @@ juce::Result ProjectSession::removeAra(const std::vector<juce::ValueTree>& ident
         else if (inAra(*wave))
         {
             leaveAra(*wave, false);
-            if (stretched(*wave)) prepareStretch(*wave);
+            prepareStretched(*wave);
         }
     }
     modified = true;
@@ -328,7 +348,7 @@ juce::Result ProjectSession::renderAra(const std::vector<juce::ValueTree>& ident
         wave->state.setProperty(renderedId, true, &history);
         leaveAra(*wave, true);
         wave->setIsReversed(false);
-        wave->setSpeedRatio(1.0);
+        setStretchRatio(*wave, 1.0, &history);
         wave->state.setProperty(te::IDs::source, reference, &history);
         wave->sourceMediaChanged();
         wave->setPosition({ position.time, te::TimeDuration() });
@@ -422,6 +442,16 @@ void ProjectSession::reconcileAra()
             const bool online = !mediaMissing(wave->state[te::IDs::source].toString());
             if (wave->isUsingARA())
             {
+                // D75: an undo can bring a part back into ARA while it still plays the copy prepared outside it (the
+                // copy is not history): the plugin reads the original file.
+                if (const auto original = originalReferenceOf(*wave); original != wave->state[te::IDs::source].toString())
+                {
+                    const auto position = wave->getPosition();
+                    wave->state.setProperty(te::IDs::source, original, nullptr);
+                    wave->sourceMediaChanged();
+                    wave->setPosition(position);
+                }
+                forgetCopy(*wave);
                 if (wave->state.getProperty(te::IDs::proxyAllowed, true)) wave->state.setProperty(te::IDs::proxyAllowed, false, nullptr);
                 if (usable && !online) continue; // ARA resumes with the file (D05 shows the missing state)
                 bool live = usable;

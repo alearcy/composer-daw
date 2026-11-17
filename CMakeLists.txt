@@ -122,6 +122,11 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         set_tests_properties(AudioFadesUI PROPERTIES TIMEOUT 90)
         # D71: part-edge time stretch; the session checks fail on any assertion, the window checks share the app's.
         add_test(NAME StretchSession COMMAND ProjectSessionTests --stretch)
+        # D75: stretch modes in the session model; fails on any assertion.
+        add_test(NAME StretchModesSession COMMAND ProjectSessionTests --stretch-modes)
+        add_test(NAME StretchModesUI COMMAND ProjectSessionTests --stretch-modes-ui)
+        set_tests_properties(StretchModesUI PROPERTIES TIMEOUT 90)
+        set_tests_properties(StretchModesSession PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         set_tests_properties(StretchSession PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         # D73: audio quantise; the session checks fail on any assertion.
         add_test(NAME AudioQuantiseSession COMMAND ProjectSessionTests --audio-quantise)
@@ -166,6 +171,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         add_test(NAME StretchPlayback COMMAND TransportTests --stretch)
         add_test(NAME AudioQuantisePlayback COMMAND TransportTests --audio-quantise)
         set_tests_properties(AudioQuantisePlayback PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
+        # D75: every stretch mode rendered (attack timing, pitch); fails on any assertion.
+        add_test(NAME StretchModesPlayback COMMAND TransportTests --stretch-modes)
+        set_tests_properties(StretchModesPlayback PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         add_test(NAME AudioProcessPlayback COMMAND TransportTests --audio-process)
         # D106: audio recording to disk through the hosted software device; fails on any assertion.
         add_test(NAME AudioRecording COMMAND TransportTests --audio-recording)

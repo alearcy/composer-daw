@@ -178,7 +178,7 @@ struct StretchUIChecks
         // ---- The badge and the preparing bar ----
         require(session.stretchParts({ celloParts[0].identity }, 1.25, false).wasOk(), "D71 UI: cello take 3 at 125 %");
         StretchChecks::waitPrepared(session, celloParts[0].identity);
-        require(session.stretchParts({ celloParts[1].identity }, 0.8, false).wasOk() && session.audioPart(celloParts[1].identity)->preparing,
+        require(session.stretchParts({ celloParts[1].identity }, 0.8, false).wasOk() && session.audioPart(celloParts[1].identity)->warpPending,
                 "D71 UI: cello take 4 at 80 % is being prepared");
         main.refresh();
         if (renders != juce::File())

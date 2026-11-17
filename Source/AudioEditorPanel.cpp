@@ -1,4 +1,5 @@
 #include "AudioEditorDrawer.h"
+#include <set>
 
 namespace composer
 {
@@ -118,6 +119,7 @@ void AudioEditorPanel::reload()
                         + (below > 0 ? audioEditor::middot() + juce::String(below) + " below the threshold" : juce::String());
     drawer->hasMarkers = count > 0;
     drawer->targetAny = !parts.empty();
+    describeStretch();
     drawer->guides = {};
     for (const auto& lane : lanes) if (session.isGuidePart(lane.part)) drawer->guides.add(lane.track);
     drawer->showThreshold();
@@ -140,6 +142,8 @@ std::optional<AudioEditorPanel::Lane> AudioEditorPanel::laneFor(const juce::Valu
     lane.stretch = view->stretch;
     lane.reversed = view->reversed;
     lane.preparing = view->preparing;
+    lane.pending = view->warpPending;
+    lane.prepared = view->prepared;
     lane.fileSeconds = session.audioFileSeconds(part);
     lane.markers = session.warpMarkers(part);
     lane.name = part[tracktion::IDs::name].toString();
@@ -173,10 +177,52 @@ void AudioEditorPanel::fitView()
     viewFitted = true;
 }
 
+// D75 board 3: the Stretch section reads the shown parts: their mode (Auto names what it resolves to, a group that
+// differs is Mixed), their stretch, the engine and, while copies are prepared, how many are ready.
+void AudioEditorPanel::describeStretch()
+{
+    std::set<juce::String> own, effective, follows;
+    double low = 0, high = 0;
+    int plain = 0, pending = 0, markerCount = 0;
+    float progress = 0;
+    for (const auto& lane : lanes)
+    {
+        const auto view = session.audioPart(lane.part);
+        if (!view || view->araPlugin.isNotEmpty()) continue;
+        const auto mode = session.partStretchMode(lane.part);
+        own.insert(mode ? stretch::idOf(*mode) : juce::String());
+        effective.insert(stretch::idOf(view->stretchMode));
+        follows.insert(session.trackName(lane.part.getParent()));
+        low = plain == 0 ? view->stretch : std::min(low, view->stretch);
+        high = plain == 0 ? view->stretch : std::max(high, view->stretch);
+        for (const auto& m : view->warpMarkers) if (m.kind != audioQuantise::MarkerKind::edge) ++markerCount;
+        if (view->preparing || view->warpPending) { ++pending; progress += view->prepared; }
+        ++plain;
+    }
+    const auto percent = [](double r) { return juce::String(juce::roundToInt(r * 100.0)) + " %"; };
+    auto& d = *drawer;
+    d.stretchAvailable = plain > 0;
+    const auto single = effective.size() == 1 ? stretch::fromId(*effective.begin()) : std::nullopt;
+    if (plain == 0) d.modeText = "None";
+    else if (own.size() > 1 || effective.size() > 1) d.modeText = "Mixed";
+    else if (own.begin()->isEmpty()) d.modeText = "Auto" + audioEditor::middot() + stretch::nameOf(*single);
+    else d.modeText = stretch::nameOf(*single);
+    if (plain == 1) d.stretchText = percent(low) + audioEditor::middot() + juce::String(markerCount) + (markerCount == 1 ? " warp marker" : " warp markers");
+    else if (plain > 1) d.stretchText = juce::String(plain) + " parts" + audioEditor::middot() + (std::abs(high - low) < 1.0e-6 ? percent(low) : percent(low) + juce::String::fromUTF8("–") + percent(high));
+    else d.stretchText = {};
+    d.engineText = single ? stretch::engineOf(*single) + "." : juce::String();
+    if (single && own.size() == 1 && own.begin()->isEmpty() && follows.size() == 1) d.engineText << " Follows the track " << *follows.begin() << ".";
+    d.preparingText = pending == 0 ? juce::String()
+                    : juce::String::fromUTF8("Preparing ") + (single ? stretch::nameOf(*single) : juce::String("copies")) + juce::String::fromUTF8("… ")
+                      + juce::String(plain - pending) + " of " + juce::String(plain);
+    d.prepared = pending > 0 ? progress / static_cast<float>(pending) : 0.0f;
+    d.refresh();
+}
+
 void AudioEditorPanel::timerCallback()
 {
     const auto detecting = std::any_of(parts.begin(), parts.end(), [this](const juce::ValueTree& p) { return session.detectingTransients(p); });
-    const auto preparing = std::any_of(lanes.begin(), lanes.end(), [](const Lane& l) { return l.preparing; });
+    const auto preparing = std::any_of(lanes.begin(), lanes.end(), [](const Lane& l) { return l.preparing || l.pending; });
     // A finished detection feeds a running preview its new transients.
     if (wasDetecting && !detecting && session.audioQuantisePreviewing()) previewQuantize();
     if (detecting || preparing || wasDetecting) reload();

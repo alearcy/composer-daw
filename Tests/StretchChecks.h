@@ -29,9 +29,11 @@ struct StretchChecks
     static void waitPrepared(ProjectSession& session, const juce::ValueTree& part)
     {
         const auto until = juce::Time::getMillisecondCounterHiRes() + 30000;
-        while (session.audioPart(part)->preparing && juce::Time::getMillisecondCounterHiRes() < until)
+        // D75: the previous copy plays (warpPending) until the stretched one is prepared.
+        const auto pending = [&] { const auto v = session.audioPart(part); return v->preparing || v->warpPending; };
+        while (pending() && juce::Time::getMillisecondCounterHiRes() < until)
             juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
-        require(!session.audioPart(part)->preparing, "D71 the stretched audio is prepared");
+        require(!pending(), "D71 the stretched audio is prepared");
     }
 
     static void run(const juce::File& directory)
@@ -211,8 +213,10 @@ struct StretchChecks
             require(parts.size() == 2, "D71 both parts reopen");
             const auto v = *reopened.audioPart(parts.front().identity);
             require(near(v.stretch, 2.0) && near(v.lengthSeconds, 8.0), "D71 the stretch reopens");
+            // D75: the ratio is the part's own; it plays a prepared copy at Tracktion's speed 1, Polyphonic by default.
             auto* clip = reopened.findAudioPart(parts.front().identity);
-            require(clip->getTimeStretchMode() == te::TimeStretcher::signalsmithDefault, "D71 the part stores its stretch mode: Signalsmith");
+            require(near(static_cast<double>(clip->state["composerStretch"]), 2.0) && near(clip->getSpeedRatio(), 1.0)
+                    && v.stretchMode == composer::stretch::Mode::polyphonic, "D71 the part stores its ratio and plays at speed 1");
         }
     }
 };
