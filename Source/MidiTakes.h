@@ -224,6 +224,24 @@ inline void shift(juce::ValueTree clip, double delta, juce::UndoManager* um)
             for (auto e : child) e.setProperty(te::IDs::b, beatOf(e) + delta, um);
     }
 }
+// D71: section boundaries and parked events follow a stretch of the part's notes (beats times factor); a
+// parked note never becomes shorter than `shortest`.
+inline void scale(juce::ValueTree clip, double factor, double shortest, juce::UndoManager* um)
+{
+    if (std::abs(factor - 1.0) <= epsilon) return;
+    for (auto child : root(clip))
+    {
+        if (child.hasType(sectionID) && static_cast<double>(child[beatID]) > origin + 1.0)
+            child.setProperty(beatID, static_cast<double>(child[beatID]) * factor, um);
+        if (child.hasType(takeID))
+            for (auto e : child)
+            {
+                e.setProperty(te::IDs::b, beatOf(e) * factor, um);
+                if (e.hasType(te::IDs::NOTE))
+                    e.setProperty(te::IDs::l, std::max(shortest, static_cast<double>(e[te::IDs::l]) * factor), um);
+            }
+    }
+}
 // A piece of a split part keeps only the parked events that start inside it.
 inline void keepWithin(juce::ValueTree clip, double from, double to, juce::UndoManager* um)
 {

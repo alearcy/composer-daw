@@ -1,4 +1,5 @@
 #include "ProjectSession.h"
+#include "AudioRecordQueue.h"
 #include "TrackFilter.h"
 #include "ChordPlayback.h"
 #include "ChordInput.h"
@@ -17,6 +18,8 @@
 #include "PluginWindow.h"
 #include "PluginQuarantine.h"
 #include "DocumentXml.h"
+#include "ProjectPackage.h"
+#include "AudioFades.h"
 #include <array>
 #include <map>
 #include <cmath>
@@ -122,11 +125,13 @@ struct EditorUI : te::UIBehaviour
         = std::make_shared<std::function<bool(const juce::KeyPress&)>>();
     std::function<std::unique_ptr<juce::Component>(const juce::ValueTree&)> header;
     std::function<void(te::Plugin&)> shown;
+    std::function<std::unique_ptr<juce::Component>(te::Plugin&)> embed; // D87: the ARA editor panel
     std::unique_ptr<juce::Component> createPluginWindow(te::PluginWindowState& state) override
     {
         if (auto* window = dynamic_cast<te::Plugin::WindowState*>(&state))
         {
             if (shown) shown(window->plugin);
+            if (embed) if (auto embedded = embed(window->plugin)) return embedded;
             const auto forward = key;
             return std::make_unique<InstrumentWindow>(window->plugin,
                 [forward](const juce::KeyPress& press) { return *forward && (*forward)(press); },
@@ -156,6 +161,12 @@ struct EditorBehaviour : te::EngineBehaviour
         return true;
     }
     void doAdditionalInitialisation(te::ExternalPlugin& plugin) override { if (quarantine != nullptr) quarantine->didCreate(plugin); }
+    // D106: a recorded take's file, in the package's Audio/ folder (the session decides the name).
+    std::function<juce::File(te::Track&, const juce::String&)> recordingFile;
+    juce::File getFileForNewAudioRecording(te::Track& track, const juce::String& extension) override
+    {
+        return recordingFile ? recordingFile(track, extension) : juce::File();
+    }
     // D58: a muted source keeps feeding its sidechains; every other send stays silent while muted.
     bool shouldProcessAuxSendWhenTrackIsMuted(te::AuxSendPlugin& send) override { return sidechain::tagged(send.state); }
     // D28: controller segments ramp (and bend) in every sequence Tracktion builds to play or export a clip.
@@ -210,7 +221,7 @@ bool selectableMidiInput(const te::InputDevice& device)
     return device.getDeviceType() == te::InputDevice::physicalMidiDevice || allMidiInputs(device);
 }
 
-double clipBeats(const te::MidiClip& clip)
+double clipBeats(const te::Clip& clip)
 {
     return clip.edit.tempoSequence.toBeats(clip.getPosition().time).getLength().inBeats();
 }
@@ -834,6 +845,8 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
     quarantine = std::make_shared<PluginQuarantine>(engine->getPropertyStorage().getPropertiesFile(),
         engine->getPropertyStorage().getAppCacheFolder().getChildFile("PluginLoadGuard"));
     static_cast<EditorBehaviour&>(engine->getEngineBehaviour()).quarantine = quarantine.get();
+    static_cast<EditorBehaviour&>(engine->getEngineBehaviour()).recordingFile
+        = [this](te::Track& track, const juce::String& extension) { return newRecordingFile(track, extension); };
     quarantine->onFailure = [this](const PluginQuarantine::Entry& entry)
     { if (onPluginQuarantined) onPluginQuarantined(entry.name + " is quarantined: " + entry.reason.toLowerCase() + ". Its slots keep their settings."); };
     if (quarantine->adoptedAtLaunch()) markStartupLoad({});
@@ -846,6 +859,8 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
     // D31: chase is on until the composer turns it off; the preference belongs to the application.
     midiChaseEnabledState = engine->getPropertyStorage().getPropertiesFile()
         .getBoolValue("chaseMidiStateOnLocate", true);
+    // D70: the anti-click edge fades, an application preference read when the playback graph is built.
+    audioFades::antiClick = engine->getPropertyStorage().getPropertiesFile().getBoolValue(audioFades::settingKey, false);
     // D67: the automatic monitoring mode is an application preference, default On arm or selection.
     autoMonitoringState = static_cast<AutoMonitoring>(juce::jlimit(0, 3, engine->getPropertyStorage().getPropertiesFile()
         .getIntValue("autoMidiMonitoring", static_cast<int>(AutoMonitoring::onArmOrSelection))));
@@ -867,9 +882,11 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
         ui->header = [this](const juce::ValueTree& plugin) -> std::unique_ptr<juce::Component>
         { return pluginWindowHeader && canSidechain(plugin) ? pluginWindowHeader(plugin) : nullptr; };
         ui->shown = [this](te::Plugin& plugin) { pluginsShownSinceSave.addIfNotAlreadyThere(plugin.itemID); };
+        ui->embed = [this](te::Plugin& plugin) { return embeddedPluginEditor ? embeddedPluginEditor(plugin) : nullptr; };
     }
     engine->getDeviceManager().addChangeListener(this);
     engine->getDeviceManager().deviceManager.addChangeListener(this);
+    engine->getPluginManager().knownPluginList.addChangeListener(this); // D87: a scan can bring an ARA plugin back
     monitor = std::make_unique<MonitorFx>(*engine, [this] { return masterOutputPair(); });
     monitor->forwardKey = [this](const juce::KeyPress& key) { return onPluginWindowKey && onPluginWindowKey(key); };
 }
@@ -879,7 +896,10 @@ ProjectSession::~ProjectSession()
     // An async open's Edit not yet adopted goes while the engine exists; the owner released the loader
     // handle (joining its thread) before destroying the session.
     if (pendingOpen) { const std::scoped_lock hold(pendingOpen->lock); pendingOpen->edit.reset(); }
+    cancelAudioImport(); // D05: the job's thread stops and removes what it wrote
+    quantiseJobs.reset(); // D73: render and detection threads stop
     monitor.reset();
+    engine->getPluginManager().knownPluginList.removeChangeListener(this);
     engine->getDeviceManager().removeChangeListener(this);
     engine->getDeviceManager().deviceManager.removeChangeListener(this);
     resetMeterClient();
@@ -892,9 +912,16 @@ ProjectSession::~ProjectSession()
     automationTouch.reset();
     if (tapController) engine->getExternalControllerManager().deleteController(tapController);
     lowLatencyAuto = false; lowLatencyManual = false; updateLowLatency();
+    // The edit is destroyed after the members declared below it, and resolves its clips' files while it goes:
+    // from here it resolves against the root as it is now, and reads no member that is already gone.
+    if (edit) edit->filePathResolver = [root = mediaRoot()](const juce::String& stored) { return projectPackage::resolve(root, stored); };
+    forgetUntitledMedia();
 }
-void ProjectSession::changeListenerCallback(juce::ChangeBroadcaster*)
+void ProjectSession::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
+    if (source == &engine->getPluginManager().knownPluginList) { reconcileAra(); return; }
+    // D106: a device, rate or input change stops an audio take first, keeping what it recorded.
+    if (!recordingAudioTracks.empty() && isRecording() && deviceFingerprint() != audioTakeDevice) stop();
     audioInputCacheDirty = true;
     const auto result = updateLowLatency();
     if (result.failed()) lowLatencyError = result.getErrorMessage();
@@ -1027,6 +1054,9 @@ juce::Result ProjectSession::setAudioInput(const juce::String& id, const juce::V
 {
     auto* track = resolveTrack(target);
     if (!track) return juce::Result::fail("Track no longer exists.");
+    if (!trackKind::isAudio(track->state))
+        return juce::Result::fail(trackKind::isMidi(track->state) ? trackKind::audioInputRefusal
+                                                                 : "Routing channels and the master do not take a physical audio input.");
     if (isRecording()) return juce::Result::fail("Stop MIDI recording before changing audio input.");
     juce::String name;
     if (id.isNotEmpty())
@@ -1050,6 +1080,9 @@ juce::Result ProjectSession::setAudioMonitoring(bool enabled, const juce::ValueT
 {
     auto* track = resolveTrack(target);
     if (!track) return juce::Result::fail("Track no longer exists.");
+    if (enabled && !trackKind::isAudio(track->state))
+        return juce::Result::fail(trackKind::isMidi(track->state) ? trackKind::audioInputRefusal
+                                                                 : "Routing channels and the master do not take a physical audio input.");
     if (isRecording()) return juce::Result::fail("Stop MIDI recording before changing audio monitoring.");
     if (enabled)
     {
@@ -1094,10 +1127,10 @@ void ProjectSession::updateAudioInputs()
     devices.dispatchPendingUpdates();
     edit->getTransport().ensureContextAllocated();
     const auto available = audioInputs();
-    // Only hybrid tracks take physical audio input; FX returns and buses are routing targets.
+    // Only audio tracks take physical audio input (D100); a MIDI track keeps an older saved route inactive.
     juce::Array<te::AudioTrack*> tracks;
     for (auto* track : channelTracks(*edit))
-        if (trackRole::acceptsClips(trackRole::read(track->state))) tracks.add(track);
+        if (trackKind::isAudio(track->state)) tracks.add(track);
     bool routingChanged = false;
     for (auto* input : edit->getAllInputDevices())
     {
@@ -1108,24 +1141,28 @@ void ProjectSession::updateAudioInputs()
             [&](const auto& entry) { return entry.first == wave->getDeviceID(); });
         const auto key = cached == cachedAudioInputKeys.end() ? juce::String() : cached->second;
         const bool connected = key.isNotEmpty() && std::any_of(available.begin(), available.end(), [&](const auto& d) { return d.identifier == key; });
+        // D106: a track of the running take records its input whether or not it monitors it; the graph
+        // hears the input only when it monitors (composer::audioInputMatches).
+        const auto takes = [&](te::AudioTrack& track)
+        { return std::find(recordingAudioTracks.begin(), recordingAudioTracks.end(), track.state) != recordingAudioTracks.end(); };
         const auto matches = [&](te::AudioTrack& track)
         {
-            return track.state["composerAudioInput"].toString() == key
-                && static_cast<bool>(track.state["composerAudioMonitor"]);
+            return trackKind::isAudio(track.state) && track.state["composerAudioInput"].toString() == key
+                && (static_cast<bool>(track.state["composerAudioMonitor"]) || takes(track));
         };
         for (auto target : input->getTargets())
         {
             auto* track = dynamic_cast<te::AudioTrack*>(te::findTrackForID(*edit, target));
             if (!connected || !track || !matches(*track))
             { const auto result = input->removeTarget(target, nullptr); routingChanged |= result.wasOk(); }
-            else input->setRecordingEnabled(target, false);
+            else input->setRecordingEnabled(target, takes(*track));
         }
         for (auto* track : tracks)
             if (connected && matches(*track))
             {
                 if (!input->getTargets().contains(track->itemID))
                 { const auto result = input->setTarget(track->itemID, false, nullptr); routingChanged |= static_cast<bool>(result); }
-                input->setRecordingEnabled(track->itemID, false);
+                input->setRecordingEnabled(track->itemID, takes(*track));
             }
         input->owner.setMonitorMode(te::InputDevice::MonitorMode::on);
     }
@@ -1265,7 +1302,7 @@ ProjectSession::MonitorMode ProjectSession::monitorMode(const juce::ValueTree& t
 bool ProjectSession::autoMonitoringLive(const juce::ValueTree& target) const
 {
     auto* track = resolveTrack(target);
-    if (!track || !trackRole::acceptsMidiRoute(trackRole::read(track->state))
+    if (!track || !trackKind::isMidi(track->state)
         || storedMonitorMode(track->state) != MonitorMode::automatic) return false;
     const auto mode = autoMonitoringState;
     const bool byArm = mode == AutoMonitoring::onArm || mode == AutoMonitoring::onArmOrSelection;
@@ -1291,8 +1328,9 @@ juce::Result ProjectSession::setMidiInput(const juce::String& id, const juce::Va
 {
     auto* track = resolveTrack(target);
     if (!track) return juce::Result::fail("Create a track before choosing a MIDI input.");
-    if (!trackRole::acceptsMidiRoute(trackRole::read(track->state)))
-        return juce::Result::fail("Routing channels and the master do not take MIDI or clip input.");
+    if (!trackKind::isMidi(track->state))
+        return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::midiInputRefusal
+                                                                  : "Routing channels and the master do not take MIDI or clip input.");
     if (id.isNotEmpty())
     {
         const auto available = midiInputs();
@@ -1311,7 +1349,7 @@ juce::Result ProjectSession::setMidiInput(const juce::String& id, const juce::Va
 void ProjectSession::setMonitorMode(MonitorMode mode, const juce::ValueTree& target)
 {
     auto* track = resolveTrack(target);
-    if (!track || !trackRole::acceptsMidiRoute(trackRole::read(track->state))
+    if (!track || !trackKind::isMidi(track->state)
         || isRecording() || monitorMode(target) == mode) return;
     if (mode == MonitorMode::on && !exclusiveMidiRoute(*track, channelTracks(*edit))) return;
     // Monitoring is a live route change: recording is already excluded above, so playback
@@ -1343,9 +1381,10 @@ void ProjectSession::updateMidiInputs()
     auto& devices = engine->getDeviceManager();
     devices.deviceManager.dispatchPendingMessages();
     devices.dispatchPendingUpdates();
+    // D100: MIDI input reaches MIDI tracks only.
     juce::Array<te::AudioTrack*> tracks;
     for (auto* track : channelTracks(*edit))
-        if (trackRole::acceptsClips(trackRole::read(track->state))) tracks.add(track);
+        if (trackKind::isMidi(track->state)) tracks.add(track);
     const auto midiDevices = devices.getMidiInDevices();
     juce::String anyID;
     for (const auto& device : midiDevices) if (allMidiInputs(*device)) anyID = device->getDeviceID();
@@ -1475,9 +1514,22 @@ te::AudioTrack* ProjectSession::resolveTrack(const juce::ValueTree& target) cons
 }
 juce::ValueTree ProjectSession::armedTrackIdentity() const
 {
+    // D106: the armed MIDI track; audio tracks arm independently (armedAudioTracks).
     for (auto* track : channelTracks(*edit))
-        if (static_cast<bool>(track->state["composerRecordArm"])) return track->state;
+        if (static_cast<bool>(track->state["composerRecordArm"]) && !trackKind::isAudio(track->state)) return track->state;
     return {};
+}
+bool ProjectSession::recordArmed(const juce::ValueTree& target) const
+{
+    auto* track = target.isValid() ? resolveTrack(target) : nullptr;
+    return track && static_cast<bool>(track->state["composerRecordArm"]);
+}
+std::vector<juce::ValueTree> ProjectSession::armedAudioTracks() const
+{
+    std::vector<juce::ValueTree> result;
+    for (auto* track : channelTracks(*edit))
+        if (static_cast<bool>(track->state["composerRecordArm"]) && trackKind::isAudio(track->state)) result.push_back(track->state);
+    return result;
 }
 juce::ValueTree ProjectSession::recordingTarget() const
 {
@@ -1486,7 +1538,8 @@ juce::ValueTree ProjectSession::recordingTarget() const
 }
 bool ProjectSession::recordingOn(const juce::ValueTree& target) const
 {
-    return isRecording() && target == recordingTrack;
+    return isRecording() && target.isValid() && (target == recordingTrack
+        || std::find(recordingAudioTracks.begin(), recordingAudioTracks.end(), target) != recordingAudioTracks.end());
 }
 juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
 {
@@ -1496,24 +1549,43 @@ juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
     if (!trackRole::acceptsClips(trackRole::read(targetTrack->state)))
         return juce::Result::fail("Routing channels and the master cannot be record targets.");
     if (isRecording()) return juce::Result::fail("Stop recording before changing the armed track.");
-    const bool enable = armedTrackIdentity() != target;
     edit->getUndoManager().beginNewTransaction("Arm recording track");
-    for (auto* track : channelTracks(*edit))
-        track->state.setProperty("composerRecordArm", enable && track->state == target, &edit->getUndoManager());
+    // D106: an audio track arms on its own; arming a MIDI track replaces the previous MIDI arm only.
+    if (trackKind::isAudio(targetTrack->state))
+        targetTrack->state.setProperty("composerRecordArm", !recordArmed(target), &edit->getUndoManager());
+    else
+    {
+        const bool enable = armedTrackIdentity() != target;
+        for (auto* track : channelTracks(*edit))
+            if (!trackKind::isAudio(track->state))
+                track->state.setProperty("composerRecordArm", enable && track->state == target, &edit->getUndoManager());
+    }
     modified = true;
     updateMidiInputs(); // D67: Auto tracks follow the arm
-    return updateLowLatency();
+    // Automatic low latency follows the take, not the arm: reopening the device stalls the UI (about a second
+    // on Core Audio), so an arm never touches it.
+    return juce::Result::ok();
+}
+void ProjectSession::setTakeLowLatency(bool taking)
+{
+    if (std::exchange(lowLatencyTake, taking) == taking || !lowLatencyAuto) return;
+    if (const auto result = updateLowLatency(); result.failed() && onLowLatencyFailed) onLowLatencyFailed(result.getErrorMessage());
 }
 juce::Result ProjectSession::record()
 {
     if (isRecording()) return juce::Result::ok();
     cancelMidiPreview(); // D102: recording ends a pending MIDI function preview
     monitor->applyCompensation(); // D60: the master's route may have changed since the last publish.
-    const auto target = recordingTarget();
-    auto* track = resolveTrack(target);
-    // D06: an armed chord lane records on its own when no MIDI track is armed: the transport plays
+    // D106: the armed audio tracks record with the armed MIDI track. With nothing armed, the selected track
+    // records (D15), whichever kind it is.
+    auto audioTargets = armedAudioTracks();
+    auto target = armedTrackIdentity();
+    if (!target.isValid() && audioTargets.empty() && !chordLaneArmed()) target = selectedTrackIdentity();
+    if (target.isValid() && trackKind::isAudio(target)) { audioTargets = { target }; target = {}; }
+    auto* track = target.isValid() ? resolveTrack(target) : nullptr;
+    // D06: an armed chord lane records on its own when no track is armed: the transport plays
     // and only chords are written.
-    if (chordLaneArmed() && !armedTrackIdentity().isValid())
+    if (chordLaneArmed() && !track && audioTargets.empty())
     {
         stop();
         if (auto result = play(); result.failed()) return result;
@@ -1522,55 +1594,64 @@ juce::Result ProjectSession::record()
         chordTakeOnly = true;
         return juce::Result::ok();
     }
-    if (!track || !trackRole::acceptsClips(trackRole::read(track->state)))
-        return juce::Result::fail("Choose a hybrid MIDI track to record into.");
-    if (midiInputID(target).isEmpty()) return juce::Result::fail("Choose a MIDI input for the recording track.");
-    const auto available = midiInputs();
-    if (std::none_of(available.begin(), available.end(), [&](const auto& d) { return d.identifier == midiInputID(target); }))
-        return juce::Result::fail("MIDI input disconnected. Choose an available input.");
-    auto* plugin = instrument(track);
-    const bool sounds = instrumentRackOf(*track) != nullptr || (plugin && plugin->getAudioPluginInstance());
-    if (!sounds && midiRoute(*track).isEmpty())
-        return juce::Result::fail("Load an instrument or choose a MIDI output for the recording track.");
+    if (!track && audioTargets.empty()) return juce::Result::fail("Choose a MIDI track to record into.");
+    if (track)
+    {
+        if (!trackKind::isMidi(track->state)) return juce::Result::fail("Choose a MIDI track to record into.");
+        if (midiInputID(target).isEmpty()) return juce::Result::fail("Choose a MIDI input for the recording track.");
+        const auto available = midiInputs();
+        if (std::none_of(available.begin(), available.end(), [&](const auto& d) { return d.identifier == midiInputID(target); }))
+            return juce::Result::fail("MIDI input disconnected. Choose an available input.");
+        auto* plugin = instrument(track);
+        const bool sounds = instrumentRackOf(*track) != nullptr || (plugin && plugin->getAudioPluginInstance());
+        if (!sounds && midiRoute(*track).isEmpty())
+            return juce::Result::fail("Load an instrument or choose a MIDI output for the recording track.");
+    }
+    if (auto result = checkAudioTargets(audioTargets); result.failed()) return result;
     if (punchOn && !punchRange()) return juce::Result::fail("Punch is on but has no range. Set punch in and out first.");
     stop();
-    if (auto result = preparePlayback(); result.failed()) return result;
+    setTakeLowLatency(true); // D38: before the take's buffers and pool are sized
+    if (auto result = preparePlayback(); result.failed()) { setTakeLowLatency(false); return result; }
     // D90: remember what the track holds, so Stop keeps only what the take punched in.
     takePunch = punchOn ? punchRange() : std::nullopt;
     notesBeforeTake.clear();
     partsBeforeTake.clear();
-    // D66: Replace and New take let Tracktion record into a new part (one take per loop pass), which Stop
-    // then places; Merge keeps Tracktion's own merge.
-    takeMode = effectiveRecordMode(target);
     clipsBeforeTake.clear();
-    for (auto* item : track->getClips()) clipsBeforeTake.push_back(item->state);
-    if (takePunch)
-        for (auto* item : track->getClips())
-            if (auto* midi = dynamic_cast<te::MidiClip*>(item))
-            {
-                partsBeforeTake.push_back(midi->state);
-                for (auto* note : midi->getSequence().getNotes()) notesBeforeTake.push_back(note->state);
-            }
+    if (track)
+    {
+        // D66: Replace and New take let Tracktion record into a new part (one take per loop pass), which Stop
+        // then places; Merge keeps Tracktion's own merge.
+        takeMode = effectiveRecordMode(target);
+        for (auto* item : track->getClips()) clipsBeforeTake.push_back(item->state);
+        if (takePunch)
+            for (auto* item : track->getClips())
+                if (auto* midi = dynamic_cast<te::MidiClip*>(item))
+                {
+                    partsBeforeTake.push_back(midi->state);
+                    for (auto* note : midi->getSequence().getNotes()) notesBeforeTake.push_back(note->state);
+                }
+    }
     stopAtEnd = false;
     recordingInputs = juce::MidiInput::getAvailableDevices();
     recordingOutputs = juce::MidiOutput::getAvailableDevices();
     engine->getDeviceManager().setMidiDeviceScanIntervalSeconds(0);
-    recordingTrack = track->state;
+    recordingTrack = track ? track->state : juce::ValueTree();
     autoMonitorSelectionAtRecord = selectedFolderID.isEmpty() ? selectedTrackIdentity() : juce::ValueTree();
     recordingStartBeat = positionInBeats();
     liveNotes.clear();
+    prepareAudioTake(audioTargets);
     updateMidiInputs();
     // Recreate instances from their state before capture so pending route updates cannot stop a new take.
     edit->getTransport().freePlaybackContext();
     edit->getTransport().ensureContextAllocated();
-    edit->getUndoManager().beginNewTransaction("Record MIDI");
+    edit->getUndoManager().beginNewTransaction(track && audioTargets.empty() ? "Record MIDI" : "Record");
     // A take starts by locating too: the instrument needs the state in force at that position.
     refreshMidiChase();
     // D66: Replace and New take do not play what the take will replace: the target's parts still ahead of the
     // playhead (or under the loop) are muted while it records, and Stop unmutes them before placing it.
     // With punch they keep playing, so the lead-in before punch in is heard.
     takeMuted.clear();
-    if (takeMode != takes::Mode::merge && !takePunch)
+    if (track && takeMode != takes::Mode::merge && !takePunch)
     {
         const auto loop = loopRangeInBeats();
         for (auto* item : track->getClips())
@@ -1585,7 +1666,7 @@ juce::Result ProjectSession::record()
     }
     // Set last: rebuilding the inputs above reloads their saved merge settings.
     restoreTakeInput();
-    if (takeMode != takes::Mode::merge)
+    if (track && takeMode != takes::Mode::merge)
         if (auto device = captureInput(target))
         {
             takeInput = device;
@@ -1612,8 +1693,12 @@ juce::Result ProjectSession::record()
         restoreTakeInput();
         unmuteTakeParts();
         recordingTrack = {};
+        recordingAudioTracks.clear();
+        audioClipsBeforeTake.clear();
+        recording::Queue::instance().endTake();
         engine->getDeviceManager().setMidiDeviceScanIntervalSeconds(1);
         updateMidiInputs();
+        setTakeLowLatency(false);
         return juce::Result::fail("Recording could not start. Check the input and Audio settings.");
     }
     modified = true;
@@ -1683,8 +1768,20 @@ void ProjectSession::stop()
         if (auto* context = edit->getTransport().getCurrentPlaybackContext()) context->postPosition(*audibleStop);
     }
     stopAtEnd = false;
-    // D06: the chords heard join the MIDI take's undo step; a chord-only take is a step of its own.
-    if (chordTake) commitChordTake(wasRecording && !chordOnly && recordingTrack.isValid());
+    // D06: the chords heard join the take's undo step; a chord-only take is a step of its own.
+    if (chordTake) commitChordTake(wasRecording && !chordOnly && (recordingTrack.isValid() || !recordingAudioTracks.empty()));
+    // D106: Tracktion has written the audio parts on Stop; place them, then the MIDI take as before.
+    if (!recordingAudioTracks.empty())
+    {
+        finishAudioTake();
+        if (wasRecording) modified = true;
+        if (!recordingTrack.isValid())
+        {
+            takePunch.reset();
+            engine->getDeviceManager().setMidiDeviceScanIntervalSeconds(1);
+            updateMidiInputs();
+        }
+    }
     if (recordingTrack.isValid())
     {
         restoreTakeInput();
@@ -1707,6 +1804,7 @@ void ProjectSession::stop()
         updateMidiInputs();
     }
     endAutomationPass();
+    setTakeLowLatency(false); // D38: the normal buffer returns once the take is placed
     for (auto* p : te::getAllPlugins(*edit, false)) p->midiPanic();
     for (auto* track : channelTracks(*edit))
         if (auto* device = outputDevice(midiRoute(*track)))
@@ -1732,8 +1830,9 @@ juce::Result ProjectSession::setMidiOutput(const juce::String& id, const juce::V
     auto* track = resolveTrack(target);
     if (!track) return juce::Result::fail("Create a track before choosing a MIDI output.");
     // Only a hybrid channel can hold a legacy external MIDI destination; the master is audio only.
-    if (!trackRole::acceptsMidiRoute(trackRole::read(track->state)))
-        return juce::Result::fail("Routing channels and the master do not take an external MIDI destination.");
+    if (!trackKind::isMidi(track->state))
+        return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::instrumentRefusal
+                                                                  : "Routing channels and the master do not take an external MIDI destination.");
     if (id.isNotEmpty())
         for (auto* other : channelTracks(*edit))
             if (other != track && midiRoute(*other) == id)
@@ -1825,7 +1924,8 @@ juce::Result ProjectSession::preparePlayback()
     edit->getTransport().looping = loopEnabled;
     return juce::Result::ok();
 }
-juce::Result ProjectSession::play()
+juce::Result ProjectSession::play() { return startPlayback(true); }
+juce::Result ProjectSession::startPlayback(bool allowCountIn)
 {
     if (auto result = preparePlayback(); result.failed()) return result;
     // F03: in "last start" mode an anchored run replays the passage from the position it began at;
@@ -1839,7 +1939,7 @@ juce::Result ProjectSession::play()
             edit->getTransport().setPosition(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat)));
     }
     // shortcut: no Play count-in while the loop is on (Tracktion jumps a looped Play into the loop); a roll-in would allow it.
-    const int countBeats = countInOnPlay() && !loopEnabled ? edit->getNumCountInBeats() : 0;
+    const int countBeats = allowCountIn && countInOnPlay() && !loopEnabled ? edit->getNumCountInBeats() : 0;
     const auto startTime = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat));
     if (countBeats > 0) edit->getTransport().setPosition(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat - countBeats)));
     // D31: publish the state that is in force at the play position before the first block runs.
@@ -1946,12 +2046,28 @@ void ProjectSession::setViewZoom(ViewZoom zoom)
     zoom.rollRowHeight = std::clamp(zoom.rollRowHeight, ViewZoom::minRow, ViewZoom::maxRow);
     viewZoomState = zoom;
 }
+void ProjectSession::setWaveformZoom(double factor)
+{
+    waveformZoomState = std::isfinite(factor) ? std::clamp(factor, minWaveformZoom, maxWaveformZoom) : minWaveformZoom;
+}
+double ProjectSession::waveformZoomStep(bool in) const
+{
+    // A small tolerance, so a fader value just off a step does not stop there twice.
+    constexpr double tolerance = 1.0e-6;
+    if (in)
+    {
+        for (const auto step : waveformZoomSteps) if (step > waveformZoomState + tolerance) return step;
+        return maxWaveformZoom;
+    }
+    for (auto it = waveformZoomSteps.rbegin(); it != waveformZoomSteps.rend(); ++it) if (*it < waveformZoomState - tolerance) return *it;
+    return minWaveformZoom;
+}
 namespace
 {
     // "active scale view visible id:height ...": EditItemIDs never contain spaces or colons.
     juce::String fitText(const ProjectSession::ArrangementFit& fit)
     {
-        juce::StringArray tokens { fit.active ? "1" : "0", juce::var(fit.scale).toString() /* round-trips exactly */, juce::String(fit.view), juce::String(fit.visible) };
+        juce::StringArray tokens { fit.active ? "1" : "0", juce::var(fit.scale).toString() /* round-trips exactly */, juce::String(static_cast<juce::int64>(std::llround(fit.view))), juce::String(fit.visible) };
         for (const auto& [id, height] : fit.heights) tokens.add(id + ":" + juce::String(height));
         return tokens.joinIntoString(" ");
     }
@@ -1959,7 +2075,7 @@ namespace
     {
         const auto tokens = juce::StringArray::fromTokens(text, " ", {});
         if (tokens.size() < 4) return {};
-        ProjectSession::ArrangementFit fit { tokens[1].getDoubleValue(), tokens[2].getIntValue(), tokens[3].getIntValue(), {}, tokens[0] == "1" };
+        ProjectSession::ArrangementFit fit { tokens[1].getDoubleValue(), tokens[2].getDoubleValue(), tokens[3].getIntValue(), {}, tokens[0] == "1" };
         for (int i = 4; i < tokens.size(); ++i)
             if (tokens[i].containsChar(':'))
                 fit.heights.emplace_back(tokens[i].upToFirstOccurrenceOf(":", false, false),
@@ -2015,6 +2131,8 @@ void ProjectSession::restoreDocumentViewState()
     setViewZoom({ edit->state.getProperty("composerArrangementZoom", defaults.arrangementPixelsPerBeat),
                   edit->state.getProperty("composerRollZoom", defaults.rollPixelsPerQuarter),
                   edit->state.getProperty("composerRollRowHeight", defaults.rollRowHeight) });
+    // D05 refinement: a document without the attribute opens at ×1.
+    setWaveformZoom(edit->state.getProperty("composerWaveformZoom", 1.0));
     auto& fits = arrangementFitsState;
     ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) *fitSlots[i] = fitFromText(edit->state[fitProperties[i]].toString());
@@ -2099,9 +2217,9 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
     instrumentQueue.clear();
     for (const auto& identity : tracks)
-        if (auto* track = resolveTrack(identity); track != nullptr && trackRole::acceptsInstrument(trackRole::read(track->state)))
+        if (auto* track = resolveTrack(identity); track != nullptr && trackKind::isMidi(track->state))
             instrumentQueue.push_back(identity);
-    if (instrumentQueue.empty()) return juce::Result::fail("Choose Audio/MIDI tracks for the instrument.");
+    if (instrumentQueue.empty()) return juce::Result::fail("Choose MIDI tracks for the instrument.");
     queuedInstrument = description;
     const auto first = instrumentQueue.front();
     instrumentQueue.erase(instrumentQueue.begin());
@@ -2115,12 +2233,13 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
 juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& description)
 {
     if (!selectedTrack()) return juce::Result::fail("Create a track before loading an instrument.");
-    if (!trackRole::acceptsInstrument(trackRole::read(selectedTrack()->state)))
-        return juce::Result::fail("Routing channels and the master host audio effects, not instruments.");
+    if (!trackKind::isMidi(selectedTrack()->state))
+        return juce::Result::fail(trackKind::isAudio(selectedTrack()->state) ? trackKind::instrumentRefusal
+                                                                            : "Routing channels and the master host audio effects, not instruments.");
     if (!description.isInstrument || (description.pluginFormatName != "VST3" && description.pluginFormatName != "AudioUnit"))
         return juce::Result::fail("Choose a VST3 or Audio Unit instrument.");
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
-    stop();
+    // Loading keeps the transport running: Tracktion rebuilds the graph and D31 chases held notes.
     engine->getPluginManager().knownPluginList.addType(description);
     pendingInstrument = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, description);
     if (!pendingInstrument) return juce::Result::fail("Instrument creation failed; the previous instrument is retained.");
@@ -2151,7 +2270,6 @@ void ProjectSession::timerCallback()
     for (auto* track : channelTracks(*edit))
         if (track->state == pendingTrack)
         {
-            stop();
             // D59.3a: a slot holding an instrument rack takes the new instrument inside the rack.
             if (auto* rack = instrumentRackOf(*track))
             {
@@ -2180,7 +2298,6 @@ void ProjectSession::timerCallback()
         }
     pendingInstrument = nullptr;
     pendingTrack = {};
-    stop();
     // D93: a multi-track load continues with the next track once this one has finished.
     while (!instrumentQueue.empty())
     {
@@ -2455,7 +2572,7 @@ std::vector<ProjectSession::PluginPlace> ProjectSession::activePlugins(const juc
 {
     std::vector<PluginPlace> found;
     std::unique_ptr<juce::XmlElement> xml;
-    if (documentXml::read(file, xml).failed()) return found;
+    if (documentXml::read(projectPackage::editFile(file), xml).failed()) return found;
     std::function<void(const juce::XmlElement&, const juce::String&)> walk = [&](const juce::XmlElement& element, const juce::String& place)
     {
         auto here = place;
@@ -2540,14 +2657,20 @@ juce::Result ProjectSession::seek(double beat)
 {
     if (!beatIsReachable(beat))
         return juce::Result::fail("Position is outside the project range.");
+    // A locate while playing keeps playing from the new position, without a count-in; the
+    // stop/start pair releases notes and closes/reopens the automation pass. Recording still stops.
+    const bool resume = isPlaying() && !isRecording();
     stop();
     auto result = moveTransport (beat);
-    if (result.wasOk()) refreshMidiChase();
+    if (result.failed()) return result;
+    if (resume) return startPlayback(false); // publishes the chase snapshot before the first block
+    refreshMidiChase();
     return result;
 }
 juce::Result ProjectSession::scrub(double beat)
 {
-    // A drag repeats this call on every mouse move: halt playback once, then move without re-stopping.
+    // A drag repeats this call on every mouse move: while playing each move relocates the running
+    // transport through seek(); a recording take is halted by the press's seek().
     if (isPlaying() || isRecording()) return seek(beat);
     // D31: the chase snapshot does not depend on the position; the press's seek() and play() publish it.
     return moveTransport (beat);
@@ -2583,6 +2706,7 @@ void ProjectSession::applyTempo(double bpm)
 {
     // The segment's BPM moves every later beat in time; the playhead keeps its musical position.
     const auto beat = positionInBeats();
+    const AudioTimeLock audioLock(*edit); // D05: audio parts stay in real time
     edit->tempoSequence.getTempoAt(edit->getTransport().getPosition()).setBpm(bpm);
     edit->getTransport().setPosition(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(beat)));
     modified = true;
@@ -2694,6 +2818,7 @@ void ProjectSession::writeTempoMap(const std::vector<conductor::Point>& map)
     // relocating a running transport makes Tracktion re-strike every held note (D41 taps).
     const auto beat = positionInBeats();
     auto& sequence = edit->tempoSequence;
+    const AudioTimeLock audioLock(*edit); // D05: audio parts stay in real time
     te::EditTimecodeRemapperSnapshot snap;
     snap.savePreChangeState(*edit);
     for (int i = sequence.getNumTempos(); --i > 0;) sequence.removeTempo(i, false);
@@ -2916,6 +3041,7 @@ juce::Result ProjectSession::setTimeSignature(double beat, int numerator, int de
         }
     // One transaction: inserting the change and choosing its meter undo as a single action.
     edit->getUndoManager().beginNewTransaction("Change time signature");
+    const AudioTimeLock audioLock(*edit); // D05: audio parts stay in real time
     if (setting == nullptr) setting = sequence.insertTimeSig(te::BeatPosition::fromBeats(snapped));
     if (setting == nullptr) return juce::Result::fail("The time signature could not be created.");
     setting->numerator = numerator;
@@ -2935,6 +3061,7 @@ juce::Result ProjectSession::removeTimeSignature(double beat)
             if (std::abs(setting->getStartBeat().inBeats() - snapped) < 1.0e-6)
             {
                 edit->getUndoManager().beginNewTransaction("Remove time signature");
+                const AudioTimeLock audioLock(*edit); // D05: audio parts stay in real time
                 sequence.removeTimeSig(index);
                 modified = true;
                 return juce::Result::ok();
@@ -2980,7 +3107,12 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
     midiPreviewState.reset(); // D102: the preview's undo hold belongs to the old edit
+    cancelAudioImport(); // D05: an import belongs to the old document
+    forgetUntitledMedia();
     edit = std::move(candidate);
+    installMediaResolver(*edit);
+    adoptCrossfades(*edit); // D70: older overlaps keep summing
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -2988,6 +3120,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     clip = midi;
     // D29: every composition owns exactly one master channel; a brand-new document starts clean.
     ensureMasterTrack();
+    assignTrackKinds();
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
     masterCreated = false;
@@ -3008,6 +3141,21 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
 
 std::vector<PartInfo> ProjectSession::parts() const
 {
+    // Asked on every paint, hit test and pointer move: the list is read again only once the edit has changed.
+    if (!juce::MessageManager::existsAndIsCurrentThread()) return readParts();
+    if (const auto generation = editGeneration(); partsGeneration != generation)
+    {
+        partsRead = readParts();
+        partsGeneration = generation;
+    }
+    auto result = partsRead;
+    // A file's presence is not in the edit: it is asked again (at most twice a second per file).
+    for (auto& part : result)
+        if (part.audio) part.missing = mediaMissing(part.identity[te::IDs::source].toString());
+    return result;
+}
+std::vector<PartInfo> ProjectSession::readParts() const
+{
     std::vector<PartInfo> result;
     auto tracks = channelTracks(*edit);
     for (int i = 0; i < tracks.size(); ++i)
@@ -3015,6 +3163,11 @@ std::vector<PartInfo> ProjectSession::parts() const
             if (auto* midi = dynamic_cast<te::MidiClip*>(item))
                 result.push_back({ midi->state, midi->getName(), i,
                     edit->tempoSequence.toBeats(midi->getPosition().time.getStart()).inBeats(), clipBeats(*midi) });
+            else if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item))
+                result.push_back({ wave->state, wave->getName(), i,
+                    edit->tempoSequence.toBeats(wave->getPosition().time.getStart()).inBeats(), clipBeats(*wave), true,
+                    mediaMissing(wave->state[te::IDs::source].toString()) });
+    for (auto& part : result) part.muted = static_cast<bool>(part.identity[te::IDs::mute]); // D106
     return result;
 }
 juce::StringArray ProjectSession::trackNames() const
@@ -3102,6 +3255,14 @@ bool ProjectSession::selectPart(const juce::ValueTree& identity)
         setActiveTrack(found->getTrack()->state);
         return true;
     }
+    // D05: an audio part is selected in the arrangement only; the MIDI editor shows no part.
+    if (auto* audio = findAudioPart(identity))
+    {
+        clip = nullptr;
+        partSelection = { identity };
+        setActiveTrack(audio->getTrack()->state);
+        return true;
+    }
     return false;
 }
 std::vector<juce::ValueTree> ProjectSession::selectedParts() const
@@ -3111,34 +3272,39 @@ std::vector<juce::ValueTree> ProjectSession::selectedParts() const
         return { clip->state };
     std::vector<juce::ValueTree> result;
     for (const auto& part : parts())
-        if (std::find(partSelection.begin(), partSelection.end(), part.identity) != partSelection.end())
+        if (!part.audio && std::find(partSelection.begin(), partSelection.end(), part.identity) != partSelection.end())
             result.push_back(part.identity);
     return result;
 }
 bool ProjectSession::isPartSelected(const juce::ValueTree& identity) const
 {
-    const auto selection = selectedParts();
+    const auto selection = selectedArrangementParts();
     return identity.isValid() && std::find(selection.begin(), selection.end(), identity) != selection.end();
 }
 bool ProjectSession::selectParts(const std::vector<juce::ValueTree>& identities, const juce::ValueTree& active)
 {
     std::vector<juce::ValueTree> valid;
     for (const auto& identity : identities)
-        if (findPart(identity) && std::find(valid.begin(), valid.end(), identity) == valid.end())
+        if (findAnyPart(identity) && std::find(valid.begin(), valid.end(), identity) == valid.end())
             valid.push_back(identity);
     if (valid.empty()) return false;
     takeInEditor.reset();
     partSelection = valid;
     const auto chosen = std::find(valid.begin(), valid.end(), active) != valid.end() ? active : valid.front();
-    clip = findPart(chosen);
-    setActiveTrack(clip->getTrack()->state);
-    if (partVisibility(chosen) != PartVisibility::shown) setPartVisibility(chosen, PartVisibility::shown);
+    activeAudioPart = chosen;
+    // D05: the active part is the MIDI editor's; with audio parts only, the editor shows none.
+    juce::ValueTree editorPart = findPart(chosen) ? chosen : juce::ValueTree();
+    for (const auto& identity : valid) if (!editorPart.isValid() && findPart(identity)) editorPart = identity;
+    clip = editorPart.isValid() ? findPart(editorPart) : nullptr;
+    setActiveTrack(findAnyPart(chosen)->getTrack()->state);
+    if (clip && partVisibility(editorPart) != PartVisibility::shown) setPartVisibility(editorPart, PartVisibility::shown);
     return true;
 }
 bool ProjectSession::setActivePart(const juce::ValueTree& identity)
 {
+    // The whole selection, audio parts included (D73: double-click on one of several audio parts makes it the guide).
     if (!isPartSelected(identity)) return false;
-    const auto selection = selectedParts();
+    const auto selection = selectedArrangementParts();
     return selectParts(selection, identity);
 }
 namespace
@@ -3213,38 +3379,47 @@ juce::ValueTree ProjectSession::partOfNote(const juce::ValueTree& note) const
 juce::Result ProjectSession::moveParts(const std::vector<juce::ValueTree>& identities, int trackOffset, double beatOffset)
 {
     const auto tracks = channelTracks(*edit);
-    struct Move { te::MidiClip* part; int track; double start; };
+    struct Move { te::Clip* part; te::MidiClip* midi; int track; double start; };
     std::vector<Move> moves;
     for (const auto& identity : identities)
     {
-        auto* part = findPart(identity);
+        auto* part = findAnyPart(identity);
         if (!part) return juce::Result::fail("Part no longer exists.");
+        auto* midi = dynamic_cast<te::MidiClip*>(part);
         const auto track = tracks.indexOf(dynamic_cast<te::AudioTrack*>(part->getTrack())) + trackOffset;
-        const auto start = partStartInBeats(*part) + beatOffset;
+        const auto start = edit->tempoSequence.toBeats(part->getPosition().getStart()).inBeats() + beatOffset;
         if (track < 0 || track >= tracks.size() || !validPartRange(*edit, start, clipBeats(*part)))
             return juce::Result::fail("Invalid track or part start.");
         if (!trackRole::acceptsClips(trackRole::read(tracks[track]->state)))
             return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
-        moves.push_back({ part, track, start });
+        if (midi && trackKind::isAudio(tracks[track]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
+        moves.push_back({ part, midi, track, start });
     }
     if (moves.empty() || (trackOffset == 0 && std::abs(beatOffset) < 1.0e-9)) return juce::Result::ok();
     std::vector<directions::Part> articulationMoves;
     for (const auto& move : moves)
     {
-        auto p = directions::describe(*move.part);
+        if (!move.midi) continue;
+        auto p = directions::describe(*move.midi);
         p.end = move.start + (p.end - p.start); p.start = move.start; p.track = tracks[move.track]->state;
         articulationMoves.push_back(std::move(p));
     }
     if (auto result = directions::preflight(*edit, articulationMoves); result.failed()) return result;
-    edit->getUndoManager().beginNewTransaction("Move MIDI parts");
+    const bool anyMidi = std::any_of(moves.begin(), moves.end(), [](const Move& m) { return m.midi != nullptr; });
+    const bool anyAudio = std::any_of(moves.begin(), moves.end(), [](const Move& m) { return m.midi == nullptr; });
+    edit->getUndoManager().beginNewTransaction(anyMidi && anyAudio ? "Move parts" : anyAudio ? "Move audio parts" : "Move MIDI parts");
     for (const auto& move : moves)
     {
-        const auto range = edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(move.start),
-            te::BeatPosition::fromBeats(move.start + clipBeats(*move.part)) });
+        // D05: an audio part keeps its length in seconds; a MIDI part its length in beats.
+        const auto startTime = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(move.start));
+        const auto range = move.midi ? edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(move.start),
+                                           te::BeatPosition::fromBeats(move.start + clipBeats(*move.part)) })
+                                     : te::TimeRange(startTime, move.part->getPosition().getLength());
         if (move.part->getTrack() != tracks[move.track] && !move.part->moveTo(*tracks[move.track]))
             return juce::Result::fail("Could not move the part.");
         move.part->setPosition({ range, move.part->getPosition().offset });
     }
+    if (anyAudio) reconcileCrossfades(); // D70
     if (clip) setActiveTrack(clip->getTrack()->state);
     modified = true;
     return juce::Result::ok();
@@ -3260,8 +3435,11 @@ void ProjectSession::restoreSelection()
             for (const auto& identity : partSelection)
                 if (!clip && findPart(identity) && partVisibility(identity) == visibility) clip = findPart(identity);
         if (clip && partVisibility(clip->state) != PartVisibility::shown) clip->state.removeProperty(editorVisibilityId, nullptr);
-        const auto all = parts();
-        if (!clip && !all.empty()) clip = findPart(all.front().identity);
+        // D05: a selection of audio parts only keeps the editor empty; otherwise the first MIDI part.
+        const bool audioSelected = std::any_of(partSelection.begin(), partSelection.end(), [this](const auto& id) { return findAudioPart(id) != nullptr; });
+        if (!clip && !audioSelected)
+            for (const auto& part : parts())
+                if (!part.audio) { clip = findPart(part.identity); break; }
     }
     const auto tracks = channelTracks(*edit);
     for (auto* current : tracks)
@@ -3270,16 +3448,18 @@ void ProjectSession::restoreSelection()
 }
 // Creates an audio channel with its role and name already in the state, so one undo
 // removes the whole channel instead of leaving a half-configured track behind.
-te::AudioTrack* ProjectSession::insertChannel(const juce::String& name, TrackRole trackKind, juce::Colour colour)
+te::AudioTrack* ProjectSession::insertChannel(const juce::String& name, TrackRole channelRole, juce::Colour colour, TrackKind musicalKind)
 {
     juce::ValueTree state(te::IDs::TRACK);
     state.setProperty(te::IDs::name, name, nullptr);
-    if (trackKind != TrackRole::hybrid)
-        state.setProperty(trackRole::property, trackRole::toString(trackKind), nullptr);
+    if (channelRole != TrackRole::hybrid)
+        state.setProperty(trackRole::property, trackRole::toString(channelRole), nullptr);
+    else
+        state.setProperty(trackKind::property, trackKind::toString(musicalKind), nullptr);
     // Non-master channels are inserted before the master, so the master stays the last model
     // channel and the model order keeps matching the musical order the composer sees.
     auto point = te::TrackInsertPoint::getEndOfTracks(*edit);
-    if (trackKind != TrackRole::master)
+    if (channelRole != TrackRole::master)
         for (auto* existing : channelTracks(*edit))
             if (trackRole::read(existing->state) == TrackRole::master)
             {
@@ -3294,14 +3474,14 @@ te::AudioTrack* ProjectSession::insertChannel(const juce::String& name, TrackRol
     if (colour.getAlpha() > 0) track->setColour(colour);
     // Every new channel feeds the master, exactly like the channels migrated into it; only the
     // master itself feeds the hardware output.
-    if (trackKind != TrackRole::master) routeToMainOutput(*track);
+    if (channelRole != TrackRole::master) routeToMainOutput(*track);
     // Inserting a channel shifts the ordinal numbers Tracktion uses for track outputs.
     reconcileRouting();
     return track;
 }
 juce::String ProjectSession::nextChannelName(TrackRole kind) const
 {
-    // Audio/MIDI tracks number among musical channels; FX and buses among their own role, never by
+    // MIDI and audio tracks number among musical channels; FX and buses among their own role, never by
     // aux bus, because D58 sidechain buses take bus numbers too.
     int number = 1;
     for (auto* other : channelTracks(*edit))
@@ -3327,6 +3507,12 @@ te::AudioTrack* ProjectSession::insertRoutingChannel(const juce::String& name, T
 juce::Result ProjectSession::addTrack()
 {
     NewTracks request;
+    return addTracks(request);
+}
+juce::Result ProjectSession::addAudioTrack()
+{
+    NewTracks request;
+    request.kind = TrackKind::audio;
     return addTracks(request);
 }
 juce::Result ProjectSession::addFxTrack()
@@ -3358,7 +3544,7 @@ juce::Result ProjectSession::addTracks(const NewTracks& request, std::vector<juc
     {
         const auto name = base.isEmpty() ? nextChannelName(request.role)
                         : request.count == 1 ? base : base + " " + juce::String(i + 1);
-        auto* track = request.role == TrackRole::hybrid ? insertChannel(name, request.role, request.colour)
+        auto* track = request.role == TrackRole::hybrid ? insertChannel(name, request.role, request.colour, request.kind)
                                                         : insertRoutingChannel(name, request.role, request.colour);
         if (track == nullptr) { history.undoCurrentTransactionOnly(); return juce::Result::fail("Unable to create the track."); }
         made.push_back(track->state);
@@ -3439,6 +3625,18 @@ juce::Result ProjectSession::routeToNewBus(const std::vector<juce::ValueTree>& s
     setActiveTrack(bus->state);
     modified = true;
     return juce::Result::ok();
+}
+void ProjectSession::assignTrackKinds()
+{
+    for (auto* track : channelTracks(*edit))
+    {
+        if (trackRole::read(track->state) != TrackRole::hybrid || track->state.hasProperty(trackKind::property)) continue;
+        bool midiParts = false;
+        for (auto* item : track->getClips()) midiParts = midiParts || dynamic_cast<te::MidiClip*>(item) != nullptr;
+        const bool audio = track->state["composerAudioInput"].toString().isNotEmpty() && instrumentSlot(track) == nullptr && !midiParts;
+        // A MIDI track keeps an older audio input and its monitoring flag in the state, inactive (D100).
+        track->state.setProperty(trackKind::property, trackKind::toString(audio ? TrackKind::audio : TrackKind::midi), nullptr);
+    }
 }
 void ProjectSession::ensureBusReturns()
 {
@@ -3572,10 +3770,15 @@ ProjectSession::TrackRole ProjectSession::role(const juce::ValueTree& identity) 
         if (track->state == identity) return trackRole::read(track->state);
     return TrackRole::hybrid;
 }
-bool ProjectSession::canAcceptParts(const juce::ValueTree& identity) const
+bool ProjectSession::canHoldParts(const juce::ValueTree& identity) const
 {
     auto* track = resolveTrack(identity);
     return track != nullptr && trackRole::acceptsClips(trackRole::read(track->state));
+}
+bool ProjectSession::canAcceptMidiParts(const juce::ValueTree& identity) const
+{
+    auto* track = resolveTrack(identity);
+    return track != nullptr && trackKind::isMidi(track->state);
 }
 std::vector<juce::ValueTree> ProjectSession::fxTracks() const
 {
@@ -3743,7 +3946,7 @@ juce::Result ProjectSession::loadEffect(const juce::PluginDescription& descripti
     const auto existing = effectPlugins(*track);
     if (beforeSlot < -1 || beforeSlot > static_cast<int>(existing.size()))
         return juce::Result::fail("The insert slot no longer exists.");
-    stop();
+    // Loading keeps the transport running; Tracktion rebuilds the graph around the new insert.
     engine->getPluginManager().knownPluginList.addType(description);
     auto plugin = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, description);
     if (plugin == nullptr) return juce::Result::fail("Effect creation failed; the previous chain is retained.");
@@ -3781,8 +3984,9 @@ juce::Result ProjectSession::addInstrumentRack(const juce::ValueTree& identity)
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
-    if (!trackRole::acceptsInstrument(trackRole::read(track->state)))
-        return juce::Result::fail("Routing channels and the master host audio effects, not instruments.");
+    if (!trackKind::isMidi(track->state))
+        return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::instrumentRefusal
+                                                                  : "Routing channels and the master host audio effects, not instruments.");
     if (instrumentSlot(track) != nullptr)
         return juce::Result::fail("The Plugin slot is taken: wrap its instrument in a rack, or remove it first.");
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
@@ -3821,8 +4025,9 @@ juce::Result ProjectSession::loadRackPreset(const juce::ValueTree& identity, con
     }
     else if (instrumentPreset)
     {
-        if (!trackRole::acceptsInstrument(trackRole::read(track->state)))
-            return juce::Result::fail("Routing channels and the master host audio effects, not instruments.");
+        if (!trackKind::isMidi(track->state))
+            return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::instrumentRefusal
+                                                                      : "Routing channels and the master host audio effects, not instruments.");
         if (instrumentSlot(track) != nullptr && !replaceInstrument)
             return juce::Result::fail("The Plugin slot is taken by " + instrumentName(identity) + ".");
     }
@@ -4654,14 +4859,14 @@ int ProjectSession::inlineVelocityHeight(const juce::ValueTree& identity) const
 void ProjectSession::setInlineVelocityHeight(const juce::ValueTree& identity, int height)
 {
     height = juce::jlimit(inlineVelocityMinimum, inlineVelocityMaximum, height);
-    if (!canAcceptParts(identity) || inlineVelocityHeight(identity) == height) return;
+    if (!canAcceptMidiParts(identity) || inlineVelocityHeight(identity) == height) return;
     auto track = identity;
     track.setProperty(inlineVelocityHeightId, height, nullptr);
     modified = true;
 }
 bool ProjectSession::inlineEditing(const juce::ValueTree& identity) const
 {
-    return canAcceptParts(identity) && static_cast<bool>(identity[inlineEditingId]);
+    return canAcceptMidiParts(identity) && static_cast<bool>(identity[inlineEditingId]);
 }
 bool ProjectSession::inlineVelocityLane(const juce::ValueTree& identity) const
 {
@@ -4670,7 +4875,7 @@ bool ProjectSession::inlineVelocityLane(const juce::ValueTree& identity) const
 void ProjectSession::setInlineEditing(const std::vector<juce::ValueTree>& identities, bool on)
 {
     for (auto identity : identities)
-        if (canAcceptParts(identity) && inlineEditing(identity) != on)
+        if (canAcceptMidiParts(identity) && inlineEditing(identity) != on)
         {
             if (on) identity.setProperty(inlineEditingId, true, nullptr);
             else identity.removeProperty(inlineEditingId, nullptr);
@@ -4935,6 +5140,7 @@ juce::Result ProjectSession::addPart(int trackIndex, double start, double length
         return juce::Result::fail("Invalid track, part start or length.");
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+    if (trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
     edit->getUndoManager().beginNewTransaction("New MIDI part");
     auto added = te::insertMIDIClip(*tracks[trackIndex], "Part " + juce::String(static_cast<int>(parts().size()) + 1),
         edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(start + length) }));
@@ -4955,6 +5161,7 @@ juce::Result ProjectSession::addParts(const std::vector<PartSpec>& specs)
             return juce::Result::fail("Invalid track, part start or length.");
         if (!trackRole::acceptsClips(trackRole::read(tracks[spec.track]->state)))
             return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+        if (trackKind::isAudio(tracks[spec.track]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
     }
     edit->getUndoManager().beginNewTransaction("New MIDI parts");
     const auto count = static_cast<int>(parts().size());
@@ -4973,12 +5180,21 @@ juce::Result ProjectSession::addParts(const std::vector<PartSpec>& specs)
 }
 juce::Result ProjectSession::movePart(const juce::ValueTree& identity, int trackIndex, double start)
 {
+    if (auto* audio = findAudioPart(identity))
+    {
+        // D05: an audio part moves like one member of a group move.
+        const auto tracks = channelTracks(*edit);
+        const auto from = tracks.indexOf(dynamic_cast<te::AudioTrack*>(audio->getTrack()));
+        const auto beat = edit->tempoSequence.toBeats(audio->getPosition().getStart()).inBeats();
+        return moveParts({ identity }, trackIndex - from, start - beat);
+    }
     auto* target = findPart(identity);
     const auto tracks = channelTracks(*edit);
     if (!target || trackIndex < 0 || trackIndex >= tracks.size() || !validPartRange(*edit, start, clipBeats(*target)))
         return juce::Result::fail("Invalid track or part start.");
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+    if (trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
     const auto range = edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start),
         te::BeatPosition::fromBeats(start + clipBeats(*target)) });
     if (target->getPosition().time == range && target->getTrack() == tracks[trackIndex]) return juce::Result::ok();
@@ -4995,6 +5211,25 @@ juce::Result ProjectSession::movePart(const juce::ValueTree& identity, int track
 }
 juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double length)
 {
+    if (auto* audio = findAudioPart(identity))
+    {
+        // D05: the end moves in time; it never passes the end of the file (nor grows while it is missing). D71: the
+        // file's end in the part's stretched time.
+        const auto position = audio->getPosition();
+        const auto startBeat = edit->tempoSequence.toBeats(position.getStart()).inBeats();
+        if (!validPartRange(*edit, startBeat, length)) return juce::Result::fail("Invalid part length.");
+        auto end = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat + length));
+        const auto missing = mediaMissing(audio->state[te::IDs::source].toString());
+        const auto fileEnd = missing ? position.getEnd() : position.getStart() - position.getOffset() + audio->getMaximumLength();
+        end = std::min(end, std::max(fileEnd, missing ? position.getEnd() : position.getStart() + te::TimeDuration::fromSeconds(0.01)));
+        end = std::max(end, position.getStart() + te::TimeDuration::fromSeconds(0.01));
+        if (std::abs((end - position.getEnd()).inSeconds()) < 1.0e-9) return juce::Result::ok();
+        edit->getUndoManager().beginNewTransaction("Resize audio part");
+        audio->setPosition({ { position.getStart(), end }, position.getOffset() });
+        reconcileCrossfades(); // D70
+        modified = true;
+        return juce::Result::ok();
+    }
     auto* target = findPart(identity);
     if (!target) return juce::Result::fail("Part no longer exists.");
     const auto start = edit->tempoSequence.toBeats(target->getPosition().time.getStart()).inBeats();
@@ -5032,6 +5267,14 @@ juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double 
 }
 juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
 {
+    if (auto* audio = findAudioPart(identity))
+    {
+        partClipboard = te::ClipCopy::fromClipboardState(araCopyState(*audio), false); // D87: with its ARA edits
+        audioClipboardFile = projectPackage::resolve(mediaRoot(), audio->state[te::IDs::source].toString());
+        articulationClipboard.reset();
+        clipboardLength = clipBeats(*audio);
+        return juce::Result::ok();
+    }
     auto* source = findPart(identity);
     if (!source) return juce::Result::fail("Part no longer exists.");
     partClipboard = te::ClipCopy::fromClip(*source);
@@ -5047,6 +5290,29 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
         return juce::Result::fail("Copy a part and choose a valid track and position.");
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
+    // D05: an audio part pastes with its length in seconds, onto audio and MIDI tracks alike.
+    const bool audioCopy = partClipboard->getState().hasType(te::IDs::AUDIOCLIP);
+    if (!audioCopy && trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
+    if (audioCopy)
+    {
+        // The copy names its file relative to its own project: another document would resolve it elsewhere.
+        if (projectPackage::resolve(mediaRoot(), partClipboard->getState()[te::IDs::source].toString()) != audioClipboardFile)
+            return juce::Result::fail("Paste an audio part in the project it was copied from; import its file here instead.");
+        edit->getUndoManager().beginNewTransaction("Paste audio part");
+        const auto copied = partClipboard->withNewItemID(*edit);
+        auto* added = te::insertClipCopy(*tracks[trackIndex], te::ClipCopy::fromClipboardState(copied.getState().createCopy(), copied.wasInLauncher()));
+        if (!added) return juce::Result::fail("Unable to paste the part.");
+        const auto seconds = te::TimeDuration::fromSeconds(static_cast<double>(partClipboard->getState()[te::IDs::length]));
+        const auto at = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(start));
+        added->setPosition({ { at, at + seconds }, added->getPosition().offset });
+        reconcileCrossfades(); // D70
+        reconcileAra(); // D87: a pasted ARA part is live at once
+        partSelection = { added->state };
+        clip = nullptr;
+        setActiveTrack(added->getTrack()->state);
+        modified = true;
+        return juce::Result::ok();
+    }
     if (articulationClipboard)
     {
         auto p = *articulationClipboard;
@@ -5069,6 +5335,25 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
 }
 juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
 {
+    if (auto* audio = findAudioPart(identity))
+    {
+        // D05: the copy starts where the part ends, in time.
+        const auto position = audio->getPosition();
+        if (position.getEnd() + position.getLength() > te::Edit::getMaximumEditEnd()) return juce::Result::fail("The copy exceeds the project limit.");
+        edit->getUndoManager().beginNewTransaction("Duplicate audio part");
+        const auto copied = te::ClipCopy::fromClipboardState(araCopyState(*audio), false).withNewItemID(*edit); // D87: with its ARA edits
+        auto* added = te::insertClipCopy(*audio->getClipTrack(), te::ClipCopy::fromClipboardState(copied.getState().createCopy(), copied.wasInLauncher()));
+        if (!added) return juce::Result::fail("Could not duplicate the part.");
+        added->setName(audio->getName() + " copy");
+        added->setPosition({ { position.getEnd(), position.getEnd() + position.getLength() }, position.getOffset() });
+        reconcileCrossfades(); // D70
+        reconcileAra(); // D87: the copy of an ARA part is live at once
+        partSelection = { added->state };
+        clip = nullptr;
+        setActiveTrack(added->getTrack()->state);
+        modified = true;
+        return juce::Result::ok();
+    }
     auto* source = findPart(identity);
     if (!source) return juce::Result::fail("Part not found.");
     const auto start = edit->tempoSequence.toBeats(source->getPosition().time.getEnd()).inBeats();
@@ -5094,10 +5379,12 @@ juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
 }
 juce::Result ProjectSession::deletePart(const juce::ValueTree& identity)
 {
-    auto* target = findPart(identity);
+    auto* target = findAnyPart(identity);
     if (!target) return juce::Result::fail("Part no longer exists.");
-    edit->getUndoManager().beginNewTransaction("Delete MIDI part");
+    edit->getUndoManager().beginNewTransaction(dynamic_cast<te::WaveAudioClip*>(target) ? "Delete audio part" : "Delete MIDI part");
+    const bool audio = dynamic_cast<te::WaveAudioClip*>(target) != nullptr;
     target->removeFromParent();
+    if (audio) reconcileCrossfades(); // D70: a crossfade with the deleted part ends
     restoreSelection();
     modified = true;
     return juce::Result::ok();
@@ -5105,11 +5392,11 @@ juce::Result ProjectSession::deletePart(const juce::ValueTree& identity)
 
 juce::Result ProjectSession::deleteParts(const std::vector<juce::ValueTree>& identities)
 {
-    std::vector<te::MidiClip*> targets;
+    std::vector<te::Clip*> targets;
     targets.reserve(identities.size());
     for (const auto& identity : identities)
     {
-        auto* found = findPart(identity);
+        auto* found = findAnyPart(identity);
         if (!found) return juce::Result::fail("Part no longer exists.");
         if (std::find(targets.begin(), targets.end(), found) != targets.end())
             return juce::Result::fail("Part no longer exists.");
@@ -5117,15 +5404,18 @@ juce::Result ProjectSession::deleteParts(const std::vector<juce::ValueTree>& ide
     }
     if (targets.empty()) return juce::Result::ok();
     // One transaction per erase stroke: a single undo brings the whole stroke back.
-    edit->getUndoManager().beginNewTransaction("Delete MIDI parts");
+    const bool anyAudio = std::any_of(targets.begin(), targets.end(), [](auto* t) { return dynamic_cast<te::WaveAudioClip*>(t) != nullptr; });
+    const bool anyMidi = std::any_of(targets.begin(), targets.end(), [](auto* t) { return dynamic_cast<te::MidiClip*>(t) != nullptr; });
+    edit->getUndoManager().beginNewTransaction(anyAudio && anyMidi ? "Delete parts" : anyAudio ? "Delete audio parts" : "Delete MIDI parts");
     for (auto* target : targets) target->removeFromParent();
+    if (anyAudio) reconcileCrossfades(); // D70
     restoreSelection();
     modified = true;
     return juce::Result::ok();
 }
 juce::Result ProjectSession::renamePart(const juce::ValueTree& identity, const juce::String& name)
 {
-    auto* target = findPart(identity);
+    auto* target = findAnyPart(identity);
     if (!target) return juce::Result::fail("Part no longer exists.");
     const auto trimmed = name.trim();
     if (trimmed.isEmpty()) return juce::Result::fail("Enter a part name.");
@@ -5138,7 +5428,7 @@ juce::Result ProjectSession::renamePart(const juce::ValueTree& identity, const j
 }
 juce::String ProjectSession::partName(const juce::ValueTree& identity) const
 {
-    if (auto* part = findPart(identity)) return part->getName();
+    if (auto* part = findAnyPart(identity)) return part->getName();
     return {};
 }
 
@@ -5762,15 +6052,24 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
 {
     struct Job { te::MidiClip* part; std::vector<double> cuts; };
     std::vector<Job> jobs;
+    struct AudioJob { te::WaveAudioClip* part; std::vector<double> cuts; };
+    std::vector<AudioJob> audioJobs;
     for (const auto& identity : identities)
     {
+        if (auto* audio = findAudioPart(identity))
+        {
+            const auto range = edit->tempoSequence.toBeats(audio->getPosition().time);
+            if (auto cuts = cutsInside(beats, range.getStart().inBeats(), range.getEnd().inBeats()); !cuts.empty())
+                audioJobs.push_back({ audio, std::move(cuts) });
+            continue;
+        }
         auto* part = findPart(identity);
         if (!part) return juce::Result::fail("Part no longer exists.");
         const auto start = partStartInBeats(*part);
         if (auto cuts = cutsInside(beats, start, start + clipBeats(*part)); !cuts.empty())
             jobs.push_back({ part, std::move(cuts) });
     }
-    if (jobs.empty()) return juce::Result::ok();
+    if (jobs.empty() && audioJobs.empty()) return juce::Result::ok();
     auto& history = edit->getUndoManager();
     std::vector<directions::Part> articulationPieces;
     for (const auto& job : jobs)
@@ -5785,7 +6084,21 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
         articulationPieces.push_back(directions::slice(original, from, original.end, edit->tempoSequence));
     }
     if (auto result = directions::preflight(*edit, articulationPieces); result.failed()) return result;
-    history.beginNewTransaction("Split MIDI parts");
+    history.beginNewTransaction(jobs.empty() ? "Split audio parts" : audioJobs.empty() ? "Split MIDI parts" : "Split parts");
+    // D05: Tracktion's split keeps each audio piece's offset into the file, so the pieces play as the whole did.
+    for (const auto& job : audioJobs)
+    {
+        // D87: every piece of an ARA part keeps the plugin's edits; Tracktion restores them from this capture.
+        if (auto* audio = dynamic_cast<te::AudioClipBase*>(job.part); audio != nullptr && audio->isUsingARA()) audio->captureARAStateToValueTree();
+        te::Clip* piece = job.part;
+        for (const auto cut : job.cuts)
+        {
+            piece = job.part->getClipTrack()->splitClip(*piece, edit->tempoSequence.toTime(te::BeatPosition::fromBeats(cut)));
+            if (!piece) return juce::Result::fail("Could not split the part.");
+        }
+    }
+    // D70: Tracktion gives the cut edges no fade; a crossfade at the outer edges stays with its piece.
+    if (!audioJobs.empty()) reconcileCrossfades();
     for (const auto& job : jobs)
     {
         auto* track = job.part->getClipTrack();
@@ -5837,6 +6150,7 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
                     }
         }
     }
+    if (!audioJobs.empty()) reconcileAra(); // D87: the pieces of an ARA part are live at once
     restoreSelection();
     modified = true;
     return juce::Result::ok();
@@ -5850,11 +6164,17 @@ bool ProjectSession::undo()
     endTrackStateGesture();
     stop();
     edit->getUndoManager().beginNewTransaction();
-    if (!edit->getUndoManager().undo()) return false;
+    {
+        // D87: an undone step may take a part out of ARA; its proxy must not outlive it in the playback graph.
+        const std::optional<AraGraphRelease> release = captureAraEdits() ? std::optional<AraGraphRelease>(std::in_place, *this) : std::nullopt;
+        if (!edit->getUndoManager().undo()) return false;
+        reconcileAra(); // restored ARA parts get their plugin and its edits back
+    }
     // Restored state can carry ordinal route numbers from another track order.
     reconcileRouting();
     reconnectRegionAutomation();
     restoreSelection();
+    resumeWarpRenders(); // D73: a part's source follows its restored warp markers
     stop();
     // D90: restored loop locators reach the transport now, not only at the next play.
     if (loopEnabled) applyLoopRange();
@@ -5873,10 +6193,15 @@ bool ProjectSession::redo()
     endTrackStateGesture();
     cancelInstrumentLoad();
     stop();
-    if (!edit->getUndoManager().redo()) return false;
+    {
+        const std::optional<AraGraphRelease> release = captureAraEdits() ? std::optional<AraGraphRelease>(std::in_place, *this) : std::nullopt;
+        if (!edit->getUndoManager().redo()) return false;
+        reconcileAra();
+    }
     reconcileRouting();
     reconnectRegionAutomation();
     restoreSelection();
+    resumeWarpRenders(); // D73: a part's source follows its restored warp markers
     stop();
     // D90: restored loop locators reach the transport now, not only at the next play.
     if (loopEnabled) applyLoopRange();
@@ -5893,6 +6218,7 @@ bool ProjectSession::canRedo() const { return edit->getUndoManager().canRedo(); 
 
 juce::Result ProjectSession::save(const juce::File& file)
 {
+    if (audioImportJob) return juce::Result::fail("Wait for the audio import to finish, or cancel it, before saving.");
     endTrackStateGesture();
     releaseHeldAutomation(); // D61: a hand hold's bypass is never saved
     stop();
@@ -5914,6 +6240,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerArrangementZoom", viewZoomState.arrangementPixelsPerBeat, nullptr);
     edit->state.setProperty("composerRollZoom", viewZoomState.rollPixelsPerQuarter, nullptr);
     edit->state.setProperty("composerRollRowHeight", viewZoomState.rollRowHeight, nullptr);
+    edit->state.setProperty("composerWaveformZoom", waveformZoomState, nullptr);
     const auto& fits = arrangementFitsState;
     const ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) edit->state.setProperty(fitProperties[i], fitText(*fitSlots[i]), nullptr);
@@ -5950,12 +6277,15 @@ juce::Result ProjectSession::save(const juce::File& file)
     if (activeTrack.isValid())
         edit->state.setProperty("composerSelectedTrack", te::EditItemID::fromID(activeTrack).toString(), nullptr);
     else edit->state.removeProperty("composerSelectedTrack", nullptr);
-    juce::TemporaryFile temporary(file);
-    if (!te::EditFileOperations(*edit).writeToFile(temporary.getFile(), false)
-        || !temporary.overwriteTargetFileWithTemporary())
-        return juce::Result::fail("Save failed. The previous document is still available.");
-    edit->editFileRetriever = [file] { return file; };
+    // D05: the document is a package; a legacy flat file becomes one, its original kept as -legacy.
+    const auto previousRoot = mediaRoot();
+    if (auto result = projectPackage::save(file, previousRoot,
+            [this](const juce::File& xml) { return te::EditFileOperations(*edit).writeToFile(xml, false); });
+        result.failed())
+        return result;
+    edit->editFileRetriever = [xml = projectPackage::editFile(file)] { return xml; };
     documentFile = file;
+    adoptMediaRoot(previousRoot);
     rememberDocument(file);
     edit->resetChangedStatus();
     modified = false;
@@ -5971,7 +6301,10 @@ juce::Result ProjectSession::open(const juce::File& file)
     juce::ValueTree state;
     if (auto result = readDocument(file, state); result.failed()) return result;
     te::Edit::Options options { *engine, state, te::ProjectItemID::createNewID(te::ProjectID {}) };
-    options.editFileRetriever = [file] { return file; };
+    options.editFileRetriever = [xml = projectPackage::editFile(file)] { return xml; };
+    // D05: while the Edit builds, media resolves inside the package being opened.
+    options.filePathResolver = [root = projectPackage::isPackage(file) ? file : juce::File()](const juce::String& stored)
+    { return projectPackage::resolve(root, stored); };
     return adoptOpened(te::Edit::createEdit(std::move(options)), file);
 }
 
@@ -5982,7 +6315,10 @@ std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::Fi
     juce::ValueTree state;
     if (auto result = readDocument(file, state); result.failed()) { done(result); return {}; }
     te::Edit::Options options { *engine, state, te::ProjectItemID::createNewID(te::ProjectID {}) };
-    options.editFileRetriever = [file] { return file; };
+    options.editFileRetriever = [xml = projectPackage::editFile(file)] { return xml; };
+    // D05: while the Edit builds, media resolves inside the package being opened.
+    options.filePathResolver = [root = projectPackage::isPackage(file) ? file : juce::File()](const juce::String& stored)
+    { return projectPackage::resolve(root, stored); };
     const std::weak_ptr<int> alive = lifetime;
     auto pending = std::make_shared<PendingOpen>();
     pendingOpen = pending;
@@ -6005,7 +6341,7 @@ std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::Fi
 juce::Result ProjectSession::readDocument(const juce::File& file, juce::ValueTree& state)
 {
     std::unique_ptr<juce::XmlElement> xml;
-    if (const auto result = documentXml::read(file, xml); result.failed()) return result;
+    if (const auto result = documentXml::read(projectPackage::editFile(file), xml); result.failed()) return result;
     if (!xml || !xml->hasTagName("EDIT")
         || !juce::isPositiveAndNotGreaterThan(xml->getIntAttribute("composerSchemaVersion"), 3))
         return juce::Result::fail("Unrecognised format. Open a Composer document, version 1, 2 or 3.");
@@ -6083,7 +6419,12 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
     midiPreviewState.reset(); // D102: the preview's undo hold belongs to the old edit
+    cancelAudioImport(); // D05: an import belongs to the old document
+    forgetUntitledMedia();
     edit = std::move(candidate);
+    installMediaResolver(*edit);
+    adoptCrossfades(*edit); // D70: older overlaps keep summing
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -6094,6 +6435,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     // import-time conversion, so the master cannot be undone away while routes point at it.
     masterCreated = ensureMasterTrack();
     ensureBusReturns();
+    assignTrackKinds();
     dropMacroModulations();
     // D45: markers without a lane of this document (an edit made elsewhere) join the first lane,
     // created when there is none; like the master, this is an import-time conversion.
@@ -6117,6 +6459,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     // F03: the view state saved with the document comes back: selected part, editor panel, play mode.
     restoreDocumentViewState();
     documentFile = file;
+    reconcileAra(); // D87: ARA parts whose plugin is not here play their original file (after the media root is known)
     rememberDocument(file);
     reconcileRouting();
     updateAudioInputs();
@@ -6295,7 +6638,12 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
     midiPreviewState.reset(); // D102: the preview's undo hold belongs to the old edit
+    cancelAudioImport(); // D05: an import belongs to the old document
+    forgetUntitledMedia();
     edit = std::move(candidate);
+    installMediaResolver(*edit);
+    adoptCrossfades(*edit); // D70: older overlaps keep summing
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -7882,6 +8230,8 @@ juce::Result ProjectSession::loadTrackPreset(const juce::ValueTree& preset, int 
         preceding = track->state;
         inserted.push_back(track);
     }
+    // D100: a preset saved before track kinds follows the open-time rule (its tracks carry no parts).
+    assignTrackKinds();
     const auto byID = [&inserted](const juce::String& id) -> te::AudioTrack*
     {
         for (auto* track : inserted) if (track->itemID.toString() == id) return track;
@@ -7969,7 +8319,7 @@ void ProjectSession::placeNewChannel(te::AudioTrack& track, int beforeTrackIndex
     reconcileRouting();
 }
 
-// D94: a rack template or preset dropped on empty space: a new Audio/MIDI track named after it holding the rack.
+// D94: a rack template or preset dropped on empty space: a new MIDI track named after it holding the rack.
 juce::Result ProjectSession::addTrackWithRack(const juce::ValueTree& preset, const juce::String& name, int beforeTrackIndex,
                                               const juce::String& folderID, juce::String* created)
 {

@@ -101,7 +101,7 @@ void ChordLane::showPlayViaMenu()
     std::vector<juce::ValueTree> tracks;
     const auto names = session.trackNames();
     for (int i = 0; i < names.size(); ++i)
-        if (const auto track = session.trackIdentity(i); session.role(track) == ProjectSession::TrackRole::hybrid)
+        if (const auto track = session.trackIdentity(i); trackKind::isMidi(track)) // D100: chords play through MIDI tracks
         {
             if (tracks.empty()) menu.addSeparator();
             tracks.push_back(track);
@@ -170,11 +170,12 @@ void ChordLane::setScale(double pixelsPerBeat)
     scale = pixelsPerBeat;
     repaint();
 }
-void ChordLane::setView(int width, int x)
+void ChordLane::setView(int width, int x, double offset)
 {
-    if (labelWidth == width && viewX == x) return;
+    if (labelWidth == width && viewX == x && axisOffset == offset) return;
     labelWidth = width;
     viewX = x;
+    axisOffset = offset;
     layoutPlayVia();
     repaint();
 }

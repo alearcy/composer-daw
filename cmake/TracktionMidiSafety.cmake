@@ -104,6 +104,10 @@ composer_replace_unique(builder "${after}"
     "${after}\n    node = makeNode<ComposerTrackMidiGate> (at, *composerMuteState, std::move (node), true);")
 composer_replace_unique(builder "                if ((in->isLivePlayEnabled (track) || in->getInputDevice().isTrackDevice()) && in->getTargets().contains (track.itemID))"
     "                if (composer::audioInputMatches (*in, track) && (in->isLivePlayEnabled (track) || in->getInputDevice().isTrackDevice()) && in->getTargets().contains (track.itemID))")
+# D106: a mono input is heard and metered on both sides of the track; WaveInputDeviceNode copies its last
+# channel into the extra ones. The recorded file keeps the device's own channel count.
+composer_replace_unique(builder "        return makeNode<WaveInputDeviceNode> (inputDeviceInstance, *waveDevice,\n                                              waveDevice->getChannelSet());"
+    "        return makeNode<WaveInputDeviceNode> (inputDeviceInstance, *waveDevice,\n                                              waveDevice->getChannelSet().size() == 1 ? juce::AudioChannelSet::stereo()\n                                                                                      : waveDevice->getChannelSet());")
 # D59.3b: the clip feed of an Articulation Split reads the track's clips early (Source/ClipAdvanceNode.h).
 composer_replace_unique(builder "    std::unique_ptr<Node> node = createClipsNode (at, *clipsMuteState, params);"
     "    const auto* composerClipsMute = clipsMuteState.get();\n    std::unique_ptr<Node> node = createClipsNode (at, *clipsMuteState, params);")
@@ -117,6 +121,15 @@ composer_replace_unique(builder "    node = makeNode<RackInstanceNode> (rackInst
 # Count-in: each output device's mix is silent before the start position; the click is summed in after it.
 composer_replace_unique(builder "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));"
     "            node = EditNodeBuilder::insertOptionalLastStageNode (std::move (node));\n            if (! edit.getIsPreviewEdit())\n                node = makeNode<ComposerCountInGate> (std::move (node), params.processState, params.sampleRate);")
+# D100: on a MIDI track with audio parts, the track input's audio bypasses the Plugin slot and joins its
+# output, latency balanced by the SummingNode, before the first insert (Source/TrackKindNodes.h).
+composer_replace_unique(builder "    for (auto p : list)\n    {\n        if (! params.forRendering && p->isFrozen())\n            continue;\n"
+    "    auto* composerBypassSlot = composerAudioPartBypassSlot (list);\n    Node* composerAudioParts = nullptr;\n\n    for (auto p : list)\n    {\n        if (! params.forRendering && p->isFrozen())\n            continue;\n\n        if (p == composerBypassSlot && node != nullptr)\n        {\n            composerAudioParts = node.get();\n            node = makeNode<ComposerSlotMidiOnlyNode> (std::move (node));\n        }\n")
+composer_replace_unique(builder "            node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);\n        }\n    }\n\n    return node;\n}"
+    "            node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);\n        }\n\n        if (composerAudioParts != nullptr)\n        {\n            auto composerSum = std::make_unique<SummingNode>();\n            composerSum->addInput (std::move (node));\n            composerSum->addInput (makeNode<ComposerAudioPartTapNode> (*composerAudioParts));\n            node = std::move (composerSum);\n            composerAudioParts = nullptr;\n        }\n    }\n\n    return node;\n}")
+# D70: the anti-click fade of Settings › Editing on every audio part edge without a fade (Source/AudioFades.h).
+composer_replace_unique(builder "    auto fIn = clip.getFadeIn();\n    auto fOut = clip.getFadeOut();"
+    "    auto fIn = composer::audioFades::played (clip.getFadeIn());\n    auto fOut = composer::audioFades::played (clip.getFadeOut());")
 file(WRITE "${_te_generated}/ComposerEditNodeBuilder.cpp" "${builder}")
 file(READ "${_te_module}/playback/graph/tracktion_PluginNode.cpp" pluginNode)
 composer_replace_unique(pluginNode "            // Process the plugin"
@@ -184,7 +197,7 @@ composer_replace_unique(playback "#include \"playback/graph/tracktion_MidiNode.c
 composer_replace_unique(playback "#include \"playback/graph/tracktion_LoopingMidiNode.cpp\""
     "#include \"${_te_generated}/ComposerLoopingMidiNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_EditNodeBuilder.cpp\""
-    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
+    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackKindNodes.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioFades.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_PluginNode.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/RackPerformanceNodes.h\"\n#include \"${_te_generated}/ComposerPluginNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_RackNode.cpp\""
@@ -192,6 +205,38 @@ composer_replace_unique(playback "#include \"playback/graph/tracktion_RackNode.c
 # D65: read access to the retrospective MIDI buffer, whose type is private to this TU.
 composer_replace_unique(playback "#include \"playback/devices/tracktion_MidiInputDevice.cpp\""
     "#include \"playback/devices/tracktion_MidiInputDevice.cpp\"\n#include \"${CMAKE_SOURCE_DIR}/Source/RetrospectiveCapture.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/RetrospectiveBufferAccess.inl\"")
+# D106: audio recording hands its blocks to Source/AudioRecordQueue.h. The audio callback copies into a
+# preallocated pool and never waits; overflow, a failed write and a full disk raise one stop reason that the
+# session polls (it stops and keeps what was recorded), instead of Tracktion's growing queue and warning.
+file(READ "${_te_module}/playback/devices/tracktion_WaveInputDevice.cpp" waveInput)
+composer_replace_unique(waveInput "        TransportControl::stopAllTransports (engine, false, false);\n        engine.getUIBehaviour().showWarningMessage (TRANS(\"Recording error - disk space is getting dangerously low!\"));"
+    "        ::composer::recording::Queue::instance().raise (::composer::recording::Stop::diskFull);")
+composer_replace_unique(waveInput "class WaveInputDeviceInstance  : public InputDeviceInstance\n{"
+    "static bool composerWriteRecordedBlock (void* writer, void* thumbnail, juce::AudioBuffer<float>& block)\n{\n    const bool written = static_cast<AudioFileWriter*> (writer)->appendBuffer (block, block.getNumSamples());\n    if (thumbnail != nullptr)\n        static_cast<RecordingThumbnailManager::Thumbnail*> (thumbnail)->addBlock (block, 0, block.getNumSamples());\n    return written;\n}\n\nclass WaveInputDeviceInstance  : public InputDeviceInstance\n{")
+composer_replace_unique(waveInput "          inputBuffer (1, 128)"
+    "          inputBuffer (::composer::recording::Queue::maxChannels, 8192)")
+composer_replace_unique(waveInput "        inputBuffer.setSize (channelSet.size(), numSamples);"
+    "        inputBuffer.setSize (channelSet.size(), numSamples, false, false, true);")
+composer_replace_unique(waveInput "              editPlaybackContext (epc), file (f)\n        {}"
+    "              editPlaybackContext (epc), file (f)\n        {\n            ::composer::recording::Queue::instance().setWriteFunction (&composerWriteRecordedBlock);\n        }")
+composer_replace_unique(waveInput "        void addBlockToRecord (const juce::AudioBuffer<float>& buffer, int start, int numSamples)\n        {\n            if (isWaitingToClose.load (std::memory_order_acquire))\n                return;\n\n            std::scoped_lock sl (fileWriterLock);\n\n            if (fileWriter != nullptr)\n                engine.getWaveInputRecordingThread().addBlockToRecord (*fileWriter, buffer,\n                                                                       start, numSamples, thumbnail);\n        }"
+    "        void addBlockToRecord (const juce::AudioBuffer<float>& buffer, int start, int numSamples)\n        {\n            composerQueue (buffer.getArrayOfReadPointers(), buffer.getNumChannels(), start, numSamples);\n        }\n\n        void addSilenceToRecord (int numChannels, int numSamples)\n        {\n            composerQueue (nullptr, numChannels, 0, numSamples);\n        }\n\n        void composerQueue (const float* const* channels, int numChannels, int start, int numSamples)\n        {\n            if (isWaitingToClose.load (std::memory_order_acquire))\n                return;\n\n            std::unique_lock sl (fileWriterLock, std::try_to_lock);\n\n            if (! sl.owns_lock())\n            {\n                if (! isWaitingToClose.load (std::memory_order_acquire))\n                    ::composer::recording::Queue::instance().raise (::composer::recording::Stop::overflow);\n                return;\n            }\n\n            if (fileWriter != nullptr)\n                ::composer::recording::Queue::instance().push (fileWriter.get(), thumbnail.get(), channels, numChannels, start, numSamples);\n        }")
+composer_replace_unique(waveInput "                engine.getWaveInputRecordingThread().waitForWriterToFinish (*extractedFileWriter);"
+    "                ::composer::recording::Queue::instance().drain();")
+composer_replace_unique(waveInput "                        AudioScratchBuffer silence (inputBuffer.getNumChannels(), -adjustSamples);\n                        silence.buffer.clear();\n\n                        recordingContext->addBlockToRecord (silence.buffer, 0, silence.buffer.getNumSamples());"
+    "                        recordingContext->addSilenceToRecord (inputBuffer.getNumChannels(), -adjustSamples);")
+composer_replace_unique(waveInput "            const auto blockStart = context.globalStreamTimeToEditTimeUnlooped (streamTime);\n            const std::shared_lock sl (contextLock);"
+    "            const auto blockStart = context.globalStreamTimeToEditTimeUnlooped (streamTime);\n            std::shared_lock sl (contextLock, std::try_to_lock);\n\n            // The message thread holds this lock only to add or remove a context: once one is writing,\n            // a block it cannot reach is lost, so the take stops there.\n            if (! sl.owns_lock())\n            {\n                if (composerWriting.load (std::memory_order_acquire))\n                    ::composer::recording::Queue::instance().raise (::composer::recording::Stop::overflow);\n                return;\n            }")
+composer_replace_unique(waveInput "                        recordingContext->firstRecCallback = false;"
+    "                        recordingContext->firstRecCallback = false;\n                        composerWriting.store (true, std::memory_order_release);")
+composer_replace_unique(waveInput "            recContext->stopRecording();\n        }\n    }\n\n    tl::expected<Clip::Array, juce::String> stopRecording (StopRecordingParameters params) override"
+    "            recContext->stopRecording();\n        }\n\n        composerWriting.store (false, std::memory_order_release);\n    }\n\n    tl::expected<Clip::Array, juce::String> stopRecording (StopRecordingParameters params) override")
+composer_replace_unique(waveInput "    juce::AudioBuffer<float> inputBuffer;\n"
+    "    juce::AudioBuffer<float> inputBuffer;\n    std::atomic<bool> composerWriting { false };\n")
+composer_write_if_changed("${_te_generated}/ComposerWaveInputDevice.cpp" "${waveInput}")
+composer_replace_unique(playback "#include \"playback/devices/tracktion_WaveInputDevice.cpp\""
+    "#include \"${CMAKE_SOURCE_DIR}/Source/AudioRecordQueue.h\"\n#include \"${_te_generated}/ComposerWaveInputDevice.cpp\"")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_te_module}/playback/devices/tracktion_WaveInputDevice.cpp")
 file(WRITE "${_te_generated}/ComposerTracktionPlayback.cpp" "${playback}")
 file(READ "${_te_module}/plugins/external/tracktion_ExternalPlugin.cpp" external)
 composer_replace_unique(external "    static constexpr int lowChannel = 2, highChannel = 16;"
@@ -321,3 +366,6 @@ foreach(module tracktion_graph tracktion_engine)
     endforeach()
     set_property(TARGET ${module} PROPERTY INTERFACE_SOURCES "${mirroredSources}")
 endforeach()
+# D71: Signalsmith Stretch renders a stretched audio part's proxy off the audio thread. Unoptimised (Debug) it is
+# several times slower than the audio it prepares, so its translation unit is always built optimised.
+set_source_files_properties("${_te_generated}/D63-tracktion_engine_timestretch.cpp" PROPERTIES COMPILE_OPTIONS "-O3")

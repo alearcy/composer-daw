@@ -6,6 +6,7 @@ status: mixed
 source: [Source/Arrangement.cpp (Controls::resized, ~line 289)]
 components: [mute-solo, track-state-button, chip, automation-mode-chip, slot-button, level-meter, hierarchy-rail, text-field, selection-edge]
 snapshot: snapshots/track-header.png
+snapshots: [snapshots/track-kinds-headers.png]
 ---
 
 # Track header
@@ -19,7 +20,9 @@ FX return and master rows. It stays fixed during horizontal scroll.
   with one [rail](../components/hierarchy-rail.md) per enclosing folder; nested rows step right
   12 pixels per depth as a whole.
 - Name ([inline rename](../components/text-field.md) on double-click), 13 px at full density,
-  11 px compact. Folder rows add a chevron and folder glyph, name on the top line, subtitle under it.
+  11 px compact. D100: on MIDI and audio tracks the kind glyph (`trackMidi`, `trackAudio`, in
+  `secondary`, never a lamp) leads the name, 14 px on rows of 70 and taller, 12 px otherwise, 6 px
+  before the name (`snapshots/track-kinds-headers.png`). Folder rows add a chevron and folder glyph, name on the top line, subtitle under it.
 - Controls, right to left before the meter: Solo, Mute (MONO on master), monitor, arm, the
   automation mode chip, A n, T n, ◆N, inline notes (see Layout). No overflow button: since UI10
   Fix 6 the row's context menu holds every track action. Input, Output and FX route slots on large rows; their menus and pickers open beside the slot
@@ -51,7 +54,12 @@ Columns leave whole from the end of the order as the list's header narrows (mode
 T n 360, ◆N 400, notes 440) while the name keeps 72 pixels; nested rows use the list's width, so the
 indent never removes a column. Targets are 20 pixels on every D18 height, centred on the name line
 (the name line is 22 pixels on rows of 70 and taller, the whole row otherwise). Large rows add the
-route slots (In, Out, FX) on a second line. Folders show M, S and A n; routing rows no arm, monitor,
+route slots on a second line: a MIDI track's `In: MIDI <input>`, `Out:` and `Plugin: <instrument>`
+(the Plugin slot); an audio track's `In: <audio input>`, `Out:` and `FX: <inserts>` (D100). Each track
+has one monitor button: MIDI monitoring on a MIDI track, audio monitoring on an audio track (lit while
+monitoring, `A!` badge when its input is unavailable). An audio track shows no notes glyph and no T n;
+its arm stays in its column and arms it for audio recording (D106): audio tracks arm independently, any number at
+once, while a MIDI arm replaces the previous MIDI arm only; a recording track squares its target. Folders show M, S and A n; routing rows no arm, monitor,
 notes or T n; the master shows MONO across the arm and monitor columns, M, the mode and A n. The
 default header column is 320 pixels (user decision, 2026-11-11). Hidden controls stay in the
 track context menu as the same commands.
@@ -59,11 +67,18 @@ track context menu as the same commands.
 ## Context menu (UI10 Fix 6)
 Right-click on a header (or a mixer strip) opens one menu, `Arrangement::trackMenu`, in sections:
 the track's name (Rename, Track Height ▸, colours); **Play and Record** (Mute, Solo or MONO on the
-master, Record Enable and MIDI Monitoring on MIDI tracks, Record Mode ▸, take lanes, New Take);
-**Input** on MIDI tracks (MIDI Input…, Audio Input…, Audio Input Monitoring, Configure Audio Input
-Groups…); **Routing** (FX 1 (VI), Audio Effects…, Sends…, Output…, Audio Interface Output… on MIDI
-tracks, Route to New Bus, Send to New FX Track; the master only its effects and output);
-**Editing** (Inline Note Editing, Inline Velocity Lane); **Organise** (preset, hide, pin, folders);
+master; Record Enable, MIDI Monitoring, Record Mode ▸, take lanes and New Take on MIDI tracks; Record
+Enable and Audio Monitoring on audio tracks); **Input** (MIDI Input… on MIDI tracks;
+Audio Input… and Configure Audio Input Groups… on audio tracks); **Routing** (Plugin… on MIDI tracks,
+Audio Effects…, Sends…, Output…, Audio Interface Output… on MIDI and audio tracks, Route to New Bus,
+Send to New FX Track; the master only its effects and output); **Editing** on MIDI tracks (Inline
+Note Editing, Inline Velocity Lane); **Organise** (preset, hide, pin, folders);
 then Delete Track in `danger` (never on the master). On/off entries carry a tick, every entry is a
-registry command with its live shortcut. Audio input monitoring shows as the monitor glyph's badge
-(see [track state button](../components/track-state-button.md)).
+registry command with its live shortcut (see [track state button](../components/track-state-button.md)).
+
+## Empty space (D100)
+Below the last track row: double-click creates a MIDI track, Cmd+click an audio track, right-click
+opens the creation menu at the pointer (New MIDI Track, New Audio Track, separator, New FX Track,
+New Bus Track, New Folder (groups the selection), separator, Add Multiple Tracks…), each a registry
+command with its live binding. The mixer bank's empty space takes the same three gestures; the
+FX/bus dock takes none.

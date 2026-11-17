@@ -88,7 +88,7 @@ juce::Result ProjectSession::setLowLatencyAutomatic(bool automatic)
 }
 juce::Result ProjectSession::setLowLatencyEnabled(bool enabled)
 {
-    if (lowLatencyAuto) return juce::Result::fail("Automatic mode follows the armed track. Choose Manual in Audio settings to toggle it.");
+    if (lowLatencyAuto) return juce::Result::fail("Automatic mode follows recording. Choose Manual in Audio settings to toggle it.");
     if (isRecording()) return juce::Result::fail("Stop recording before changing the audio buffer.");
     lowLatencyError.clear(); failedLatencyBuffer = 0;
     const auto previous = lowLatencyManual;
@@ -129,7 +129,7 @@ juce::Result ProjectSession::updateLowLatency()
         lowLatencyActive = false; normalBuffer = 0; lowLatencyDevice = key;
         lowLatencyError.clear(); failedLatencyBuffer = 0;
     }
-    const bool wanted = lowLatencyAuto ? armedTrackIdentity().isValid() : lowLatencyManual;
+    const bool wanted = lowLatencyAuto ? lowLatencyTake : lowLatencyManual;
     const auto buffers = device->getAvailableBufferSizes();
     if (buffers.isEmpty()) return juce::Result::fail("Audio device reports no supported buffer sizes.");
     int requested = lowLatencyBuffer;

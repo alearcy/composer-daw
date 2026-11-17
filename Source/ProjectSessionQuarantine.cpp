@@ -100,7 +100,14 @@ juce::Result ProjectSession::quarantinePlugin(const juce::String& pluginIdentifi
     visitHosted(*edit, [this](te::AudioTrack* track) { return instrumentSlot(track); },
         [&](te::ExternalPlugin& plugin, const juce::String&)
         { if (plugin.getIdentifierString() == pluginIdentifier) slots.push_back(&plugin); });
-    if (slots.empty()) return juce::Result::fail("The plugin is not in this project.");
+    // D87: an ARA plugin lives in no slot; its parts use it.
+    juce::PluginDescription araUse;
+    for (auto* track : channelTracks(*edit))
+        for (auto* item : track->getClips())
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item); wave != nullptr && wave->isUsingARA()
+                && wave->araPluginDescription.get().createIdentifierString() == pluginIdentifier)
+                araUse = wave->araPluginDescription.get();
+    if (slots.empty() && araUse.name.isEmpty()) return juce::Result::fail("The plugin is not in this project.");
     stop();
     // Tracktion's forceFullReinitialise dereferences the instance of a plugin it once prepared, so the
     // instances go with no graph holding them: an initialise without an instance clears that mark.
@@ -117,7 +124,8 @@ juce::Result ProjectSession::quarantinePlugin(const juce::String& pluginIdentifi
         plugin->windowState->closeWindowExplicitly();
         plugin->flushPluginStateToValueTree();
     }
-    quarantine->add({ pluginIdentifier, slots.front()->desc.name, slots.front()->desc.pluginFormatName,
+    const auto& named = slots.empty() ? araUse : slots.front()->desc;
+    quarantine->add({ pluginIdentifier, named.name, named.pluginFormatName,
                       PluginQuarantine::byHand, juce::Time::getCurrentTime() });
     auto& device = engine->getDeviceManager();
     for (auto& plugin : slots)
@@ -127,6 +135,7 @@ juce::Result ProjectSession::quarantinePlugin(const juce::String& pluginIdentifi
         plugin->baseClassDeinitialise();
         plugin->setProcessingEnabled(true); // disabled now: no instance is created
     }
+    reconcileAra(); // D87: its ARA parts play their original file
     edit->getTransport().ensureContextAllocated();
     edit->restartPlayback();
     return juce::Result::ok();
@@ -139,6 +148,7 @@ juce::Result ProjectSession::releaseQuarantinedPlugin(const juce::String& plugin
         [&](te::ExternalPlugin& plugin, const juce::String&)
         { if (plugin.getIdentifierString() == pluginIdentifier && plugin.getAudioPluginInstance() == nullptr) plugin.forceFullReinitialise(); });
     quarantine->settle();
+    reconcileAra(); // D87: its ARA parts are live again
     edit->restartPlayback();
     return quarantine->contains(pluginIdentifier)
         ? juce::Result::fail(pluginDisplayName(pluginIdentifier) + " failed to load again and stays quarantined.")
@@ -169,6 +179,7 @@ juce::Result ProjectSession::retryQuarantinedPlugin(const juce::String& pluginId
         [&](te::ExternalPlugin& plugin, const juce::String&)
         { if (plugin.getIdentifierString() == pluginIdentifier && plugin.getAudioPluginInstance() == nullptr) plugin.forceFullReinitialise(); });
     quarantine->settle();
+    reconcileAra();
     edit->restartPlayback();
     return juce::Result::ok();
 }

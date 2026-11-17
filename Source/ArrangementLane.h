@@ -13,7 +13,8 @@ public:
     static constexpr int height = 24;
     ArrangementLane(ProjectSession&, double pixelsPerBeat);
     int totalHeight() const { return session.arrangementTrackShown() ? height : 0; }
-    void setView(int labelWidth, int viewX);
+    // D105: axisOffset is the arrangement axis window's left edge in whole-arrangement pixels.
+    void setView(int labelWidth, int viewX, double axisOffset = 0);
     void setScale(double pixelsPerBeat);
     void setPlayhead(double beat);
     void refresh();
@@ -49,8 +50,8 @@ public:
 private:
     friend struct ArrangementStateChecks;
     enum class Gesture { none, create, move, resizeStart, resizeEnd };
-    float xOf(double beat) const { return static_cast<float>(labelWidth + beat * scale); }
-    double beatOf(float x) const { return (x - labelWidth) / scale; }
+    float xOf(double beat) const { return static_cast<float>(labelWidth + beat * scale - axisOffset); }
+    double beatOf(float x) const { return (x - labelWidth + axisOffset) / scale; }
     double snap(double beat, bool bypass) const { return std::max(0.0, bypass ? beat : session.snapToGrid(beat, scale)); }
     std::optional<arrangementTrack::Block> blockAt(float x) const;
     Gesture edgeAt(const arrangementTrack::Block&, float x) const;
@@ -78,6 +79,7 @@ private:
     ProjectSession& session;
     double scale = 18, playheadBeat = 0;
     int labelWidth = 130, viewX = 0, selected = 0;
+    double axisOffset = 0;
     Gesture gesture = Gesture::none;
     arrangementTrack::Block ghost, original;
     bool copying = false;

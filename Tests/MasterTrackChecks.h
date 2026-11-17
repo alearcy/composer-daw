@@ -89,8 +89,7 @@ static void checkMasterTrack(const juce::File& directory)
         && trackRole::label(session.role(master)) == "MASTER",
         "The master role and label come from the Tracktion track state");
     require(trackRole::isPinned(session.role(master)) && !trackRole::acceptsSends(session.role(master))
-        && !trackRole::acceptsClips(session.role(master)) && !trackRole::acceptsInstrument(session.role(master))
-        && !trackRole::acceptsMidiRoute(session.role(master)),
+        && !trackRole::acceptsClips(session.role(master)) && !trackKind::isMidi(master) && !trackKind::isAudio(master),
         "The master accepts no clips, instrument, MIDI route or sends");
     require(session.trackName(master) == ProjectSession::masterTrackName, "The master keeps its name");
     auto* masterTrack = masterTrackOf(session);
@@ -209,13 +208,13 @@ static void checkMasterTrack(const juce::File& directory)
     require(session.pluginWarnings().isEmpty(), "A master document reopens without routing warnings");
 
     // A document saved before D29 has no master: remove it from the XML and reopen it.
-    auto xml = juce::XmlDocument::parse(file);
+    auto xml = juce::XmlDocument::parse(projectPackage::editFile(file));
     require(xml != nullptr, "Parse the master document");
     for (int i = xml->getNumChildElements(); --i >= 0;)
         if (auto* child = xml->getChildElement(i); child->hasTagName("TRACK")
             && child->getStringAttribute("composerTrackRole") == trackRole::masterValue)
             xml->removeChildElement(child, true);
-    const auto legacy = directory.getChildFile("Legacy.composer");
+    const auto legacy = directory.getChildFile("LegacyWithoutMaster.composer");
     require(xml->writeTo(legacy), "Write a legacy document without a master");
     require(session.open(legacy).wasOk() && session.hasMasterTrack() && session.masterCreatedForDocument()
         && session.isModified(), "A legacy document gains a master and stays modified until saved");

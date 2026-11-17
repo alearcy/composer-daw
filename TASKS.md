@@ -25,16 +25,9 @@ A spec in `Specs/` that this list does not link is done.
 **7b MIDI functions.** Done.
 
 **8 Audio** — needs its own `UI/` pass before implementation
-- [D05 — Audio editing](Specs/D05-Audio-Editing.md) — import, waveform, move, split, trim
-- [D100 — MIDI tracks and audio tracks](Specs/D100-MIDI-And-Audio-Tracks.md) — two kinds; audio parts play beside the instrument on MIDI tracks; spec and mockup approved
-- D70 — Fades and crossfades: edge drag, modifier curve, equal gain/power
-- D71 — Part-edge time stretch for MIDI and audio
-- D72 — Strip silence, normalise, reverse
-- E02 — Probe: ARA 2 through Tracktion (`TRACKTION_ENABLE_ARA` + ARA SDK) with Melodyne
-- D87 — ARA 2 support: Melodyne pitch correction, ARA alignment tools (replaces an in-house pitch editor)
-- D73 — Audio quantise and groove extraction/apply
+- [D73 — Audio quantise: warp or slice at transients, phase-coherent groups, in a dedicated audio editor](Specs/D73-Audio-Quantise.md)
 - D75 — Audio stretch algorithms
-- D76 — Audio takes and playlists with crossfaded comping
+- D76 — Audio takes and playlists with crossfaded comping, on D106 recording
 - D77 — Gain-trim automation with live waveform resizing
 - D78 — Global pitch/key change on the timeline
 - D79 — Glue tool: MIDI to MIDI, audio to bounce, hybrid asks
@@ -57,6 +50,7 @@ A spec in `Specs/` that this list does not link is done.
 
 **Nice to have** — not in the first release
 - D64 — MPE with per-note automation
+- D107 — Groove: extract from audio or MIDI, apply to MIDI and audio, a groove library across projects (split from D73)
 - D89 — AI/MCP command server driving the DAW
 - E07 — Probe: whisper.cpp word timestamps on sung vocals, local model
 - D95 — Lyric lane: words extracted from a vocal clip, edges snapped to transients, a word selects its range for editing

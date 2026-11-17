@@ -4,6 +4,7 @@
 #include "AudioRecoveryChecks.h"
 #include "MonitorFxChecks.h"
 #include "AudioInputChecks.h"
+#include "AudioRecordingChecks.h"
 #include "AudioInputDeviceChecks.h"
 #include "LatencyChecks.h"
 #include <tracktion_engine/testing/tracktion_EnginePlayer.h>
@@ -34,6 +35,13 @@ static void pump(int milliseconds)
 }
 void checkTrackStatePlayback();
 void checkLatencyPlayback();
+void checkTrackKindPlayback();
+void checkAudioEditingPlayback();
+void checkAudioFadePlayback();
+void checkStretchPlayback();
+void checkAudioQuantisePlayback();
+int checkAraPlayback();
+void checkAudioProcessPlayback();
 void checkPlaybackStartup();
 #include "TapTempoChecks.h"
 #include "ConductorChecks.h"
@@ -183,6 +191,15 @@ static void checkCountInAudio(const juce::File& directory)
     player->process(beatSamples);
     session.stop();
     require(std::abs(session.positionInBeats() - 4.0) < 1.0e-3, "D99 Stop in the count-in returns to the start");
+
+    // A locate while playing keeps playing from the new position, without a fresh count-in.
+    require(session.seek(4).wasOk() && session.play().wasOk(), "D99 Play before a live locate");
+    player->process(barSamples + beatSamples);
+    require(session.seek(0).wasOk() && session.isPlaying() && session.positionInBeats() < 0.1
+            && !std::isfinite(composer::countIn::silenceUntilSeconds.load()), "D99 a locate while playing continues from there");
+    auto relocated = player->process(beatSamples);
+    require(between(relocated, 0) > 0.05f, "D99 the music sounds at once after a live locate");
+    session.stop();
 
     // Record-only count-in: Play starts at the playhead and sounds at once.
     require(session.setCountInOnPlay(false).wasOk() && session.seek(0).wasOk() && session.play().wasOk()
@@ -441,6 +458,42 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--play-startup")
         {
             checkPlaybackStartup();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-editing")
+        {
+            checkAudioEditingPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-fades")
+        {
+            checkAudioFadePlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--stretch")
+        {
+            checkStretchPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-quantise")
+        {
+            checkAudioQuantisePlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--ara") return checkAraPlayback(); // 77: Melodyne is not installed
+        if (argc > 1 && juce::String(argv[1]) == "--audio-process")
+        {
+            checkAudioProcessPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--track-kinds")
+        {
+            checkTrackKindPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-recording")
+        {
+            checkAudioRecording(directory);
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--takes")

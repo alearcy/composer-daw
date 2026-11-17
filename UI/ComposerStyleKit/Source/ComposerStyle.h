@@ -72,8 +72,13 @@ juce::Colour foregroundFor(juce::Colour opaqueBackground);
 
 enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
     rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
-    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden, triplet, dotted };
+    sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden, triplet, dotted,
+    trackMidi, trackAudio, reverse, muted, layers };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
+// The indeterminate progress bar (D97 loading screen, D87 ARA render): a `field` track with 2-px corners and a 30 %
+// `accent` highlight crossing it, eased at both ends. `phase` is 0…1 through one sweep (1.6 s).
+inline constexpr double sweepSeconds = 1.6;
+void paintSweepBar(juce::Graphics&, juce::Rectangle<float> bar, double phase);
 // D58: a slot button outlined in `colours::sidechain` while its plugin hears a sidechain.
 void setSidechainOutline(juce::Button&, bool);
 // D88: a slot button whose plugin is quarantined: a 1.5-pixel `colours::danger` outline, the warning
@@ -99,6 +104,11 @@ juce::MouseCursor toolCursor(Icon);
 // The same cursor artwork (26 pixels, dark halo, no background), exposed so a host can render or
 // document its pointer without creating a platform cursor.
 juce::Image toolCursorImage(Icon);
+// D71: the part-edge stretch pointer (Control over a part's edge band): a horizontal double arrow with a
+// compressed zigzag in the middle, black on a white halo like the platform's resize cursors. The image is
+// 48 pixels for a 24-point cursor (2× for Retina); the hotspot is its centre.
+juce::Image stretchCursorImage();
+juce::MouseCursor stretchCursor();
 
 // D101: a search field (track filter in the arrangement and in the mixer): a text field with the
 // search glyph at the left and, while it holds text, a clear glyph (✕, no button tile) at the right.
@@ -316,6 +326,39 @@ public:
 private:
     std::vector<std::unique_ptr<juce::TextButton>> segments;
     int selected = -1;
+};
+
+// D88/D05: the notice shown once over the workspace when a project opens with something the composer must
+// know about (quarantined plugins, missing audio). A solid panel box, 560 wide and centred, with a divider
+// edge and no shadow: the warning glyph and heading, two lines of secondary text, three captioned columns
+// (the first in danger, the second in text, the third in secondary), at most twelve rows then "… and N
+// more", and a secondary and a primary button bottom right. Return runs the primary button; Escape, a click
+// outside the box or the secondary button closes it. While it shows it takes the keyboard.
+struct NoticeContent
+{
+    juce::String title, heading, body, secondary, primary;
+    // D87: a question (Render ARA edits first?) has no warning glyph, no columns and no rows.
+    bool question = false;
+    std::array<juce::String, 3> captions;
+    std::vector<std::array<juce::String, 3>> rows;
+};
+class NoticeBox final : public juce::Component
+{
+public:
+    NoticeBox(NoticeContent, std::function<void()> onSecondary, std::function<void()> onPrimary, std::function<void()> onDismiss);
+    static constexpr int shownRows = 12, width = 560;
+    juce::Rectangle<int> box() const;
+    juce::TextButton& secondaryButton() { return secondary; }
+    juce::TextButton& primaryButton() { return primary; }
+    const NoticeContent& content() const { return notice; }
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
+    bool keyPressed(const juce::KeyPress&) override;
+private:
+    NoticeContent notice;
+    juce::TextButton secondary, primary;
+    std::function<void()> runPrimary, dismiss;
 };
 
 // UI10.6: a menu row that toggles without closing its menu, so several toggles take one visit.

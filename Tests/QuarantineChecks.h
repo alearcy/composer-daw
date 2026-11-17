@@ -106,7 +106,7 @@ inline void checkQuarantine(const juce::File& directory)
             if (element.hasTagName("PLUGIN") && element.getStringAttribute("name") == name) found = element.toString();
             for (auto* child : element.getChildIterator()) walk(*child);
         };
-        if (const auto xml = juce::parseXML(file)) walk(*xml);
+        if (const auto xml = juce::parseXML(projectPackage::editFile(file))) walk(*xml);
         return found;
     };
     const auto document = directory.getChildFile("Quarantine.composer"), again = directory.getChildFile("QuarantineAgain.composer");

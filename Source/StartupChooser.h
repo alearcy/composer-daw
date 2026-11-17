@@ -1,4 +1,5 @@
 #pragma once
+#include "ProjectPackage.h"
 #include "ComposerTheme.h"
 #include "ProjectSession.h"
 #include <functional>
@@ -80,7 +81,7 @@ public:
         const auto row = list.getSelectedRow();
         return juce::isPositiveAndBelow(row, static_cast<int>(recents.size())) ? recents[(size_t) row].file : juce::File();
     }
-    bool canOpenSelected() const { return selectedFile().existsAsFile(); }
+    bool canOpenSelected() const { return projectPackage::exists(selectedFile()); }
     void openSelected() { if (canOpenSelected() && actions.open) actions.open(selectedFile()); }
     void removeSelected() { if (const auto file = selectedFile(); file != juce::File() && actions.remove) actions.remove(file); }
 
@@ -109,7 +110,7 @@ public:
         line(36, file.getFullPathName(), 13.0f, palette::secondary, false, 2);
         line(18, "Opened " + when(recent.opened, true), 13.0f, palette::secondary);
         text.removeFromTop(10);
-        if (!file.existsAsFile()) { line(36, "Not found: the file was moved or deleted. It can only be removed from the list.", 13.0f, palette::danger, false, 2); return; }
+        if (!projectPackage::exists(file)) { line(36, "Not found: the file was moved or deleted. It can only be removed from the list.", 13.0f, palette::danger, false, 2); return; }
         if (file == crashed) { line(36, "The app closed while loading this session last time.", 13.0f, palette::danger, false, 2); text.removeFromTop(4); }
         line(18, plugins.empty() ? juce::String("No plugins to load")
                                  : juce::String(plugins.size()) + (plugins.size() == 1 ? " active plugin" : " active plugins"),
@@ -194,7 +195,7 @@ private:
             row = index;
             isSelected = selected;
             const bool valid = juce::isPositiveAndBelow(row, static_cast<int>(owner.recents.size()));
-            exists = valid && owner.recents[(size_t) row].file.existsAsFile();
+            exists = valid && projectPackage::exists(owner.recents[(size_t) row].file);
             open.setVisible(valid && selected && exists);
             remove.setVisible(valid && (selected || !exists));
             setTitle(valid ? owner.recents[(size_t) row].file.getFileNameWithoutExtension() : juce::String());
@@ -258,7 +259,7 @@ private:
     void selectedRowsChanged(int) override
     {
         const auto file = selectedFile();
-        plugins = file.existsAsFile() ? ProjectSession::activePlugins(file) : std::vector<ProjectSession::PluginPlace> {};
+        plugins = projectPackage::exists(file) ? ProjectSession::activePlugins(file) : std::vector<ProjectSession::PluginPlace> {};
         repaint();
     }
     void returnKeyPressed(int) override { openSelected(); }

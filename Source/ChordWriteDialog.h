@@ -12,7 +12,7 @@ class ChordWritePanel final : public juce::Component
 public:
     ChordWritePanel(ProjectSession& s, juce::ValueTree t, std::vector<chord::Event> e)
         : session(s), track(std::move(t)), events(chord::sorted(std::move(e))), value(s.chordWriteSettings()),
-          remembered(value.trackPerVoice), hasTrack(track.isValid() && s.role(track) == ProjectSession::TrackRole::hybrid)
+          remembered(value.trackPerVoice), hasTrack(track.isValid() && trackKind::isMidi(track))
     {
         // D68: without a MIDI track the chords can only go to new tracks, one per voice.
         if (!hasTrack) { track = {}; value.trackPerVoice = true; }

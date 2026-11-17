@@ -148,7 +148,34 @@ enum ID
     stepInput, stepRest, stepBack, stepTie, stepDotted, stepTriplet,
     stepLength1, stepLength2, stepLength4, stepLength8, stepLength16, stepLength32, stepLength64,
     // D102 addition: the drawer's Strum.
-    midiStrum
+    midiStrum,
+    // D100: two track kinds; addTrack (above) creates the MIDI track.
+    addAudioTrack,
+    // D05: audio import, missing media and the Browser's Audio segment.
+    importAudio, relinkMissingAudio, cancelAudioImport,
+    browserAudio, browserAddAudioFolder, browserRemoveAudioFolder, browserRescanAudioFolder, browserShowAudioFolder,
+    // D05 refinement: the arrangement's waveform zoom (a drawing scale, never a gain).
+    waveformZoom, waveformZoomIn, waveformZoomOut, waveformZoomReset,
+    // D70: fades and crossfades on audio parts, and the anti-click setting.
+    fadeInToPlayhead, fadeOutFromPlayhead, removeFades, crossfadeSelectedParts,
+    fadeInLinear, fadeInConvex, fadeInConcave, fadeInSCurve,
+    fadeOutLinear, fadeOutConvex, fadeOutConcave, fadeOutSCurve,
+    crossfadeEqualPower, crossfadeEqualGain, antiClickFades,
+    // D71: part-edge time stretch; the stretch itself is a gesture.
+    resetStretch,
+    // D72: reverse, normalise, part gain and strip silence on audio parts. The audio part menu dispatches the ids
+    // from fadeInToPlayhead to stripSilence as one range (Arrangement::performPartAction): keep them contiguous.
+    reverseAudio, normaliseAudio, resetPartGain, stripSilence,
+    // D87: ARA 2 on audio parts. Contiguous with the range above: the audio part menu dispatches them too.
+    araEdit, araRender, araRemove,
+    // D106: mute or unmute the selected parts (audio or MIDI). Contiguous with the range above: the part menus
+    // dispatch it too.
+    mutePart,
+    // D73: audio quantise and the audio editor. Contiguous with the range above: the audio part menu dispatches
+    // them too.
+    quantizeAudio, resetWarp, addWarpMarkerAtPlayhead, addTransientAtPlayhead, deleteAudioMarkers, setGuidePart,
+    // D73 feedback 6: finding markers apart from quantizing.
+    findAudioMarkers, sliceAtAudioMarkers
 };
 }
 
@@ -211,7 +238,8 @@ public:
     std::function<void()> onDismiss;
     // D61.3: results a command offers for the query (Automation: add parameter… lists the selected channel's
     // parameters). They follow the command matches and run through onChooseOffer.
-    struct Offer { juce::String name; int command = 0; std::function<void()> run; };
+    // An offer with `replaces` set stands in for its command's own row (D87: "Edit with Melodyne").
+    struct Offer { juce::String name; int command = 0; std::function<void()> run; bool replaces = false; };
     std::function<std::vector<Offer>(const juce::String& query)> offers;
     std::function<void(std::function<void()>)> onChooseOffer;
     const std::vector<Offer>& offerMatches() const { return offered; }

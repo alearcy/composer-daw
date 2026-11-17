@@ -12,7 +12,7 @@ Build a macOS DAW for film, neo-classical and orchestral composers using JUCE + 
 
 ## Tasks and specifications
 
-- `TASKS.md` is the only project plan and entry point; TODO is ordered, one line per task. Honor the requested task and its dependencies. Read its spec in `Specs/`, plus referenced contracts only as needed. Do not create another backlog, roadmap or planning document.
+- `TASKS.md` is the only project plan and entry point; TODO is ordered, one line per task. Honor the requested task and its dependencies. Read its spec in `Specs/`, plus referenced contracts only as needed. Do not create another backlog, roadmap or planning document. `TECH_DEBT.md` is not a plan: it lists known, postponable improvements (what, what was measured, why postponed, where to start); add an entry when the user postpones one, and move it to `TASKS.md` when it is taken up.
 - Work on one task. Finish implementation, verification and tracking, then stop. Remove its TODO line only when acceptance is met; keep the spec. Leave incomplete acceptance open.
 - Before a new feature, interview the user about goals, workflow, edge cases and acceptance. Then write `Specs/Dxx-<Name>.md` and obtain approval before implementation. Reuse matching prior approvals. Localized fixes to existing behavior need no new feature interview or spec.
 

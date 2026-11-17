@@ -16,7 +16,8 @@ public:
     static constexpr int collapsedHeight = 20;
     // The tempo row alone, without the ruler band above it.
     int laneHeight() const;
-    void setView(int labelWidth, int viewX);
+    // D105: axisOffset is the arrangement axis window's left edge in whole-arrangement pixels.
+    void setView(int labelWidth, int viewX, double axisOffset = 0);
     // D48: the arrangement's horizontal zoom.
     void setScale(double pixelsPerBeat);
     void setPlayhead(double beat);
@@ -63,8 +64,8 @@ private:
     std::vector<Point> shown() const;
     tempo::Range range() const;
     juce::Rectangle<float> curveArea() const;
-    float xOf(double beat) const { return static_cast<float>(labelWidth + beat * scale); }
-    double beatOf(float x) const { return std::max(0.0, (x - labelWidth) / scale); }
+    float xOf(double beat) const { return static_cast<float>(labelWidth + beat * scale - axisOffset); }
+    double beatOf(float x) const { return std::max(0.0, (x - labelWidth + axisOffset) / scale); }
     float yOf(double bpm) const;
     double bpmOf(float y) const;
     double snap(double beat, bool bypass) const;
@@ -88,6 +89,7 @@ private:
     // D90: plus the locator band at the ruler's bottom.
     int rulerHeight() const { return timecode::rulerHeight(session.rulerRows(), rulerBase) + locator::bandHeight; }
     int labelWidth = 260, viewX = 0;
+    double axisOffset = 0;
     double playheadBeat = 0;
     Tool tool = Tool::select;
     juce::MouseCursor toolCursor;

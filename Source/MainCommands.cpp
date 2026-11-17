@@ -34,17 +34,22 @@ void MainComponent::initialiseCommands()
     const auto key = [](int code, int modifiers = 0) { return juce::KeyPress(code, modifiers, 0); };
     const auto editable = [this] { return commandContext() != CommandContext::text; };
     const auto hasPart = [this, editable] { return editable() && session.selectedPart().isValid(); };
+    // D05: the arrangement's part actions (copy, duplicate, delete, rename) also act on audio parts.
+    const auto hasArrangementPart = [this, editable] { return editable() && session.activeArrangementPart().isValid(); };
     const auto hasTrack = [this, editable] { return editable() && session.selectedTrackIdentity().isValid(); };
-    // Hybrid-only actions: FX returns and buses are routing channels, not clip lanes.
-    const auto hybrid = [this, hasTrack] { return hasTrack() && session.canAcceptParts(session.selectedTrackIdentity()); };
+    // D100: MIDI-track actions (instrument, MIDI input, MIDI parts) and audio-track actions (audio input);
+    // FX returns, buses and the master are neither.
+    const auto midiTrack = [this, hasTrack] { return hasTrack() && trackKind::isMidi(session.selectedTrackIdentity()); };
+    const auto audioTrack = [this, hasTrack] { return hasTrack() && trackKind::isAudio(session.selectedTrackIdentity()); };
+    const auto musicalTrack = [this, hasTrack] { return hasTrack() && session.canHoldParts(session.selectedTrackIdentity()); };
     const auto notes = [this, hasPart]
     {
         const auto context = commandContext();
         return hasPart() && ((editorOpen && context == CommandContext::notes) || context == CommandContext::inlineNotes);
     };
-    const auto selection = [this, hasPart, notes]
+    const auto selection = [this, hasArrangementPart, notes]
     {
-        return notes() ? !roll.selectedNotes().empty() : hasPart() && commandContext() == CommandContext::parts;
+        return notes() ? !roll.selectedNotes().empty() : hasArrangementPart() && commandContext() == CommandContext::parts;
     };
     const auto arrange = [this](int id) { return [this, id] { arrangement.performCommand(id); }; };
     std::vector<Commands::Entry> entries;
@@ -176,7 +181,7 @@ void MainComponent::initialiseCommands()
     add(command::showChordTrack, "Show chord track", "Chords", "Show or hide the chord track and its scale row under the marker tracks", {},
         arrange(command::showChordTrack), editable);
     // D06.2: from chords to notes, Play via and the inversion lock.
-    const auto midiTrackSelected = [this] { return session.role(session.selectedTrackIdentity()) == ProjectSession::TrackRole::hybrid; };
+    const auto midiTrackSelected = [this] { return trackKind::isMidi(session.selectedTrackIdentity()); };
     add(command::writeChordsToTrack, juce::String::fromUTF8("Write chords to track…"), "Chords",
         "Write the selected chords (else those in the loop range) into the selected MIDI track, with a voicing and a rhythm", {},
         arrange(command::writeChordsToTrack), [this, editable] { return editable() && !arrangement.chordLane().chordsToWrite().empty(); });
@@ -338,7 +343,7 @@ void MainComponent::initialiseCommands()
         [this, editable] { return editable() && !session.lowLatencyAutomatic() && !session.isRecording(); });
     add(command::lowLatencyManual, "Low latency: manual activation", "Settings", "Activate low latency with its command or Audio settings control", {},
         [this] { showResult(session.setLowLatencyAutomatic(false)); refreshAudioSettingsHints(); }, [this] { return !session.isRecording(); });
-    add(command::lowLatencyAutomatic, "Low latency: when armed", "Settings", "Use the low-latency buffer while a recording track is armed", {},
+    add(command::lowLatencyAutomatic, "Low latency: while recording", "Settings", "Use the low-latency buffer from Record to Stop", {},
         [this] { showResult(session.setLowLatencyAutomatic(true)); refreshAudioSettingsHints(); }, [this] { return !session.isRecording(); });
     add(command::lowLatencyBuffer, "Choose low-latency buffer", "Settings", "Choose a supported device buffer in Audio settings", {},
         [this]
@@ -454,7 +459,7 @@ void MainComponent::initialiseCommands()
     // D31: chase is an application setting, not musical state: it never dirties the document.
     add(command::chaseMidiState, "Chase MIDI state on locate", "Transport", "Restore controllers, pitch bend, channel pressure and aftertouch from the parts before the play position", {},
         [this] { showResult(session.setMidiChaseEnabled(!session.midiChaseEnabled())); refresh(); }, editable);
-    add(command::record, "Record MIDI", "Transport", "Start a MIDI take on the armed track, or selected track if none armed", {key('R')}, [this] { recordButton.onClick(); }, [this, editable] { return editable() && recordButton.isEnabled(); });
+    add(command::record, "Record", "Transport", "Record the armed MIDI track and every armed audio track in one take, or the selected track if none is armed", {key('R')}, [this] { recordButton.onClick(); }, [this, editable] { return editable() && recordButton.isEnabled(); });
     // D65: Capture MIDI recovers the last phrase played on the record target without Record.
     add(command::captureMidi, "Capture MIDI", "Transport", "Add the last phrase played on the armed track, or selected track if none armed, without recording it", {},
         [this] { captureButton.onClick(); }, [this, editable] { return editable() && !session.isRecording() && session.pendingCapture().has_value(); });
@@ -471,7 +476,7 @@ void MainComponent::initialiseCommands()
                                           std::tuple { command::trackRecordModeNewTake, std::optional(takes::Mode::newTake), "always New take" } })
         add(id, "Track record mode: " + (mode ? takes::name(*mode) : juce::String("Global")), "Track", juce::String("Selected track: ") + text, {},
             [this, mode = mode] { showResult(session.setTrackRecordMode(session.selectedTrackIdentity(), mode)); refresh(); },
-            [this, hybrid] { return hybrid() && !session.isRecording(); });
+            [this, midiTrack] { return midiTrack() && !session.isRecording(); });
     // D66: take lanes and the take actions (on the take lane pressed last; Flatten also on selected parts).
     add(command::takeLanes, "Show take lanes", "Track", "Show or hide the selected track's take lanes", {},
         arrange(command::takeLanes), [this, hasTrack] { return hasTrack() && session.trackTakeCount(session.selectedTrackIdentity()) >= 2; });
@@ -508,7 +513,7 @@ void MainComponent::initialiseCommands()
     add(command::monitor, "Cycle Track MIDI Monitoring (Auto/On/Off)", "Track", "Auto follows the automatic monitoring mode; On always forwards the MIDI input to the instrument; Off never does (recording still monitors)", {key('M')}, [this]
     {
         session.cycleMonitorMode(); refresh();
-    }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+    }, [this, midiTrack] { return midiTrack() && !session.isRecording(); });
     // D67: the application-wide condition under which Auto tracks monitor.
     add(command::cycleAutoMonitoring, "Cycle Automatic MIDI Monitoring Mode", "Settings", "Manual, On arm, On selection, On arm or selection: when tracks set to Auto monitor their MIDI input", {}, [this]
     {
@@ -529,7 +534,7 @@ void MainComponent::initialiseCommands()
         };
     };
     add(command::inlineEditing, "Toggle inline MIDI editing", "Track", "Edit the notes of the selected tracks' parts directly in the arrangement", {},
-        [this] { arrangement.toggleInlineEditing(false); }, anyTrack(&ProjectSession::canAcceptParts));
+        [this] { arrangement.toggleInlineEditing(false); }, anyTrack(&ProjectSession::canAcceptMidiParts));
     add(command::inlineVelocityLane, "Toggle inline velocity lane", "Track", "Show or hide the velocity strip of inline-edited parts on the selected tracks", {},
         [this] { arrangement.toggleInlineEditing(true); }, anyTrack(&ProjectSession::inlineEditing));
     add(command::trackSolo, "Toggle Track Solo", "Track", "Toggle selected track solo (additive)", {},
@@ -540,15 +545,15 @@ void MainComponent::initialiseCommands()
         [this] { arrangement.performCommand(command::resetTrackColour); }, hasTrack);
     add(command::randomTrackColours, "Random Track Colours", "Track", "Give each selected track a distinct random colour, in one undo step", {},
         [this] { showResult(session.randomiseTrackColours(session.selectedTrackIdentities())); refresh(); }, hasTrack);
-    add(command::trackArm, "Toggle track record enable", "Track", "Arm one recording target without starting transport", {},
+    add(command::trackArm, "Toggle track record enable", "Track", "Arm a track to record without starting transport; audio tracks arm independently, a MIDI arm replaces the previous one", {},
         [this] { showResult(session.toggleRecordArm(session.selectedTrackIdentity())); refresh(); },
-        [this, hybrid] { return hybrid() && !session.isRecording(); });
-    add(command::trackInput, "Choose Track Inputs", "Track", "Choose MIDI and physical audio inputs independently", {},
-        [this] { showTrackRouting(true); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
-    add(command::trackAudioInput, "Choose Track Audio Input", "Track", "Choose None or an enabled physical mono/stereo input, independently of MIDI", {},
-        [this] { showAudioInputMenu(); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
-    add(command::trackAudioMonitor, "Toggle Track Audio Input Monitoring", "Track", "Monitor only the selected physical input; avoid feedback and duplicated plugin returns", {},
-        [this] { toggleAudioMonitoring(); }, [this, hybrid] { return hybrid() && !session.isRecording(); });
+        [this, musicalTrack] { return musicalTrack() && !session.isRecording(); });
+    add(command::trackInput, "Choose Track Input", "Track", "Choose the MIDI input of a MIDI track or the physical audio input of an audio track", {},
+        [this] { showTrackRouting(true); }, [this, musicalTrack] { return musicalTrack() && !session.isRecording(); });
+    add(command::trackAudioInput, "Choose Track Audio Input", "Track", "Choose None or an enabled physical mono/stereo input for the audio track", {},
+        [this] { showAudioInputMenu(); }, [this, audioTrack] { return audioTrack() && !session.isRecording(); });
+    add(command::trackAudioMonitor, "Toggle Track Audio Input Monitoring", "Track", "Monitor the audio track's physical input; use headphones to avoid feedback, and never monitor a return already heard through a plugin or the interface mixer", {},
+        [this] { toggleAudioMonitoring(); }, [this, audioTrack] { return audioTrack() && !session.isRecording(); });
     add(command::audioInputGroups, "Configure Audio Input Groups", "Settings", "Split an enabled input into mono channels or combine adjacent channels into stereo", {},
         [this] { showAudioInputMenu(true); }, [this] { return !session.isRecording(); });
     add(command::trackOutput, "Choose Track Output", "Track", "Choose an enabled audio-interface output channel group", {},
@@ -565,9 +570,9 @@ void MainComponent::initialiseCommands()
         [this] { selectAllAudioChannels(true); }, [this, editable] { return editable() && !session.isRecording(); });
     add(command::selectAllAudioOutputs, "Select All Audio Outputs", "Settings", "Enable every output channel on the selected interface", {},
         [this] { selectAllAudioChannels(false); }, [this, editable] { return editable() && !session.isRecording(); });
-    add(command::instruments, "Choose track FX slot 1 (VI)", "Instrument", "Load a VST3 or Audio Unit instrument into the first serial plugin slot", {key('I', cmd)}, [this] { showInstrumentMenu(); }, hybrid);
+    add(command::instruments, "Choose track FX slot 1 (VI)", "Instrument", "Load a VST3 or Audio Unit instrument into the first serial plugin slot", {key('I', cmd)}, [this] { showInstrumentMenu(); }, midiTrack);
     add(command::discoverPlugins, "Discover plugins", "Instrument", "Scan VST3 and Audio Unit instruments", {key('I', cmd | alt)}, [this] { showPluginSettings(); });
-    add(command::instrumentEditor, "Open instrument editor", "Instrument", "Show selected track plugin window, or its instrument rack in the FX Racks tab", {key('E', cmd | alt)}, [this] { openEffectEditor(-1); }, [this, hybrid] { return hybrid() && session.instrumentName() != "None"; });
+    add(command::instrumentEditor, "Open instrument editor", "Instrument", "Show selected track plugin window, or its instrument rack in the FX Racks tab", {key('E', cmd | alt)}, [this] { openEffectEditor(-1); }, [this, midiTrack] { return midiTrack() && session.instrumentName() != "None"; });
     // D58: they act on the frontmost window of a plugin with a sidechain input.
     add(command::pluginSidechainSources, "Plugin: Sidechain sources...", "Instrument",
         "Choose the tracks that feed the frontmost plugin window's sidechain", {},
@@ -577,10 +582,21 @@ void MainComponent::initialiseCommands()
         "Turn the frontmost plugin window's sidechain on or off, keeping its sources", {},
         [] { if (auto* header = SidechainHeader::front()) header->toggle(); },
         [] { auto* header = SidechainHeader::front(); return header != nullptr && header->canToggle(); });
-    add(command::removeInstrument, "Remove track instrument", "Instrument", "Remove selected track plugin", {key(juce::KeyPress::backspaceKey, cmd | alt)}, [this] { showResult(session.removeInstrument()); refresh(); }, [this, hybrid] { return hybrid() && session.instrumentName() != "None"; });
+    add(command::removeInstrument, "Remove track instrument", "Instrument", "Remove selected track plugin", {key(juce::KeyPress::backspaceKey, cmd | alt)}, [this] { showResult(session.removeInstrument()); refresh(); }, [this, midiTrack] { return midiTrack() && session.instrumentName() != "None"; });
+    // D05: audio import and missing media.
+    add(command::importAudio, juce::String::fromUTF8("Import Audio…"), "File",
+        "Import audio files (WAV, AIFF, CAF, MP3, M4A, FLAC, Ogg) onto the selected track at the playhead; with no audio or MIDI track selected, each file gets a new audio track",
+        {}, [this] { chooseAudioToImport(); }, [this, editable] { return editable() && !session.importing() && !session.isRecording(); });
+    add(command::relinkMissingAudio, juce::String::fromUTF8("Relink Missing Audio…"), "File",
+        "Locate a missing audio file; the other missing files are looked for by name in the same folder and copied into the project",
+        {}, [this] { relinkMissingAudio(); }, [this, editable] { return editable() && !session.importing() && !session.missingAudio().empty(); });
+    add(command::cancelAudioImport, "Cancel audio import", "File", "Stop the running audio import or relink and remove what it wrote", {},
+        [this] { session.cancelAudioImport(); arrangement.updatePendingImport(); refresh(); showStatus("Audio import cancelled."); },
+        [this] { return session.importing(); });
     add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); });
     add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
-    add(command::addTrack, "New Audio/MIDI Track", "Track", "Create a track for MIDI and audio parts and an instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
+    add(command::addTrack, "New MIDI Track", "Track", "Create a MIDI track: an instrument slot, a MIDI input, MIDI parts and audio parts beside the instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
+    add(command::addAudioTrack, "New Audio Track", "Track", "Create an audio track: a physical audio input and audio parts only", {}, arrange(command::addAudioTrack), editable);
     add(command::addFxTrack, "New FX Track", "Track", "Create an FX return channel that receives sends", {}, [this]
     { showResult(session.addFxTrack()); refresh(); }, editable);
     add(command::addBusTrack, "New Bus Track", "Track", "Create a subgroup bus that receives track outputs and sends", {}, [this]
@@ -717,7 +733,7 @@ void MainComponent::initialiseCommands()
         arrange(command::togglePlaylistPlayback), [this, hasPlaylist] { return hasPlaylist() || session.playlistPlayback(); });
     add(command::flattenPlaylist, "Flatten playlist", "Arrangement", "Write the playlist order into the timeline in one undo step", {},
         arrange(command::flattenPlaylist), hasPlaylist);
-    add(command::addPart, "Add MIDI part", "Arrangement", "Create a part after the last part on selected track", {key('N', cmd | alt)}, arrange(command::addPart), hybrid);
+    add(command::addPart, "Add MIDI part", "Arrangement", "Create a part after the last part on selected track", {key('N', cmd | alt)}, arrange(command::addPart), midiTrack);
     // command::movePart is retired with the arrangement selector row: a part is moved by dragging it
     // in the timeline or through ProjectSession::movePart from a future inspector. Its persisted ID
     // stays reserved and it is never registered.
@@ -752,7 +768,9 @@ void MainComponent::initialiseCommands()
         if (commandContext() == CommandContext::chords) return arrangement.chordHasSelection();
         return rollAutomation() || laneAutomation()
         || (commandContext() == CommandContext::notes && roll.hasControllerSelection()); });
-    add(command::openPart, "Open part in Piano Roll", "Arrangement", "Open MIDI editor for selected part", {key(juce::KeyPress::returnKey)}, arrange(command::openPart), [this, hasPart] { return hasPart() && commandContext() == CommandContext::parts; });
+    add(command::openPart, "Open part in Piano Roll", "Arrangement", "Open the editor for the selected part: the piano roll, or an ARA part's plugin", {key(juce::KeyPress::returnKey)},
+        [this] { if (araEditorPart().isValid() || audioEditorPart().isValid()) { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); } else arrangement.performCommand(command::openPart); },
+        [this, hasPart, editable] { return (hasPart() || (editable() && (araEditorPart().isValid() || audioEditorPart().isValid()))) && commandContext() == CommandContext::parts; });
     add(command::duplicate, "Duplicate selection", "Edit", "Duplicate selected part, notes or controller points according to focus", {key('D', cmd)}, [this]
     {
         if (commandContext() == CommandContext::racks) rackEditor.duplicateSelection();
@@ -791,7 +809,7 @@ void MainComponent::initialiseCommands()
                                              || (commandContext() == CommandContext::markers && arrangement.markerHasSelection())
                                              || (commandContext() == CommandContext::chords && arrangement.chordHasSelection()); });
     add(command::renamePart, "Rename selected part", "Arrangement", "Edit the selected part name inline; Enter commits, Escape cancels",
-        {key(juce::KeyPress::F2Key, shift)}, arrange(command::renamePart), hasPart);
+        {key(juce::KeyPress::F2Key, shift)}, arrange(command::renamePart), hasArrangementPart);
     add(command::paste, "Paste at playhead", "Edit", "Paste the copied part onto the selected track, or copied controller or automation points into the focused lane",
         {key('V', cmd)}, [this]
     {
@@ -799,9 +817,9 @@ void MainComponent::initialiseCommands()
         else if (commandContext() == CommandContext::notes && roll.canPasteAutomation()) roll.automationClipboard(command::paste);
         else if (commandContext() == CommandContext::notes && roll.canPasteControllerPoints()) roll.pasteControllerPoints();
         else arrangement.performCommand(command::paste);
-    }, [this, hybrid] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.canPasteArticulations();
+    }, [this, midiTrack] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.canPasteArticulations();
         if (commandContext() == CommandContext::chords) return arrangement.chordCanPaste();
-        return (hybrid() && session.canPastePart() && commandContext() != CommandContext::notes)
+        return (midiTrack() && session.canPastePart() && commandContext() != CommandContext::notes)
                              || (commandContext() != CommandContext::notes && arrangement.canPasteAutomation())
                              || (commandContext() == CommandContext::notes && (roll.canPasteAutomation() || roll.canPasteControllerPoints())); });
     add(command::selectAll, "Select all", "Piano Roll", "Select every note in the part, or every point of the focused controller lane", {key('A', cmd)}, [this]
@@ -811,7 +829,8 @@ void MainComponent::initialiseCommands()
         else roll.selectAll();
     }, notes);
     add(command::toggleEditor, "Toggle editor", "View", "Show or hide the editor (piano roll) in the lower panel", {key('E', cmd)}, [this]
-    { if (editorOpen && !session.mixerShown() && !session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::roll); }, hasPart);
+    { if (editorOpen && !session.mixerShown() && !session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::roll); },
+        [this, hasPart, editable] { return hasPart() || (editable() && (araEditorPart().isValid() || audioEditorPart().isValid())); });
     add(command::closeEditor, "Close MIDI editor", "View", "Hide lower piano-roll panel", {key('E', cmd | shift)}, [this] { setEditorOpen(false); }, [this] { return editorOpen; });
     // D56: the lower panel's two tabs, and the mixer bank's sections.
     add(command::showPianoRoll, "Show piano roll", "View", "Show the piano roll in the lower panel", {},
@@ -1031,6 +1050,24 @@ void MainComponent::initialiseCommands()
         [this] { showBrowser(Browser::racks); }, editable);
     add(command::browserPlugins, "Browser: Plugins", "View", "Show the Browser on the installed plugins", {},
         [this] { showBrowser(Browser::plugins); }, editable);
+    add(command::browserAudio, "Browser: Audio", "View", "Show the Browser on the audio files of the folders you added", {},
+        [this] { showBrowser(Browser::audio); }, editable);
+    add(command::browserAddAudioFolder, juce::String::fromUTF8("Browser: Add audio folder…"), "View",
+        "Add a folder to the Browser's Audio segment; folders are yours and stay in every project", {},
+        [this] { addAudioFolder(); }, editable);
+    add(command::browserRemoveAudioFolder, "Browser: Remove audio folder", "View",
+        "Remove the selected top-level folder from the Audio segment; no file is touched", {},
+        [this]
+        {
+            const auto folder = browser.audioFiles().targetFolder();
+            if (showResult(session.removeAudioFolder(folder))) { browser.audioFiles().rescan(); showStatus("Removed " + folder.getFileName() + " from the Browser; no file was touched."); }
+        },
+        [this, editable] { return editable() && browser.audioFiles().targetFolder() != juce::File(); });
+    add(command::browserRescanAudioFolder, "Browser: Rescan audio folder", "View", "Read the selected folder's audio files again", {},
+        [this] { browser.audioFiles().rescan(); }, [this, editable] { return editable() && browser.audioFiles().targetFolder() != juce::File(); });
+    add(command::browserShowAudioFolder, "Browser: Show audio folder in Finder", "View", "Reveal the selected folder in Finder", {},
+        [this] { browser.audioFiles().targetFolder().revealToUser(); },
+        [this, editable] { return editable() && browser.audioFiles().targetFolder().isDirectory(); });
     add(command::saveTrackPreset, juce::String::fromUTF8("Tracks: Save track as preset…"), "Tracks",
         "Save the selected track, or the selected folder with its tracks, to a category of the track library", {},
         [this] { saveTrackPreset(); }, [this, editable] { return editable() && canSaveTrackPreset(); });
@@ -1061,11 +1098,11 @@ void MainComponent::initialiseCommands()
     add(command::newInstrumentRack, "FX Racks: New instrument rack", "Instrument",
         "Put an empty instrument rack in the selected track's Plugin slot: MIDI nodes and several instruments in one graph", {},
         [this] { putInstrumentRack(false); },
-        [this, hybrid] { return hybrid() && session.instrumentName() == "None" && !session.isLoadingInstrument(); });
+        [this, midiTrack] { return midiTrack() && session.instrumentName() == "None" && !session.isLoadingInstrument(); });
     add(command::wrapInstrumentRack, "FX Racks: Wrap instrument in rack", "Instrument",
         "Move the selected track's instrument into a new instrument rack, keeping its sound and state", {},
         [this] { putInstrumentRack(true); },
-        [this, hybrid] { return hybrid() && session.instrumentName() != "None" && !session.isLoadingInstrument()
+        [this, midiTrack] { return midiTrack() && session.instrumentName() != "None" && !session.isLoadingInstrument()
                                 && session.instrumentRack(session.selectedTrackIdentity()).isEmpty(); });
     const std::tuple<int, int, const char*> sections[] {
         { command::mixerSectionInput, ProjectSession::mixerInput, "input" },
@@ -1153,6 +1190,149 @@ void MainComponent::initialiseCommands()
     add(command::rollZoomOutVertically, "Zoom piano roll vertically out", "View", "Shorter pitch rows", verticalOut, [this] { roll.zoomRows(false); }, rollTools);
     add(command::arrangementZoomInVertically, "Zoom arrangement vertically in", "View", "Every track one step taller, proportions kept", verticalIn, [this] { arrangement.zoomTracks(true); }, arrangementTools);
     add(command::arrangementZoomOutVertically, "Zoom arrangement vertically out", "View", "Every track one step shorter, proportions kept", verticalOut, [this] { arrangement.zoomTracks(false); }, arrangementTools);
+    // D05 refinement: the waveform zoom, one drawing scale for every audio part; never a gain, never an undo step.
+    add(command::waveformZoom, juce::String::fromUTF8("Waveform Zoom…"), "View",
+        "Open the arrangement's waveform zoom: one drawing scale for every audio part; the sound is unchanged", {},
+        [this] { arrangement.showWaveformZoom(); }, arrangementTools);
+    add(command::waveformZoomIn, "Waveform Zoom In", "View", juce::String::fromUTF8("Draw every audio part's waveform one step larger, up to ×16; the sound is unchanged"), {},
+        [this] { arrangement.setWaveformZoom(session.waveformZoomStep(true)); },
+        [this, arrangementTools] { return arrangementTools() && session.waveformZoom() < ProjectSession::maxWaveformZoom; });
+    add(command::waveformZoomOut, "Waveform Zoom Out", "View", juce::String::fromUTF8("Draw every audio part's waveform one step smaller, down to ×1"), {},
+        [this] { arrangement.setWaveformZoom(session.waveformZoomStep(false)); },
+        [this, arrangementTools] { return arrangementTools() && session.waveformZoom() > ProjectSession::minWaveformZoom; });
+    add(command::waveformZoomReset, "Reset Waveform Zoom", "View", juce::String::fromUTF8("Draw every audio part's waveform at its real size (×1)"), {},
+        [this] { arrangement.setWaveformZoom(ProjectSession::minWaveformZoom); },
+        [this, arrangementTools] { return arrangementTools() && session.waveformZoom() > ProjectSession::minWaveformZoom; });
+    // D70: fades and crossfades act on the selected audio parts; the shapes on those that have that fade.
+    const auto fades = [this](juce::Result result) { showResult(result); refresh(); };
+    const auto audioEditable = [this, editable] { return editable() && !session.isRecording(); };
+    add(command::fadeInToPlayhead, "Fade In to Playhead", "Arrangement", "Fade the selected audio parts in from their start to the playhead", {},
+        [this, fades] { fades(session.fadeToPlayhead(true)); }, [this, audioEditable] { return audioEditable() && session.canFadeToPlayhead(true); });
+    add(command::fadeOutFromPlayhead, "Fade Out from Playhead", "Arrangement", "Fade the selected audio parts out from the playhead to their end", {},
+        [this, fades] { fades(session.fadeToPlayhead(false)); }, [this, audioEditable] { return audioEditable() && session.canFadeToPlayhead(false); });
+    add(command::removeFades, "Remove Fades", "Arrangement", "Remove the fades and crossfades of the selected audio parts; an overlap then sums", {},
+        [this, fades] { fades(session.removeAudioFades(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canRemoveAudioFades(session.selectedArrangementParts()); });
+    add(command::resetStretch, "Reset Stretch", "Arrangement", "Play the selected stretched audio parts at their original speed again (100 %), start fixed", {},
+        [this, fades] { fades(session.resetStretch(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canResetStretch(session.selectedArrangementParts()); });
+    // D73: audio quantise. Quantize Audio opens the audio editor, or applies its drawer's values when it shows.
+    add(command::quantizeAudio, "Quantize audio", "Arrangement", "Quantize the selected audio parts' transients to the grid (Warp or Slice), from the guide part",
+        {key('Q', alt)},
+        [this] { afterAraRender("Quantize", "Quantize audio works on the audio file.", "opens the audio editor", [this]
+                 { if (audioEditorShown()) audioPanel.quantize(); else { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); } }); },
+        [this, audioEditable]
+        {
+            // D87: an ARA part is rendered first (the question), then edited as plain audio.
+            if (!audioEditable() || session.selectedPart().isValid() || !session.isAudioPart(session.activeArrangementPart())) return false;
+            return audioEditorPart().isValid() ? session.audioQuantiseRefusal(audioEditorParts()).isEmpty() : session.canRenderAra(session.selectedArrangementParts());
+        });
+    add(command::resetWarp, "Reset warp", "Arrangement", "Remove every warp marker of the selected audio parts: they play their original file again", {},
+        [this, fades] { audioPanel.cancelPreview(); fades(session.resetWarp(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canResetWarp(session.selectedArrangementParts()); });
+    // D73 feedback 6: a marker is a transient, so both add the same point (each keeps its own binding).
+    add(command::addWarpMarkerAtPlayhead, "Add audio marker at playhead", "Arrangement", "Add a marker (a transient) to the focused audio part where the playhead is",
+        {key('M', alt | shift)},
+        [this] { audioPanel.addMarkerAtPlayhead(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.canAddAtPlayhead(); });
+    add(command::addTransientAtPlayhead, "Add transient at playhead", "Arrangement", "Add a transient (a marker) to the focused audio part where the playhead is",
+        {key('T', alt | shift)},
+        [this] { audioPanel.addMarkerAtPlayhead(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.canAddAtPlayhead(); });
+    add(command::findAudioMarkers, "Find markers", "Arrangement", "Detect the transients of the audio parts in the audio editor again (hand edits kept)", {},
+        [this] { audioPanel.findMarkers(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.canQuantize(); });
+    add(command::sliceAtAudioMarkers, "Slice at markers", "Arrangement", "Cut the audio parts in the audio editor at every marker; nothing moves", {},
+        [this] { audioPanel.sliceAtMarkers(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.canSliceAtMarkers(); });
+    add(command::deleteAudioMarkers, "Delete selected markers", "Arrangement", "Delete the transients or warp markers selected in the audio editor", {},
+        [this] { audioPanel.deleteSelection(); refresh(); },
+        [this, audioEditable] { return audioEditable() && audioEditorShown() && audioPanel.hasSelection(); });
+    // D73: toggles the guide flag of the selected plain audio parts (on for all unless all are guides already).
+    const auto guideCandidates = [this]
+    {
+        std::vector<juce::ValueTree> result;
+        for (const auto& part : session.selectedArrangementParts())
+            if (session.isAudioPart(part) && !session.isAraPart(part)) result.push_back(part);
+        return result;
+    };
+    add(command::setGuidePart, "Guide part", "Arrangement", "Toggle whether the selected audio parts give the transients a quantize group follows", {},
+        [this, guideCandidates]
+        {
+            const auto chosen = guideCandidates();
+            const bool all = std::all_of(chosen.begin(), chosen.end(), [this](const juce::ValueTree& p) { return session.isGuidePart(p); });
+            if (const auto result = session.setGuideParts(chosen, !all); result.failed()) showStatus(result.getErrorMessage());
+            refresh();
+        },
+        [this, audioEditable, guideCandidates] { return audioEditable() && !guideCandidates().empty(); });
+    // D72: non-destructive processing of the selected audio parts; the call-outs measure before they apply.
+    const auto processable = [this, audioEditable] { return audioEditable() && session.canProcessAudioParts(session.selectedArrangementParts()); };
+    add(command::reverseAudio, "Reverse", "Arrangement", "Play each selected audio part's visible region backwards; again plays it forwards", {},
+        [this, fades] { afterAraRender("Reverse", "Reverse works on the audio file.", "reverses it", [this, fades] { fades(session.reverseAudioParts(session.selectedArrangementParts())); }); }, processable);
+    add(command::normaliseAudio, juce::String::fromUTF8("Normalise…"), "Arrangement",
+        "Set the gain of the selected audio parts so their peak or loudness reaches a target; the files are unchanged", {},
+        [this] { afterAraRender("Normalise", "Normalise measures the audio file.", "opens Normalise", [this] { arrangement.showNormalise(); }); },
+        [this, processable] { return processable() && !arrangement.audioProcessOpen(); });
+    add(command::resetPartGain, "Reset Part Gain", "Arrangement", "Return the selected audio parts to 0 dB", {},
+        [this, fades] { fades(session.resetAudioPartGain(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canResetAudioPartGain(session.selectedArrangementParts()); });
+    add(command::stripSilence, juce::String::fromUTF8("Strip Silence…"), "Arrangement",
+        "Split the selected audio parts into their sounding pieces and remove the silence between them", {},
+        [this] { afterAraRender("Strip Silence", "Strip Silence measures the audio file.", "opens Strip Silence", [this] { arrangement.showStripSilence(); }); },
+        [this, processable] { return processable() && !arrangement.audioProcessOpen(); });
+    // D87: ARA 2 on the selected audio parts. No default keystroke.
+    add(command::araEdit, "Edit with ARA Plugin", "Arrangement",
+        "Edit the selected audio parts in an ARA plugin such as Melodyne, in the editor panel", {},
+        [this] { editWithAra({}); },
+        [this, audioEditable]
+        {
+            if (!audioEditable()) return false;
+            const auto parts = session.selectedArrangementParts();
+            for (const auto& plugin : session.araPlugins()) if (session.canEditWithAra(parts, plugin.id)) return true;
+            return false;
+        });
+    add(command::araRender, "Render ARA to Audio", "Arrangement",
+        "Write the ARA plugin's edits of the selected parts into new audio files in the project; the parts leave ARA", {},
+        [this] { renderAraParts(session.selectedArrangementParts()); },
+        [this, audioEditable] { return audioEditable() && session.canRenderAra(session.selectedArrangementParts()); });
+    add(command::araRemove, "Remove ARA", "Arrangement",
+        "Return the selected parts to their original audio and discard the ARA plugin's edits", {},
+        [this, fades] { araPanel.release(); fades(session.removeAra(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canRemoveAra(session.selectedArrangementParts()); });
+    // D106: a recording's covered pieces are muted parts; this unmutes (or mutes) the selection in one step.
+    add(command::mutePart, "Mute Part", "Arrangement",
+        "Mute the selected parts, or unmute them when all are muted; a muted part stays in place and plays nothing", {},
+        [this]
+        {
+            const auto parts = session.selectedArrangementParts();
+            const bool all = std::all_of(parts.begin(), parts.end(), [this](const auto& p) { return session.partMuted(p); });
+            showResult(session.setPartsMuted(parts, !all));
+            refresh();
+        },
+        [this] { return !session.isRecording() && !session.selectedArrangementParts().empty(); });
+    add(command::crossfadeSelectedParts, "Crossfade Selected Parts", "Arrangement",
+        "Crossfade selected audio parts that touch or overlap on a track; touching parts overlap by 20 ms", {},
+        [this, fades] { fades(session.crossfadeAudioParts(session.selectedArrangementParts())); },
+        [this, audioEditable] { const auto parts = session.selectedArrangementParts();
+            return audioEditable() && std::count_if(parts.begin(), parts.end(), [this](const auto& p) { return session.isAudioPart(p); }) >= 2; });
+    using Fade = ProjectSession::FadeEdge;
+    for (const auto& [id, edge, shape, name] : { std::tuple { command::fadeInLinear, Fade::in, tracktion::AudioFadeCurve::linear, "Fade In Shape: Linear" },
+                                                 std::tuple { command::fadeInConvex, Fade::in, tracktion::AudioFadeCurve::convex, "Fade In Shape: Convex" },
+                                                 std::tuple { command::fadeInConcave, Fade::in, tracktion::AudioFadeCurve::concave, "Fade In Shape: Concave" },
+                                                 std::tuple { command::fadeInSCurve, Fade::in, tracktion::AudioFadeCurve::sCurve, "Fade In Shape: S-curve" },
+                                                 std::tuple { command::fadeOutLinear, Fade::out, tracktion::AudioFadeCurve::linear, "Fade Out Shape: Linear" },
+                                                 std::tuple { command::fadeOutConvex, Fade::out, tracktion::AudioFadeCurve::convex, "Fade Out Shape: Convex" },
+                                                 std::tuple { command::fadeOutConcave, Fade::out, tracktion::AudioFadeCurve::concave, "Fade Out Shape: Concave" },
+                                                 std::tuple { command::fadeOutSCurve, Fade::out, tracktion::AudioFadeCurve::sCurve, "Fade Out Shape: S-curve" },
+                                                 std::tuple { command::crossfadeEqualPower, Fade::crossfade, tracktion::AudioFadeCurve::convex, "Crossfade Shape: Equal Power" },
+                                                 std::tuple { command::crossfadeEqualGain, Fade::crossfade, tracktion::AudioFadeCurve::linear, "Crossfade Shape: Equal Gain" } })
+        add(id, name, "Arrangement", juce::String("Give the selected audio parts' ")
+                + (edge == Fade::in ? "fade in" : edge == Fade::out ? "fade out" : "crossfades") + " this shape", {},
+            [this, fades, edge = edge, shape = shape] { fades(session.setAudioFadeShape(session.selectedArrangementParts(), edge, shape)); },
+            [this, audioEditable, edge = edge] { return audioEditable() && session.hasAudioFade(session.selectedArrangementParts(), edge); });
+    // An application setting, as Chase: never in the document or its undo history.
+    add(command::antiClickFades, "Anti-click Fades", "Settings", "Add a 5 ms fade to every audio part edge that has no fade, in playback and render", {},
+        [this] { showResult(session.setAntiClickFades(!session.antiClickFades())); refresh(); });
     add(command::legato, "Legato", "Piano Roll", "Extend each selected note to the next attack of its part plus the overlap ticks; same pitches never overlap; applies a pending preview", {},
         [this] { applyFunction(ProjectSession::MidiFunction::legato); },
         [this, hasPart]
@@ -1201,7 +1381,7 @@ void MainComponent::initialiseCommands()
     add(command::addNote, "Add MIDI note", "Piano Roll", "Insert a note at the visible grid start", {key('N')}, [this] { roll.addNote(); }, notes);
 
     commands.onError = [this](auto message) { showStatus(message, true); };
-    commands.suspended = [this] { return loadingView != nullptr; };
+    commands.suspended = [this] { return loadingView != nullptr || araRendering; }; // D87: or an ARA render is running
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
     commands.initialise(std::move(entries));
     installMacMenu();
@@ -1215,6 +1395,13 @@ void MainComponent::initialiseCommands()
     };
     arrangement.commandShortcut = [this](int id) { return commands.shortcut(id); };
     arrangement.commandEnabled = [this](int id) { return commands.enabled(id); };
+    arrangement.selectionIsGuide = [this]
+    {
+        bool any = false;
+        for (const auto& part : session.selectedArrangementParts())
+            if (session.isAudioPart(part) && !session.isAraPart(part)) { if (!session.isGuidePart(part)) return false; any = true; }
+        return any;
+    };
     strip.commandShortcut = mixer.commandShortcut = arrangement.commandShortcut; // D61 automation menus
     arrangement.onTrackCommand = [this](int id, const juce::ValueTree& target)
     {
@@ -1232,6 +1419,7 @@ void MainComponent::initialiseCommands()
                 return;
             }
     };
+    strip.onTrackCommand = mixer.onTrackCommand = arrangement.onTrackCommand;
     roll.onCommandKey = [this](const auto& k) { return dispatchCommandKey(k, CommandContext::notes); };
     // Retain editing focus when opening command search from the transport bar.
     commandsButton.setMouseClickGrabsKeyboardFocus(false);
@@ -1243,9 +1431,18 @@ void MainComponent::initialiseCommands()
     commandPalette->offers = [this](const juce::String& query)
     {
         std::vector<CommandPalette::Offer> offers;
+        const auto words = juce::StringArray::fromTokens(query.toLowerCase(), " \t", "");
+        // D87: "Edit with Melodyne": one result per ARA plugin that can take the selected parts.
+        for (const auto& plugin : session.araPlugins())
+        {
+            const auto name = "Edit with " + plugin.name;
+            const auto haystack = (name + " ara").toLowerCase();
+            bool match = session.canEditWithAra(session.selectedArrangementParts(), plugin.id);
+            for (const auto& word : words) match &= haystack.contains(word);
+            if (match) offers.push_back({ name, command::araEdit, [this, id = plugin.id] { editWithAra(id); }, true });
+        }
         const auto track = session.selectedTrackIdentity();
         if (!track.isValid()) return offers;
-        const auto words = juce::StringArray::fromTokens(query.toLowerCase(), " \t", "");
         juce::StringArray open;
         for (const auto& lane : session.automationLanes(track)) open.add(lane.key);
         for (const auto& target : session.automationTargets(track))
@@ -1282,6 +1479,7 @@ void MainComponent::showCommandPalette()
 {
     if (commandPalette->isVisible()) { dismissCommandPalette(); return; }
     roll.cancelGesture();
+    araPanel.setCovered(true); // D87: a plugin's native view would sit above the palette
     paletteContext = commandContext();
     palettePreviousFocus = juce::Component::getCurrentlyFocusedComponent();
     if (paletteContext == CommandContext::text)
@@ -1298,6 +1496,7 @@ void MainComponent::showCommandPalette()
 void MainComponent::dismissCommandPalette()
 {
     commandPalette->setVisible(false);
+    araPanel.setCovered(false);
     if (palettePreviousFocus && palettePreviousFocus->isShowing()) palettePreviousFocus->grabKeyboardFocus();
     else arrangement.focusTimeline();
     palettePreviousFocus = nullptr;

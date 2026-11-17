@@ -1,5 +1,6 @@
 #pragma once
 #include <tracktion_engine/tracktion_engine.h>
+#include "TrackRouting.h"
 
 namespace composer
 {
@@ -48,7 +49,8 @@ inline bool audioInputMatches(tracktion::InputDeviceInstance& input, tracktion::
     if (input.owner.getDeviceType() != tracktion::InputDevice::waveDevice) return true;
     auto* wave = dynamic_cast<tracktion::WaveInputDevice*>(&input.owner);
     const auto saved = track.state["composerAudioInput"].toString();
-    return wave && saved.isNotEmpty() && static_cast<bool>(track.state["composerAudioMonitor"])
+    // D100: only an audio track hears its physical input; a MIDI track keeps an older route inactive.
+    return wave && composer::trackKind::isAudio(track.state) && saved.isNotEmpty() && static_cast<bool>(track.state["composerAudioMonitor"])
         && audioInputKey(*wave) == saved;
 }
 }

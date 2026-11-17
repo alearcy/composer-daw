@@ -29,10 +29,15 @@ No filled tile: the glyph is the lamp, as in the transport. Armed turns the targ
 filled centre, a recording take squares it, monitor on turns the speaker `accent`. M and S stay the
 only filled lamps. Implemented in UI10.3 (`TrackStateButton::glyphColour` gives the lamp colour for a state).
 
+## Audio arm (D106)
+An audio track's record button arms it like a MIDI track's (`danger` target with a filled centre, squared while its take
+records), but independently: several audio tracks can be armed and record in the same pass.
+
 ## Badge (UI10 Fix 6)
 `setBadge(text, colour)` adds a second state as an 8-px bold mark in the glyph's lower-right corner,
-on a `panel` knock-out. The header monitor shows an `accent` **A** while audio input monitoring is
-on and a `danger` **A!** when that input is unavailable; `disabled` while the button is disabled.
+on a `panel` knock-out. D100: an audio track's monitor is its audio input monitoring (manual mark: the
+wave lit while on, the X when off) and shows a `danger` **A!** while it monitors an unavailable input;
+a MIDI track never monitors audio, so it carries no badge; `disabled` while the button is disabled.
 
 ## Monitor Auto / On / Off (D67, approved 2026-11-12)
 `setMonitorMark(MonitorMark::automatic)` replaces the wave with a bold 9-px **A** after the speaker:

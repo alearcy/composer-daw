@@ -31,11 +31,12 @@ ArrangementLane::ArrangementLane(ProjectSession& s, double pixelsPerBeat) : sess
                    "Welded blocks carry the parts inside them; loose blocks move alone.");
     setWantsKeyboardFocus(true);
 }
-void ArrangementLane::setView(int width, int x)
+void ArrangementLane::setView(int width, int x, double offset)
 {
-    if (labelWidth == width && viewX == x) return;
+    if (labelWidth == width && viewX == x && axisOffset == offset) return;
     labelWidth = width;
     viewX = x;
+    axisOffset = offset;
     positionEditor();
     repaint();
 }

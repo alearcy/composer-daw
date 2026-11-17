@@ -113,10 +113,10 @@ struct ChromeChecks
         main.chooserView->list.selectRow(0);
         require(main.commands.invoke(command::removeRecentSession), "D98: remove the selected entry");
         for (int i = 0; i < 20 && !main.session.recentDocuments().empty(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
-        require(main.session.recentDocuments().empty() && file.existsAsFile() && main.chooserView != nullptr
+        require(main.session.recentDocuments().empty() && projectPackage::exists(file) && main.chooserView != nullptr
                     && main.chooserView->list.getListBoxModel()->getNumRows() == 0, "D98: removal empties the list and keeps the file");
         main.chooserView.reset();
-        require(main.session.save(file).wasOk() && file.deleteFile(), "D97: remember, then remove the document");
+        require(main.session.save(file).wasOk() && file.deleteRecursively(), "D97: remember, then remove the document");
         main.startup();
         require(main.chooserView != nullptr && !main.chooserView->canOpenSelected(), "D98: a missing file is listed but cannot be opened");
         main.chooserView.reset();
@@ -934,10 +934,12 @@ struct ChromeChecks
                 "Menu bar exposes File, Edit, Tracks, View and Window (D48, F05, D93)");
         const auto window = items(main.menuModel->getMenuForIndex(4, "Window"));
         const auto tracks = items(main.menuModel->getMenuForIndex(2, "Tracks"));
-        const std::vector<int> trackIDs { command::addTrack, command::addFxTrack, command::addBusTrack,
+        const std::vector<int> trackIDs { command::addTrack, command::addAudioTrack, command::addFxTrack, command::addBusTrack,
                                           command::addMultipleTracks, command::routeSelectionToNewBus,
                                           command::sendSelectionToNewFx, command::saveTrackPreset };
-        require(tracks.size() == trackIDs.size(), "D93, D94: Tracks menu holds the six creation commands and Save track as preset");
+        require(tracks.size() == trackIDs.size(), "D93, D94, D100: Tracks menu holds the seven creation commands and Save track as preset");
+        require(tracks[0].second.text == "New MIDI Track" && tracks[1].second.text == "New Audio Track",
+                "D100: New MIDI Track and New Audio Track replace New Audio/MIDI Track");
         for (size_t i = 0; i < trackIDs.size(); ++i)
             require(tracks[i].first == trackIDs[i] && !tracks[i].second.text.containsIgnoreCase("hybrid")
                     && tracks[i].second.shortcutKeyDescription == main.commands.shortcut(trackIDs[i]),
@@ -960,10 +962,12 @@ struct ChromeChecks
         const std::vector<int> fileIDs { command::newDocument, command::openDocument,
                                          0, // D98: the Open Recent submenu
                                          command::save, command::saveAs, command::closeDocument, // D99
+                                         command::importAudio, command::relinkMissingAudio, // D05
                                          command::importMidi, command::exportMidi };
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.
         const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,
                                         command::duplicate, command::deleteSelection, command::legato, // D47
+                                        command::araEdit, command::araRender, command::araRemove, // D87
                                         command::addMarkerTrack, command::addMarkerAtPlayhead, command::showMarkerList, // D45
                                         command::showChordTrack, command::addChordAtPlayhead, command::addScaleChangeAtPlayhead, // D06.1
                                         command::toggleChordLaneArm,
@@ -1075,7 +1079,7 @@ struct ChromeChecks
                 panel->setSearch("latency");
             }
             panel->setSearch("click");
-            require(panel->matches() == juce::StringArray { "Audio/Metronome click level" }, "D96: keywords find a setting");
+            require(panel->matches() == juce::StringArray { "Audio/Metronome click level", "Editing/Anti-click fades" }, "D96: keywords find a setting (D70: the anti-click fades too)");
             panel->setSearch("glide");
             panel->openMatch(0);
             require(panel->category() == MainComponent::settingsAutomation && panel->page()->isVisible(),
@@ -1091,7 +1095,7 @@ struct ChromeChecks
 
         // Transport glyphs use the kit icons and reflect transport state rather than text.
         require(main.playButton.getTitle() == "Play" && main.stopButton.getTitle() == "Stop"
-            && main.recordButton.getTitle() == "Record MIDI" && main.rewindButton.getTitle() == "Back to start"
+            && main.recordButton.getTitle() == "Record" && main.rewindButton.getTitle() == "Back to start"
             && main.loopButton.getTitle() == "Loop", "Transport controls expose icon names, not text labels");
         require(!main.loopButton.getToggleState(), "Loop glyph starts off");
         // The play lamp is the accent green and the record lamp the readable red, so the running

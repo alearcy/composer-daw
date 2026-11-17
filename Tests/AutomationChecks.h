@@ -106,7 +106,7 @@ inline void runModel(const juce::File& directory)
     // Save and reopen: schema 3, curves, lanes, read and heights.
     const auto file = directory.getChildFile("Automation.composer");
     require(session.setAutomationLaneHeight(track, "channel/mute", 90).wasOk() && session.save(file).wasOk(), "D61: save");
-    const auto xml = juce::XmlDocument::parse(file);
+    const auto xml = juce::XmlDocument::parse(projectPackage::editFile(file));
     require(xml != nullptr && xml->getIntAttribute("composerSchemaVersion") == 3, "D61: documents are schema 3");
     require(session.open(file).wasOk(), "D61: reopen");
     track = session.trackIdentity(0);
@@ -1026,7 +1026,7 @@ inline void runRecordModes(const juce::File& directory)
     require(session.save(file).wasOk() && session.open(file).wasOk(), "D62: save and reopen");
     track = session.trackIdentity(0);
     require(session.automationMode(track) == Mode::latch, "D62: the channel's mode survives reopening");
-    const auto xml = juce::XmlDocument::parse(file);
+    const auto xml = juce::XmlDocument::parse(projectPackage::editFile(file));
     require(xml != nullptr && xml->getIntAttribute("composerSchemaVersion") == 3, "D62: still schema 3");
 }
 

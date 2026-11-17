@@ -164,6 +164,26 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
         case Icon::dotted:
             solid.addEllipse(3, 13, 7, 5); solid.addEllipse(14, 14, 3, 3);
             p.startNewSubPath(9.5f, 15); p.lineTo(9.5f, 3); break;
+        // D100: the track kinds, leading the name in a track header. MIDI: a keyboard with two black keys.
+        // Audio: one waveform stroke.
+        case Icon::trackMidi:
+            p.addRoundedRectangle(2.1f, 3.6f, 15.8f, 12.8f, 1.4f);
+            solid.addRectangle(6.3f, 3.6f, 2.2f, 7.1f); solid.addRectangle(11.5f, 3.6f, 2.2f, 7.1f); break;
+        case Icon::trackAudio:
+            p.startNewSubPath(1.4f, 10); p.lineTo(3.6f, 10); p.lineTo(5, 5.7f); p.lineTo(7.1f, 14.3f); p.lineTo(9.3f, 2.9f);
+            p.lineTo(11.4f, 15.7f); p.lineTo(13.6f, 7.1f); p.lineTo(15, 10); p.lineTo(18.6f, 10); break;
+        // D72: an arrow running back to a start bar: a reversed audio part's badge.
+        case Icon::reverse:
+            p.startNewSubPath(17.6f, 10); p.lineTo(4, 10);
+            p.startNewSubPath(8, 5.2f); p.lineTo(3.2f, 10); p.lineTo(8, 14.8f);
+            p.startNewSubPath(1.6f, 4.4f); p.lineTo(1.6f, 15.6f); break;
+        // D106: a speaker crossed out after a muted part's name; two stacked parts, the "muted below" badge.
+        case Icon::muted:
+            p.startNewSubPath(2, 7.5f); p.lineTo(5.5f, 7.5f); p.lineTo(10, 3.5f); p.lineTo(10, 16.5f); p.lineTo(5.5f, 12.5f);
+            p.lineTo(2, 12.5f); p.closeSubPath();
+            p.startNewSubPath(13, 7.5f); p.lineTo(18, 12.5f); p.startNewSubPath(18, 7.5f); p.lineTo(13, 12.5f); break;
+        case Icon::layers:
+            p.addRectangle(2.5f, 8, 11, 8); p.startNewSubPath(6.5f, 4); p.lineTo(17.5f, 4); p.lineTo(17.5f, 12); break;
         case Icon::chord:
             solid.addEllipse(4, 13, 6, 4); solid.addEllipse(4, 8.5f, 6, 4); solid.addEllipse(4, 4, 6, 4);
             p.startNewSubPath(10, 15); p.lineTo(10, 2); break;
@@ -237,6 +257,31 @@ juce::MouseCursor toolCursor(Icon icon)
     for (size_t i = 0; i < tools.size(); ++i)
         if (tools[i] == icon) return cursors[i];
     return juce::MouseCursor::NormalCursor;
+}
+juce::Image stretchCursorImage()
+{
+    // The approved D71 glyph on a 24-unit grid, drawn at 2×.
+    juce::Image image(juce::Image::ARGB, 48, 48, true);
+    juce::Graphics g(image);
+    g.addTransform(juce::AffineTransform::scale(2.0f));
+    juce::Path glyph;
+    glyph.startNewSubPath(2, 12); glyph.lineTo(7, 12); glyph.lineTo(8.5f, 7); glyph.lineTo(10.5f, 17);
+    glyph.lineTo(12.5f, 7); glyph.lineTo(14.5f, 17); glyph.lineTo(16, 12); glyph.lineTo(22, 12);
+    glyph.startNewSubPath(5.5f, 8.5f); glyph.lineTo(2, 12); glyph.lineTo(5.5f, 15.5f);
+    glyph.startNewSubPath(18.5f, 8.5f); glyph.lineTo(22, 12); glyph.lineTo(18.5f, 15.5f);
+    const auto stroke = [&](float width, juce::Colour colour)
+    {
+        g.setColour(colour);
+        g.strokePath(glyph, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    };
+    stroke(3.6f, juce::Colours::white);
+    stroke(1.6f, juce::Colours::black);
+    return image;
+}
+juce::MouseCursor stretchCursor()
+{
+    static const juce::MouseCursor cursor(juce::ScaledImage(stretchCursorImage(), 2.0), { 12, 12 });
+    return cursor;
 }
 void paintGlobalHeader(juce::Graphics& g, juce::Rectangle<int> area, Icon icon, const juce::String& caption)
 {
@@ -764,6 +809,22 @@ void ModChip::paintButton(juce::Graphics& g, bool over, bool down)
 }
 
 DetachButton::DetachButton(const juce::String& accessibleName) : juce::Button(accessibleName) { setTitle(accessibleName); }
+void paintSweepBar(juce::Graphics& g, juce::Rectangle<float> bar, double phase)
+{
+    g.setColour(colours::field);
+    g.fillRoundedRectangle(bar, 2.0f);
+    juce::Graphics::ScopedSaveState clip(g);
+    juce::Path track;
+    track.addRoundedRectangle(bar, 2.0f);
+    g.reduceClipRegion(track);
+    const auto eased = phase * phase * (3.0 - 2.0 * phase);
+    const auto width = bar.getWidth() * 0.3f;
+    const auto x = bar.getX() - width + static_cast<float>(eased) * (bar.getWidth() + width);
+    juce::ColourGradient glow(colours::accent.withAlpha(0.0f), x, 0, colours::accent.withAlpha(0.0f), x + width, 0, false);
+    glow.addColour(0.5, colours::accent);
+    g.setGradientFill(glow);
+    g.fillRect(bar.withX(x).withWidth(width));
+}
 void DetachButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
     const auto area = getLocalBounds().toFloat().reduced(3.0f);
@@ -778,9 +839,19 @@ void DetachButton::paintButton(juce::Graphics& g, bool over, bool down)
     juce::Path arrow;
     arrow.startNewSubPath(area.getCentreX() - 1, area.getCentreY() + 1);
     arrow.lineTo(area.getRight(), area.getY());
-    arrow.startNewSubPath(area.getRight() - 5, area.getY());
-    arrow.lineTo(area.getRight(), area.getY());
-    arrow.lineTo(area.getRight(), area.getY() + 5);
+    if (getToggleState())
+    {
+        // Detached: the arrow comes back into the frame (attach).
+        arrow.startNewSubPath(area.getCentreX() + 4, area.getCentreY() + 1);
+        arrow.lineTo(area.getCentreX() - 1, area.getCentreY() + 1);
+        arrow.lineTo(area.getCentreX() - 1, area.getCentreY() - 4);
+    }
+    else
+    {
+        arrow.startNewSubPath(area.getRight() - 5, area.getY());
+        arrow.lineTo(area.getRight(), area.getY());
+        arrow.lineTo(area.getRight(), area.getY() + 5);
+    }
     g.strokePath(arrow, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
@@ -829,6 +900,98 @@ bool ToggleMenuItem::keyPressed(const juce::KeyPress& key)
 {
     if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey) { toggle(); return true; }
     return false;
+}
+
+NoticeBox::NoticeBox(NoticeContent content, std::function<void()> onSecondary, std::function<void()> onPrimary, std::function<void()> onDismiss)
+    : notice(std::move(content)), runPrimary(std::move(onPrimary)), dismiss(std::move(onDismiss))
+{
+    setTitle(notice.title);
+    setWantsKeyboardFocus(true);
+    secondary.setButtonText(notice.secondary);
+    secondary.onClick = [this, run = std::move(onSecondary)] { const auto done = dismiss; if (run) run(); if (done) done(); };
+    primary.setButtonText(notice.primary);
+    primary.setColour(juce::TextButton::buttonColourId, colours::peacock);
+    primary.onClick = [this] { const auto run = runPrimary; const auto done = dismiss; if (run) run(); if (done) done(); };
+    for (auto* button : { &secondary, &primary }) { button->setWantsKeyboardFocus(false); addAndMakeVisible(*button); }
+    secondary.setVisible(notice.secondary.isNotEmpty()); // D106: a notice with nothing to choose has one button
+}
+juce::Rectangle<int> NoticeBox::box() const
+{
+    const int count = static_cast<int>(notice.rows.size());
+    const int rows = std::min(count, shownRows) + (count > shownRows ? 1 : 0);
+    return getLocalBounds().withSizeKeepingCentre(std::min(width, getWidth() - 24),
+                                                  16 + 24 + 8 + 40 + (notice.question ? 0 : 12 + 18 + rows * 22) + 16 + 24 + 16);
+}
+void NoticeBox::resized()
+{
+    auto buttons = box().reduced(16).removeFromBottom(24);
+    const auto widthOf = [](const juce::TextButton& b)
+    { return std::max(96, juce::roundToInt(juce::GlyphArrangement::getStringWidth(font(), b.getButtonText())) + 40); };
+    primary.setBounds(buttons.removeFromRight(widthOf(primary)));
+    buttons.removeFromRight(8);
+    secondary.setBounds(buttons.removeFromRight(widthOf(secondary)));
+}
+void NoticeBox::paint(juce::Graphics& g)
+{
+    const auto frame = box();
+    g.setColour(colours::panel);
+    g.fillRect(frame);
+    g.setColour(colours::divider);
+    g.drawRect(frame, 1);
+    auto area = frame.reduced(16);
+    auto title = area.removeFromTop(24);
+    if (!notice.question)
+    {
+        drawIcon(g, Icon::warning, title.removeFromLeft(16).withSizeKeepingCentre(16, 16).toFloat(), colours::danger);
+        title.removeFromLeft(8);
+    }
+    g.setColour(colours::text);
+    g.setFont(font(metrics::heading).boldened());
+    g.drawText(notice.heading, title, juce::Justification::centredLeft, true);
+    area.removeFromTop(8);
+    g.setColour(colours::secondary);
+    g.setFont(font());
+    g.drawFittedText(notice.body, area.removeFromTop(40), juce::Justification::topLeft, 2, 1.0f);
+    if (notice.question) return;
+    area.removeFromTop(12);
+    const auto columns = [](juce::Rectangle<int> row)
+    {
+        row = row.reduced(8, 0);
+        std::array<juce::Rectangle<int>, 3> cells;
+        cells[0] = row.removeFromLeft(150); row.removeFromLeft(12);
+        cells[1] = row.removeFromLeft(170); row.removeFromLeft(12);
+        cells[2] = row;
+        return cells;
+    };
+    g.setFont(font(metrics::small));
+    const auto heads = columns(area.removeFromTop(18));
+    for (size_t i = 0; i < 3; ++i) g.drawText(notice.captions[i].toUpperCase(), heads[i], juce::Justification::centredLeft, true);
+    g.setFont(font());
+    const int count = static_cast<int>(notice.rows.size());
+    for (int i = 0; i < std::min(count, shownRows); ++i)
+    {
+        const auto cells = columns(area.removeFromTop(22));
+        const auto& row = notice.rows[static_cast<size_t>(i)];
+        g.setColour(colours::danger);    g.drawText(row[0], cells[0], juce::Justification::centredLeft, true);
+        g.setColour(colours::text);      g.drawText(row[1], cells[1], juce::Justification::centredLeft, true);
+        g.setColour(colours::secondary); g.drawText(row[2], cells[2], juce::Justification::centredLeft, true);
+    }
+    if (count > shownRows)
+    {
+        g.setColour(colours::secondary);
+        g.drawText(juce::String::fromUTF8("\xe2\x80\xa6 and ") + juce::String(count - shownRows) + " more",
+                   area.removeFromTop(22).reduced(8, 0), juce::Justification::centredLeft, true);
+    }
+}
+void NoticeBox::mouseDown(const juce::MouseEvent& event)
+{
+    if (!box().contains(event.getPosition())) { const auto done = dismiss; if (done) done(); }
+}
+bool NoticeBox::keyPressed(const juce::KeyPress& key)
+{
+    if (key.getKeyCode() == juce::KeyPress::returnKey) { if (primary.onClick) primary.onClick(); return true; }
+    if (key.getKeyCode() == juce::KeyPress::escapeKey) { const auto done = dismiss; if (done) done(); }
+    return true; // modal while shown
 }
 
 SegmentedControl::SegmentedControl(const juce::StringArray& labels)

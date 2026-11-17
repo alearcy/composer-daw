@@ -176,13 +176,16 @@ inline double secondsAt(std::int64_t frame, Rate r, std::int64_t startFrame)
     return static_cast<double>(frame - startFrame) / realFps(r);
 }
 
-// `h:mm:ss.mmm`, elapsed from project zero.
-inline std::string clock(double seconds)
+// `h:mm:ss.mmm`, elapsed from project zero; D105: `h:mm:ss.mmmm` (tenths of a millisecond) with four decimals.
+inline std::string clock(double seconds, int decimals = 3)
 {
-    const auto ms = static_cast<std::int64_t>(std::floor(std::max(0.0, seconds) * 1000.0 + 1.0e-6));
-    char buffer[32];
-    std::snprintf(buffer, sizeof buffer, "%lld:%02lld:%02lld.%03lld", static_cast<long long>(ms / 3600000),
-                  static_cast<long long>(ms / 60000 % 60), static_cast<long long>(ms / 1000 % 60), static_cast<long long>(ms % 1000));
+    const std::int64_t unit = decimals == 4 ? 10000 : 1000;
+    const auto ticks = static_cast<std::int64_t>(std::floor(std::max(0.0, seconds) * static_cast<double>(unit) + 1.0e-6));
+    const auto whole = ticks / unit;
+    char buffer[40];
+    std::snprintf(buffer, sizeof buffer, "%lld:%02lld:%02lld.%0*lld", static_cast<long long>(whole / 3600),
+                  static_cast<long long>(whole / 60 % 60), static_cast<long long>(whole % 60), decimals == 4 ? 4 : 3,
+                  static_cast<long long>(ticks % unit));
     return buffer;
 }
 // Accepts `h:mm:ss.mmm`, `mm:ss.mmm` or plain seconds.
@@ -225,7 +228,7 @@ inline std::int64_t timecodeStep(double pixelsPerSecond, Rate r, double minPixel
 }
 inline double clockStep(double pixelsPerSecond, double minPixels)
 {
-    const double steps[] { 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30,
+    const double steps[] { 0.0001, 0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30,
                            60, 120, 300, 600, 900, 1800, 3600 };
     for (auto step : steps)
         if (step * pixelsPerSecond >= minPixels) return step;

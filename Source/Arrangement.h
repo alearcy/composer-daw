@@ -4,9 +4,11 @@
 #include "ZoomScrollBars.h"
 #include "AutomationLane.h"
 #include "AutomationControls.h"
+#include "AudioImportViews.h"
 
 namespace composer
 {
+class AudioProcessView;
 class ChordLane;
 class ChordWriter;
 class Arrangement : public juce::Component
@@ -25,6 +27,7 @@ public:
     std::function<bool(const juce::KeyPress&, bool partTarget)> onCommandKey;
     std::function<juce::String(int)> commandShortcut;
     std::function<bool(int)> commandEnabled; // registry availability of a command; unset means enabled
+    std::function<bool()> selectionIsGuide;   // D73: every selected audio part is a guide (ticks Guide Part)
     std::function<void(int, const juce::ValueTree&)> onTrackCommand;
     // D59.2: a pinned macro moved in a header.
     std::function<void()> onMacrosChanged;
@@ -93,6 +96,27 @@ public:
     void focusTimeline();
     void performCommand(int);
     void updateCommandHints();
+    // D05 refinement: the waveform zoom, one drawing scale for every audio part (never a gain). The glyph in
+    // the scroll-bar corner opens the call-out; the setter clamps, repaints and updates the glyph.
+    void showWaveformZoom();
+    // D72 boards 2-3: the Normalise and Strip Silence call-outs on the selected audio parts, hung from the first of
+    // them in time. While Strip Silence is open the arrangement previews its pieces on every analysed part.
+    void showNormalise();
+    void showStripSilence();
+    bool audioProcessOpen() const { return processBox != nullptr; }
+    AudioProcessView* audioProcessView() const;
+    // "Cello take 3.wav · Reversed · Stretch 125 % · Gain +4.2 dB"; empty without a badge.
+    juce::String audioPartTooltip(const juce::ValueTree& part) const;
+    struct StripPreview
+    {
+        std::vector<std::pair<juce::ValueTree, std::vector<juce::Range<double>>>> parts; // part-local seconds kept
+        double thresholdDb = -50;
+    };
+    const std::optional<StripPreview>& stripSilencePreview() const { return stripPreview; }
+    void setWaveformZoom(double factor);
+    juce::Button& waveformZoomControl() { return waveformZoomButton; }
+    // The open call-out's view, for checks; null when closed.
+    WaveformZoomView* waveformZoomView() const;
     // D101: the track band's search (a view filter: never saved or undone) and its "+" creation menu.
     void focusTrackSearch();
     bool trackSearchFocused() const;
@@ -104,6 +128,11 @@ public:
     // D44: the registry's timeline-row entries, appended to every ruler menu; chosen IDs go to onCommand.
     std::function<juce::PopupMenu()> rulerRowsMenu;
     std::function<void(int)> onCommand;
+    // D87: the audio part menu's "Edit with <plugin>" rows; the id is ProjectSession::AraPlugin::id.
+    std::function<void(const juce::String& plugin)> onEditWithAra;
+    static constexpr int araPluginAction = 0x7a00; // + the plugin's index in ProjectSession::araPlugins()
+    // D100: a right-click on empty track-column space; the owner shows the creation menu at the point.
+    std::function<void(juce::Point<int>)> onEmptySpaceMenu;
     void showMeterMenuAtPlayhead();
     juce::PopupMenu meterMenu(double beat) const;
     // D42: the tempo row's keyboard target and selection, for command context and availability.
@@ -143,6 +172,13 @@ public:
     // D94: a track preset dropped between rows (at that index, in that folder) and an instrument dropped on a channel's header.
     std::function<void(const juce::ValueTree& preset, int beforeTrackIndex, const juce::String& folder)> onTrackPresetDropped;
     std::function<void(const juce::ValueTree& track, const juce::PluginDescription&)> onInstrumentDropped;
+    // D05: audio files dropped from Finder or the Browser: the first on `track` (invalid: new tracks at the
+    // end), at `beat`; and the progress call-out's Cancel.
+    std::function<void(const juce::Array<juce::File>&, const juce::ValueTree& track, double beat)> onAudioDropped;
+    std::function<void()> onCancelImport;
+    // D05: follows the session's pending import (parts, progress call-out); the screen area of its first part.
+    void updatePendingImport();
+    juce::Rectangle<int> importAnchor() const;
     // A rack template or preset: dropped on a channel (valid track) it joins its chain, else it makes a track
     // at that index and folder.
     std::function<void(const juce::ValueTree& preset, const juce::String& name, const juce::ValueTree& track, int beforeTrackIndex, const juce::String& folder)> onRackPresetDropped;
@@ -170,6 +206,52 @@ private:
     friend struct AutomationLaneChecks;
     friend struct TakesChecks;
     friend struct ChordChecks; // D06.2: the timeline as a drop target for chords
+    friend struct TrackKindChecks; // D100: empty-space gestures and the track menu
+    friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
+    friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
+    friend struct AudioQuantiseUIChecks; // D73: the audio part menu rows
+    friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
+    friend struct SlipUIChecks; // D104: the Cmd + Option slip, its ghosts, readout and snapshots
+    friend struct SampleZoomChecks; // D105: the axis window, sample drawing and sample snap
+    friend struct AraUIChecks; // D87: the ARA rows of the part menu and its actions
+    friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
+    // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
+    juce::Rectangle<float> partBounds(const PartInfo&) const;
+    bool audioTrimBandAt(juce::Point<float>) const;
+    juce::ValueTree trimmingAudioPart() const;
+    double audioTrimPreview() const;
+    juce::String audioTrimReadout() const;
+    struct AudioDropState { bool active = false; juce::ValueTree track; size_t files = 0; double beat = 0; juce::String refusal; };
+    AudioDropState audioDropState() const;
+    juce::FileDragAndDropTarget& fileDropTarget();
+    ImportProgressView& importProgressView() { return importProgress; }
+    double timelineScale() const;
+    float timelineX(double beat) const;
+    // D105: the view's left edge in whole-arrangement pixels (beat b at labelWidth + b × scale), and a scroll to it.
+    double horizontalView() const;
+    void scrollHorizontally(double wholeArrangementX);
+    bool audioThumbnailsReady() const;
+    // D70 check hooks: the handle and Option-drag targets under a point, and the dragged fade's length.
+    bool fadeHandleAt(juce::Point<float>) const;
+    bool fadeShapeAt(juce::Point<float>) const;
+    std::optional<double> fadeDragPreview() const;
+    // The Option-drag shape chip's bounds, and the crossfade drawn at a part's start now (seconds; 0 for none),
+    // a move drag's preview included.
+    std::optional<juce::Rectangle<float>> fadeShapeChip() const;
+    double crossfadeShown(const juce::ValueTree& part) const;
+    // D71 check hooks: whether Control over a point would stretch (and from which edge), the band lifted by a
+    // Control hover, and a started stretch's ratio, readout and the bounds it previews for a part.
+    std::optional<bool> stretchEdgeAt(juce::Point<float>) const;
+    bool stretchHoverShown() const;
+    std::optional<double> stretchPreview() const;
+    juce::String stretchReadout() const;
+    juce::Rectangle<float> stretchedBounds(const PartInfo&) const;
+    // D104 check hooks: whether Cmd + Option over a point would slip a part's body, the slip cursor's hover, and a
+    // started slip's delta in beats and readout.
+    bool slipBodyAt(juce::Point<float>) const;
+    bool slipHoverShown() const;
+    std::optional<double> slipPreview() const;
+    juce::String slipReadout() const;
     // D61 check hooks: the timeline component and its automation geometry, read only.
     juce::Component& timelineView() const;
     int automationRow(const juce::ValueTree& track, const juce::String& key) const;
@@ -205,7 +287,10 @@ private:
     Fit fitState(bool width, const std::vector<juce::String>& tracks = {}) const;
     juce::ValueTree trackWithId(const juce::String&) const;
     std::vector<int> fitHeightRows() const;
-    void setScale(double pixelsPerBeat, int viewX);
+    void setScale(double pixelsPerBeat, double view);
+    // D105: sizes the axis window around `view` (whole-arrangement pixels) and scrolls to it.
+    void layoutAxis(double view);
+    bool layingAxis = false;
     bool restoreFit(int command);
     void addTrackNow();
     void addPartNow();
@@ -239,6 +324,11 @@ private:
         shapeButton { style::Icon::shape, "Shape tool" },
         fitWidthButton { style::Icon::fitWidth, "Fit arrangement width" },
         fitHeightButton { style::Icon::fitHeight, "Fit arrangement height" };
+    style::ToolButton waveformZoomButton { style::Icon::trackAudio, "Waveform zoom" };
+    juce::Component::SafePointer<juce::CallOutBox> waveformZoomBox, processBox;
+    std::optional<StripPreview> stripPreview;
+    void launchAudioProcess(std::unique_ptr<juce::Component>, const std::vector<std::pair<juce::ValueTree, audioAnalysis::Region>>&);
+    void updateWaveformZoomButton();
     juce::ComboBox noteLengthBox;
     ShapeMenuButton shapeMenu;
     juce::Label snapLabel { {}, "Snap" };
@@ -253,6 +343,8 @@ private:
     };
     ScrollingViewport viewport;
     std::unique_ptr<Timeline> timeline;
+    // D05: the import call-out, above the timeline (and its ghost rows), hung from the first pending part.
+    ImportProgressView importProgress;
     // Declared after the timeline: it listens to it, so it goes first.
     ZoomScrollBars scrollBars { *this, viewport, "arrangement" };
     std::vector<PartInfo> displayed;

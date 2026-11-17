@@ -44,10 +44,8 @@ inline juce::String label(Role role)
     return {};
 }
 
-// Clip lanes, MIDI and instruments belong to hybrid tracks only.
+// Clip lanes belong to hybrid tracks only; MIDI and instruments to MIDI tracks only (trackKind::isMidi).
 inline bool acceptsClips(Role role) { return role == Role::hybrid; }
-inline bool acceptsInstrument(Role role) { return role == Role::hybrid; }
-inline bool acceptsMidiRoute(Role role) { return role == Role::hybrid; }
 // FX returns feed from sends only: a send from a return would close an audio loop.
 // The master ends the signal path, so it never sends either.
 inline bool acceptsSends(Role role) { return role != Role::fx && role != Role::master; }
@@ -63,6 +61,40 @@ inline int pinnedRank(Role role)
     if (role == Role::master) return 2;
     return -1;
 }
+}
+
+// D100: a hybrid-role track is a MIDI track (instrument slot, MIDI input, MIDI and audio parts) or an
+// audio track (audio input, audio parts only). The kind is chosen at creation, saved in the track state
+// and never converted; an older track without it is assigned one at open (ProjectSession::assignTrackKinds).
+namespace trackKind
+{
+inline constexpr const char* property = "composerTrackKind";
+inline constexpr const char* midiValue = "midi";
+inline constexpr const char* audioValue = "audio";
+
+enum class Kind { midi, audio };
+
+inline Kind read(const juce::ValueTree& trackState)
+{
+    return trackState[property].toString() == audioValue ? Kind::audio : Kind::midi;
+}
+inline juce::String toString(Kind kind) { return kind == Kind::audio ? audioValue : midiValue; }
+inline juce::String label(Kind kind) { return kind == Kind::audio ? "Audio" : "MIDI"; }
+// An audio track: hybrid role, audio kind. FX, bus and master channels are neither kind.
+inline bool isAudio(const juce::ValueTree& trackState)
+{
+    return trackRole::read(trackState) == trackRole::Role::hybrid && read(trackState) == Kind::audio;
+}
+// A MIDI track: hybrid role, MIDI kind. Only it takes an instrument, MIDI input, MIDI monitoring and MIDI parts.
+inline bool isMidi(const juce::ValueTree& trackState)
+{
+    return trackRole::read(trackState) == trackRole::Role::hybrid && read(trackState) == Kind::midi;
+}
+// The reasons shown when an audio track refuses MIDI material.
+inline constexpr const char* midiPartRefusal = "Audio tracks hold audio parts only.";
+inline constexpr const char* instrumentRefusal = "Audio tracks take audio effects only.";
+inline constexpr const char* midiInputRefusal = "Audio tracks take an audio input only.";
+inline constexpr const char* audioInputRefusal = "MIDI tracks take a MIDI input only.";
 }
 
 // An aux send is pre-fader when it sits before the track's VolumeAndPan plugin in the
@@ -87,6 +119,11 @@ inline juce::String label(Type type) { return type == Type::preFader ? "Pre-fade
 namespace sidechain
 {
 inline constexpr const char* property = "composerSidechainFor";
-inline bool tagged(const juce::ValueTree& state) { return state.hasProperty(property); }
+inline bool tagged(const juce::ValueTree& state)
+{
+    // Asked of every track on every track lookup: the identifier is pooled once, not on each call.
+    static const juce::Identifier id(property);
+    return state.hasProperty(id);
+}
 }
 }

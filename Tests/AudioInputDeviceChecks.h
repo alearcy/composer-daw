@@ -90,6 +90,7 @@ inline void checkSparseAudioInputs(const juce::File& directory)
     check(state.active.countNumberOfSetBits() == 2 && !state.active[0] && !state.active[8],
         "Sparse discovery never opens disabled neighbour channels");
     check(state.channelNameQueries > 0, "Fixture observes initial discovery");
+    check(session.addAudioTrack().wasOk(), "Sparse input audio track");
     check(session.setAudioInput(inputs[0].identifier).wasOk() && !session.audioMonitoring(),
         "Sparse input selection does not silently enable monitoring");
     check(session.setAudioMonitoring(true).wasOk(), "Sparse physical input can be explicitly monitored");

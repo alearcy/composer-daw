@@ -92,7 +92,8 @@ inline void paint(juce::Graphics& g, const ProjectSession& session, juce::Rectan
     };
     const auto row = [&](locator::Kind kind, double from, double to)
     {
-        const auto left = xOf(from), right = xOf(to);
+        // D105: an edge far outside the band (sample zoom) is held just past it, where the clip hides it.
+        const auto left = std::max(xOf(from), static_cast<float>(band.getX() - 8)), right = std::min(xOf(to), static_cast<float>(band.getRight() + 8));
         return juce::Rectangle<float>(left, static_cast<float>(band.getY() + locator::rowTop(kind) + 2),
                                       std::max(1.0f, right - left), static_cast<float>(locator::rowHeight - 3));
     };

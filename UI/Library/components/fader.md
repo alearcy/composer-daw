@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::LookAndFeel::drawLinearSlider
 status: kit
 tokens: [cap, capLight, capDark, field, controlEdge]
-used-in: [channel-strip, mixer, fx-rack]
+used-in: [channel-strip, mixer, fx-rack, arrangement]
 snapshot: snapshots/slider-travel.png
 ---
 
@@ -45,5 +45,5 @@ rows in drawers — the same recessed field groove as a fader travel, a `peacock
 (or from zero when bipolar), a 12-pixel round satin cap (`capLight` → `capDark`, cap shadow) and the
 value with its unit as plain `text` to the right (46 wide). A double-click on the value types it, a
 double-click on the travel returns to the default, ⇧-drag moves it finely (relative, slow), the wheel
-steps (composer, 2026-11-13). Disabled: `divider` fill and a flat `disabled` cap. Used in the MIDI
+steps (composer, 2026-11-13). It is the one control for every numeric parameter in a drawer, call-out, dialog or settings row (global rule, composer 2026-11-13): never a typed field, never − + steppers; a long range (times, ratios) uses a logarithmic travel. Disabled: `divider` fill and a flat `disabled` cap. Used in the MIDI
 functions drawer. Snapshot: `snapshots/midi-functions-sections.png`.

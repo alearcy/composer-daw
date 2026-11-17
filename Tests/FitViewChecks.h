@@ -114,8 +114,8 @@ struct FitViewChecks
         require(session.trackHeight(session.trackIdentity(0)) == trackHeight::normal, "H toggles back after reopening");
 
         const auto file = directory.getChildFile("FitArrangement.composer");
-        session.setViewZoom({ 500, 1, 99 });
-        require(near(session.viewZoom().arrangementPixelsPerBeat, 120) && near(session.viewZoom().rollPixelsPerQuarter, 2)
+        session.setViewZoom({ 500000, 1, 99 });
+        require(near(session.viewZoom().arrangementPixelsPerBeat, 384000) && near(session.viewZoom().rollPixelsPerQuarter, 2)
                     && session.viewZoom().rollRowHeight == 24, "The zoom is clamped");
         session.setViewZoom({ 40, 150, 12 });
         require(session.save(file).wasOk() && session.newComposition().wasOk() && session.viewZoom() == ProjectSession::ViewZoom {},

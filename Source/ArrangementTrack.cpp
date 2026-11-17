@@ -282,6 +282,7 @@ juce::Result ProjectSession::moveArrangementBlock(int id, double newStart, bool 
         block.setProperty(arr::end, newStart + b.length(), &history);
     }
     restoreSelection();
+    reconcileCrossfades(); // D70: block edits move and cut audio parts too
     modified = true;
     return juce::Result::ok();
 }
@@ -316,6 +317,7 @@ juce::Result ProjectSession::deleteArrangementBlock(int id)
         arrangementList(true).setProperty(arr::playlist, ids.joinIntoString(" "), &history);
     }
     restoreSelection();
+    reconcileCrossfades(); // D70: block edits move and cut audio parts too
     modified = true;
     return juce::Result::ok();
 }
@@ -350,6 +352,7 @@ juce::Result ProjectSession::insertArrangementBlock(double at, double length, co
     list.addChild(block, -1, &history);
     list.setProperty(arr::shown, true, nullptr);
     restoreSelection();
+    reconcileCrossfades(); // D70: block edits move and cut audio parts too
     modified = true;
     return juce::Result::ok();
 }
@@ -384,6 +387,7 @@ juce::Result ProjectSession::duplicateArrangementBlock(int id)
     block.setProperty(arr::end, b.end + b.length(), nullptr);
     arrangementList(true).addChild(block, -1, &history);
     restoreSelection();
+    reconcileCrossfades(); // D70: block edits move and cut audio parts too
     modified = true;
     return juce::Result::ok();
 }
@@ -585,6 +589,7 @@ juce::Result ProjectSession::flattenPlaylist()
     list.setProperty(arr::playlist, juce::String(), &history);
     setPlaylistPlayback(false);
     restoreSelection();
+    reconcileCrossfades(); // D70: block edits move and cut audio parts too
     modified = true;
     return juce::Result::ok();
 }

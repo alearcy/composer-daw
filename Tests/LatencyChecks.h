@@ -40,16 +40,15 @@ inline void checkLatencySettings(const juce::File& directory)
         check(session.setLowLatencyEnabled(true).failed() && !session.lowLatencyEnabled()
             && session.currentBufferSize() == 512 && !session.lowLatencyRequested(), "Device failure rolls back setup and request");
         state.failBuffer = -1;
-        check(session.setLowLatencyAutomatic(true).wasOk() && !session.lowLatencyEnabled(), "Automatic waits for arm");
-        check(session.toggleRecordArm(target).wasOk() && session.lowLatencyEnabled() && session.currentBufferSize() == 64,
-            "Arming activates buffer mode");
-        check(session.setLowLatencyEnabled(false).failed(), "Automatic mode owns activation");
-        check(session.undo() && !session.lowLatencyEnabled() && session.currentBufferSize() == 512,
-            "Undo arm restores normal buffer");
-        check(session.redo() && session.lowLatencyEnabled() && session.currentBufferSize() == 64,
-            "Redo arm restores low buffer");
+        check(session.setLowLatencyAutomatic(true).wasOk() && !session.lowLatencyEnabled(), "Automatic waits for a take");
         check(session.toggleRecordArm(target).wasOk() && !session.lowLatencyEnabled() && session.currentBufferSize() == 512,
-            "Disarming restores normal buffer");
+            "Arming leaves the device alone");
+        session.setTakeLowLatency(true);
+        check(session.lowLatencyEnabled() && session.currentBufferSize() == 64, "A take activates buffer mode");
+        check(session.setLowLatencyEnabled(false).failed(), "Automatic mode owns activation");
+        session.setTakeLowLatency(false);
+        check(!session.lowLatencyEnabled() && session.currentBufferSize() == 512, "The end of the take restores normal buffer");
+        check(session.undo() && !session.lowLatencyEnabled() && session.currentBufferSize() == 512, "Undoing the arm keeps normal buffer");
         check(session.setTrackTimeOffsetMs(target, -12.5).wasOk() && session.trackTimeOffsetMs(target) == -12.5,
             "Signed track offset is applied");
         check(session.undo() && session.trackTimeOffsetMs(target) == 0 && session.redo()

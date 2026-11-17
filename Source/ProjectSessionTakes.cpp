@@ -74,7 +74,7 @@ juce::Result ProjectSession::setTrackRecordMode(const juce::ValueTree& identity,
 {
     auto* track = resolveTrack(identity);
     if (!track) return juce::Result::fail("Track no longer exists.");
-    if (!trackRole::acceptsClips(trackRole::read(track->state))) return juce::Result::fail("Routing channels and the master do not record MIDI.");
+    if (!trackKind::isMidi(track->state)) return juce::Result::fail("Only MIDI tracks record MIDI.");
     if (isRecording()) return juce::Result::fail("Stop recording before changing the record mode.");
     if (trackRecordMode(identity) == mode) return juce::Result::ok();
     auto& history = edit->getUndoManager();

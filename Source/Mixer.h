@@ -29,6 +29,10 @@ public:
     // D62: a strip's mode chip was pressed; the host shows the mode menu there.
     std::function<void(const juce::ValueTree&, juce::Component&)> onAutomationModeMenu;
     std::function<void(const juce::Result&)> onResult;
+    // D100: a right-click on empty bank space; the owner shows the creation menu at the point.
+    std::function<void(juce::Point<int>)> onEmptySpaceMenu;
+    // D100: a registry command on the clicked channel (the owner selects it first).
+    std::function<void(int, const juce::ValueTree&)> onTrackCommand;
     std::function<void()> onChanged;
     // D61: live bindings for the automation menus.
     std::function<juce::String(int)> commandShortcut;
@@ -73,6 +77,7 @@ private:
     int columnWidth(const juce::ValueTree& track, int height) const;
     void syncMacroColumns();
     friend struct MixerChecks;
+    friend struct TrackKindChecks;
     friend struct SidechainChecks;
     struct Painted : juce::Component
     {
@@ -82,6 +87,7 @@ private:
     // Folder bars: one row per nesting depth above the strips, spanning their columns.
     struct Bar { juce::String folder; int depth = 0, first = 0, last = 0; };
     juce::Rectangle<int> barBounds(const Bar&) const;
+    bool emptyBankSpace(const juce::MouseEvent&) const;
 
     void timerCallback() override;
     void scrollBarMoved(juce::ScrollBar*, double) override { layoutStrips(); repaint(0, getHeight() - cableHeight, getWidth(), cableHeight); }

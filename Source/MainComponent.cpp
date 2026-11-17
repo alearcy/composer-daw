@@ -1,6 +1,9 @@
 #include "MainComponent.h"
+#include "ProjectPackage.h"
+#include "AudioImportViews.h"
 #include "GridControls.h"
 #include "AudioInputPermission.h"
+#include "TrackCreationMenu.h"
 #include "AudioSettingsPanel.h"
 #include "SettingsPanel.h"
 #include "MarkerList.h"
@@ -24,12 +27,10 @@ struct AddTracksPanel final : juce::Component
     {
         for (auto* label : { &typeLabel, &countLabel, &nameLabel, &colourLabel, &outputLabel, &instrumentLabel })
             addAndMakeVisible(*label);
-        type.addItem("Audio/MIDI Track", 1);
-        type.addItem("FX Track", 2);
-        type.addItem("Bus Track", 3);
-        type.setSelectedId(1, juce::dontSendNotification);
+        // D100: four kinds in one segmented row; the instrument row stays in place for MIDI only.
+        type.setSelected(0);
         type.setTitle("Track type");
-        type.onChange = [this] { update(); };
+        type.onSelect = [this](int) { update(); };
         count.setRange(1, 64, 1);
         count.setValue(1, juce::dontSendNotification);
         count.setSliderStyle(juce::Slider::IncDecButtons);
@@ -77,13 +78,15 @@ struct AddTracksPanel final : juce::Component
     }
     ProjectSession::TrackRole role() const
     {
-        return type.getSelectedId() == 2 ? ProjectSession::TrackRole::fx
-             : type.getSelectedId() == 3 ? ProjectSession::TrackRole::bus : ProjectSession::TrackRole::hybrid;
+        return type.getSelected() == 2 ? ProjectSession::TrackRole::fx
+             : type.getSelected() == 3 ? ProjectSession::TrackRole::bus : ProjectSession::TrackRole::hybrid;
     }
+    bool midiKind() const { return type.getSelected() == 0; }
     ProjectSession::NewTracks request() const
     {
         ProjectSession::NewTracks result;
         result.role = role();
+        result.kind = type.getSelected() == 1 ? ProjectSession::TrackKind::audio : ProjectSession::TrackKind::midi;
         result.count = static_cast<int>(count.getValue());
         result.baseName = name.getText();
         result.colour = chosen;
@@ -96,7 +99,7 @@ struct AddTracksPanel final : juce::Component
     std::optional<juce::PluginDescription> chosenInstrument() const
     {
         const int index = instrument.getSelectedId() - 100;
-        if (role() != ProjectSession::TrackRole::hybrid || !juce::isPositiveAndBelow(index, instruments.size())) return {};
+        if (!midiKind() || !juce::isPositiveAndBelow(index, instruments.size())) return {};
         return instruments[index];
     }
     void update()
@@ -105,7 +108,9 @@ struct AddTracksPanel final : juce::Component
         // Pinned FX/bus channels live outside folders and host no instrument.
         folder.setEnabled(musical);
         if (!musical) folder.setToggleState(false, juce::dontSendNotification);
-        instrument.setEnabled(musical);
+        instrument.setEnabled(midiKind());
+        instrument.setTooltip(midiKind() ? juce::String() : juce::String("MIDI tracks only"));
+        instrumentLabel.setEnabled(midiKind());
         name.setTextToShowWhenEmpty(musical ? "Track" : role() == ProjectSession::TrackRole::fx ? "FX" : "Bus",
                                     juce::Colours::grey);
         colour.setButtonText(chosen.getAlpha() > 0 ? "Choose..." : "Default");
@@ -147,7 +152,8 @@ struct AddTracksPanel final : juce::Component
     Arrangement& arrangement;
     juce::Label typeLabel { {}, "Type" }, countLabel { {}, "Count" }, nameLabel { {}, "Name" },
                 colourLabel { {}, "Colour" }, outputLabel { {}, "Output" }, instrumentLabel { {}, "Instrument" };
-    juce::ComboBox type, output, instrument;
+    style::SegmentedControl type { { "MIDI", "Audio", "FX", "Bus" } };
+    juce::ComboBox output, instrument;
     juce::Slider count;
     juce::TextEditor name;
     juce::TextButton colour, clearColour { "Clear" }, cancel { "Cancel" }, create { "Create" };
@@ -252,6 +258,15 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     browser.rackPresets().onInsert = [this](const juce::ValueTree& preset, const juce::String& name) { rackEditor.insertPreset(preset, name); refresh(); };
     browser.pluginList().onInsert = [this](const juce::PluginDescription& plugin) { insertPlugin(plugin); };
     browser.pluginList().onRescan = [this] { commands.invoke(command::discoverPlugins); };
+    // D05: Return or a double-click in the Audio segment imports onto the selected track at the playhead.
+    browser.audioFiles().onImport = [this](const juce::Array<juce::File>& files)
+    {
+        const auto track = session.selectedTrackIdentity();
+        const bool holds = track.isValid() && session.role(track) == ProjectSession::TrackRole::hybrid;
+        importAudioFiles(files, holds ? track : juce::ValueTree(), session.positionInBeats());
+    };
+    browser.audioFiles().onCommand = [this](int id) { commands.invoke(id); };
+    browser.audioFiles().commandShortcut = [this](int id) { return commands.shortcut(id); };
     trackSaver.onResult = [this](const juce::Result& result) { showResult(result); };
     trackSaver.onSaved = [this] { browser.trackPresets().rescan(); };
     session.monitorFx().onChanged = [this] { updateMonitorFx(); };
@@ -288,6 +303,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     mixer.onResult = strip.onResult;
     mixer.onChanged = [this] { refresh(); };
     mixer.onTrackMenu = [this](const juce::ValueTree& track, juce::Point<int> screen) { arrangement.showTrackMenu(track, screen); };
+    mixer.onEmptySpaceMenu = [this](juce::Point<int> screen) { showTrackCreationMenu(screen); };
     // D62: every mode chip (header, strip, inspector) opens the same menu of registry commands.
     const auto modeMenu = [this](const juce::ValueTree& track, juce::Component& chip) { showAutomationModeMenu(track, chip); };
     arrangement.onAutomationModeMenu = mixer.onAutomationModeMenu = strip.onAutomationModeMenu = modeMenu;
@@ -308,6 +324,15 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     racksButton.setClickingTogglesState(false);
     racksButton.onClick = [this] { commands.invoke(command::showFxRacks); };
     addChildComponent(rackEditor);
+    // D87: the ARA editor in the editor panel. The plugin's editor is the window Tracktion creates for it.
+    addChildComponent(araPanel);
+    session.embeddedPluginEditor = [this](tracktion::Plugin& plugin) { return araPanel.createEmbedded(plugin); };
+    araPanel.onRemoveAra = [this] { commands.invoke(command::araRemove); };
+    araPanel.removeShortcut = [this] { return commands.shortcut(command::araRemove); };
+    araPanel.onMinimumChanged = [this] { resized(); repaint(); };
+    addChildComponent(audioPanel);
+    audioPanel.onStatus = [this](const juce::String& text) { showStatus(text); };
+    audioPanel.onDeleteKey = [this] { commands.invoke(command::deleteAudioMarkers); };
     rackEditor.onResult = [this](const juce::Result& result) { showResult(result); };
     rackEditor.onChanged = [this] { refresh(); };
     rackEditor.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
@@ -320,6 +345,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     rackEditor.onInstrumentDropped = [this](const juce::ValueTree& track, const juce::PluginDescription& plugin) { dropInstrument(track, plugin); };
     rackEditor.invokeCommand = [this](int id) { return commands.invoke(id); };
     rackEditor.onPluginFocused = [this](const juce::String& plugin) { focusPlugin(plugin); };
+    session.onLowLatencyFailed = [this](const juce::String& text) { showStatus(text, true); refresh(); };
     // D88: a failed load quarantined a plugin while the project was open: the status row says so.
     session.onPluginQuarantined = [this](const juce::String& text)
     {
@@ -341,8 +367,13 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     // D44: both rulers open the same registry menu of timeline rows.
     arrangement.rulerRowsMenu = [this] { return rulerRowsMenu(); };
     arrangement.onCommand = [this](int id) { commands.invoke(id); };
+    arrangement.onEmptySpaceMenu = [this](juce::Point<int> screen) { showTrackCreationMenu(screen); };
     arrangement.onTrackPresetDropped = [this](const juce::ValueTree& preset, int index, const juce::String& folder) { insertTrackPreset(preset, index, folder); };
     arrangement.onInstrumentDropped = [this](const juce::ValueTree& track, const juce::PluginDescription& plugin) { dropInstrument(track, plugin); };
+    // D05: Finder and Browser drops of audio files; the progress call-out's Cancel.
+    arrangement.onAudioDropped = [this](const juce::Array<juce::File>& files, const juce::ValueTree& track, double beat)
+    { importAudioFiles(files, track, beat); };
+    arrangement.onCancelImport = [this] { commands.invoke(command::cancelAudioImport); };
     arrangement.onRackPresetDropped = [this](const juce::ValueTree& preset, const juce::String& name, const juce::ValueTree& track, int index, const juce::String& folder)
     { dropRackPreset(preset, name, track, index, folder); };
     mixer.onRackPresetDropped = arrangement.onRackPresetDropped;
@@ -363,11 +394,12 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     {
         if (delta == 0) dragStartHeight = lowerPanelHeight();
         const int height = std::clamp(dragStartHeight - delta, editorMinimum(), std::max(editorMinimum(), getHeight() - 394));
-        (session.racksShown() ? racksHeight : editorHeight) = height;
+        (session.racksShown() ? racksHeight : araShown() ? araHeight : editorHeight) = height;
         resized();
         repaint();
     };
-    arrangement.onOpenEditor = [this] { session.setMixerShown(false); setEditorOpen(true); };
+    arrangement.onOpenEditor = [this] { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); };
+    arrangement.onEditWithAra = [this](const juce::String& plugin) { editWithAra(plugin); };
     arrangement.onError = [this](auto text) { showStatus(text, true); };
     roll.onLocatorsChanged = [this] { refresh(); };
     roll.onSeek = arrangement.onSeek = [this]
@@ -615,7 +647,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
         showStatus("Stopped | Notes released");
     };
     rewindButton.onClick = [this] { showResult(session.seek(session.projectRange().start)); updateTransport(); };
-    recordButton.setDescription("Record MIDI on armed track (selected track if none armed)");
+    recordButton.setDescription("Record the armed MIDI track and armed audio tracks (selected track if none armed)");
     recordButton.onClick = [this] { showResult(session.record()); wasRecording = session.isRecording(); refresh(); };
     captureButton.setDescription("Capture the last phrase played on the armed track (selected track if none armed)");
     captureButton.onClick = [this] { if (showResult(session.captureMidi())) showStatus("Captured MIDI"); refresh(); };
@@ -776,6 +808,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         menu.addSubMenu("Open Recent", owner.recentMenu());
         add(command::save); add(command::saveAs);
         add(command::closeDocument, true);
+        add(command::importAudio, true); add(command::relinkMissingAudio); // D05
         add(command::importMidi, true); add(command::exportMidi);
        #if !JUCE_MAC
         // macOS keeps the settings in the app menu; elsewhere File is their menu-bar home.
@@ -785,7 +818,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
     else if (index == 2)
     {
         // D93: track creation lives in the menu bar, not behind a "+" glyph.
-        add(command::addTrack); add(command::addFxTrack); add(command::addBusTrack);
+        add(command::addTrack); add(command::addAudioTrack); add(command::addFxTrack); add(command::addBusTrack);
         add(command::addMultipleTracks, true);
         add(command::routeSelectionToNewBus, true); add(command::sendSelectionToNewFx);
         add(command::saveTrackPreset, true);
@@ -817,6 +850,8 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::copy, true); add(command::paste);
         add(command::duplicate); add(command::deleteSelection);
         add(command::legato, true);
+        // D87: ARA on the selected audio parts.
+        add(command::araEdit, true); add(command::araRender); add(command::araRemove);
         // D45: marker tracks are reachable from the menu bar, not only from Commands search.
         add(command::addMarkerTrack, true); add(command::addMarkerAtPlayhead); add(command::showMarkerList);
         // D06.1: the chord track.
@@ -963,7 +998,7 @@ void MainComponent::showSettings(int category)
         Setting { "Input and output channels", "Enable channels, Select all", "channels inputs outputs" },
         Setting { "Audio input groups", "Mono or stereo inputs", "groups mono stereo pair" },
         Setting { "Metronome click level", "dB", "click metronome level volume" },
-        Setting { "Low latency", "Manual or when armed", "latency low monitoring" },
+        Setting { "Low latency", "Manual or while recording", "latency low monitoring recording" },
         Setting { "Low-latency buffer", "samples", "latency buffer" } },
         [safe]() -> std::unique_ptr<juce::Component> { return safe ? safe->makeAudioSettingsPanel() : nullptr; } });
     categories.push_back({ "MIDI", {
@@ -1057,7 +1092,8 @@ void MainComponent::showSettings(int category)
     categories.push_back({ "Editing", {
         Setting { "Legato overlap", "ticks, 960 per quarter", "legato overlap ticks" },
         Setting { "Chord gestures", "Control or Command builds a chord from a note; with Option it strums",
-                  "keyboard gestures chord build strum modifier control command" } },
+                  "keyboard gestures chord build strum modifier control command" },
+        Setting { "Anti-click fades", "5 ms on every audio part edge that has no fade", "anti click fade audio edge declick" } },
         [safe]() -> std::unique_ptr<juce::Component>
         {
             if (!safe) return nullptr;
@@ -1088,6 +1124,15 @@ void MainComponent::showSettings(int category)
             modifier->onChange = [safe, box] { if (safe) safe->session.setChordGesturesUseCommand(box->getSelectedId() == 2); };
             rows->add("Chord gestures", std::move(modifier),
                       juce::String::fromUTF8("Drag up from a note to stack thirds (⇧ by semitone); with ⌥ drag on a chord to strum it"));
+            // D70: the checkbox runs the Anti-click Fades command, so it can be bound to a key.
+            auto antiClick = std::make_unique<juce::ToggleButton>("On");
+            antiClick->setTitle("Anti-click fades on audio parts");
+            antiClick->setToggleState(safe->session.antiClickFades(), juce::dontSendNotification);
+            antiClick->setTooltip(withShortcut("Anti-click fades", safe->commands.shortcut(command::antiClickFades), "  ("));
+            auto* toggle = antiClick.get();
+            antiClick->onClick = [safe, toggle] { if (safe) { safe->commands.invoke(command::antiClickFades); toggle->setToggleState(safe->session.antiClickFades(), juce::dontSendNotification); } };
+            rows->add("Anti-click fades", std::move(antiClick),
+                      "Adds a 5 ms fade to every audio part edge that has no fade. Not drawn; playback and render follow it at once.");
             return rows;
         } });
     categories.push_back({ "Automation", {
@@ -1629,31 +1674,18 @@ void MainComponent::showTrackRouting(bool input, juce::Component* clicked)
 {
     const auto target = session.selectedTrackIdentity();
     if (!target.isValid() || (input && session.isRecording())) return;
+    // D100: each track has one input of its kind; an audio track's In is its physical audio input.
+    if (input && trackKind::isAudio(target)) { showAudioInputMenu(false, clicked); return; }
     const auto devices = input ? session.midiInputs() : session.audioOutputs();
     const auto current = input ? session.midiInputID(target) : session.audioOutputID(target);
-    const auto audioInputs = input ? session.audioInputs() : std::vector<juce::MidiDeviceInfo>();
     juce::PopupMenu menu;
-    menu.addSectionHeader(session.trackName(target) + (input ? " — Inputs" : " — Audio output"));
-    if (input) menu.addSectionHeader("MIDI input");
+    menu.addSectionHeader(session.trackName(target) + (input ? " — MIDI input" : " — Audio output"));
     if (current.isNotEmpty() && std::none_of(devices.begin(), devices.end(), [&](const auto& d) { return d.identifier == current; }))
         menu.addSectionHeader("Unavailable device — choose a replacement");
     menu.addItem(1, input ? "None" : "Default audio output", true, current.isEmpty());
     for (size_t i = 0; i < devices.size(); ++i)
         menu.addItem(static_cast<int>(i) + 10, devices[i].name, true, devices[i].identifier == current);
-    if (input)
-    {
-        menu.addSeparator();
-        menu.addSectionHeader("Audio input — " + session.audioInputName(target));
-        const auto audioID = session.audioInputID(target);
-        menu.addItem(3, "None (audio)", true, audioID.isEmpty());
-        for (size_t i = 0; i < audioInputs.size(); ++i)
-            menu.addItem(0x100000 + static_cast<int>(i), audioInputs[i].name, true, audioInputs[i].identifier == audioID);
-        juce::PopupMenu::Item choose("Choose Audio Input / Permission...");
-        choose.itemID = command::trackAudioInput;
-        choose.shortcutKeyDescription = commands.shortcut(command::trackAudioInput);
-        menu.addItem(std::move(choose));
-    }
-    else
+    if (!input)
     {
         if (session.midiOutputID(target).isNotEmpty())
             menu.addSectionHeader("Choosing audio replaces the legacy MIDI route. For hardware, load VirtualExternal in FX 1.");
@@ -1661,25 +1693,25 @@ void MainComponent::showTrackRouting(bool input, juce::Component* clicked)
     }
     juce::Component::SafePointer<MainComponent> safe(this);
     menu.showMenuAsync(menuOptions(clicked, { input ? "input" : "output" }),
-        [safe, target, input, devices, audioInputs](int id)
+        [safe, target, input, devices](int id)
         {
             if (!safe || !id) return;
-            if (input && id == command::trackAudioInput)
-            {
-                if (safe->arrangement.onTrackCommand) safe->arrangement.onTrackCommand(id, target);
-                return;
-            }
-            if (input && (id == 3 || (id >= 0x100000 && id < 0x100000 + static_cast<int>(audioInputs.size()))))
-            {
-                safe->showResult(safe->session.setAudioInput(id == 3 ? juce::String() : audioInputs[static_cast<size_t>(id - 0x100000)].identifier, target));
-                safe->refresh(); return;
-            }
             const auto device = id == 1 ? juce::String() :
                 id >= 10 && id < 10 + static_cast<int>(devices.size()) ? devices[static_cast<size_t>(id - 10)].identifier : juce::String();
             if (id != 1 && (id < 10 || id >= 10 + static_cast<int>(devices.size()))) return;
             safe->showResult(input ? safe->session.setMidiInput(device, target) : safe->session.setAudioOutput(device, target));
             safe->refresh();
         });
+}
+// D100: the empty-space menu of the sequencer track column and the mixer bank, at the pointer.
+void MainComponent::showTrackCreationMenu(juce::Point<int> screen)
+{
+    auto menu = trackCreationMenu::build([this](int id) { return commands.shortcut(id); }, true,
+                                         [this](int id) { return commands.enabled(id); });
+    menu.setLookAndFeel(&look);
+    juce::Component::SafePointer<MainComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screen.x, screen.y, 1, 1 }),
+        [safe](int id) { if (safe && id != 0) safe->commands.invoke(id); });
 }
 void MainComponent::showBusOutputMenu(juce::Component* clicked)
 {
@@ -2126,6 +2158,9 @@ juce::String MainComponent::quarantineTarget(bool quarantined) const
     { return plugin.isNotEmpty() && session.quarantineReason(plugin).isNotEmpty() == quarantined; };
     const auto track = session.selectedTrackIdentity();
     if ((pluginFocus.anyTrack || pluginFocus.track == track) && fits(pluginFocus.plugin)) return pluginFocus.plugin;
+    // D87: an ARA plugin lives in no slot; the selected ARA part stands for it.
+    if (const auto part = araEditorPart(); part.isValid())
+        if (const auto plugin = session.araPluginIdentifier(part); fits(plugin)) return plugin;
     if (!track.isValid()) return {};
     if (const auto plugin = session.instrumentPluginIdentifier(track); fits(plugin)) return plugin;
     if (quarantined)
@@ -2155,8 +2190,8 @@ void MainComponent::addQuarantineItems(juce::PopupMenu& menu, const juce::String
 void MainComponent::quarantineFocusedPlugin()
 {
     const auto plugin = quarantineTarget(false);
-    const auto name = session.pluginDisplayName(plugin);
-    if (showResult(session.quarantinePlugin(plugin))) showStatus(name + " is quarantined. Its slots keep their settings.");
+    // The name is read once it is quarantined: an ARA plugin (D87) is in no slot to read it from.
+    if (showResult(session.quarantinePlugin(plugin))) showStatus(session.pluginDisplayName(plugin) + " is quarantined. Its slots keep their settings.");
     refresh();
     if (quarantineList) quarantineList->refresh();
 }
@@ -2187,7 +2222,7 @@ void MainComponent::showQuarantineNotice()
     // Closed on the next message: a button of the notice is still inside its own click.
     const auto close = [safe]
     {
-        juce::MessageManager::callAsync([safe] { if (safe) { safe->quarantineNotice.reset(); safe->focusEditor(); } });
+        juce::MessageManager::callAsync([safe] { if (safe) { safe->quarantineNotice.reset(); safe->showMissingAudioNotice(); safe->focusEditor(); } });
     };
     quarantineNotice = std::make_unique<QuarantineNotice>(std::move(slots),
         [safe] { if (safe) safe->commands.invoke(command::showQuarantinedPlugins); }, close);
@@ -2197,6 +2232,237 @@ void MainComponent::showQuarantineNotice()
     // After the open's own focus move: Return and Escape belong to the notice while it shows.
     juce::MessageManager::callAsync([safe] { if (safe && safe->quarantineNotice && safe->quarantineNotice->isShowing()) safe->quarantineNotice->grabKeyboardFocus(); });
     showStatus(juce::String(count) + (count == 1 ? " slot holds a quarantined plugin in this project." : " slots hold quarantined plugins in this project."), true);
+}
+void MainComponent::openFromFinder(const juce::File& file) { openRecent(file); }
+// D87: Edit with ARA plugin. With one plugin able to take the selection it is used; with several, the caller
+// names one or a menu asks. Parts already in another ARA plugin are switched only after a confirmation.
+void MainComponent::editWithAra(juce::String plugin)
+{
+    const auto parts = session.selectedArrangementParts();
+    std::vector<ProjectSession::AraPlugin> usable;
+    for (const auto& candidate : session.araPlugins())
+        if (session.canEditWithAra(parts, candidate.id) && (plugin.isEmpty() || candidate.id == plugin)) usable.push_back(candidate);
+    if (usable.empty()) { showStatus("Select an audio part to edit with an ARA plugin.", true); return; }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    if (usable.size() > 1)
+    {
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < usable.size(); ++i) menu.addItem(static_cast<int>(i) + 1, usable[i].name);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(arrangement), [safe, usable](int chosen)
+        { if (safe && chosen > 0) safe->editWithAra(usable[static_cast<size_t>(chosen) - 1].id); });
+        return;
+    }
+    const auto chosen = usable.front();
+    const auto enter = [safe, parts, chosen]
+    {
+        if (!safe) return;
+        safe->araPanel.release(); // a part that changes plugin closes the first one's editor
+        if (safe->showResult(safe->session.editWithAra(parts, chosen.id)))
+        {
+            safe->session.setMixerShown(false);
+            safe->session.setRacksShown(false);
+            safe->setEditorOpen(true);
+        }
+        else safe->refresh();
+    };
+    if (!session.araEditSwitchesPlugin(parts, chosen.id)) { enter(); return; }
+    style::NoticeContent content;
+    content.question = true;
+    content.heading = "Edit with " + chosen.name + "?";
+    content.body = "Some selected parts are edited in another ARA plugin. Their edits there are discarded; Undo brings them back.";
+    content.secondary = "Cancel";
+    content.primary = "Edit with " + chosen.name + juce::String::fromUTF8(" \xe2\x86\xa9");
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->araQuestion.reset(); safe->araPanel.setCovered(false); safe->focusEditor(); } }); };
+    araPanel.setCovered(true); // the plugin's native view would sit above the question
+    araQuestion = std::make_unique<style::NoticeBox>(content, nullptr, [close, enter] { close(); juce::MessageManager::callAsync(enter); }, close);
+    addAndMakeVisible(*araQuestion);
+    araQuestion->setBounds(getLocalBounds());
+    araQuestion->toFront(true);
+    // After the command's own focus move: Return and Escape belong to the question while it shows.
+    juce::MessageManager::callAsync([safe] { if (safe && safe->araQuestion && safe->araQuestion->isShowing()) safe->araQuestion->grabKeyboardFocus(); });
+}
+// Render ARA to audio blocks while the plugin renders and runs the message loop for it: the window takes no
+// input and every command is suspended until it returns.
+bool MainComponent::renderAraParts(const std::vector<juce::ValueTree>& parts)
+{
+    if (araRendering) return false;
+    araPanel.release(); // the editor of a part that leaves ARA closes first
+    juce::Result result = juce::Result::ok();
+    {
+        const juce::ScopedValueSetter<bool> busy(araRendering, true);
+        juce::StringArray names;
+        for (const auto& part : parts) if (session.canRenderAra({ part })) names.add(session.partName(part));
+        araRenderView = std::make_unique<AraRenderOverlay>(names);
+        addAndMakeVisible(*araRenderView);
+        araRenderView->setBounds(getLocalBounds());
+        araRenderView->toFront(false);
+        setEnabled(false);
+        juce::MouseCursor::showWaitCursor();
+        showStatus(juce::String::fromUTF8("Rendering ARA to audio\xe2\x80\xa6"));
+        result = session.renderAra(parts);
+        juce::MouseCursor::hideWaitCursor();
+        setEnabled(true);
+        araRenderView.reset();
+    }
+    const bool ok = showResult(result);
+    if (ok) showStatus(parts.size() > 1 ? "The ARA parts are rendered to audio." : "The ARA part is rendered to audio.");
+    refresh();
+    return ok;
+}
+// Reverse, Normalise and Strip Silence work on the audio file: an ARA part among the selection is rendered
+// first, after a question (board 4 of the D87 mockup).
+void MainComponent::afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then)
+{
+    std::vector<juce::ValueTree> ara;
+    for (const auto& part : session.selectedArrangementParts()) if (session.isAraPart(part)) ara.push_back(part);
+    if (ara.empty()) { then(); return; }
+    for (const auto& part : ara)
+        if (!session.canRenderAra({ part }))
+        {
+            const auto view = session.audioPart(part);
+            showStatus(session.partName(part) + ": " + (view ? view->araPlugin + " " + view->araProblem : juce::String("its ARA plugin is unavailable"))
+                       + ". Remove ARA from the part first.", true);
+            return;
+        }
+    const auto view = session.audioPart(ara.front());
+    const auto plugin = view ? view->araPlugin : juce::String("the plugin");
+    style::NoticeContent content;
+    content.question = true;
+    content.heading = "Render ARA edits first?";
+    content.body = reason + " Rendering writes " + plugin + "'s edits into a new file in the project, then " + outcome + ".";
+    content.secondary = "Cancel";
+    content.primary = "Render and " + verb + juce::String::fromUTF8(" \xe2\x86\xa9");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->araQuestion.reset(); safe->araPanel.setCovered(false); safe->focusEditor(); } }); };
+    const auto render = [safe, ara, then] { if (safe && safe->renderAraParts(ara)) then(); };
+    araPanel.setCovered(true); // the plugin's native view would sit above the question
+    araQuestion = std::make_unique<style::NoticeBox>(content, nullptr, [close, render] { close(); juce::MessageManager::callAsync(render); }, close);
+    addAndMakeVisible(*araQuestion);
+    araQuestion->setBounds(getLocalBounds());
+    araQuestion->toFront(true);
+    // After the command's own focus move: Return and Escape belong to the question while it shows.
+    juce::MessageManager::callAsync([safe] { if (safe && safe->araQuestion && safe->araQuestion->isShowing()) safe->araQuestion->grabKeyboardFocus(); });
+}
+// D05: the audio files the File menu's Import Audio… chooses go to the selected audio or MIDI track at the
+// playhead; with no such track selected, each file gets a new audio track.
+void MainComponent::chooseAudioToImport()
+{
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser = std::make_unique<juce::FileChooser>("Import audio", juce::File(), "*.wav;*.aif;*.aiff;*.caf;*.mp3;*.m4a;*.aac;*.flac;*.ogg", true, false, this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                         | juce::FileBrowserComponent::canSelectMultipleItems,
+        [safe](const juce::FileChooser& chosen)
+        {
+            if (!safe || chosen.getResults().isEmpty()) return;
+            const auto track = safe->session.selectedTrackIdentity();
+            const bool holds = track.isValid() && safe->session.role(track) == ProjectSession::TrackRole::hybrid;
+            safe->importAudioFiles(chosen.getResults(), holds ? track : juce::ValueTree(), safe->session.positionInBeats());
+        });
+}
+void MainComponent::importAudioFiles(const juce::Array<juce::File>& files, const juce::ValueTree& track, double beat)
+{
+    if (!showResult(session.importAudio(files, track, std::max(0.0, beat)))) return;
+    arrangement.updatePendingImport();
+}
+void MainComponent::updateAudioImport()
+{
+    if (!session.importing()) return;
+    arrangement.updatePendingImport();
+    const auto report = session.updateAudioImport();
+    if (!report) return;
+    arrangement.updatePendingImport();
+    refresh();
+    showStatus(report->message, !report->refused.empty() || report->message.contains("shorter"));
+    if (!report->refused.empty()) showRefusedFiles(*report);
+}
+void MainComponent::showRefusedFiles(const ProjectSession::ImportReport& report)
+{
+    if (refusedCallout) refusedCallout->dismiss();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    auto view = std::make_unique<RefusedFilesView>(report.refused, report.imported, [safe]
+    { juce::MessageManager::callAsync([safe] { if (safe && safe->refusedCallout) safe->refusedCallout->dismiss(); }); });
+    const auto anchor = arrangement.importAnchor();
+    refusedCallout = &juce::CallOutBox::launchAsynchronously(std::move(view),
+        anchor.isEmpty() ? arrangement.getScreenBounds().withSizeKeepingCentre(1, 1) : anchor, nullptr);
+}
+// D05 board 2: once on open, the notice in the D88 box lists the missing files; Relink… runs the command.
+void MainComponent::showMissingAudioNotice()
+{
+    missingAudioNotice.reset();
+    const auto missing = session.missingAudio();
+    if (missing.empty()) return;
+    style::NoticeContent content;
+    const auto count = static_cast<int>(missing.size());
+    content.title = "Missing audio";
+    content.heading = juce::String(count) + (count == 1 ? " audio file is missing" : " audio files are missing");
+    content.body = "Their parts stay in place and play silence. Relink asks for one file, then looks in the same folder for the "
+                   "others by name. Relinked files are copied into the project.";
+    content.captions = { "File", "Parts", "Last location" };
+    for (const auto& entry : missing)
+        content.rows.push_back({ entry.fileName,
+            entry.tracks.joinIntoString(", ") + juce::String::fromUTF8(" · ") + juce::String(entry.parts) + (entry.parts == 1 ? " part" : " parts"),
+            juce::File::isAbsolutePath(entry.reference) ? juce::File(entry.reference).getParentDirectory().getFullPathName()
+                                                        : entry.reference.upToLastOccurrenceOf("/", true, false) + " in this project" });
+    content.secondary = "Later";
+    content.primary = juce::String::fromUTF8("Relink… ↩");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe]
+    { juce::MessageManager::callAsync([safe] { if (safe) { safe->missingAudioNotice.reset(); safe->focusEditor(); } }); };
+    missingAudioNotice = std::make_unique<style::NoticeBox>(std::move(content), nullptr,
+        [safe] { juce::MessageManager::callAsync([safe] { if (safe) safe->commands.invoke(command::relinkMissingAudio); }); }, close);
+    addAndMakeVisible(*missingAudioNotice);
+    missingAudioNotice->setBounds(getLocalBounds());
+    missingAudioNotice->toFront(true);
+    juce::MessageManager::callAsync([safe] { if (safe && safe->missingAudioNotice && safe->missingAudioNotice->isShowing()) safe->missingAudioNotice->grabKeyboardFocus(); });
+    showStatus(juce::String(count) + (count == 1 ? " audio file is missing in this project." : " audio files are missing in this project."), true);
+}
+// D106 board 3: a take the disk stopped is already in the project; the notice says where it stopped and what was kept.
+void MainComponent::showRecordingStopped(const ProjectSession::AudioRecordingStop& stopped)
+{
+    recordingStoppedNotice.reset();
+    style::NoticeContent content;
+    content.title = "Recording stopped";
+    content.heading = stopped.heading;
+    content.body = stopped.cause + " The take is in the project, one Undo step as usual.";
+    content.captions = { "Track", "File", "Kept" };
+    for (const auto& row : stopped.rows) content.rows.push_back({ row.track, row.file, row.kept });
+    content.primary = juce::String::fromUTF8("OK ↩");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe]
+    { juce::MessageManager::callAsync([safe] { if (safe) { safe->recordingStoppedNotice.reset(); safe->focusEditor(); } }); };
+    recordingStoppedNotice = std::make_unique<style::NoticeBox>(std::move(content), nullptr, nullptr, close);
+    addAndMakeVisible(*recordingStoppedNotice);
+    recordingStoppedNotice->setBounds(getLocalBounds());
+    recordingStoppedNotice->toFront(true);
+    juce::MessageManager::callAsync([safe] { if (safe && safe->recordingStoppedNotice && safe->recordingStoppedNotice->isShowing()) safe->recordingStoppedNotice->grabKeyboardFocus(); });
+    showStatus(stopped.heading + ". " + stopped.cause, true);
+    refresh();
+}
+void MainComponent::relinkMissingAudio()
+{
+    const auto missing = session.missingAudio();
+    if (missing.empty()) { showStatus("No audio file is missing."); return; }
+    const auto reference = missing.front().reference;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser = std::make_unique<juce::FileChooser>("Locate " + missing.front().fileName, juce::File(),
+                                                  "*.wav;*.aif;*.aiff;*.caf;*.mp3;*.m4a;*.aac;*.flac;*.ogg", true, false, this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe, reference](const juce::FileChooser& chosen)
+        {
+            if (!safe || chosen.getResult() == juce::File()) return;
+            if (safe->showResult(safe->session.relinkMissingAudio(reference, chosen.getResult()))) safe->arrangement.updatePendingImport();
+        });
+}
+void MainComponent::addAudioFolder()
+{
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser = std::make_unique<juce::FileChooser>("Add a folder to the Browser", juce::File(), juce::String(), true, false, this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [safe](const juce::FileChooser& chosen)
+        {
+            if (!safe || chosen.getResult() == juce::File()) return;
+            if (safe->showResult(safe->session.addAudioFolder(chosen.getResult()))) safe->browser.audioFiles().rescan();
+        });
 }
 void MainComponent::openEffectEditor(int slot)
 {
@@ -2298,25 +2564,9 @@ void MainComponent::toggleAudioMonitoring()
 {
     const auto target = session.selectedTrackIdentity();
     if (!target.isValid() || session.isRecording()) return;
-    if (session.audioMonitoring(target))
-    {
-        showResult(session.setAudioMonitoring(false, target)); refresh(); return;
-    }
-    if (session.audioInputID(target).isEmpty() || session.audioInputName(target).startsWith("Unavailable:"))
-    {
-        showResult(session.setAudioMonitoring(true, target)); return;
-    }
-    // Every explicit enable acknowledges the risk; callbacks keep the original track identity.
-    juce::Component::SafePointer<MainComponent> safe(this);
-    messageBox = juce::NativeMessageBox::showScopedAsync(
-        juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle("Enable audio input monitoring?")
-            .withMessage("Use headphones or an isolated input to avoid loud feedback. Do not select the hardware return already monitored by VirtualExternal or your interface mixer.\n\nInput: " + session.audioInputName(target))
-            .withButton("Cancel", 0).withButton("Enable monitoring", 1).withAssociatedComponent(this),
-        [safe, target](int result)
-        {
-            if (safe && result == 1) { safe->showResult(safe->session.setAudioMonitoring(true, target)); safe->refresh(); }
-        });
+    // No confirmation (the composer's choice, 2026-11-15): the command's description names the feedback risk.
+    showResult(session.setAudioMonitoring(!session.audioMonitoring(target), target));
+    refresh();
 }
 void MainComponent::showInstrumentMenu(juce::Component* clicked)
 {
@@ -2542,6 +2792,10 @@ void MainComponent::resized()
     if (commandPalette) commandPalette->setBounds(getLocalBounds());
     if (chooserView) chooserView->setBounds(getLocalBounds());
     if (quarantineNotice) quarantineNotice->setBounds(getLocalBounds());
+    if (araQuestion) araQuestion->setBounds(getLocalBounds());
+    if (araRenderView) araRenderView->setBounds(getLocalBounds());
+    if (missingAudioNotice) missingAudioNotice->setBounds(getLocalBounds());
+    if (recordingStoppedNotice) recordingStoppedNotice->setBounds(getLocalBounds());
     if (loadingView) { loadingView->setBounds(getLocalBounds()); loadingView->toFront(false); }
     // One chrome order for every surface: menu row, transport bar, then the editing area.
     const int pad = style::metrics::workspacePadding;
@@ -2715,6 +2969,9 @@ void MainComponent::resized()
     status.setBounds(racksButton.getRight() + 12, getHeight() - 33, browserButton.getX() - racksButton.getRight() - 24, 24);
     // Both tabs keep their geometry while hidden, so commands that read it stay meaningful.
     mixer.setBounds(seqX, rollY, centreWidth, getHeight() - rollY - 44);
+    // D87: the ARA editor's header takes the tool row's place, right under the divider.
+    araPanel.setBounds(seqX, panelTop + 12, centreWidth, std::max(0, getHeight() - panelTop - 12 - 44));
+    audioPanel.setBounds(araPanel.getBounds()); // D73: the audio editor's header takes the same place
     rackEditor.setBounds(mixer.getBounds());
     // The note inspector column keeps the roll's right edge, inside the shared width.
     const int inspectorX = seqX + centreWidth - 218;
@@ -2747,11 +3004,13 @@ void MainComponent::timerCallback()
 {
     updateStepInput();
     session.updateRecordingPreview();
+    if (auto stopped = session.checkAudioRecording()) showRecordingStopped(*stopped); // D106
     session.updateChordRecording();
     session.updateCaptureClock();
     // D65: about 4 Hz; the session copies the input buffer only when it changed.
     if (++captureTicks >= 8) { captureTicks = 0; updateCaptureButton(); }
     session.updateTapState(juce::Time::getMillisecondCounterHiRes() * 0.001);
+    updateAudioImport(); // D05
     if (wasRecording && !session.isRecording()) { wasRecording = false; refresh(); }
     if (session.stopAtProjectEnd()) { refresh(); showStatus("Stopped at the project end"); }
     // 4 ticks at 30 Hz: the 120 ms tap flash.
@@ -2902,18 +3161,15 @@ void MainComponent::updateTransport()
 {
     refreshAudioSettingsHints();
     session.updateMidiInputs();
-    const auto target = session.recordingTarget();
-    bool inputAvailable = false;
-    for (const auto& d : session.midiInputs()) if (d.identifier == session.midiInputID(target)) inputAvailable = true;
-    recordButton.setEnabled(((target.isValid() && inputAvailable) || session.chordLaneArmed()) && !session.isRecording());
+    recordButton.setEnabled(session.canRecord());
     recordButton.setToggleState(session.isRecording(), juce::dontSendNotification);
     recordButton.setTooltip(withShortcut(commands.find(command::record)->name, commands.shortcut(command::record), "  ("));
     updateCaptureButton();
-    recordModeButton.mode = session.recordMode();
+    const bool modeChanged = std::exchange(recordModeButton.mode, session.recordMode()) != session.recordMode();
     recordModeButton.setEnabled(!session.isRecording());
     recordModeButton.setTitle("Record mode: " + takes::name(session.recordMode()));
     recordModeButton.setTooltip("Record mode: " + takes::name(session.recordMode()) + " (tracks on Global follow it)");
-    recordModeButton.repaint();
+    if (modeChanged) recordModeButton.repaint();
     updateCountInButton();
     if (!session.checkMidiConnection()) showStatus("Legacy MIDI unavailable; route retained. Load VirtualExternal in FX 1 and configure its MIDI/audio return.", true);
     if (const auto warning = session.takeArticulationPlaybackError(); warning.isNotEmpty()) showStatus(warning, true);
@@ -2953,14 +3209,55 @@ bool MainComponent::showResult(const juce::Result& result)
 // The mixer tab never gets shorter than its strips' fixed bottom (48: the tab row above it).
 int MainComponent::editorMinimum() const
 {
+    if (araShown()) return std::max(360, 12 + araPanel.minimumHeight()); // D87: never shorter than the plugin's editor
     return session.mixerShown() ? std::max(360, 48 + mixer.minimumHeight()) : 360;
+}
+juce::ValueTree MainComponent::araEditorPart() const
+{
+    if (session.selectedPart().isValid()) return {};
+    const auto part = session.activeArrangementPart();
+    return session.isAraPart(part) ? part : juce::ValueTree();
+}
+bool MainComponent::handleAraEditorKey(const juce::KeyPress& key)
+{
+    // D17 for plugin editors: the plugin keeps every key but play/stop, stop and go to start, under their live
+    // bindings. Record (a plain letter by default) stays with the plugin, which may be taking text.
+    if (!araShown() || araPanel.embeddedEditor() == nullptr) return false;
+    const auto id = commands.manager.getKeyMappings()->findCommandForKeyPress(key);
+    for (const auto transport : { command::playStop, command::stop, command::start })
+        if (id == transport) return commands.invoke(id);
+    return false;
+}
+juce::ValueTree MainComponent::audioEditorPart() const
+{
+    if (session.selectedPart().isValid()) return {};
+    const auto part = session.activeArrangementPart();
+    return session.isAudioPart(part) && !session.isAraPart(part) ? part : juce::ValueTree();
+}
+std::vector<juce::ValueTree> MainComponent::audioEditorParts() const
+{
+    std::vector<juce::ValueTree> shown;
+    if (!audioEditorPart().isValid()) return shown;
+    for (const auto& part : session.selectedArrangementParts())
+        if (session.isAudioPart(part) && !session.isAraPart(part)) shown.push_back(part);
+    if (shown.empty()) shown.push_back(audioEditorPart());
+    return shown;
+}
+bool MainComponent::audioEditorShown() const
+{
+    return editorOpen && !session.mixerShown() && !session.racksShown() && audioEditorPart().isValid();
+}
+bool MainComponent::araShown() const
+{
+    return editorOpen && !session.mixerShown() && !session.racksShown() && araEditorPart().isValid();
 }
 
 int MainComponent::lowerPanelHeight() const
 {
     // FX Racks keeps its own height, apart from the editor's and the mixer's; it opens at the tallest allowed.
     const int tallest = std::max(editorMinimum(), getHeight() - 394);
-    return std::clamp(session.racksShown() ? (racksHeight > 0 ? racksHeight : tallest) : editorHeight, editorMinimum(), tallest);
+    const int own = araShown() && araHeight > 0 ? araHeight : editorHeight;
+    return std::clamp(session.racksShown() ? (racksHeight > 0 ? racksHeight : tallest) : own, editorMinimum(), tallest);
 }
 
 void MainComponent::showLowerTab(LowerTab tab)
@@ -2992,8 +3289,11 @@ juce::PopupMenu MainComponent::mixerSectionsMenu() const
 void MainComponent::setEditorOpen(bool open)
 {
     roll.cancelGesture();
-    editorOpen = open && (session.mixerShown() || session.racksShown() || session.selectedPart().isValid());
+    editorOpen = open && (session.mixerShown() || session.racksShown() || session.selectedPart().isValid() || araEditorPart().isValid()
+                          || audioEditorPart().isValid());
     refresh();
+    if (editorOpen && araShown()) return; // D87: the plugin's editor takes the keyboard when clicked
+    if (editorOpen && audioEditorShown()) { audioPanel.grabKeyboardFocus(); return; }
     if (editorOpen) roll.focusEditor();
     else editorButton.grabKeyboardFocus();
 }
@@ -3327,12 +3627,22 @@ void MainComponent::refresh()
     syncGridControls();
     const bool hasPart = session.selectedPart().isValid();
     const bool mixerTab = session.mixerShown(), racksTab = session.racksShown();
-    if (!hasPart && !mixerTab && !racksTab) editorOpen = false;
+    const auto araPart = araEditorPart(); // D87: an ARA audio part's editor takes the roll's place
+    const auto audioPart = audioEditorPart(); // D73: and a plain audio part's, the audio editor
+    if (!hasPart && !araPart.isValid() && !audioPart.isValid() && !mixerTab && !racksTab) editorOpen = false;
     const bool visible = editorOpen;
-    const bool rollShown = visible && !mixerTab && !racksTab;
-    editorButton.setEnabled(hasPart);
+    const bool araTab = visible && !mixerTab && !racksTab && araPart.isValid();
+    const bool audioTab = visible && !mixerTab && !racksTab && audioPart.isValid();
+    const bool rollShown = visible && !mixerTab && !racksTab && !araTab && !audioTab;
+    editorButton.setEnabled(hasPart || araPart.isValid() || audioPart.isValid());
     inspectorButton.setToggleState(inspectorVisible, juce::dontSendNotification);
-    editorButton.setToggleState(rollShown, juce::dontSendNotification);
+    editorButton.setToggleState(rollShown || araTab || audioTab, juce::dontSendNotification);
+    audioPanel.setVisible(audioTab);
+    if (audioTab) { audioPanel.show(audioEditorParts(), session.activeArrangementPart()); closeEditorButton.toFront(false); }
+    else if (!session.audioQuantisePreviewing()) audioPanel.release();
+    araPanel.setVisible(araTab);
+    if (araTab) { araPanel.show(araPart); closeEditorButton.toFront(false); }
+    else if (!araPanel.isDetached()) araPanel.release(); // a floating ARA editor stays open
     mixerButton.setToggleState(visible && mixerTab, juce::dontSendNotification);
     racksButton.setToggleState(visible && racksTab, juce::dontSendNotification);
     editorDivider.setVisible(visible);
@@ -3562,6 +3872,7 @@ void MainComponent::documentOpened()
     if (session.pluginWarnings().isNotEmpty()) status.add(session.pluginWarnings());
     showStatus(status.isEmpty() ? "Composition reopened." : status.joinIntoString("\n"), !status.isEmpty());
     showQuarantineNotice();
+    if (!quarantineNotice) showMissingAudioNotice(); // D05: after the quarantine notice when both apply
     // An opened document starts in its editor, with no control selected.
     focusEditor();
 }
@@ -3606,20 +3917,7 @@ struct StartupLoadingView final : juce::Component, private juce::Timer
         area.removeFromTop(6);
         auto bar = area.removeFromTop(4).toFloat();
         barArea = bar;
-        g.setColour(palette::field); g.fillRoundedRectangle(bar, 2.0f);
-        {
-            juce::Graphics::ScopedSaveState clip(g);
-            juce::Path track; track.addRoundedRectangle(bar, 2.0f);
-            g.reduceClipRegion(track);
-            const auto t = phase();
-            const auto eased = t * t * (3.0 - 2.0 * t);
-            const auto width = bar.getWidth() * 0.3f;
-            const auto x = bar.getX() - width + static_cast<float>(eased) * (bar.getWidth() + width);
-            juce::ColourGradient glow(palette::accent.withAlpha(0.0f), x, 0, palette::accent.withAlpha(0.0f), x + width, 0, false);
-            glow.addColour(0.5, palette::accent);
-            g.setGradientFill(glow);
-            g.fillRect(bar.withX(x).withWidth(width));
-        }
+        style::paintSweepBar(g, bar, phase());
         area.removeFromTop(14);
         line(18, plugins.empty() ? juce::String("No plugins to load")
                                  : "Loading " + juce::String(plugins.size()) + (plugins.size() == 1 ? " active plugin" : " active plugins"),
@@ -3653,7 +3951,7 @@ void MainComponent::startup()
     const auto crashed = session.interruptedStartupDocument();
     if (crashed != juce::File()) session.markStartupLoad({});
     const auto last = session.lastDocument();
-    if (mode == Mode::reopenLast && crashed == juce::File() && last.existsAsFile())
+    if (mode == Mode::reopenLast && crashed == juce::File() && projectPackage::exists(last))
     {
         openWithLoadingScreen(last, false);
         return;
@@ -3730,7 +4028,7 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
 }
 void MainComponent::openRecent(const juce::File& file)
 {
-    if (!file.existsAsFile()) { showStatus("Not found: " + file.getFullPathName(), true); return; }
+    if (!projectPackage::exists(file)) { showStatus("Not found: " + file.getFullPathName(), true); return; }
     // From the chooser the session behind is the empty launch one; from the menu it may hold work.
     if (chooserView) { openWithLoadingScreen(file, true); return; }
     juce::Component::SafePointer<MainComponent> safe(this);
@@ -3767,7 +4065,7 @@ juce::PopupMenu MainComponent::recentMenu()
     {
         juce::PopupMenu::Item item(recent.file.getFileNameWithoutExtension());
         item.itemID = -1; // JUCE: an action item needs no ID; recent files are data, not registry commands
-        item.isEnabled = recent.file.existsAsFile();
+        item.isEnabled = projectPackage::exists(recent.file);
         item.action = [safe, file = recent.file] { if (safe) safe->openRecent(file); };
         menu.addItem(std::move(item));
     }
@@ -3819,7 +4117,7 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
                 if (saved) { safe->refresh(); safe->showStatus("Composition saved."); }
                 if (completion) completion(saved);
             };
-            if (file != original && file.existsAsFile())
+            if (file != original && file.exists())
                 safe->messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
                     .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Replace the document?")
                     .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())

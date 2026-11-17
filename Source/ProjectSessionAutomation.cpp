@@ -1141,6 +1141,22 @@ juce::Result ProjectSession::setAutomationLaneRegion(const juce::ValueTree& iden
     return juce::Result::ok();
 }
 
+void ProjectSession::scaleRegionAutomation(te::Clip& clip, double factor, juce::UndoManager& history)
+{
+    auto* list = clip.getAutomationCurveList(false);
+    if (list == nullptr || !std::isfinite(factor) || factor <= 0) return;
+    for (auto& item : list->getItems())
+    {
+        auto& curve = absoluteCurve(*item);
+        struct Raw { double beat; float value, bend; };
+        std::vector<Raw> points;
+        for (int i = 0; i < curve.getNumPoints(); ++i)
+            points.push_back({ contentBeat(curve.getPointPosition(i), edit->tempoSequence) * factor, curve.getPointValue(i), curve.getPointCurve(i) });
+        if (points.empty()) continue;
+        curve.clear(&history);
+        for (const auto& point : points) curve.addPoint(te::EditPosition(te::BeatPosition::fromBeats(point.beat)), point.value, point.bend, &history);
+    }
+}
 void ProjectSession::moveRegionAutomation(te::Clip& clip, double shift, bool trim, juce::UndoManager& history)
 {
     auto* list = clip.getAutomationCurveList(false);

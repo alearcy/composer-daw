@@ -1,5 +1,6 @@
 #pragma once
 #include "TrackLatency.h"
+#include "TrackKindNodes.h"
 
 namespace tracktion::inline engine
 {
@@ -43,7 +44,8 @@ public:
             {
                 const auto below = self(self, child);
                 if (below < 0) continue;
-                auto delay = dynamic_cast<tracktion::graph::LatencyNode*>(node)
+                // D100: the delay that aligns audio parts with the Plugin slot is within the channel, not a wait.
+                auto delay = dynamic_cast<tracktion::graph::LatencyNode*>(node) && !dynamic_cast<ComposerAudioPartTapNode*>(child)
                     ? node->getNodeProperties().latencyNumSamples - child->getNodeProperties().latencyNumSamples : 0;
                 // A downstream channel's deliberate delay is not a balancing wait.
                 if (auto* manual = dynamic_cast<ComposerTrackLatencyNode*>(node); manual && manual->latencyAdjustment < 0)

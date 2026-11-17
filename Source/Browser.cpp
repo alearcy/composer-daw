@@ -5,11 +5,11 @@ namespace composer
 {
 namespace
 {
-constexpr int segmentCommands[] { command::browserTracks, command::browserRacks, command::browserPlugins };
+constexpr int segmentCommands[] { command::browserTracks, command::browserRacks, command::browserPlugins, command::browserAudio };
 }
 
 Browser::Browser(ProjectSession& owner)
-    : session(owner), trackList(owner, PresetList::Library::tracks), rackList(owner, PresetList::Library::racks), plugins_(owner)
+    : session(owner), trackList(owner, PresetList::Library::tracks), rackList(owner, PresetList::Library::racks), plugins_(owner), audio_(owner)
 {
     setTitle("Browser");
     const auto view = session.browserView();
@@ -20,9 +20,9 @@ Browser::Browser(ProjectSession& owner)
     closeButton.onClick = [this] { if (onCommand) onCommand(command::showBrowser); };
     addAndMakeVisible(closeButton);
     addAndMakeVisible(grip);
-    for (auto* list : { static_cast<juce::Component*>(&trackList), static_cast<juce::Component*>(&rackList), static_cast<juce::Component*>(&plugins_) })
+    for (auto* list : { static_cast<juce::Component*>(&trackList), static_cast<juce::Component*>(&rackList), static_cast<juce::Component*>(&plugins_), static_cast<juce::Component*>(&audio_) })
         addChildComponent(list);
-    setSegment(static_cast<Segment>(view.segment));
+    setSegment(static_cast<Segment>(juce::jlimit(0, static_cast<int>(audio), view.segment)));
     updateHints();
 }
 
@@ -32,6 +32,7 @@ void Browser::setSegment(Segment next)
     trackList.setVisible(shown == tracks);
     rackList.setVisible(shown == racks);
     plugins_.setVisible(shown == plugins);
+    audio_.setVisible(shown == audio);
     segments.setSelected(shown);
     session.setBrowserView({ width, shown });
     repaint();
@@ -42,6 +43,7 @@ void Browser::rescan()
     trackList.rescan();
     rackList.rescan();
     plugins_.rescan();
+    audio_.rescan();
 }
 
 void Browser::updateHints()
@@ -65,7 +67,7 @@ void Browser::resized()
     closeButton.setBounds(getWidth() - 30, (headerHeight - 24) / 2, 24, 24);
     segments.setBounds(8, headerHeight, getWidth() - 16, segmentHeight);
     const auto area = getLocalBounds().withTrimmedTop(headerHeight + segmentHeight + 8);
-    for (auto* list : { static_cast<juce::Component*>(&trackList), static_cast<juce::Component*>(&rackList), static_cast<juce::Component*>(&plugins_) })
+    for (auto* list : { static_cast<juce::Component*>(&trackList), static_cast<juce::Component*>(&rackList), static_cast<juce::Component*>(&plugins_), static_cast<juce::Component*>(&audio_) })
         list->setBounds(area);
     grip.setBounds(0, 0, edge, getHeight());
     grip.toFront(false);

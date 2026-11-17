@@ -1,5 +1,8 @@
 #pragma once
 #include "Arrangement.h"
+#include "AraEditorPanel.h"
+#include "AudioEditorPanel.h"
+#include "AraKeyMonitor.h"
 #include "MidiFunctionsDrawer.h"
 #include "StepInput.h"
 #include "ChannelStrip.h"
@@ -30,8 +33,18 @@ public:
     void refresh();
     // The piano roll when it shows, else the arrangement timeline: never left on whichever control JUCE picks.
     void focusEditor() { if (roll.isShowing()) roll.focusEditor(); else arrangement.focusTimeline(); }
+    // D05: a document Finder asks to open (double-click, Open With), after the unsaved-changes prompt.
+    void openFromFinder(const juce::File&);
 
 private:
+    friend struct AudioEditingUIChecks;
+    friend struct AudioFadeUIChecks;
+    friend struct StretchUIChecks;
+    friend struct AudioQuantiseUIChecks;
+    friend struct SlipUIChecks;
+    friend struct SampleZoomChecks;
+    friend struct AudioProcessUIChecks;
+    friend struct AraUIChecks;
     friend struct CommandChecks;
     friend struct QuarantineUIChecks;
     friend struct LibrarySnapshotChecks;
@@ -54,6 +67,7 @@ private:
     friend struct LocatorChecks;
     friend struct ArticulationLaneChecks;
     friend struct MixerChecks;
+    friend struct TrackKindChecks;
     friend struct SidechainChecks;
     // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
     enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, chords, text, racks };
@@ -74,6 +88,16 @@ private:
     enum class LowerTab { roll, mixer, racks };
     void showLowerTab(LowerTab);
     int editorMinimum() const;
+    // D87: the ARA part the editor panel shows (the selected ARA audio part while no MIDI part is active), the
+    // three ARA commands, and the "Render ARA edits first?" question before Reverse, Normalise and Strip Silence.
+    juce::ValueTree araEditorPart() const;
+    bool araShown() const;
+    juce::ValueTree audioEditorPart() const; // D73: the active plain audio part, when no MIDI part is selected
+    std::vector<juce::ValueTree> audioEditorParts() const;
+    bool audioEditorShown() const;
+    void editWithAra(juce::String plugin);
+    bool renderAraParts(const std::vector<juce::ValueTree>& parts);
+    void afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then);
     juce::PopupMenu mixerSectionsMenu() const;
     void updateTransport();
     // F03: keys a focused plugin window leaves unhandled reach the same command registry.
@@ -119,6 +143,15 @@ private:
     void retryQuarantinedPlugin();
     void releaseQuarantinedPlugin();
     void showQuarantineNotice();
+    // D05: audio import (the command's file chooser, Browser and Finder drops), its completion report, the
+    // missing-audio notice a project opens with, relinking, and the Browser's audio folders.
+    void chooseAudioToImport();
+    void importAudioFiles(const juce::Array<juce::File>&, const juce::ValueTree& track, double beat);
+    void updateAudioImport();
+    void showRefusedFiles(const ProjectSession::ImportReport&);
+    void showMissingAudioNotice();
+    void relinkMissingAudio();
+    void addAudioFolder();
     void addQuarantineItems(juce::PopupMenu&, const juce::String& pluginIdentifier, int firstItemID);
     void newDocument();
     // D98: the chooser, opening a document through the D97 loading screen, and the recent list's menu.
@@ -195,6 +228,7 @@ private:
     std::pair<int, juce::String> belowSelection() const;
     void showTrackRouting(bool input, juce::Component* clicked = nullptr);
     void showBusOutputMenu(juce::Component* clicked = nullptr);
+    void showTrackCreationMenu(juce::Point<int> screen);
     // D28: controller lanes of the selected part.
     void showControllerLaneMenu();
     void showControllerLaneContextMenu();
@@ -301,6 +335,15 @@ private:
     style::TextToggle mixerButton { "MIXER", palette::secondary, style::metrics::body };
     juce::TextButton mixerSectionsButton { "Sections" };
     RackEditor rackEditor { session };
+    AraEditorPanel araPanel { session };
+    AudioEditorPanel audioPanel { session }; // D73: the editor of plain audio parts
+    int araHeight = 0; // the panel's height while it shows an ARA editor; 0 = the editor's
+    bool araRendering = false;
+    std::unique_ptr<style::NoticeBox> araQuestion;
+    std::unique_ptr<juce::Component> araRenderView; // shown while Render ARA to Audio runs
+    // The plugin's native view takes the keyboard: the transport keys are picked up before it (macOS).
+    bool handleAraEditorKey(const juce::KeyPress&);
+    AraKeyMonitor araKeys { *this, [this](const juce::KeyPress& key) { return handleAraEditorKey(key); } };
     style::TextToggle racksButton { "FX RACKS", palette::secondary, style::metrics::body };
     // D53: the playlist docked right of the arrangement; view state, not saved.
     PlaylistPanel playlistPanel { session };
@@ -330,7 +373,7 @@ private:
         // F03: the caret beside Play opens the play-start modes; it is a registry projection.
         playModeButton { style::Icon::chevronDown, "Play start mode" },
         stopButton { style::Icon::stop, "Stop" },
-        recordButton { style::Icon::record, "Record MIDI" },
+        recordButton { style::Icon::record, "Record" },
         // D65: lit (accent) while a phrase played without Record can be captured.
         captureButton { style::Icon::capture, "Capture MIDI" }, punchButton { style::Icon::punch, "Punch" },
         loopButton { style::Icon::loop, "Loop" },
@@ -397,6 +440,10 @@ private:
     struct PluginFocus { juce::String plugin; juce::ValueTree track; bool anyTrack = false; };
     PluginFocus pluginFocus;
     std::unique_ptr<QuarantineNotice> quarantineNotice;
+    std::unique_ptr<style::NoticeBox> missingAudioNotice;
+    std::unique_ptr<style::NoticeBox> recordingStoppedNotice; // D106
+    void showRecordingStopped(const ProjectSession::AudioRecordingStop&);
+    juce::Component::SafePointer<juce::CallOutBox> refusedCallout;
     juce::Component::SafePointer<QuarantineList> quarantineList;
     int statusTicks = 0;
     bool awaitingDecision = false;

@@ -120,7 +120,7 @@ inline void checkArticulationDirections(const juce::File& directory)
     const auto reopened = session.open(file);
     require(reopened.wasOk(), ("D63 data: reopen: " + reopened.getErrorMessage()).toRawUTF8());
     require(session.articulationDirections(session.selectedPart()).size() == 3, "D63 data: saved directions reopen");
-    auto xml = juce::XmlDocument::parse(file);
+    auto xml = juce::XmlDocument::parse(projectPackage::editFile(file));
     auto malformed = juce::ValueTree::fromXml(*xml);
     std::function<bool(juce::ValueTree)> corrupt = [&](juce::ValueTree tree)
     {

@@ -20,101 +20,37 @@ inline juce::String day(juce::Time time)
 class QuarantineNotice final : public juce::Component
 {
 public:
+    // The kit's NoticeBox (shared with D05's missing-audio notice) with the quarantine's words.
     QuarantineNotice(std::vector<ProjectSession::QuarantinedSlot> found, std::function<void()> showList, std::function<void()> close)
-        : slots(std::move(found)), dismiss(std::move(close))
+        : slots(std::move(found)), box(content(slots), std::move(showList), {}, std::move(close))
     {
         setTitle("Quarantined plugins");
         setWantsKeyboardFocus(true);
+        addAndMakeVisible(box);
+    }
+    static style::NoticeContent content(const std::vector<ProjectSession::QuarantinedSlot>& slots)
+    {
+        style::NoticeContent c;
         juce::StringArray names;
         for (const auto& slot : slots) names.addIfNotAlreadyThere(slot.plugin);
-        heading = juce::String(names.size()) + (names.size() == 1 ? " plugin is quarantined" : " plugins are quarantined");
-        list.setButtonText(juce::String::fromUTF8("Show quarantined plugins…"));
-        list.onClick = [this, show = std::move(showList)] { const auto done = dismiss; if (show) show(); if (done) done(); };
-        proceed.setButtonText(juce::String::fromUTF8("Continue ↩"));
-        proceed.setColour(juce::TextButton::buttonColourId, palette::content);
-        proceed.onClick = [this] { const auto done = dismiss; if (done) done(); };
-        for (auto* button : { &list, &proceed }) { button->setWantsKeyboardFocus(false); addAndMakeVisible(*button); }
+        c.title = "Quarantined plugins";
+        c.heading = juce::String(names.size()) + (names.size() == 1 ? " plugin is quarantined" : " plugins are quarantined");
+        c.body = "They were not loaded. Their settings, automation and routing are kept and saved with the project. "
+                 "Effects pass audio through; instruments are silent.";
+        c.captions = { "Plugin", "Place", "Reason" };
+        for (const auto& slot : slots) c.rows.push_back({ slot.plugin, slot.place, slot.reason });
+        c.secondary = juce::String::fromUTF8("Show quarantined plugins…");
+        c.primary = juce::String::fromUTF8("Continue ↩");
+        return c;
     }
-    static constexpr int shown = 12;
-    juce::Rectangle<int> box() const
-    {
-        const int rows = std::min(static_cast<int>(slots.size()), shown) + (static_cast<int>(slots.size()) > shown ? 1 : 0);
-        return getLocalBounds().withSizeKeepingCentre(std::min(560, getWidth() - 24), 16 + 24 + 8 + 40 + 12 + 18 + rows * 22 + 16 + 24 + 16);
-    }
-    void resized() override
-    {
-        auto buttons = box().reduced(16).removeFromBottom(24);
-        proceed.setBounds(buttons.removeFromRight(96));
-        buttons.removeFromRight(8);
-        list.setBounds(buttons.removeFromRight(190));
-    }
-    void paint(juce::Graphics& g) override
-    {
-        const auto frame = box();
-        g.setColour(palette::surface);
-        g.fillRect(frame);
-        g.setColour(palette::divider);
-        g.drawRect(frame, 1);
-        auto area = frame.reduced(16);
-        auto title = area.removeFromTop(24);
-        style::drawIcon(g, style::Icon::warning, title.removeFromLeft(16).withSizeKeepingCentre(16, 16).toFloat(), palette::danger);
-        title.removeFromLeft(8);
-        g.setColour(palette::text);
-        g.setFont(style::font(style::metrics::heading).boldened());
-        g.drawText(heading, title, juce::Justification::centredLeft, true);
-        area.removeFromTop(8);
-        g.setColour(palette::secondary);
-        g.setFont(style::font());
-        g.drawFittedText("They were not loaded. Their settings, automation and routing are kept and saved with the project. "
-                         "Effects pass audio through; instruments are silent.", area.removeFromTop(40), juce::Justification::topLeft, 2, 1.0f);
-        area.removeFromTop(12);
-        const auto columns = [](juce::Rectangle<int> row)
-        {
-            row = row.reduced(8, 0);
-            std::array<juce::Rectangle<int>, 3> cells;
-            cells[0] = row.removeFromLeft(150); row.removeFromLeft(12);
-            cells[1] = row.removeFromLeft(170); row.removeFromLeft(12);
-            cells[2] = row;
-            return cells;
-        };
-        g.setFont(style::font(style::metrics::small));
-        const auto heads = columns(area.removeFromTop(18));
-        const char* const captions[] { "PLUGIN", "PLACE", "REASON" };
-        for (size_t i = 0; i < 3; ++i) g.drawText(captions[i], heads[i], juce::Justification::centredLeft, true);
-        g.setFont(style::font());
-        for (int i = 0; i < std::min(static_cast<int>(slots.size()), shown); ++i)
-        {
-            const auto cells = columns(area.removeFromTop(22));
-            const auto& slot = slots[static_cast<size_t>(i)];
-            g.setColour(palette::danger);    g.drawText(slot.plugin, cells[0], juce::Justification::centredLeft, true);
-            g.setColour(palette::text);      g.drawText(slot.place, cells[1], juce::Justification::centredLeft, true);
-            g.setColour(palette::secondary); g.drawText(slot.reason, cells[2], juce::Justification::centredLeft, true);
-        }
-        if (static_cast<int>(slots.size()) > shown)
-        {
-            g.setColour(palette::secondary);
-            g.drawText(juce::String::fromUTF8("… and ") + juce::String(static_cast<int>(slots.size()) - shown) + " more",
-                       area.removeFromTop(22).reduced(8, 0), juce::Justification::centredLeft, true);
-        }
-    }
-    void mouseDown(const juce::MouseEvent& event) override
-    {
-        if (!box().contains(event.getPosition())) { const auto done = dismiss; if (done) done(); }
-    }
-    bool keyPressed(const juce::KeyPress& key) override
-    {
-        if (key.getKeyCode() != juce::KeyPress::returnKey && key.getKeyCode() != juce::KeyPress::escapeKey) return true; // modal while shown
-        const auto done = dismiss;
-        if (done) done();
-        return true;
-    }
+    void resized() override { box.setBounds(getLocalBounds()); }
+    bool keyPressed(const juce::KeyPress& key) override { return box.keyPressed(key); }
+    void focusGained(FocusChangeType) override { box.grabKeyboardFocus(); }
     const std::vector<ProjectSession::QuarantinedSlot>& listed() const { return slots; }
 
 private:
     std::vector<ProjectSession::QuarantinedSlot> slots;
-    std::function<void()> dismiss;
-    juce::String heading;
-    juce::TextButton list, proceed;
+    style::NoticeBox box;
 };
 
 // D88: Settings › Plugins: the plugins this computer refuses to load. Selecting a row makes it the

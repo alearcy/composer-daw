@@ -1798,10 +1798,10 @@ PianoRoll::PianoRoll(ProjectSession& s) : session(s)
     foldButton.onClick = [this] { if (onFoldMenu) onFoldMenu(foldButton); };
     addAndMakeVisible(foldButton);
     scrollBars = std::make_unique<ZoomScrollBars>(*this, *viewport, "piano roll");
-    scrollBars->onZoom = [this](bool vertical, bool in, std::optional<juce::Point<int>> anchor)
+    scrollBars->onZoom = [this](bool vertical, double steps, std::optional<juce::Point<int>> anchor)
     {
-        if (vertical) zoomRows(in, anchor ? std::optional<int>(anchor->y) : std::nullopt);
-        else zoom(in ? 1.25 : 1.0 / 1.25, anchor ? std::optional<int>(anchor->x) : std::nullopt);
+        if (vertical) zoomRows(steps > 0, anchor ? std::optional<int>(anchor->y) : std::nullopt);
+        else zoom(std::pow(1.25, steps), anchor ? std::optional<int>(anchor->x) : std::nullopt);
     };
     for (auto* component : std::vector<juce::Component*> { viewport.get(), keyboard.get(), ruler.get(), velocity.get() })
         addAndMakeVisible(component);

@@ -297,7 +297,7 @@ juce::ValueTree ProjectSession::chordListeningTrack() const
     if (const auto via = chordPlayVia(); via.isValid()) return via;
     const auto selected = selectedTrackIdentity();
     auto* track = resolveTrack(selected);
-    return track && trackRole::acceptsMidiRoute(trackRole::read(track->state)) ? track->state : juce::ValueTree();
+    return track && trackKind::isMidi(track->state) ? track->state : juce::ValueTree();
 }
 
 void ProjectSession::beginChordTake()
@@ -424,7 +424,7 @@ te::AudioTrack* ProjectSession::chordPlayViaTrack() const
 {
     if (!edit || !chordPlayViaID.isValid()) return nullptr;
     for (auto* track : channelTracks(*edit))
-        if (track->itemID == chordPlayViaID) return trackRole::acceptsClips(trackRole::read(track->state)) ? track : nullptr;
+        if (track->itemID == chordPlayViaID) return trackKind::isMidi(track->state) ? track : nullptr;
     return nullptr;
 }
 
@@ -443,8 +443,8 @@ juce::Result ProjectSession::setChordPlayVia(const juce::ValueTree& track)
         te::AudioTrack* target = nullptr;
         for (auto* candidate : channelTracks(*edit))
             if (candidate->state == track) target = candidate;
-        if (!target || !trackRole::acceptsClips(trackRole::read(target->state)))
-            return juce::Result::fail("Chords play through an instrument track.");
+        if (!target || !trackKind::isMidi(target->state))
+            return juce::Result::fail("Chords play through a MIDI track.");
         id = target->itemID;
     }
     if (id == chordPlayViaID) return juce::Result::ok();
@@ -542,7 +542,7 @@ juce::Result ProjectSession::writeChords(const juce::ValueTree& trackState, cons
     te::AudioTrack* track = nullptr;
     for (auto* candidate : channelTracks(*edit))
         if (trackState.isValid() && candidate->state == trackState) track = candidate;
-    if (!track || !trackRole::acceptsClips(trackRole::read(track->state)))
+    if (!track || !trackKind::isMidi(track->state))
         return juce::Result::fail("Select a MIDI track to write the chords to.");
     const auto ordered = chord::sorted(events);
     const auto notes = chord::render(ordered, chordWrite);

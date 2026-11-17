@@ -3,7 +3,7 @@ name: List row
 kind: component
 kit: none yet
 status: app-local
-source: [Source/Browser.cpp, Source/PluginList.cpp, Source/PresetList.cpp, Source/PlaylistPanel.cpp, Source/PluginPicker.h, Source/StartupChooser.h, Source/Commands.h (CommandPalette), Source/SettingsPanel.h]
+source: [Source/Browser.cpp, Source/PluginList.cpp, Source/AudioFileList.cpp, Source/PresetList.cpp, Source/PlaylistPanel.cpp, Source/PluginPicker.h, Source/StartupChooser.h, Source/Commands.h (CommandPalette), Source/SettingsPanel.h]
 tokens: [panel, field, accent, peacock, text, secondary, disabled]
 used-in: [side-drawers, startup, command-palette, settings, callout]
 snapshot: snapshots/list-row.png
@@ -36,3 +36,5 @@ sources show a 2-pixel `accent` bar where they would land.
 
 ## UI10.7
 The Browser's Plugins segment and the plugin picker are one component, `PluginList`: 22-pixel rows, the accent selection edge, field hover, maker or category rows with ▾/▸ and counts, an optional leading action row (accent +), one row per plugin with its formats in the caption. The other lists (presets, playlist, chooser, command palette, settings sidebar) keep their own painters with the same heights and cues; a new list reuses `PluginList`'s pattern or one of them, never a new look.
+
+The Browser's Audio segment (`AudioFileList`, D05) follows `PluginList`'s pattern: 22-pixel rows, `field` hover, the accent selection edge (with a `field` fill), bold folder rows with ▾/▸ and counts, length and format as the caption.

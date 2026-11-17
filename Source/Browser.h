@@ -1,16 +1,17 @@
 #pragma once
 #include "PresetList.h"
 #include "PluginList.h"
+#include "AudioFileList.h"
 
 namespace composer
 {
 // D94: the Browser, the right dock's third occupant beside the Playlist and Monitor FX (board 14). A bold
-// "Browser" title and × over the Tracks | Racks | Plugins segments; the active segment's list fills the
+// "Browser" title and × over the Tracks | Racks | Plugins | Audio (D05) segments; the active segment's list fills the
 // rest. Its left edge drags between 200 and 400 px; width and segment are per-user view state.
 class Browser final : public juce::Component
 {
 public:
-    enum Segment { tracks, racks, plugins };
+    enum Segment { tracks, racks, plugins, audio };
     explicit Browser(ProjectSession&);
     Segment segment() const { return shown; }
     void setSegment(Segment);
@@ -18,6 +19,7 @@ public:
     PresetList& trackPresets() { return trackList; }
     PresetList& rackPresets() { return rackList; }
     PluginList& pluginList() { return plugins_; }
+    AudioFileList& audioFiles() { return audio_; }
     void rescan();
 
     std::function<void(int)> onCommand;
@@ -34,7 +36,8 @@ private:
     ProjectSession& session;
     PresetList trackList, rackList;
     PluginList plugins_;
-    style::SegmentedControl segments { { "Tracks", "Racks", "Plugins" } };
+    AudioFileList audio_;
+    style::SegmentedControl segments { { "Tracks", "Racks", "Plugins", "Audio" } };
     style::ToolButton closeButton { style::Icon::close, "Close browser" };
     // The left edge drags the width; it sits over the lists, so they keep the panel's full width.
     struct Grip final : juce::Component
