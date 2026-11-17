@@ -45,6 +45,8 @@ public:
     // The host's status row and the registry's Delete for the panel's selection.
     std::function<void(const juce::String&)> onStatus;
     std::function<void()> onDeleteKey;
+    // D75: the Stretch section's Mode menu (the part menu's Stretch Mode rows, bound to the registry).
+    std::function<juce::PopupMenu()> stretchModeMenu;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -60,6 +62,7 @@ public:
 
 private:
     friend struct AudioQuantiseUIChecks;
+    friend struct StretchModeUIChecks;
     struct Drawer;
     struct Lane
     {
@@ -67,7 +70,8 @@ private:
         juce::String track, name, reference;
         juce::Colour colour;
         double start = 0, length = 0, offset = 0, stretch = 1, fileSeconds = 0;
-        bool reversed = false, preparing = false;
+        bool reversed = false, preparing = false, pending = false; // pending: D75, a new copy renders, the previous plays
+        float prepared = 0;
         std::vector<audioQuantise::Marker> markers; // the warp map (the markers that pull)
         // The pentagons: the lane's markers (its active transients), or the guides' hits for a lane that follows
         // them; source and the warp seconds each plays at.
@@ -88,6 +92,7 @@ private:
     int laneScroll = 0;
     juce::ScrollBar laneBar { true };
     void reload();
+    void describeStretch();
     void fitView();
     juce::Rectangle<int> timeline() const;
     juce::Rectangle<int> laneBounds(size_t lane) const;

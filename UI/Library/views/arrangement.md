@@ -147,14 +147,30 @@ Approved boards: [D71 Part-Edge Stretch](https://claude.ai/artifact/MunZusFeJH89
   part's height plus 3 px each way). Escape cancels.
 - **Badge**: a stretched audio part's name row adds `↔ 125 %` after the name in its ink at 75 % (the name
   ellipsises first; no badge under 24 px of spare row). MIDI parts keep no ratio and show none.
-- **Preparing**: while Tracktion renders the stretched audio the waveform drops to 41 % ink (silent part) and a
-  2-pixel bar runs under the name row, the track at 22 % ink, the done fraction in full ink.
+- **Preparing**: while the stretched copy is rendered (D75: a copy of the file, prepared off the audio thread) a
+  2-pixel bar runs under the name row, the track at 22 % ink, the done fraction in full ink; the previous copy plays
+  meanwhile. With nothing to play (a copy deleted outside the app, a dormant ARA part's proxy) the waveform drops to
+  41 % ink as well (silent part). The waveform is drawn from the original file through the stretch at once.
 - The audio part menu adds **Reset Stretch** in its own group after the fade shape submenus, a registry command
   with its live binding (none by default), disabled unless a selected audio part is stretched.
 - D73 adds **Quantize Audio…** (⌥Q, opens the [audio editor](audio-editor.md) or applies its drawer), **Reset
   Warp** and **Guide Part** (ticked while every selected part guides; toggles the flag) right after Reset Stretch, registry commands with their live bindings.
   Double-click on a plain audio part opens the audio editor; a Slice leaves separate parts crossfaded by D70.
   A warped part's waveform is drawn from its original file through the warp map, so it never waits for its copy.
+
+## Stretch modes (D75)
+Approved boards: [D75 Audio Stretch Algorithms](https://claude.ai/artifact/68vWJEAYL8k4rKHxLp1sy7). Snapshot:
+`snapshots/stretch-modes-arrangement.png`.
+- The audio part menu adds **Stretch Mode ▸** after Reset Stretch: *Auto (Track: Polyphonic)* (what Auto resolves
+  to; *Auto (each track)* when the selection's tracks differ), a separator, Polyphonic, Rhythmic, Light, Tape. The
+  selection's own mode is ticked (Auto when it has none); a selection whose parts differ ticks nothing. Registry
+  commands with live bindings (none by default); disabled for ARA parts and while recording. JUCE menus show no
+  row tooltips: each mode's trade-off is its command description (Commands search, Actions) and the part tooltip.
+- The track menu adds **Default Stretch Mode ▸** after Import Audio…: *Auto (Project: Polyphonic)*, the four modes,
+  the track's own ticked. File adds **Project Stretch Mode ▸** after Export (the four modes, no Auto).
+- **Name row**: a part that plays a copy (stretched or warped) in a mode other than Polyphonic adds ` · Tape` to its
+  name (in the name's ink); Tape adds the pitch change to D71's badge: `↔ 200 % · −12 st` (one decimal when not
+  whole, a true minus). The tooltip adds "· Tape — Resampling: …" (with "(Auto)" when the mode is inherited).
 
 ## Reverse, part gain, normalise and strip silence (D72)
 Approved boards: [D72 Strip Silence, Normalise, Reverse](https://claude.ai/artifact/WVbhEKQzLmSgenbcg1M35P).

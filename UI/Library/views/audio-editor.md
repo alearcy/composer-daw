@@ -7,7 +7,7 @@ components: [text-button, glyph-toggle, menu-button, fader, sweep-bar, icons]
 views: [timeline-rulers, midi-functions, ara-editor]
 tokens: [panel, surface, canvas, text, secondary, accent, peacock, oxblood, divider, grid, barLine, capLight, automationLane]
 used-in: [window]
-snapshot: snapshots/audio-editor.png, snapshots/audio-editor-group.png, snapshots/audio-slice-arrangement.png
+snapshot: snapshots/audio-editor.png, snapshots/audio-editor-group.png, snapshots/audio-slice-arrangement.png, snapshots/audio-editor-stretch.png
 ---
 
 # Audio editor (D73)
@@ -34,6 +34,12 @@ Quantise audio to the grid by warping or slicing at its transients, and edit tra
   Crossfade: [value sliders](../components/fader.md#value-slider); a readout ("14 transients move · all parts move
   together"), Cancel and Apply; PREVIEW in its header while a preview runs, Cancel shown only then. Without markers
   the Quantize controls are disabled, its caption `secondary` and the readout "Find or add markers first."
+  **Stretch** (D75, after Quantize's Apply): Mode (a kit menu button, "Auto · Rhythmic ▾" / "Tape ▾" / "Mixed ▾",
+  opening the part menu's Stretch Mode rows bound to the registry), Stretch ("150 % · 24 warp markers", or
+  "3 parts · 92–150 %"), the engine line (11 `secondary`, two lines: the engine and "Follows the track Strings."
+  for Auto) and, while copies are prepared, "Preparing Rhythmic… 2 of 3" over a 3-px `field` track with the done
+  fraction in `accent` and "Plays the previous audio until ready." A mode change applies at once, one undo step,
+  not previewed. Snapshot `snapshots/audio-editor-stretch.png` (scrolled to the section).
 - **Timeline**: a 112-pixel label column, the Bars and Time rows (40), the transient band (16, `automationLane`),
   then one lane per part (at least 96 high): a 14-pixel warp row and the waveform in the track colour over a 10 %
   body, drawn through the part's warp map. A lane also draws the other pieces of the same file on its track (a

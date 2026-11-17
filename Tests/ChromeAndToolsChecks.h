@@ -963,7 +963,8 @@ struct ChromeChecks
                                          0, // D98: the Open Recent submenu
                                          command::save, command::saveAs, command::closeDocument, // D99
                                          command::importAudio, command::relinkMissingAudio, // D05
-                                         command::importMidi, command::exportMidi };
+                                         command::importMidi, command::exportMidi,
+                                         0 }; // D75: the Project Stretch Mode submenu
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.
         const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,
                                         command::duplicate, command::deleteSelection, command::legato, // D47
@@ -984,8 +985,10 @@ struct ChromeChecks
         {
             if (fileIDs[i] == 0)
             {
-                require(file[i].second.text == "Open Recent" && file[i].second.subMenu != nullptr,
-                        "D98: File holds the Open Recent submenu after Open composition");
+                // D98's Open Recent after Open composition; D75's Project Stretch Mode closes the menu.
+                const auto submenuName = i + 1 == file.size() ? juce::String("Project Stretch Mode") : juce::String("Open Recent");
+                require(file[i].second.text == submenuName && file[i].second.subMenu != nullptr,
+                        "D98: File holds the Open Recent submenu after Open composition (D75: and Project Stretch Mode last)");
                 continue;
             }
             require(file[i].first == fileIDs[i] && file[i].second.text == main.commands.find(fileIDs[i])->name,

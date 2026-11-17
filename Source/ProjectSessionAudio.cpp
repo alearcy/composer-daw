@@ -113,12 +113,14 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
     view.lengthSeconds = position.getLength().inSeconds();
     view.offsetSeconds = position.getOffset().inSeconds();
     view.missing = mediaMissing(view.reference);
-    // D71: the file as the part plays it, in the part's stretched time (getMaximumLength = source / speed).
-    view.sourceSeconds = view.missing ? 0 : wave->getMaximumLength().inSeconds();
-    view.stretch = 1.0 / wave->getSpeedRatio();
+    // D71: the file as the part plays it, in the part's stretched time (D75: the prepared copy's length).
+    view.sourceSeconds = view.missing ? 0 : playedLength(*wave).inSeconds();
+    view.stretch = stretchRatioOf(*wave);
+    view.stretchMode = effectiveStretchMode(wave->state);
+    view.stretchModeOwn = partStretchMode(wave->state).has_value();
     if (!view.missing && std::abs(view.stretch - 1.0) > 1.0e-6 && wave->usesTimeStretchedProxy())
     {
-        // Tracktion renders the stretched audio into a proxy off the audio thread; until it exists the part is silent.
+        // A dormant ARA part: Tracktion renders the stretched audio into a proxy; until it exists the part is silent.
         const auto playback = wave->getPlaybackFile();
         const auto& proxies = engine->getAudioFileManager().proxyGenerator;
         const auto rendering = proxies.isProxyBeingGenerated(playback);
@@ -139,23 +141,26 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
             view.prepared = job != nullptr ? juce::jlimit(0.0f, 1.0f, job->getCurrentTaskProgress()) : 0.0f;
         }
     }
-    // D73: a warped part plays its rendered copy; while it is rendered the file is missing and the part is silent.
+    // D73: a warped part plays its rendered copy; D75: so does a stretched one. While a new copy is rendered the
+    // previous one plays (warpPending, with its progress); with none (a copy deleted outside the app) the part is
+    // preparing and silent.
     view.warped = wave->state.getChildWithName("COMPOSER_WARP").isValid();
     ensureWarpRendered(*wave);
     const auto expected = expectedWarpReference(*wave);
     view.warpPending = expected != wave->state[te::IDs::source].toString();
-    if (view.warped)
+    const auto original = originalReferenceOf(*wave);
+    if (expected != original)
     {
         view.originalFile = audioOriginalFile(identity);
         view.originalSeconds = audioFileSeconds(identity);
         view.warpMarkers = warpMarkers(identity);
+        view.missing = view.missing && mediaMissing(original); // a missing copy with its original is only preparing
     }
-    if ((view.warpPending || view.warped) && !view.file.existsAsFile())
+    if (expected != original && !view.missing)
     {
-        // Nothing to play meanwhile (a copy deleted outside the app): silent until rendered.
-        view.missing = false;
-        view.preparing = true;
-        view.prepared = warpRenderProgress(expected);
+        // D73 feedback: preparing is silent (nothing to play); a pending copy plays the previous one meanwhile.
+        if (!view.file.existsAsFile()) view.preparing = true;
+        if (view.preparing || view.warpPending) view.prepared = warpRenderProgress(expected);
     }
     describeFades(view, *wave);
     describeAra(view, *wave);
@@ -326,7 +331,7 @@ ProjectSession::ImportReport ProjectSession::completeAudioImport()
                         wave->state.setProperty(te::IDs::source, reference, &history);
                         wave->sourceMediaChanged();
                         wave->setPosition(position); // a shorter file keeps the part's length; the end plays silence
-                        const auto available = wave->getMaximumLength() - position.getOffset(); // D71: in the part's stretched time
+                        const auto available = playedLength(*wave) - position.getOffset(); // D71: in the part's stretched time
                         if (available < position.getLength() - te::TimeDuration::fromSeconds(1.0e-3))
                             shorter.addIfNotAlreadyThere(source.getFileName() + " is "
                                 + juce::String((position.getLength() - available).inSeconds(), 1) + " s shorter than its part; the end plays silence.");

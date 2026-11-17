@@ -72,7 +72,9 @@ struct AudioQuantiseUIChecks
                     "D73 UI: the wheel scrolls the drawer down to Apply");
             d.setBounds(bounds);
             main.audioPanel.resized();
-            require(d.findButton.getY() > 0 || !d.bar.isVisible(), "D73 UI: tall again, the drawer fits");
+            // D75's Stretch section makes the drawer taller than this window's panel: the wheel goes back to the top.
+            d.mouseWheelMove(UI::event(d, { 100.0f, 150.0f }, {}), juce::MouseWheelDetails { 0.0f, 4.0f, false, false, false });
+            require(d.findButton.getY() > 0 || !d.bar.isVisible(), "D73 UI: tall again, the drawer scrolls back to Find");
         }
         require(main.commands.invoke(command::toggleEditor) && !main.audioEditorShown(), "D73 UI: Toggle editor hides it");
         require(main.commands.invoke(command::toggleEditor) && main.audioEditorShown(), "D73 UI: and shows it again");

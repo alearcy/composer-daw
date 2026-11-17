@@ -333,6 +333,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     addChildComponent(audioPanel);
     audioPanel.onStatus = [this](const juce::String& text) { showStatus(text); };
     audioPanel.onDeleteKey = [this] { commands.invoke(command::deleteAudioMarkers); };
+    audioPanel.stretchModeMenu = [this] { auto menu = arrangement.stretchModeMenu(); bindToRegistry(menu); return menu; }; // D75
     rackEditor.onResult = [this](const juce::Result& result) { showResult(result); };
     rackEditor.onChanged = [this] { refresh(); };
     rackEditor.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
@@ -810,6 +811,22 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::closeDocument, true);
         add(command::importAudio, true); add(command::relinkMissingAudio); // D05
         add(command::importMidi, true); add(command::exportMidi);
+        {
+            // D75 board 2: the project's stretch mode, ticked (no Auto: the project always has one).
+            juce::PopupMenu modes;
+            for (const auto mode : stretch::modes)
+            {
+                const auto id = command::projectStretchModePolyphonic + static_cast<int>(mode);
+                juce::PopupMenu::Item item(stretch::nameOf(mode));
+                item.itemID = id;
+                item.shortcutKeyDescription = owner.commands.shortcut(id);
+                item.isEnabled = owner.commands.enabled(id);
+                item.isTicked = owner.session.projectStretchMode() == mode;
+                modes.addItem(std::move(item));
+            }
+            menu.addSeparator();
+            menu.addSubMenu("Project Stretch Mode", modes, owner.commands.enabled(command::projectStretchModePolyphonic));
+        }
        #if !JUCE_MAC
         // macOS keeps the settings in the app menu; elsewhere File is their menu-bar home.
         add(command::settings, true);

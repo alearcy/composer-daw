@@ -3112,7 +3112,8 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     edit = std::move(candidate);
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
-    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
+    adoptEarlierStretch(*edit); // D75: a stretch kept as Tracktion's speed becomes the part's ratio
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again; D75: a stretched one too
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -5220,7 +5221,7 @@ juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double 
         if (!validPartRange(*edit, startBeat, length)) return juce::Result::fail("Invalid part length.");
         auto end = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(startBeat + length));
         const auto missing = mediaMissing(audio->state[te::IDs::source].toString());
-        const auto fileEnd = missing ? position.getEnd() : position.getStart() - position.getOffset() + audio->getMaximumLength();
+        const auto fileEnd = missing ? position.getEnd() : position.getStart() - position.getOffset() + playedLength(*audio);
         end = std::min(end, std::max(fileEnd, missing ? position.getEnd() : position.getStart() + te::TimeDuration::fromSeconds(0.01)));
         end = std::max(end, position.getStart() + te::TimeDuration::fromSeconds(0.01));
         if (std::abs((end - position.getEnd()).inSeconds()) < 1.0e-9) return juce::Result::ok();
@@ -6425,7 +6426,8 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     edit = std::move(candidate);
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
-    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
+    adoptEarlierStretch(*edit); // D75: a stretch kept as Tracktion's speed becomes the part's ratio
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again; D75: a stretched one too
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;
@@ -6644,7 +6646,8 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     edit = std::move(candidate);
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
-    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again
+    adoptEarlierStretch(*edit); // D75: a stretch kept as Tracktion's speed becomes the part's ratio
+    resumeWarpRenders(); // D73: a warped copy missing on open is rendered again; D75: a stretched one too
     resetCapture(); // D65: nothing played into another document is offered here
     unavailableArticulationsReported.clear();
     midi::opaqueMidiEncountered = false;

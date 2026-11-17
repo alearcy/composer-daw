@@ -1,7 +1,7 @@
 # D73 — Audio quantise: warp or slice at transients, in a dedicated audio editor
 
-Status: IMPLEMENTED 2026-11-15 — automated session, render and window checks pass; listening and hand-driven checks
-by the composer pending. APPROVED 2026-11-15 ("Approvo"), including the three open points with their recommendations (stretch the
+Status: DONE 2026-11-17 — user acceptance after app use ("chiudi d73"), including acceptance feedback 1–6 and the
+unused warped copies cleanup. Automated session, render and window checks pass. APPROVED 2026-11-15 ("Approvo"), including the three open points with their recommendations (stretch the
 earlier piece to fill a Slice gap, our own onset detector, stacked lanes per part); mockup approved 2026-11-15 ("Approvo"), its proposed default bindings
 included.
 Interview 2026-11-15.

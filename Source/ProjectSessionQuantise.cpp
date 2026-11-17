@@ -2,10 +2,10 @@
 #include "ProjectPackage.h"
 
 // D73 audio quantise. Transients (detected and hand-placed) and warp markers live in the part's state, in the
-// seconds of its original file. A warped part references a copy of that file rendered through the markers
-// (audioQuantise::renderWarp), named by the markers, written in Audio/ under a hidden name and renamed when
-// complete; until then the part is missing its media and plays silent. Slice splits the parts and moves the
-// pieces, closing gaps with a D71 stretch. Message thread only; every edit is one undo step.
+// seconds of its original file. A warped or stretched part (D75) references a copy of that file rendered through
+// its plan — markers, edge stretch and stretch mode (audioQuantise::renderStretch) — named by the plan, written
+// in Audio/ under a hidden name and renamed when complete; until then the previous copy keeps playing. Slice splits
+// the parts and moves the pieces, closing gaps with a warp. Message thread only; every edit is one undo step.
 namespace composer
 {
 namespace te = tracktion;
@@ -18,6 +18,8 @@ const juce::Identifier secondsId { "s" }, warpId { "w" }, handId { "hand" }, ori
 // A marker's kind (audioQuantise::MarkerKind) and the warp's format: a warp written since markers are the transients
 // (feedback 6) carries `markersId`; an earlier one is adopted once (adoptEarlierWarp).
 const juce::Identifier kindId { "k" }, markersId { "markers" };
+// D75: a warp written by Slice to close a gap (lengthenByWarp); a later edit of the markers drops it.
+const juce::Identifier gapWarpId { "gap" };
 // The detected transients are properties of the part, written without undo (they derive from the file): a child
 // written without undo would shift the indices the undo history removes children by.
 // Each detected candidate is "seconds:peak"; one without a peak (an earlier detection) is always above the threshold.
@@ -149,12 +151,12 @@ struct ProjectSession::AudioQuantiseJobs final : private juce::Timer
 
     struct Render final : juce::Thread
     {
-        Render(juce::File s, juce::File h, std::vector<audioQuantise::Marker> m, audioQuantise::Base b)
-            : juce::Thread("D73 warp render"), source(std::move(s)), hidden(std::move(h)), markers(std::move(m)), base(std::move(b)) { startThread(); }
+        Render(juce::File s, juce::File h, audioQuantise::Plan p, audioQuantise::Base b)
+            : juce::Thread("D73 warp render"), source(std::move(s)), hidden(std::move(h)), plan(std::move(p)), base(std::move(b)) { startThread(); }
         ~Render() override { cancel.store(true); stopThread(-1); if (!succeeded) hidden.deleteFile(); }
-        void run() override { succeeded = audioQuantise::renderWarp(source, hidden, markers, cancel, progress, base); finished.store(true); }
+        void run() override { succeeded = audioQuantise::renderStretch(source, hidden, plan, cancel, progress, base); finished.store(true); }
         juce::File source, hidden;
-        std::vector<audioQuantise::Marker> markers;
+        audioQuantise::Plan plan;
         audioQuantise::Base base;
         std::atomic<bool> cancel { false }, finished { false };
         std::atomic<float> progress { 0 };
@@ -171,12 +173,12 @@ struct ProjectSession::AudioQuantiseJobs final : private juce::Timer
         std::atomic<bool> cancel { false }, finished { false };
     };
 
-    void render(const juce::String& reference, const juce::File& source, const juce::File& target, const std::vector<audioQuantise::Marker>& markers,
+    void render(const juce::String& reference, const juce::File& source, const juce::File& target, const audioQuantise::Plan& plan,
                 const audioQuantise::Base& base)
     {
         if (renders.count(reference) || failed.count(reference)) return;
         const auto hidden = target.getSiblingFile("." + target.getFileName() + ".rendering");
-        renders[reference] = std::make_unique<Render>(source, hidden, markers, base);
+        renders[reference] = std::make_unique<Render>(source, hidden, plan, base);
         startTimer(30);
     }
     void detect(const juce::String& part, const juce::File& file, bool reversed)
@@ -232,7 +234,10 @@ struct ProjectSession::AudioQuantiseJobs final : private juce::Timer
             if (!it->second->finished.load()) { ++it; continue; }
             const auto id = te::EditItemID::fromString(it->first);
             if (auto* wave = dynamic_cast<te::WaveAudioClip*>(te::findClipForID(*edit, id)))
+            {
                 adoptDetection(*wave, *it->second);
+                session.syncWarp(*wave); // D75: a Rhythmic part waits for its attacks before it renders
+            }
             it = detections.erase(it);
             ++completed;
         }
@@ -261,6 +266,7 @@ float ProjectSession::warpRenderProgress(const juce::String& reference) const
 }
 
 void ProjectSession::AudioQuantiseJobsDeleter::operator()(AudioQuantiseJobs* jobs) const { delete jobs; }
+juce::String ProjectSession::originalReferenceOf(const te::WaveAudioClip& wave) { return originalReference(wave); }
 
 void ProjectSession::cancelQuantiseJobs()
 {
@@ -432,7 +438,7 @@ Mapping mappingOf(const te::WaveAudioClip& wave, double length)
 {
     Mapping m;
     m.offset = wave.getPosition().getOffset().inSeconds();
-    m.stretch = 1.0 / wave.getSpeedRatio();
+    m.stretch = ProjectSession::stretchRatioOf(wave);
     m.reversed = wave.getIsReversed();
     m.length = length;
     m.markers = audioQuantise::normalised(markersOf(wave), length);
@@ -501,9 +507,13 @@ ProjectSession::WarpCache& ProjectSession::warpCacheFor(const te::WaveAudioClip&
     cache.generation = generation;
     cache.synced = false;
     cache.markers = markersOf(wave);
+    cache.plan = stretchPlanOf(wave);
     const auto original = originalReference(wave);
-    cache.expected = !wave.state.getChildWithName(warpType).isValid() || cache.markers.empty()
-                   ? original : projectPackage::reference(warpedName(original, audioQuantise::warpKey(original, cache.markers)));
+    // An ARA part's plugin warps nothing and stretches itself; a plain part plays a copy once it has markers or
+    // an edge stretch (D75).
+    const auto inAra = wave.isUsingARA() || wave.state.hasProperty("composerAraDormant");
+    const auto copy = !inAra && (!cache.plan.markers.empty() || std::abs(cache.plan.ratio - 1.0) > 1.0e-6);
+    cache.expected = copy ? projectPackage::reference(warpedName(original, audioQuantise::stretchKey(original, cache.plan))) : original;
     return cache;
 }
 
@@ -511,9 +521,23 @@ juce::String ProjectSession::expectedWarpReference(const te::WaveAudioClip& wave
 
 void ProjectSession::syncWarp(te::WaveAudioClip& wave)
 {
-    if (!edit || warpRendersHeld || !wave.state.hasProperty(fromId)) return;
+    if (!edit || warpRendersHeld) return;
     const auto current = wave.state[te::IDs::source].toString();
-    if (wave.state[playingId].toString() != current) return; // someone else set the source: not ours to move
+    if (!wave.state.hasProperty(fromId))
+    {
+        // D75: a part stretched before it ever played a copy starts following its plan now.
+        if (expectedWarpReference(wave) == current) return;
+        wave.state.setProperty(fromId, current, nullptr);
+        wave.state.setProperty(playingId, current, nullptr);
+    }
+    if (wave.state[playingId].toString() != current)
+    {
+        // Someone else set the source (relink, ARA render, undo): a file of ours keeps the original, any other
+        // file is the part's original from now on. Not an undo step: derived bookkeeping.
+        if (!isWarpCopyName(current.fromLastOccurrenceOf("/", false, false))) wave.state.setProperty(fromId, current, nullptr);
+        wave.state.setProperty(playingId, current, nullptr);
+        warpCache.erase(wave.itemID.toString());
+    }
     const auto original = originalReference(wave);
     const auto expected = expectedWarpReference(wave);
     const auto target = projectPackage::resolve(mediaRoot(), expected);
@@ -528,23 +552,46 @@ void ProjectSession::syncWarp(te::WaveAudioClip& wave)
         wave.sourceMediaChanged();
         wave.setPosition(position);
         mediaPresence.clear();
-        if (std::abs(wave.getSpeedRatio() - 1.0) > 1.0e-6) prepareStretch(wave);
         edit->restartPlayback();
         return;
     }
     const auto source = projectPackage::resolve(mediaRoot(), original);
     if (!source.existsAsFile() || !target.getParentDirectory().createDirectory()) return;
     if (!quantiseJobs) quantiseJobs.reset(new AudioQuantiseJobs(*this));
-    // Rendered from the copy playing now when its markers are known: only the changed stretch is computed.
+    const auto plan = warpCacheFor(wave).plan;
+    // D75: Rhythmic keeps the part's attacks: it waits for their first detection (the copy playing now plays on).
+    if (plan.mode == stretch::Mode::rhythmic && !wave.state.hasProperty(detectedId))
+    {
+        if (quantiseJobs->detections.count(wave.itemID.toString()) == 0)
+            quantiseJobs->detect(wave.itemID.toString(), source, wave.getIsReversed());
+        return;
+    }
+    // Rendered from the copy playing now when its plan is known: only the changed stretch is computed (the
+    // renderer uses it only for the same ratio, mode and attacks).
     audioQuantise::Base base;
     if (current == original) base.file = source;
     else if (const auto known = renderedWarps.find(current); known != renderedWarps.end())
     {
+        base = known->second;
         base.file = projectPackage::resolve(mediaRoot(), current);
-        base.markers = known->second;
     }
-    renderedWarps[expected] = markersOf(wave); // the pulling markers: the copy is rendered through these only
-    quantiseJobs->render(expected, source, target, markersOf(wave), base);
+    renderedWarps[expected] = { {}, plan.markers, plan.ratio, plan.mode, plan.attacks };
+    quantiseJobs->render(expected, source, target, plan, base);
+}
+
+audioQuantise::Plan ProjectSession::stretchPlanOf(const te::WaveAudioClip& wave) const
+{
+    audioQuantise::Plan plan;
+    plan.markers = markersOf(wave); // the pulling markers: the copy is rendered through these only
+    plan.ratio = stretchRatioOf(wave);
+    plan.mode = effectiveStretchMode(wave.state);
+    // Open point 3: a Slice gap closed on a Tape part never retunes the piece.
+    const auto warp = wave.state.getChildWithName(warpType);
+    if (plan.mode == stretch::Mode::tape && warp.isValid() && static_cast<bool>(warp.getProperty(gapWarpId, false)))
+        plan.mode = stretch::Mode::polyphonic;
+    if (plan.mode == stretch::Mode::rhythmic)
+        for (const auto& t : transientsOfState(wave.state, false)) plan.attacks.push_back(t.seconds);
+    return plan;
 }
 
 void ProjectSession::ensureWarpRendered(const te::WaveAudioClip& wave) const
@@ -750,7 +797,9 @@ bool ProjectSession::lengthenByWarp(te::WaveAudioClip& piece, double ratio)
     markers.push_back({ mapping.sourceOfPart(span), end, audioQuantise::MarkerKind::edge });
     const auto position = piece.getPosition();
     writeWarp(piece, markers);
+    if (auto warp = piece.state.getChildWithName(warpType); warp.isValid()) warp.setProperty(gapWarpId, true, &edit->getUndoManager());
     piece.setPosition({ { position.getStart(), position.getStart() + te::TimeDuration::fromSeconds(span * ratio) }, position.getOffset() });
+    syncWarp(piece);
     return true;
 }
 
@@ -852,7 +901,7 @@ juce::Result ProjectSession::writeQuantiseGroup(const AudioQuantiseRequest& requ
     {
         auto* wave = findAudioPart(identity);
         const auto start = wave->getPosition().getStart().inSeconds(), end = wave->getPosition().getEnd().inSeconds();
-        const auto headroom = maximumStretch * wave->getSpeedRatio();
+        const auto headroom = maximumStretch / stretchRatioOf(*wave);
         const auto plan = audioQuantise::slicePlan(start, end, attacks, targets, request.crossfade, headroom);
         if (plan.size() < 2) continue;
         std::vector<te::WaveAudioClip*> pieces { wave };
@@ -894,7 +943,7 @@ juce::Result ProjectSession::writeQuantiseGroup(const AudioQuantiseRequest& requ
         }
     }
     reconcileCrossfades();
-    for (auto* wave : stretched) prepareStretch(*wave);
+    for (auto* wave : stretched) prepareStretched(*wave);
     restoreSelection();
     return juce::Result::ok();
 }

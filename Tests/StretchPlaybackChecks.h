@@ -43,9 +43,11 @@ float rmsOf(const juce::AudioBuffer<float>& audio, double rate, double from, dou
 void waitForStretch(composer::ProjectSession& session, const juce::ValueTree& part)
 {
     const auto until = juce::Time::getMillisecondCounterHiRes() + 30000;
-    while (session.audioPart(part)->preparing && juce::Time::getMillisecondCounterHiRes() < until)
+    // D75: the stretched audio is a prepared copy; the previous one plays (warpPending) until it is ready.
+    const auto pending = [&] { const auto v = session.audioPart(part); return v->preparing || v->warpPending; };
+    while (pending() && juce::Time::getMillisecondCounterHiRes() < until)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
-    check(!session.audioPart(part)->preparing, "D71 the stretched audio is prepared");
+    check(!pending(), "D71 the stretched audio is prepared");
 }
 }
 

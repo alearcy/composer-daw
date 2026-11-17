@@ -175,7 +175,12 @@ enum ID
     // them too.
     quantizeAudio, resetWarp, addWarpMarkerAtPlayhead, addTransientAtPlayhead, deleteAudioMarkers, setGuidePart,
     // D73 feedback 6: finding markers apart from quantizing.
-    findAudioMarkers, sliceAtAudioMarkers
+    findAudioMarkers, sliceAtAudioMarkers,
+    // D75: the stretch mode of the selected audio parts (the audio part menu dispatches this range too), of the
+    // selected tracks and of the project. Keep each group contiguous and in stretch::modes order after Auto.
+    stretchModeAuto, stretchModePolyphonic, stretchModeRhythmic, stretchModeLight, stretchModeTape,
+    trackStretchModeAuto, trackStretchModePolyphonic, trackStretchModeRhythmic, trackStretchModeLight, trackStretchModeTape,
+    projectStretchModePolyphonic, projectStretchModeRhythmic, projectStretchModeLight, projectStretchModeTape
 };
 }
 

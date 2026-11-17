@@ -68,7 +68,8 @@ track context menu as the same commands.
 Right-click on a header (or a mixer strip) opens one menu, `Arrangement::trackMenu`, in sections:
 the track's name (Rename, Track Height ▸, colours); **Play and Record** (Mute, Solo or MONO on the
 master; Record Enable, MIDI Monitoring, Record Mode ▸, take lanes and New Take on MIDI tracks; Record
-Enable and Audio Monitoring on audio tracks); **Input** (MIDI Input… on MIDI tracks;
+Enable and Audio Monitoring on audio tracks; then Import Audio… and D75's Default Stretch Mode ▸ — Auto
+(Project: …), Polyphonic, Rhythmic, Light, Tape — on tracks that hold audio); **Input** (MIDI Input… on MIDI tracks;
 Audio Input… and Configure Audio Input Groups… on audio tracks); **Routing** (Plugin… on MIDI tracks,
 Audio Effects…, Sends…, Output…, Audio Interface Output… on MIDI and audio tracks, Route to New Bus,
 Send to New FX Track; the master only its effects and output); **Editing** on MIDI tracks (Inline
