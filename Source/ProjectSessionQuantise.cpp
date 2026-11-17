@@ -124,6 +124,20 @@ juce::String warpedName(const juce::String& original, const juce::String& key)
     const auto stem = juce::File::createLegalFileName(original.fromLastOccurrenceOf("/", false, false).upToLastOccurrenceOf(".", false, false));
     return (stem.isNotEmpty() ? stem : juce::String("Part")) + " warp " + key + ".wav";
 }
+// A name warpedName could have written: "<stem> warp <hex key>.wav", or a render's hidden "." name left by a crash.
+bool isWarpCopyName(const juce::String& name)
+{
+    const auto copy = name.startsWithChar('.') && name.endsWith(".rendering") ? name.substring(1).dropLastCharacters(10) : name;
+    if (!copy.endsWith(".wav")) return false;
+    const auto key = copy.dropLastCharacters(4).fromLastOccurrenceOf(" warp ", false, false);
+    return copy.contains(" warp ") && key.isNotEmpty() && key.length() <= 16 && key.containsOnly("0123456789abcdef");
+}
+void collectStrings(const juce::ValueTree& tree, std::set<juce::String>& into)
+{
+    for (int i = 0; i < tree.getNumProperties(); ++i)
+        if (const auto& value = tree[tree.getPropertyName(i)]; value.isString()) into.insert(value.toString());
+    for (const auto& child : tree) collectStrings(child, into);
+}
 }
 
 //==============================================================================
@@ -540,6 +554,32 @@ void ProjectSession::ensureWarpRendered(const te::WaveAudioClip& wave) const
     if (cache.synced || warpRendersHeld) return;
     cache.synced = true;
     const_cast<ProjectSession&>(*this).syncWarp(const_cast<te::WaveAudioClip&>(wave));
+}
+
+void ProjectSession::removeUnusedWarpCopies()
+{
+    // Called once the document is saved: a copy the saved edit does not name (a preview moved on, Reset warp, a
+    // marker moved since) is deleted. Undo and redo may name one again: it is rendered again, as on reopen, while
+    // the copy playing now (or the original) keeps playing. Renders in flight keep their targets.
+    if (!edit) return;
+    std::set<juce::String> kept;
+    collectStrings(edit->state, kept);
+    for (auto* track : te::getAudioTracks(*edit))
+        for (auto* clip : track->getClips())
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip)) kept.insert(expectedWarpReference(*wave));
+    if (quantiseJobs)
+        for (const auto& [reference, job] : quantiseJobs->renders)
+            kept.insert(projectPackage::reference(job->hidden.getFileName())), kept.insert(reference);
+    const auto audio = mediaRoot().getChildFile(projectPackage::audioFolder);
+    if (!audio.isDirectory()) return;
+    for (const auto& entry : juce::RangedDirectoryIterator(audio, false, "*", juce::File::findFiles, juce::File::FollowSymlinks::no))
+    {
+        const auto name = entry.getFile().getFileName();
+        const auto reference = projectPackage::reference(name);
+        if (!isWarpCopyName(name) || kept.count(reference) > 0) continue;
+        if (entry.getFile().deleteFile()) renderedWarps.erase(reference);
+    }
+    mediaPresence.clear();
 }
 
 void ProjectSession::resumeWarpRenders()

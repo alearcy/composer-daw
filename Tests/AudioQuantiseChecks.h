@@ -152,6 +152,21 @@ struct AudioQuantiseChecks
         require(session.save(song).wasOk(), "D73 save");
         const auto warpedReference = session.audioPart(part)->reference;
         {
+            // Remaining gap closed, 2026-11-17: a save deletes the warped copies the edit no longer names.
+            const auto audio = song.getChildFile(projectPackage::audioFolder);
+            const auto stale = audio.getChildFile("Taiko warp deadbeef.wav"), crashed = audio.getChildFile(".Taiko warp 0a1b.wav.rendering");
+            const auto imported = audio.getChildFile("Time warp take.wav");
+            for (const auto& f : { stale, crashed, imported }) require(f.replaceWithText("x"), "D73 plant a file in Audio/");
+            require(session.save(song).wasOk(), "D73 save again");
+            require(!stale.exists() && !crashed.exists(), "D73 a save deletes the unused warped copies");
+            require(imported.existsAsFile() && audio.getChildFile("Taiko.wav").existsAsFile()
+                    && projectPackage::resolve(song, warpedReference).existsAsFile(), "D73 a save keeps the original, the playing copy and other media");
+            int copies = 0;
+            for (const auto& entry : juce::RangedDirectoryIterator(audio, false, "* warp *.wav", juce::File::findFiles)) copies += entry.getFile() != imported;
+            require(copies == 1, "D73 only the copy the part plays is left (a render in flight keeps its hidden file)");
+            imported.deleteFile();
+        }
+        {
             require(projectPackage::resolve(song, warpedReference).deleteFile(), "D73 delete the warped copy");
             ProjectSession reopened(directory.getChildFile("QuantiseReopen"));
             require(reopened.open(song).wasOk(), "D73 reopen");
