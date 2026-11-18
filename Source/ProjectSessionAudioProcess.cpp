@@ -29,6 +29,7 @@ bool ProjectSession::canProcessAudioParts(const std::vector<juce::ValueTree>& id
 
 juce::Result ProjectSession::reverseAudioParts(const std::vector<juce::ValueTree>& identities)
 {
+    if (const auto refused = refuseAudioTakes(identities); refused.failed()) return refused; // D76
     if (!canProcessAudioParts(identities)) return juce::Result::fail("Select an audio part to reverse.");
     std::vector<te::WaveAudioClip*> waves;
     for (const auto& identity : identities)
@@ -83,6 +84,11 @@ std::vector<std::pair<juce::ValueTree, audioAnalysis::Region>> ProjectSession::a
 
 juce::Result ProjectSession::setAudioPartGains(const std::vector<std::pair<juce::ValueTree, double>>& gains)
 {
+    {
+        std::vector<juce::ValueTree> parts;
+        for (const auto& [part, gain] : gains) parts.push_back(part);
+        if (const auto refused = refuseAudioTakes(parts); refused.failed()) return refused; // D76
+    }
     if (!edit || isRecording()) return juce::Result::fail("Audio parts cannot be normalised while recording.");
     std::vector<std::pair<te::WaveAudioClip*, float>> changes;
     for (const auto& [identity, db] : gains)
@@ -111,6 +117,7 @@ bool ProjectSession::canResetAudioPartGain(const std::vector<juce::ValueTree>& i
 
 juce::Result ProjectSession::resetAudioPartGain(const std::vector<juce::ValueTree>& identities)
 {
+    if (const auto refused = refuseAudioTakes(identities); refused.failed()) return refused; // D76
     if (!canResetAudioPartGain(identities)) return juce::Result::fail("No selected audio part has a gain.");
     edit->getUndoManager().beginNewTransaction("Reset part gain");
     for (const auto& identity : identities)
@@ -122,6 +129,11 @@ juce::Result ProjectSession::resetAudioPartGain(const std::vector<juce::ValueTre
 
 juce::Result ProjectSession::stripSilence(const std::vector<StripPlan>& plans, double fadeIn, double fadeOut)
 {
+    {
+        std::vector<juce::ValueTree> parts;
+        for (const auto& plan : plans) parts.push_back(plan.part);
+        if (const auto refused = refuseAudioTakes(parts); refused.failed()) return refused; // D76
+    }
     if (!edit || isRecording()) return juce::Result::fail("Silence cannot be stripped while recording.");
     if (!std::isfinite(fadeIn) || !std::isfinite(fadeOut)) return juce::Result::fail("Invalid fade length.");
     fadeIn = std::max(0.0, fadeIn);

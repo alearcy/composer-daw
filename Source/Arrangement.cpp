@@ -1115,8 +1115,35 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 if (style::showsFocusRing(*this)) { g.setColour(palette::accent); g.drawRect(getLocalBounds(), 1); }
             }
         };
-        TakeLaneHeader() : juce::Button("Take") { addAndMakeVisible(menu); setWantsKeyboardFocus(true); }
-        void resized() override { menu.setBounds(getWidth() - 28, (getHeight() - 20) / 2, 20, 20); }
+        // D76: Solo take, a raised glyph-sized toggle whose lit state is a peacock body with a text "S".
+        struct SoloButton final : juce::Button
+        {
+            SoloButton() : juce::Button("Solo take") {}
+            void paintButton(juce::Graphics& g, bool over, bool down) override
+            {
+                const bool lit = getToggleState();
+                style::paintControlBody(g, getLocalBounds(), lit ? palette::content : palette::field, style::ControlDepth::raised, isEnabled(), over, lit || down);
+                g.setColour(lit || over ? palette::text : palette::secondary);
+                g.setFont(style::font(10.0f).boldened());
+                g.drawText("S", getLocalBounds(), juce::Justification::centred, false);
+            }
+        };
+        TakeLaneHeader() : juce::Button("Take")
+        {
+            addAndMakeVisible(menu);
+            addChildComponent(solo);
+            addChildComponent(gain);
+            setWantsKeyboardFocus(true);
+        }
+        void resized() override
+        {
+            menu.setBounds(getWidth() - 28, (getHeight() - 20) / 2, 20, 20);
+            const bool twoLines = getHeight() >= 34;
+            solo.setVisible(audio);
+            gain.setVisible(audio && twoLines);
+            solo.setBounds(getWidth() - 50, twoLines ? 3 : (getHeight() - 16) / 2, 18, 16);
+            gain.setBounds(getWidth() - 152, 20, 122, 18);
+        }
         juce::Rectangle<int> nameArea() const
         {
             const bool twoLines = getHeight() >= 34;
@@ -1160,7 +1187,19 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             {
                 g.setColour(palette::secondary);
                 g.setFont(10.0f);
-                g.drawText(caption, 10, 20, getWidth() - 44, 14, juce::Justification::centredLeft, true);
+                g.drawText(caption, 10, 20, getWidth() - (audio ? 160 : 44), 14, juce::Justification::centredLeft, true);
+            }
+            // D76: the take group's link glyph and its size after the name.
+            if (linked > 0)
+            {
+                g.setFont(style::font(11.0f).boldened());
+                const float x = 10.0f + std::min(static_cast<float>(getWidth() - 110), juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), name) + 8.0f);
+                const float y = twoLines ? 7.0f : getHeight() / 2.0f - 4.0f;
+                g.setColour(palette::secondary);
+                g.drawRoundedRectangle(x + 0.6f, y + 1.0f, 6.0f, 4.6f, 2.3f, 1.2f);
+                g.drawRoundedRectangle(x + 5.2f, y + 1.0f, 6.0f, 4.6f, 2.3f, 1.2f);
+                g.setFont(10.0f);
+                g.drawText(juce::String(linked), juce::Rectangle<float>(x + 14, y - 3, 20, 13).toNearestInt(), juce::Justification::centredLeft, false);
             }
             if (hasKeyboardFocus(false) || focused)
             {
@@ -1169,6 +1208,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
         }
         MenuButton menu;
+        SoloButton solo;
+        juce::Slider gain;
+        bool audio = false; // D76: the lane shows audio parts (Solo take and its gain)
+        int linked = 0;     // D76: the size of the lane's take group
         juce::Colour colour;
         juce::String name, caption;
         bool focused = false;
@@ -1182,6 +1225,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     int focusedTakeIndex = -1;
     int compRow = -1;
     double compAnchor = 0, compEnd = 0;
+    // D76: the audio comp cut pressed or pointed at last (the target of the shape commands), a cut's crossfade
+    // length dragged on its part, and a take slipped on its lane (Cmd-drag).
+    std::optional<std::pair<juce::ValueTree, double>> focusedCut;
+    struct CompFade { juce::ValueTree part; double beat = 0, seconds = 0; bool equalGain = false; };
+    std::optional<CompFade> hoverFade, draggingFade;
+    double fadePreview = 0;
+    struct TakeSlip { juce::ValueTree part; int row = -1, take = 0; double downBeat = 0, beats = 0; bool snapped = false; };
+    std::optional<TakeSlip> takeSlip;
     automationLane::Editor automationEditor;
     juce::ValueTree resizingLaneTrack;
     juce::String resizingLaneKey;
@@ -1641,6 +1692,35 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                     owner.refresh();
                 };
                 header->pendingUse.fire = header->onUse;
+                // D76: Solo take and the take gain (one undo step per drag or wheel step, none while dragging).
+                header->solo.onClick = [this, track, take]
+                {
+                    focusTake(track, take);
+                    owner.apply(owner.session.setSoloTake(track, owner.session.soloTake(track) == take ? std::nullopt : std::optional<int>(take)));
+                    owner.refresh();
+                };
+                auto& gain = header->gain;
+                gain.setRange(audioTakes::minimumGain, audioTakes::maximumGain, 0.1);
+                style::makeValueSlider(gain, 0, true);
+                gain.textFromValueFunction = [](double v)
+                {
+                    const auto text = juce::String(std::abs(v) < 0.05 ? 0.0 : v, 1) + " dB";
+                    return v > 0.05 ? "+" + text : text.replace("-", juce::String::fromUTF8("\xe2\x88\x92"));
+                };
+                gain.valueFromTextFunction = [](const juce::String& text) { return text.replace(juce::String::fromUTF8("\xe2\x88\x92"), "-").getDoubleValue(); };
+                gain.updateText();
+                gain.onValueChange = [this, track, take, &gain]
+                {
+                    if (gain.isMouseButtonDown()) return;
+                    focusTake(track, take);
+                    owner.apply(owner.session.setTakeGain(track, take, gain.getValue()));
+                    owner.refresh();
+                };
+                gain.onDragEnd = [this, track, take, &gain]
+                {
+                    owner.apply(owner.session.setTakeGain(track, take, gain.getValue()));
+                    owner.refresh();
+                };
                 header->onRename = [this, track, take] { focusTake(track, take); beginTakeRename(track, take); };
                 header->menu.onClick = [this, track, take, id]
                 {
@@ -1652,6 +1732,20 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto name = owner.session.takeLaneName(track, take);
             header->colour = owner.session.trackColour(track);
             header->name = name;
+            {
+                bool audio = false;
+                int linked = 0;
+                for (const auto& part : owner.session.partsWithTake(track, take))
+                    if (owner.session.isAudioTakePart(part)) { audio = true; linked = std::max(linked, owner.session.takeGroupSize(part)); }
+                header->audio = audio;
+                header->linked = linked;
+                header->solo.setToggleState(owner.session.soloTake(track) == take, juce::dontSendNotification);
+                header->solo.setTitle(owner.session.trackName(track) + ": solo " + name);
+                header->solo.setTooltip(withShortcut("Solo take: play " + name + " over the whole part instead of the comp", shortcut(command::takeSolo)));
+                header->gain.setTitle(owner.session.trackName(track) + ": " + name + " gain");
+                header->gain.setTooltip(name + juce::String::fromUTF8(" gain, −30…+12 dB; double-click resets"));
+                if (!header->gain.isMouseButtonDown()) header->gain.setValue(owner.session.takeGain(track, take), juce::dontSendNotification);
+            }
             header->caption = takeCaption(track, take);
             header->focused = focusedTakeTrack == track && focusedTakeIndex == take;
             header->setTitle(owner.session.trackName(track) + ": " + name + ", use the whole take");
@@ -1712,6 +1806,57 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 const auto shown = shownTakeRanges(part.identity, row.take);
                 for (const auto& [a, b] : shown)
                     g.fillRect(juce::Rectangle<float>(x(a), bandTop, static_cast<float>((b - a) * scale), bandHeight));
+                if (owner.session.isAudioTakePart(part.identity))
+                {
+                    // D76: the take's audio, at full strength where the comp plays it and at 35 % elsewhere; while it
+                    // slips, the audio follows the drag and its former place stays as a faint outline.
+                    const double slipBeats = takeSlip && takeSlip->part == part.identity && takeSlip->take == row.take ? takeSlip->beats : 0.0;
+                    const auto wave = juce::Rectangle<float>(band.getX(), bandTop + 2, band.getWidth(), std::max(2.0f, bandHeight - 4));
+                    const auto ink = colour.brighter(0.35f);
+                    for (const auto& piece : owner.session.takeAudio(part.identity, row.take))
+                    {
+                        const auto draw = [&](double shift, juce::Colour c)
+                        {
+                            const float x0 = x(piece.start + shift), x1 = x(piece.end + shift);
+                            const auto area = wave.withLeft(x0).withRight(x1);
+                            const double seconds = owner.session.secondsAtBeat(piece.end) - owner.session.secondsAtBeat(piece.start);
+                            paintWaveform(g, area, piece.file, piece.fileOffset, piece.fileOffset + seconds, c, false,
+                                          static_cast<float>(audioAnalysis::dbToGain(piece.gainDb)));
+                        };
+                        if (std::abs(slipBeats) > 1.0e-9) draw(0, ink.withAlpha(0.15f));
+                        {
+                            const juce::Graphics::ScopedSaveState dim(g);
+                            draw(slipBeats, ink.withAlpha(0.35f));
+                        }
+                        for (const auto& [a, b] : shown)
+                        {
+                            const juce::Graphics::ScopedSaveState bright(g);
+                            g.reduceClipRegion(juce::Rectangle<float>(x(a), bandTop, static_cast<float>((b - a) * scale), bandHeight).toNearestInt());
+                            draw(slipBeats, ink);
+                        }
+                    }
+                    if (const double db = owner.session.takeGain(track, row.take); std::abs(db) > 1.0e-9 && band.getWidth() > 80)
+                    {
+                        const auto text = (db > 0 ? juce::String("+") : juce::String::fromUTF8("\xe2\x88\x92")) + juce::String(std::abs(db), 1) + " dB";
+                        g.setFont(10.0f);
+                        const float w = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) + 10;
+                        const auto chip = juce::Rectangle<float>(std::min(band.getRight(), static_cast<float>(getWidth())) - w - 6, bandTop + 1, w, 14);
+                        g.setColour(palette::field);
+                        g.fillRoundedRectangle(chip, 2);
+                        g.setColour(palette::text);
+                        g.drawText(text, chip, juce::Justification::centred, false);
+                    }
+                    if (takeSlip && takeSlip->part == part.identity && takeSlip->take == row.take)
+                    {
+                        const auto sign = takeSlip->beats > 1.0e-9 ? juce::String("+") : takeSlip->beats < -1.0e-9 ? juce::String::fromUTF8("\xe2\x88\x92") : juce::String();
+                        const double ms = (owner.session.secondsAtBeat(takeSlip->downBeat + std::abs(takeSlip->beats)) - owner.session.secondsAtBeat(takeSlip->downBeat)) * 1000.0;
+                        g.setFont(style::font(10.0f));
+                        paintFadeChip(g, std::max(band.getX(), x(takeSlip->downBeat + takeSlip->beats)) + 4, bandTop + 1,
+                                      "Slip " + sign + barsLength(part.start, std::abs(takeSlip->beats)) + juce::String::fromUTF8(" \xc2\xb7 ") + sign
+                                      + juce::String(juce::roundToInt(ms)) + " ms" + (takeSlip->snapped ? juce::String::fromUTF8(" \xc2\xb7 grid") : juce::String()));
+                    }
+                    continue;
+                }
                 auto notes = owner.session.takeNotes(part.identity, row.take);
                 if (draggingCut && draggingCut->part == part.identity)
                     for (auto& n : notes)
@@ -2116,6 +2261,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     void mouseExit(const juce::MouseEvent&) override
     {
         if (hoverCut && !draggingCut) { hoverCut.reset(); repaint(); }
+        if (hoverFade && !draggingFade) { hoverFade.reset(); repaint(); } // D76
         if (hoverAudio.isValid() || hoverCrossfade.isValid()) { hoverAudio = hoverCrossfade = {}; repaint(); } // D70
         if (stretchHover) { stretchHover.reset(); repaint(); } // D71
         slipHover = false; // D104
@@ -2142,6 +2288,19 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (e.mods.isAltDown() && fadeShapeAt(e.position)) { setMouseCursor(juce::MouseCursor::UpDownResizeCursor); return; }
             if (fadeHandleAt(e.position)) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
         }
+        // D76: a cut's crossfade on an audio part: the pointed cut is the shape commands' target; its edges drag.
+        if (const auto fade = owner.tool == Arrangement::Tool::select ? compFadeAt(e.position) : std::nullopt)
+        {
+            focusedCut = std::pair { fade->first.part, fade->first.beat };
+            const bool edge = fade->second;
+            if (edge != hoverFade.has_value() || (edge && (hoverFade->part != fade->first.part || hoverFade->beat != fade->first.beat)))
+            {
+                hoverFade = edge ? std::optional<CompFade>(fade->first) : std::nullopt;
+                repaint();
+            }
+            if (edge) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
+        }
+        else if (hoverFade) { hoverFade.reset(); repaint(); }
         const bool noteEdge = !partEnd && inlineEdgeAt(e.position);
         if (const auto cut = takeEdgeAt(e.position) < 0 ? compCutAt(e.position) : std::nullopt;
             cut.has_value() != hoverCut.has_value() || (cut && hoverCut && (cut->part != hoverCut->part || cut->beat != hoverCut->beat)))
@@ -3056,6 +3215,20 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
             return;
         }
+        // D76: a cut crossfade's edge on an audio part sets that cut's own length (one undo step on release).
+        if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && owner.tool == Arrangement::Tool::select)
+            if (const auto fade = compFadeAt(e.position))
+            {
+                focusedCut = std::pair { fade->first.part, fade->first.beat };
+                if (fade->second)
+                {
+                    draggingFade = fade->first;
+                    fadePreview = fade->first.seconds;
+                    setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+                    repaint();
+                    return;
+                }
+            }
         // D66 addition: a comp cut on a take lane is dragged between its neighbours (one undo step on release).
         if (const auto cut = e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() ? compCutAt(e.position) : std::nullopt)
         {
@@ -3078,6 +3251,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 if (const double beat = beatAt(e.position.x); beat >= part.start && beat < part.start + part.length
                     && owner.session.partTakeCount(part.identity) > row.take)
                     focusedTakePart = part.identity;
+            // D76: Cmd-drag slips the take's audio under its part (Cmd-Alt free); the part and the comp stay.
+            if (e.mods.isCommandDown() && focusedTakePart.isValid() && owner.session.isAudioTakePart(focusedTakePart))
+            {
+                takeSlip = TakeSlip { focusedTakePart, popupRow, row.take, beatAt(e.position.x), 0, false };
+                setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+                repaint();
+                return;
+            }
             if (owner.tool == Arrangement::Tool::select)
             {
                 compRow = popupRow;
@@ -3398,7 +3579,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (key == juce::KeyPress(juce::KeyPress::escapeKey)) cancel();
             return true; // Do not let editing shortcuts mutate the project mid-gesture.
         }
-        if (automationEditor.active() || resizingLaneTrack.isValid() || resizingTakeTrack.isValid() || draggingCut)
+        if (automationEditor.active() || resizingLaneTrack.isValid() || resizingTakeTrack.isValid() || draggingCut || draggingFade || takeSlip)
         {
             if (key == juce::KeyPress(juce::KeyPress::escapeKey)) { cancel(); repaint(); }
             return true;
@@ -3438,6 +3619,25 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (compRow >= 0)
         {
             compEnd = e.mods.isAltDown() ? beatAt(e.position.x) : owner.session.snapToGrid(beatAt(e.position.x), scale);
+            repaint();
+            return;
+        }
+        if (draggingFade)
+        {
+            // D76: the crossfade stays centred on its cut, so the dragged edge sets half of it; whole ms, Alt free.
+            const double at = owner.session.secondsAtBeat(draggingFade->beat);
+            double length = std::clamp(2.0 * std::abs(owner.session.secondsAtBeat(beatAt(e.position.x)) - at), 0.0, audioTakes::maximumFade);
+            if (!e.mods.isAltDown()) length = std::round(length * 1000.0) / 1000.0;
+            fadePreview = length;
+            repaint();
+            return;
+        }
+        if (takeSlip)
+        {
+            const double beat = beatOfX(e.position.x);
+            takeSlip->snapped = !e.mods.isAltDown();
+            takeSlip->beats = takeSlip->snapped ? owner.session.snapToGrid(std::max(0.0, beat), scale) - owner.session.snapToGrid(takeSlip->downBeat, scale)
+                                                : beat - takeSlip->downBeat;
             repaint();
             return;
         }
@@ -3557,6 +3757,33 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         if (stretchDrag) { finishStretch(); return; } // D71
         if (slipDrag) { finishSlip(); return; } // D104
+        if (draggingFade)
+        {
+            const auto fade = *draggingFade;
+            draggingFade.reset();
+            if (std::abs(fadePreview - fade.seconds) > 1.0e-9)
+            {
+                const auto result = owner.session.setCompCrossfade(fade.part, fade.beat, fadePreview);
+                owner.apply(result);
+                if (result.wasOk() && owner.onReadout) owner.onReadout("Comp crossfade " + juce::String(juce::roundToInt(fadePreview * 1000.0)) + " ms");
+                owner.refresh();
+            }
+            repaint();
+            return;
+        }
+        if (takeSlip)
+        {
+            const auto slip = *takeSlip;
+            takeSlip.reset();
+            if (std::abs(slip.beats) > 1.0e-9)
+            {
+                const double seconds = owner.session.secondsAtBeat(slip.downBeat + slip.beats) - owner.session.secondsAtBeat(slip.downBeat);
+                owner.apply(owner.session.slipTake(slip.part, slip.take, seconds));
+                owner.refresh();
+            }
+            repaint();
+            return;
+        }
         if (draggingCut)
         {
             const auto cut = *draggingCut;
@@ -3729,6 +3956,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         automationEditor.cancel();
         if (compRow >= 0) { compRow = -1; repaint(); }
         if (draggingCut) { draggingCut.reset(); repaint(); }
+        if (draggingFade || takeSlip) { draggingFade.reset(); takeSlip.reset(); repaint(); } // D76
         if (resizingLaneTrack.isValid()) { resizingLaneTrack = {}; resizingLaneKey.clear(); updateHeight(); }
         if (resizingTakeTrack.isValid()) { resizingTakeTrack = {}; resizingTakeIndex = -1; updateHeight(); }
         cancelNoteGesture();
@@ -5130,9 +5358,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         const auto ink = part.muted ? palette::text : foregroundOn(colour);
         const auto view = slippedView(part.identity, stretchedView(part.identity, audioView(part.identity)));
+        const bool takes = owner.session.isAudioTakePart(part.identity); // D76
         if (part.muted) paintMutedCaption(g, part.name, caption);
-        else paintAudioCaption(g, part.name + modeSuffix(view), caption, ink, view);
+        else paintAudioCaption(g, part.name + (takes ? takesSuffix(part.identity) : modeSuffix(view)), caption, ink, view);
         if (!view) return;
+        if (takes) { paintAudioComp(g, part, rect, colour, ink); return; }
         // D71: offsets and lengths are in the part's (stretched) time; the file's own seconds divide by the stretch.
         double from = view->offsetSeconds;
         if (trimmingPart.isValid() && part.identity == trimmingPart)
@@ -5150,6 +5380,116 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         paintPartWaveform(g, previewBounds(rect), *view, from, to, ink.withAlpha(part.muted ? 0.4f : view->preparing ? 0.41f : 0.75f), split);
         paintStripPreview(g, part, rect, *view, split);
         paintFades(g, part, rect, colour);
+    }
+    // D76: " · 3 takes · linked 2" after an audio part's name.
+    juce::String takesSuffix(const juce::ValueTree& identity) const
+    {
+        auto text = juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(owner.session.partTakeCount(identity)) + " takes";
+        if (const int linked = owner.session.takeGroupSize(identity); linked > 0) text << juce::String::fromUTF8(" \xc2\xb7 linked ") << linked;
+        return text;
+    }
+    // D76 board 1: an audio part with takes draws its comp as it plays (each section's waveform from its take),
+    // D66's dashed cuts and captions, and each cut's crossfade: a small X while it is narrower than 8 px, else
+    // D70's drawing (the shaded overlap, both curves and its edges) with an accent edge while hovered or dragged.
+    // A solo shows "Solo Take n" in accent.
+    void paintAudioComp(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect, juce::Colour colour, juce::Colour ink)
+    {
+        const int row = rowOfTrack(part.track);
+        const bool split = row >= 0 && height(row) >= trackHeight::presets[3];
+        const auto area = previewBounds(rect);
+        for (const auto& piece : owner.session.compAudio(part.identity))
+        {
+            const float x0 = xOfBeat(piece.start), x1 = xOfBeat(piece.end);
+            if (x1 <= x0) continue;
+            const double seconds = owner.session.secondsAtBeat(piece.end) - owner.session.secondsAtBeat(piece.start);
+            paintWaveform(g, area.withLeft(x0).withRight(x1), piece.file, piece.fileOffset, piece.fileOffset + seconds,
+                          ink.withAlpha(part.muted ? 0.4f : 0.75f), split, static_cast<float>(audioAnalysis::dbToGain(piece.gainDb)));
+        }
+        paintCompMarks(g, part.identity, part.start, rect, ink);
+        const auto solo = owner.session.soloTake(owner.session.trackIdentity(part.track));
+        for (const auto& cut : solo ? std::vector<ProjectSession::CompCrossfade>() : owner.session.compCrossfades(part.identity))
+        {
+            const bool dragged = draggingFade && draggingFade->part == part.identity && std::abs(draggingFade->beat - cut.beat) < 1.0e-6;
+            const bool hovered = dragged || (hoverFade && hoverFade->part == part.identity && std::abs(hoverFade->beat - cut.beat) < 1.0e-6);
+            const double seconds = dragged ? fadePreview : cut.seconds;
+            const auto [left, right] = fadeEdges(cut.beat, seconds);
+            const float cx = xOfBeat(cut.beat);
+            if (right - left < 8.0f)
+            {
+                // Narrower than the glyph: the X marks it (10 x 8, text ink) under the name row.
+                const float top = rect.getHeight() >= 34 ? rect.getY() + 16.0f : rect.getY() + 2.0f;
+                g.setColour(hovered ? palette::accent : ink.withAlpha(0.9f));
+                g.drawLine(cx - 5, top, cx + 5, top + 8, 1.2f);
+                g.drawLine(cx - 5, top + 8, cx + 5, top, 1.2f);
+                continue;
+            }
+            const auto box = juce::Rectangle<float>::leftTopRightBottom(left, rect.getY() + 1, right, rect.getBottom() - 1);
+            g.setColour(palette::background.withAlpha(0.25f));
+            g.fillRect(box);
+            juce::Path out, in;
+            const int steps = 24;
+            for (int i = 0; i <= steps; ++i)
+            {
+                const float alpha = static_cast<float>(i) / steps;
+                const float gOut = cut.equalGain ? 1.0f - alpha : tracktion::AudioFadeCurve::alphaToGainForType(tracktion::AudioFadeCurve::convex, 1.0f - alpha);
+                const float gIn = cut.equalGain ? alpha : tracktion::AudioFadeCurve::alphaToGainForType(tracktion::AudioFadeCurve::convex, alpha);
+                const float px = box.getX() + alpha * box.getWidth();
+                const float yOut = box.getBottom() - gOut * box.getHeight(), yIn = box.getBottom() - gIn * box.getHeight();
+                if (i == 0) { out.startNewSubPath(px, yOut); in.startNewSubPath(px, yIn); }
+                else { out.lineTo(px, yOut); in.lineTo(px, yIn); }
+            }
+            g.setColour(ink);
+            g.strokePath(out, juce::PathStrokeType(1.5f));
+            g.strokePath(in, juce::PathStrokeType(1.5f));
+            if (hovered)
+            {
+                g.setColour(palette::accent);
+                g.fillRect(box.getX() - 1, box.getY(), 2.0f, box.getHeight());
+                g.fillRect(box.getRight() - 1, box.getY(), 2.0f, box.getHeight());
+            }
+            if (dragged)
+            {
+                g.setFont(style::font(10.0f));
+                // Inside the part: its painting is clipped to it.
+                paintFadeChip(g, box.getRight() + 4, rect.getY() + 2.0f, "Crossfade " + juce::String(juce::roundToInt(seconds * 1000.0)) + " ms"
+                              + juce::String::fromUTF8(" \xc2\xb7 ") + (cut.equalGain ? "Equal gain" : "Equal power"));
+            }
+        }
+        if (solo && rect.getHeight() >= 34)
+        {
+            g.setFont(10.0f);
+            g.setColour(palette::accent);
+            g.drawText("Solo " + owner.session.takeLaneName(owner.session.trackIdentity(part.track), *solo),
+                       juce::Rectangle<float>(rect.getX() + 7, rect.getBottom() - 14, rect.getWidth() - 14, 12).toNearestInt(), juce::Justification::centredRight, true);
+        }
+        paintFades(g, part, rect, colour);
+    }
+    // A cut's crossfade on screen: it reaches half its length to each side of the cut.
+    std::pair<float, float> fadeEdges(double beat, double seconds) const
+    {
+        const double at = owner.session.secondsAtBeat(beat);
+        return { xOfBeat(owner.session.beatAtSeconds(at - seconds / 2)), xOfBeat(owner.session.beatAtSeconds(at + seconds / 2)) };
+    }
+    // The cut crossfade under the pointer on an audio part with takes: its edges (wide enough to drag) or its X.
+    std::optional<std::pair<CompFade, bool>> compFadeAt(juce::Point<float> point) const
+    {
+        if (point.x < owner.viewport.getViewPositionX() + labelWidth) return std::nullopt;
+        const int r = rowAt(point.y);
+        if (r < 0 || rows[static_cast<size_t>(r)].track < 0) return std::nullopt;
+        for (const auto& part : partsOn(rows[static_cast<size_t>(r)].track))
+        {
+            if (!owner.session.isAudioTakePart(part.identity)) continue;
+            const auto rect = bounds(part);
+            if (!rect.contains(point)) continue;
+            for (const auto& cut : owner.session.compCrossfades(part.identity))
+            {
+                const auto [left, right] = fadeEdges(cut.beat, cut.seconds);
+                const CompFade fade { part.identity, cut.beat, cut.seconds, cut.equalGain };
+                if (right - left >= 8.0f && (std::abs(point.x - left) <= 4.0f || std::abs(point.x - right) <= 4.0f)) return std::pair { fade, true };
+                if (std::abs(point.x - xOfBeat(cut.beat)) <= 6.0f) return std::pair { fade, false };
+            }
+        }
+        return std::nullopt;
     }
     // Tells one warp map from another for the kept outlines; never 0, which means no map.
     static std::uint64_t warpMapKey(const std::vector<audioQuantise::Marker>& markers, double length)
@@ -6922,6 +7262,14 @@ std::optional<std::pair<juce::ValueTree, int>> Arrangement::focusedTakeLane() co
     if (session.trackTakeCount(timeline->focusedTakeTrack) <= timeline->focusedTakeIndex) return std::nullopt;
     return std::pair { timeline->focusedTakeTrack, timeline->focusedTakeIndex };
 }
+std::optional<std::pair<juce::ValueTree, double>> Arrangement::focusedCompCut() const
+{
+    if (timeline == nullptr || !timeline->focusedCut) return std::nullopt;
+    const auto& [part, beat] = *timeline->focusedCut;
+    for (const auto& cut : session.compCrossfades(part))
+        if (std::abs(cut.beat - beat) < 1.0e-6) return timeline->focusedCut;
+    return std::nullopt;
+}
 void Arrangement::editTake(const juce::ValueTree& part, int take)
 {
     const auto result = session.editTake(part, take);
@@ -6943,9 +7291,28 @@ void Arrangement::showTakeLaneMenu(juce::Point<int> position)
         if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
         menu.addItem(std::move(item));
     };
+    // D76 board "Gestures, menus and states" D: an audio lane adds Solo take and Reset take gain, and has no editor.
+    bool audio = false;
+    if (const auto lane = focusedTakeLane())
+        for (const auto& part : session.partsWithTake(lane->first, lane->second)) audio |= session.isAudioTakePart(part);
     add(command::takeUseWhole, "Use whole take");
+    if (audio)
+    {
+        juce::PopupMenu::Item solo("Solo take");
+        solo.itemID = command::takeSolo;
+        if (const auto lane = focusedTakeLane()) solo.isTicked = session.soloTake(lane->first) == lane->second;
+        if (commandShortcut) solo.shortcutKeyDescription = commandShortcut(command::takeSolo);
+        menu.addItem(std::move(solo));
+        const auto lane = focusedTakeLane();
+        juce::PopupMenu::Item reset("Reset take gain");
+        reset.itemID = command::takeResetGain;
+        reset.isEnabled = lane && std::abs(session.takeGain(lane->first, lane->second)) > 1.0e-9 && !session.isRecording();
+        if (commandShortcut) reset.shortcutKeyDescription = commandShortcut(command::takeResetGain);
+        menu.addItem(std::move(reset));
+        menu.addSeparator();
+    }
     add(command::takeRename, juce::String::fromUTF8("Rename\xe2\x80\xa6"));
-    add(command::takeEdit, "Edit in editor");
+    if (!audio) add(command::takeEdit, "Edit in editor");
     add(command::takeToNewTrack, "Take to new track");
     menu.addSeparator();
     add(command::takeDelete, "Delete take", true);
@@ -7009,6 +7376,18 @@ void Arrangement::performCommand(int id)
     {
         const auto track = session.selectedTrackIdentity();
         session.setTakeLanesShown(track, !session.takeLanesShown(track));
+        refresh();
+        if (onChanged) onChanged();
+        return;
+    }
+    // D76: Solo take and Reset take gain on the take lane pressed last.
+    if (id == command::takeSolo || id == command::takeResetGain)
+    {
+        const auto lane = focusedTakeLane();
+        if (!lane) { if (onError) onError("Press a take lane first."); return; }
+        if (id == command::takeSolo)
+            apply(session.setSoloTake(lane->first, session.soloTake(lane->first) == lane->second ? std::nullopt : std::optional<int>(lane->second)));
+        else apply(session.setTakeGain(lane->first, lane->second, 0));
         refresh();
         if (onChanged) onChanged();
         return;
@@ -7524,6 +7903,48 @@ juce::Rectangle<int> Arrangement::importAnchor() const
     if (timeline->pendingAnchor.isEmpty()) return {};
     return timeline->localAreaToGlobal(timeline->pendingAnchor.toNearestInt());
 }
+// D66: Takes (board "D66 · Comp gesture, menus and states"); the take's index is in the action. D76: an audio part's
+// takes have no Edit take (they are edited on their lanes) and a linked part adds Unlink takes.
+void Arrangement::addTakesMenu(juce::PopupMenu& menu, const juce::ValueTree& identity) const
+{
+    const int takes = session.partTakeCount(identity);
+    if (takes < 2) return;
+    const bool audio = session.isAudioTakePart(identity);
+    menu.addSeparator();
+    juce::PopupMenu sub;
+    const auto withKey = [&](juce::PopupMenu& into, int action, const juce::String& label, int command, bool ticked = false, bool danger = false)
+    {
+        juce::PopupMenu::Item item(label);
+        item.itemID = action;
+        item.isTicked = ticked;
+        item.isEnabled = !session.isRecording();
+        if (danger) item.colour = palette::danger;
+        if (commandShortcut && command != 0) item.shortcutKeyDescription = commandShortcut(command);
+        into.addItem(std::move(item));
+    };
+    int trackIndex = 0;
+    for (const auto& p : session.parts()) if (p.identity == identity) trackIndex = p.track;
+    const auto track = session.trackIdentity(trackIndex);
+    withKey(sub, takeActionLanes, "Show take lanes", command::takeLanes, session.takeLanesShown(track));
+    sub.addSeparator();
+    juce::PopupMenu whole, edit, copy, remove;
+    for (int take = 0; take < takes; ++take)
+    {
+        const auto name = session.takeLaneName(track, take);
+        withKey(whole, takeActionWhole + take, name, 0);
+        withKey(edit, takeActionEdit + take, name, 0);
+        withKey(copy, takeActionCopy + take, name, 0);
+        withKey(remove, takeActionDelete + take, name, 0, false, true);
+    }
+    sub.addSubMenu("Use whole take", whole, !session.isRecording());
+    if (!audio) sub.addSubMenu("Edit take", edit, !session.isRecording());
+    sub.addSubMenu("Take to new track", copy, !session.isRecording());
+    sub.addSubMenu("Delete take", remove, !session.isRecording());
+    sub.addSeparator();
+    withKey(sub, takeActionFlatten, "Flatten comp", command::takeFlatten);
+    if (session.takeGroupSize(identity) > 0) withKey(sub, takeActionUnlink, "Unlink takes", command::takeUnlink);
+    menu.addSubMenu("Takes", sub);
+}
 juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
 {
     juce::PopupMenu menu;
@@ -7557,6 +7978,7 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(1, "Copy");
         addAction(6, "Rename Part...");
         addAction(3, "Duplicate");
+        addTakesMenu(menu, identity); // D76
         menu.addSeparator();
         addMuteItem();
         addAction(4, "Delete");
@@ -7657,43 +8079,7 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(11, "Transpose", !session.isRecording());
         addAction(12, "Note operator", !session.isRecording());
         addAction(13, "Strum", !session.isRecording());
-        // D66: Takes (board "D66 · Comp gesture, menus and states"); the take's index is in the action.
-        if (const int takes = session.partTakeCount(identity); takes >= 2)
-        {
-            menu.addSeparator();
-            juce::PopupMenu sub;
-            const auto withKey = [&](juce::PopupMenu& into, int action, const juce::String& label, int command, bool ticked = false, bool danger = false)
-            {
-                juce::PopupMenu::Item item(label);
-                item.itemID = action;
-                item.isTicked = ticked;
-                item.isEnabled = !session.isRecording();
-                if (danger) item.colour = palette::danger;
-                if (commandShortcut && command != 0) item.shortcutKeyDescription = commandShortcut(command);
-                into.addItem(std::move(item));
-            };
-            int trackIndex = 0;
-            for (const auto& p : session.parts()) if (p.identity == identity) trackIndex = p.track;
-            const auto track = session.trackIdentity(trackIndex);
-            withKey(sub, takeActionLanes, "Show take lanes", command::takeLanes, session.takeLanesShown(track));
-            sub.addSeparator();
-            juce::PopupMenu whole, edit, copy, remove;
-            for (int take = 0; take < takes; ++take)
-            {
-                const auto name = session.takeLaneName(track, take);
-                withKey(whole, takeActionWhole + take, name, 0);
-                withKey(edit, takeActionEdit + take, name, 0);
-                withKey(copy, takeActionCopy + take, name, 0);
-                withKey(remove, takeActionDelete + take, name, 0, false, true);
-            }
-            sub.addSubMenu("Use whole take", whole, !session.isRecording());
-            sub.addSubMenu("Edit take", edit, !session.isRecording());
-            sub.addSubMenu("Take to new track", copy, !session.isRecording());
-            sub.addSubMenu("Delete take", remove, !session.isRecording());
-            sub.addSeparator();
-            withKey(sub, takeActionFlatten, "Flatten comp", command::takeFlatten);
-            menu.addSubMenu("Takes", sub);
-        }
+        addTakesMenu(menu, identity);
         menu.addSeparator();
         addAction(4, "Delete");
         menu.addSeparator();
@@ -7782,6 +8168,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     // D66: the part menu's Takes entries act on that part alone.
     if (action == takeActionLanes) { session.setTakeLanesShown(track, !session.takeLanesShown(track)); refresh(); }
     if (action == takeActionFlatten) apply(session.flattenComp({ identity }));
+    if (action == takeActionUnlink) apply(session.unlinkTakes({ identity })); // D76
     if (action >= takeActionWhole && action < takeActionWhole + 100) apply(session.useWholeTake({ identity }, action - takeActionWhole));
     if (action >= takeActionCopy && action < takeActionCopy + 100) apply(session.takeToNewTrack({ identity }, action - takeActionCopy));
     if (action >= takeActionDelete && action < takeActionDelete + 100) apply(session.deleteTake({ identity }, action - takeActionDelete));
@@ -7862,9 +8249,9 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
         if (midiTrack) add(command::monitor, "MIDI Monitoring", !recording, session.monitoring(identity));
         else add(command::trackAudioMonitor, "Audio Monitoring", !recording, session.audioMonitoring(identity));
     }
-    if (midiTrack)
+    if (midiTrack || trackKind::isAudio(identity))
     {
-        // D66: the track's record mode (Global follows the transport's) and its take lanes.
+        // D66: the track's record mode (Global follows the transport's) and its take lanes (D76: audio tracks too).
         juce::PopupMenu modes;
         const auto own = session.trackRecordMode(identity);
         for (const auto& [id, mode, label] : { std::tuple { command::trackRecordModeGlobal, std::optional<takes::Mode>(), "Global (" + takes::name(session.recordMode()) + ")" },

@@ -116,6 +116,10 @@ void ProjectSession::adoptEarlierStretch(te::Edit& document)
 te::TimeDuration ProjectSession::playedLength(te::WaveAudioClip& wave) const
 {
     if (wave.isUsingARA() || wave.state.hasProperty(araDormantId)) return wave.getMaximumLength();
+    // D76: a part with takes reaches as far as its takes' audio (content seconds from its origin).
+    if (audioTakes::isHost(wave.state))
+        return te::TimeDuration::fromSeconds(std::max(audioTakes::extent(audioTakes::read(wave.state)).second,
+                                                      wave.getPosition().getOffset().inSeconds() + wave.getPosition().getLength().inSeconds()));
     const auto seconds = audioFileSeconds(wave.state);
     return seconds > 0 ? te::TimeDuration::fromSeconds(seconds * stretchOf(wave)) : wave.getMaximumLength();
 }
@@ -156,6 +160,7 @@ ProjectSession::StretchLimits ProjectSession::stretchLimits(const std::vector<ju
 
 juce::Result ProjectSession::stretchParts(const std::vector<juce::ValueTree>& identities, double ratio, bool fromLeft)
 {
+    if (const auto refused = refuseAudioTakes(identities); refused.failed()) return refused; // D76
     const auto limits = stretchLimits(identities, fromLeft);
     if (limits.refusal.isNotEmpty()) return juce::Result::fail(limits.refusal);
     if (!std::isfinite(ratio) || ratio < limits.low - 1.0e-6 || ratio > limits.high + 1.0e-6)
@@ -291,6 +296,7 @@ juce::String ProjectSession::stretchModeRefusal(const std::vector<juce::ValueTre
 
 juce::Result ProjectSession::setPartStretchMode(const std::vector<juce::ValueTree>& identities, std::optional<stretch::Mode> mode)
 {
+    if (const auto refused = refuseAudioTakes(identities); refused.failed()) return refused; // D76
     if (const auto refusal = stretchModeRefusal(identities); refusal.isNotEmpty()) return juce::Result::fail(refusal);
     std::vector<te::WaveAudioClip*> waves;
     for (const auto& identity : identities)

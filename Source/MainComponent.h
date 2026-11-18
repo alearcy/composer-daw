@@ -39,6 +39,7 @@ public:
 private:
     friend struct AudioEditingUIChecks;
     friend struct AudioFadeUIChecks;
+friend struct AudioTakesUIChecks;
     friend struct StretchUIChecks;
     friend struct StretchModeUIChecks;
     friend struct AudioQuantiseUIChecks;
@@ -444,6 +445,8 @@ private:
     std::unique_ptr<style::NoticeBox> missingAudioNotice;
     std::unique_ptr<style::NoticeBox> recordingStoppedNotice; // D106
     void showRecordingStopped(const ProjectSession::AudioRecordingStop&);
+    std::unique_ptr<style::NoticeBox> takesNotice; // D76
+    void showTakesNotice(const juce::String& message, bool offerFlatten);
     juce::Component::SafePointer<juce::CallOutBox> refusedCallout;
     juce::Component::SafePointer<QuarantineList> quarantineList;
     int statusTicks = 0;

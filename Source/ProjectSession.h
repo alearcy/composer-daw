@@ -24,6 +24,7 @@
 #include "AudioAnalysis.h"
 #include "AudioQuantise.h"
 #include "MidiTakes.h"
+#include "AudioTakes.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <vector>
 #include <optional>
@@ -270,6 +271,42 @@ public:
     std::optional<int> editedTake() const;
     // False for a note the comp does not play (a parked note of the edited take).
     bool notePlays(const juce::ValueTree& note) const;
+    // D76 audio takes. An audio part with takes (a host) answers the take queries and edits above as a MIDI
+    // part does; the rest of its comp is here. Beats are project beats; crossfades and slip are seconds.
+    bool isAudioTakePart(const juce::ValueTree& part) const;
+    // One stretch of a take's audio, or of the comp as it plays (compAudio), for drawing: [start, end) beats of
+    // `file` from `fileOffset` seconds, at its gain. `playing`: the comp plays it there.
+    struct TakeAudio { juce::File file; double start = 0, end = 0, fileOffset = 0, gainDb = 0; bool playing = false; };
+    std::vector<TakeAudio> takeAudio(const juce::ValueTree& part, int take) const;
+    std::vector<TakeAudio> compAudio(const juce::ValueTree& part) const;
+    // Each cut's crossfade: where it is, its length as it plays (fitted), whether it has its own length, its shape.
+    struct CompCrossfade { double beat = 0, seconds = 0; bool own = false, equalGain = false; };
+    std::vector<CompCrossfade> compCrossfades(const juce::ValueTree& part) const;
+    juce::Result setCompCrossfade(const juce::ValueTree& part, double beat, double seconds);
+    juce::Result setCompCrossfadeShape(const juce::ValueTree& part, double beat, bool equalGain);
+    // The project's default comp crossfade (Project settings, 0–200 ms, undoable).
+    double compCrossfadeDefault() const;
+    juce::Result setCompCrossfadeDefault(double seconds);
+    // Slip: the take's audio moves inside the part by delta seconds; the part and the comp stay (one undo step).
+    double takeSlip(const juce::ValueTree& part, int take) const;
+    juce::Result slipTake(const juce::ValueTree& part, int take, double deltaSeconds);
+    // A take lane's gain in dB (−30…+12), for that take in every part of the track (one undo step).
+    double takeGain(const juce::ValueTree& track, int take) const;
+    juce::Result setTakeGain(const juce::ValueTree& track, int take, double db);
+    // Solo take: the track plays that take over its whole parts instead of the comp. View state: never saved or
+    // undoable; any comp edit, undo, redo or another lane's solo ends it.
+    std::optional<int> soloTake(const juce::ValueTree& track) const;
+    juce::Result setSoloTake(const juce::ValueTree& track, std::optional<int> take);
+    // Tracks recorded in one New take pass share their comp: the number of linked parts (0 = none).
+    int takeGroupSize(const juce::ValueTree& part) const;
+    juce::Result unlinkTakes(const std::vector<juce::ValueTree>& parts);
+    // A part with takes refuses D05 processing, D73 quantise and D75 stretch until its comp is flattened.
+    bool anyAudioTakePart(const std::vector<juce::ValueTree>& parts) const;
+    static constexpr const char* flattenFirst = "has takes. Flatten the comp first.";
+    // "<part> has takes. Flatten the comp first." for the first part with takes among them, else ok.
+    juce::Result refuseAudioTakes(const std::vector<juce::ValueTree>& parts) const;
+    // The notice a New take pass left (some tracks of a group recorded alone), taken once.
+    std::optional<juce::String> takeTakeGroupNotice() { return std::exchange(takeGroupNotice, std::nullopt); }
     // Keybed feedback only: pitches currently sounding from the selected track's MIDI input.
     // Live MIDI is never model state; Tracktion keeps owning the model, routing and history.
     std::array<bool, 128> liveSoundingPitches() const;
@@ -2078,6 +2115,28 @@ private:
         JUCE_DECLARE_NON_COPYABLE(TakeFocus)
     };
     void shiftTakeLanes(tracktion::AudioTrack&, int removed, juce::UndoManager&);
+    // D76: hosts and their segments.
+    tracktion::WaveAudioClip* findAudioHost(const juce::ValueTree&) const;
+    std::vector<tracktion::WaveAudioClip*> audioHosts(tracktion::AudioTrack&) const;
+    std::vector<tracktion::WaveAudioClip*> groupOf(tracktion::WaveAudioClip&) const;
+    std::vector<double> laneGains(const juce::ValueTree& track) const;
+    audioTakes::Host hostGeometry(const tracktion::WaveAudioClip&) const;
+    double contentOrigin(const tracktion::WaveAudioClip&) const;
+    // Rebuilds every host's segments from its takes (inside the current step, or outside history for a solo).
+    void reconcileAudioTakes(juce::UndoManager*);
+    void reconcileAudioTakes(tracktion::AudioTrack&, juce::UndoManager*);
+    // Writes a host's state and copies its comp to the rest of its group.
+    void writeHost(tracktion::WaveAudioClip&, const audioTakes::State&, juce::UndoManager&, bool syncGroup = true);
+    void endTakeSolos();
+    tracktion::WaveAudioClip* makeAudioHost(tracktion::WaveAudioClip&);
+    void coverHostRange(tracktion::WaveAudioClip&, double startSeconds, double endSeconds);
+    tracktion::WaveAudioClip* joinAudioParts(std::vector<tracktion::WaveAudioClip*>);
+    juce::Result flattenAudioHost(tracktion::WaveAudioClip&, juce::UndoManager&);
+    // Comps the track's audio parts over [from, to) project beats; inside an open step when `inStep`.
+    juce::Result compAudioTake(tracktion::AudioTrack&, int take, double from, double to, bool inStep);
+    juce::Result audioTakeToNewTrack(const std::vector<juce::ValueTree>& parts, int take);
+    std::map<juce::String, int> takeSolos; // track id -> soloed take
+    std::optional<juce::String> takeGroupNotice;
     void coverRange(tracktion::MidiClip&, double from, double to);
     juce::Result setLocatorProperties(std::initializer_list<std::pair<juce::Identifier, juce::var>>, const juce::String& undoName);
     // Writes the click view state and the setting-owned level into the open edit without
@@ -2139,6 +2198,7 @@ private:
     friend struct StretchChecks; // D71: adds a take to a part as a recording leaves it
     friend struct StretchModeChecks; // D75: writes a pre-D75 stretch into a part
     friend struct SlipChecks; // D104: adds a take to a part
+    friend struct AudioTakesUIChecks; // D76: builds a part with takes as a New take pass leaves it
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;
     // D102 preview state: the inhibitor keeps the preview's changes in one transaction.
     struct MidiPreviewState

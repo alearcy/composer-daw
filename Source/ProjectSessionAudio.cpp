@@ -94,7 +94,8 @@ te::Clip* ProjectSession::findAnyPart(const juce::ValueTree& identity) const
     for (auto* track : channelTracks(*edit))
         for (auto* item : track->getClips())
             if (item->state == identity)
-                return dynamic_cast<te::MidiClip*>(item) || dynamic_cast<te::WaveAudioClip*>(item) ? item : nullptr;
+                return (dynamic_cast<te::MidiClip*>(item) || dynamic_cast<te::WaveAudioClip*>(item))
+                    && !item->state.hasProperty(audioTakes::segmentOfID) ? item : nullptr; // D76: segments are no parts
     return nullptr;
 }
 te::WaveAudioClip* ProjectSession::findAudioPart(const juce::ValueTree& identity) const

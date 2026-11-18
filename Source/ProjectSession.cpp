@@ -3161,7 +3161,8 @@ std::vector<PartInfo> ProjectSession::readParts() const
     auto tracks = channelTracks(*edit);
     for (int i = 0; i < tracks.size(); ++i)
         for (auto* item : tracks[i]->getClips())
-            if (auto* midi = dynamic_cast<te::MidiClip*>(item))
+            if (item->state.hasProperty(audioTakes::segmentOfID)) continue; // D76: a host's comp, not a part
+            else if (auto* midi = dynamic_cast<te::MidiClip*>(item))
                 result.push_back({ midi->state, midi->getName(), i,
                     edit->tempoSequence.toBeats(midi->getPosition().time.getStart()).inBeats(), clipBeats(*midi) });
             else if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item))
@@ -5306,6 +5307,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
         const auto seconds = te::TimeDuration::fromSeconds(static_cast<double>(partClipboard->getState()[te::IDs::length]));
         const auto at = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(start));
         added->setPosition({ { at, at + seconds }, added->getPosition().offset });
+        added->state.removeProperty(audioTakes::groupID, &edit->getUndoManager()); // D76: a copy comps on its own
         reconcileCrossfades(); // D70
         reconcileAra(); // D87: a pasted ARA part is live at once
         partSelection = { added->state };
@@ -5347,6 +5349,7 @@ juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
         if (!added) return juce::Result::fail("Could not duplicate the part.");
         added->setName(audio->getName() + " copy");
         added->setPosition({ { position.getEnd(), position.getEnd() + position.getLength() }, position.getOffset() });
+        added->state.removeProperty(audioTakes::groupID, &edit->getUndoManager()); // D76: a copy comps on its own
         reconcileCrossfades(); // D70
         reconcileAra(); // D87: the copy of an ARA part is live at once
         partSelection = { added->state };
@@ -6164,6 +6167,7 @@ bool ProjectSession::undo()
     endChannelGesture();
     endTrackStateGesture();
     stop();
+    endTakeSolos(); // D76: the history holds the comp, never a solo
     edit->getUndoManager().beginNewTransaction();
     {
         // D87: an undone step may take a part out of ARA; its proxy must not outlive it in the playback graph.
@@ -6194,6 +6198,7 @@ bool ProjectSession::redo()
     endTrackStateGesture();
     cancelInstrumentLoad();
     stop();
+    endTakeSolos();
     {
         const std::optional<AraGraphRelease> release = captureAraEdits() ? std::optional<AraGraphRelease>(std::in_place, *this) : std::nullopt;
         if (!edit->getUndoManager().redo()) return false;
@@ -6223,6 +6228,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     endTrackStateGesture();
     releaseHeldAutomation(); // D61: a hand hold's bypass is never saved
     stop();
+    endTakeSolos(); // D76: the document keeps the comp
     for (auto* p : te::getAllPlugins(*edit, false)) p->flushPluginStateToValueTree();
     edit->state.setProperty("composerSchemaVersion", 3, nullptr);
     // F03 view state: on the document root, with no undo manager, so it reopens with the project

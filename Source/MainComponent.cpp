@@ -1110,7 +1110,8 @@ void MainComponent::showSettings(int category)
         Setting { "Legato overlap", "ticks, 960 per quarter", "legato overlap ticks" },
         Setting { "Chord gestures", "Control or Command builds a chord from a note; with Option it strums",
                   "keyboard gestures chord build strum modifier control command" },
-        Setting { "Anti-click fades", "5 ms on every audio part edge that has no fade", "anti click fade audio edge declick" } },
+        Setting { "Anti-click fades", "5 ms on every audio part edge that has no fade", "anti click fade audio edge declick" },
+        Setting { "Comp crossfade", "ms at every audio comp cut, saved with the project", "comp crossfade takes cut audio playlist" } },
         [safe]() -> std::unique_ptr<juce::Component>
         {
             if (!safe) return nullptr;
@@ -1150,6 +1151,25 @@ void MainComponent::showSettings(int category)
             antiClick->onClick = [safe, toggle] { if (safe) { safe->commands.invoke(command::antiClickFades); toggle->setToggleState(safe->session.antiClickFades(), juce::dontSendNotification); } };
             rows->add("Anti-click fades", std::move(antiClick),
                       "Adds a 5 ms fade to every audio part edge that has no fade. Not drawn; playback and render follow it at once.");
+            // D76 board F: the project's comp crossfade, a value slider; cuts given their own length keep it.
+            auto compFade = std::make_unique<juce::Slider>();
+            compFade->setRange(0, audioTakes::maximumFade * 1000.0, 1);
+            style::makeValueSlider(*compFade, audioTakes::defaultFade * 1000.0, false);
+            compFade->setTitle("Comp crossfade (ms)");
+            compFade->textFromValueFunction = [](double v) { return juce::String(juce::roundToInt(v)) + " ms"; };
+            compFade->setValue(safe->session.compCrossfadeDefault() * 1000.0, juce::dontSendNotification);
+            auto* slider = compFade.get();
+            const auto commitFade = [safe, slider]
+            {
+                if (!safe) return;
+                safe->showResult(safe->session.setCompCrossfadeDefault(slider->getValue() / 1000.0));
+                slider->setValue(safe->session.compCrossfadeDefault() * 1000.0, juce::dontSendNotification);
+                safe->refresh();
+            };
+            compFade->onValueChange = [slider, commitFade] { if (!slider->isMouseButtonDown()) commitFade(); };
+            compFade->onDragEnd = commitFade;
+            rows->add("Comp crossfade", std::move(compFade),
+                      juce::String::fromUTF8("0–200 ms · 0 = hard cut · saved with the project. The crossfade at every cut of an audio comp; cuts you dragged keep their own length."));
             return rows;
         } });
     categories.push_back({ "Automation", {
@@ -3022,6 +3042,7 @@ void MainComponent::timerCallback()
     updateStepInput();
     session.updateRecordingPreview();
     if (auto stopped = session.checkAudioRecording()) showRecordingStopped(*stopped); // D106
+    if (auto unlinked = session.takeTakeGroupNotice()) { showTakesNotice(*unlinked, false); showStatus(*unlinked, true); } // D76
     session.updateChordRecording();
     session.updateCaptureClock();
     // D65: about 4 Hz; the session copies the input buffer only when it changed.
@@ -3220,8 +3241,40 @@ void MainComponent::showStatus(juce::String text, bool error)
 }
 bool MainComponent::showResult(const juce::Result& result)
 {
-    if (result.failed()) { showStatus(result.getErrorMessage(), true); return false; }
+    if (result.failed())
+    {
+        // D76 board E: processing a part with takes offers to flatten its comp.
+        if (result.getErrorMessage().endsWith(ProjectSession::flattenFirst)) showTakesNotice(result.getErrorMessage(), true);
+        showStatus(result.getErrorMessage(), true);
+        return false;
+    }
     return true;
+}
+// D76 board E: a NoticeBox for audio takes: a refused processing (primary Flatten Comp, which flattens the selected
+// parts with takes), or a New take pass that unlinked tracks from their take group.
+void MainComponent::showTakesNotice(const juce::String& message, bool offerFlatten)
+{
+    takesNotice.reset();
+    style::NoticeContent content;
+    content.title = "Audio takes";
+    content.heading = message;
+    content.body = offerFlatten ? "Flatten Comp turns what the comp plays into ordinary parts with crossfades; then run the command again."
+                                : "Each track keeps its takes and its comp; they no longer comp together.";
+    content.primary = offerFlatten ? juce::String::fromUTF8("Flatten Comp ↩") : juce::String::fromUTF8("OK ↩");
+    if (offerFlatten) content.secondary = "OK";
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->takesNotice.reset(); safe->focusEditor(); } }); };
+    const auto flatten = [safe, close]
+    {
+        close();
+        juce::MessageManager::callAsync([safe] { if (safe) safe->commands.invoke(command::takeFlatten); });
+    };
+    takesNotice = std::make_unique<style::NoticeBox>(std::move(content), offerFlatten ? std::function<void()>(close) : nullptr,
+                                                     offerFlatten ? std::function<void()>(flatten) : std::function<void()>(close), close);
+    addAndMakeVisible(*takesNotice);
+    takesNotice->setBounds(getLocalBounds());
+    takesNotice->toFront(true);
+    juce::MessageManager::callAsync([safe] { if (safe && safe->takesNotice && safe->takesNotice->isShowing()) safe->takesNotice->grabKeyboardFocus(); });
 }
 // The mixer tab never gets shorter than its strips' fixed bottom (48: the tab row above it).
 int MainComponent::editorMinimum() const
@@ -3249,14 +3302,15 @@ juce::ValueTree MainComponent::audioEditorPart() const
 {
     if (session.selectedPart().isValid()) return {};
     const auto part = session.activeArrangementPart();
-    return session.isAudioPart(part) && !session.isAraPart(part) ? part : juce::ValueTree();
+    // D76: a part with takes is edited on its take lanes; the editor would show only its first file.
+    return session.isAudioPart(part) && !session.isAraPart(part) && !session.isAudioTakePart(part) ? part : juce::ValueTree();
 }
 std::vector<juce::ValueTree> MainComponent::audioEditorParts() const
 {
     std::vector<juce::ValueTree> shown;
     if (!audioEditorPart().isValid()) return shown;
     for (const auto& part : session.selectedArrangementParts())
-        if (session.isAudioPart(part) && !session.isAraPart(part)) shown.push_back(part);
+        if (session.isAudioPart(part) && !session.isAraPart(part) && !session.isAudioTakePart(part)) shown.push_back(part);
     if (shown.empty()) shown.push_back(audioEditorPart());
     return shown;
 }

@@ -447,7 +447,7 @@ struct CommandChecks
             // controller-lane actions, F03 the two play-start modes and D43 the time signature;
             // existing IDs are never renumbered. D39 appends the six grid actions, D42 the four tempo-track actions,
             // D45 the twenty-four marker actions.
-            require(ids.size() == 491, "All principal actions are registered (Toggle out-of-chord notes retired), including the fourteen D75 stretch mode actions, the eight D73 audio quantise actions, the D106 Mute Part, the three D87 ARA actions, the eight D05 audio actions, the four D05 waveform zoom actions, the fifteen D70 fade actions, the D71 Reset Stretch, the four D72 audio processing actions, the D100 New Audio Track, the twelve D102 MIDI function actions, the thirteen D103 step input actions, the D68 split, the D69 pitch quantise, the two D101 track-band actions, the seven D06.1, five D06.2 and five D06.3 chord actions, the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
+            require(ids.size() == 496, "All principal actions are registered (Toggle out-of-chord notes retired), including the five D76 audio take actions, the fourteen D75 stretch mode actions, the eight D73 audio quantise actions, the D106 Mute Part, the three D87 ARA actions, the eight D05 audio actions, the four D05 waveform zoom actions, the fifteen D70 fade actions, the D71 Reset Stretch, the four D72 audio processing actions, the D100 New Audio Track, the twelve D102 MIDI function actions, the thirteen D103 step input actions, the D68 split, the D69 pitch quantise, the two D101 track-band actions, the seven D06.1, five D06.2 and five D06.3 chord actions, the D67 automatic monitoring mode, the four D88 quarantine actions, Settings, the D98 recent-session actions, the D99 Close, New take, count-in and General toggles, random colours, D63 lanes, sixteen per-row Advance, colour and reset actions, D28 curvature, D65 Capture MIDI and the D66 takes");
             // D66: record modes and take actions are searchable, assignable, and act as their menus do.
             for (const auto id : { command::recordModeMerge, command::recordModeReplace, command::recordModeNewTake,
                                    command::trackRecordModeGlobal, command::trackRecordModeMerge, command::trackRecordModeReplace,
@@ -458,6 +458,18 @@ struct CommandChecks
                     "D66 categories");
             require(!main.commands.enabled(command::takeUseWhole) && !main.commands.enabled(command::takeLanes)
                     && !main.commands.enabled(command::takeRename) && !main.commands.enabled(command::takeEdit), "D66 take actions wait for takes and a pressed lane");
+            // D76: the audio take actions are searchable, unassigned, and wait for an audio take lane, a link or a cut.
+            for (const auto id : { command::takeSolo, command::takeResetGain, command::takeUnlink, command::compCrossfadeEqualPower, command::compCrossfadeEqualGain })
+                require(std::find(ids.begin(), ids.end(), id) != ids.end() && main.commands.shortcut(id).isEmpty() && !main.commands.enabled(id),
+                        "D76 every audio take action is in Commands search, unassigned and unavailable without takes");
+            require(main.commands.find(command::takeSolo)->category == "Track" && main.commands.find(command::compCrossfadeEqualGain)->category == "Arrangement",
+                    "D76 categories");
+            {
+                const juce::KeyPress soloKey('S', juce::ModifierKeys::shiftModifier | juce::ModifierKeys::altModifier | juce::ModifierKeys::commandModifier, 0);
+                main.commands.manager.getKeyMappings()->addKeyPress(command::takeSolo, soloKey);
+                require(main.commands.shortcut(command::takeSolo).isNotEmpty(), "D76 Solo Take takes an assigned key");
+                main.commands.manager.getKeyMappings()->removeKeyPress(command::takeSolo, 0);
+            }
             require(main.commands.enabled(command::recordModeNewTake) && main.recordModeButton.mode == takes::Mode::merge
                     && main.recordModeButton.getTitle() == "Record mode: Merge", "D66 the transport chip shows the global mode");
             {
