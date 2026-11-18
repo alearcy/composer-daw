@@ -104,6 +104,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         markers.onChooseColour = [this](const juce::String& what, juce::Colour initial, std::function<void(juce::Colour)> apply)
         { owner.chooseColour(what, initial, std::move(apply)); };
         // D101: the track band: search first, then the "+" creation menu.
+        addAndMakeVisible(band);
         search.setTitle("Find track by name");
         search.onTextChange = [this] { applySearch(); };
         search.onEscape = [this] { grabKeyboardFocus(); };
@@ -491,7 +492,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // order. A toFront that reorders repaints the child's whole bounds, so nothing moves while the order holds.
     void keepInFront()
     {
-        std::vector<juce::Component*> front { &lane, &blocks, &markers, &chords, &search, &addButton, &divider };
+        std::vector<juce::Component*> front { &lane, &blocks, &markers, &chords, &band, &search, &addButton, &divider };
         if (nameEditor.isVisible()) front.push_back(&nameEditor);
         if (partNameEditor.isVisible()) front.push_back(&partNameEditor);
         const int first = getNumChildComponents() - static_cast<int>(front.size());
@@ -873,6 +874,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // D101: the track band closes the sticky header: search, then "+", in the header column.
         {
             const int bandY = bodyTop() - style::trackBandHeight, viewX = owner.viewport.getViewPositionX();
+            band.setBounds(viewX, bandY, owner.viewport.getMaximumVisibleWidth(), style::trackBandHeight);
             // The field's edge is the header column's edge (the rows' and the selection outline's), so its
             // glass lands on the names' inset; the "+" shares the global lanes' "+" column.
             // The field's raised body is 20 px (its bounds keep a 2-px shadow strip below): 8 px above the
@@ -1001,6 +1003,24 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // content coordinates.
     // The sticky header: ruler, the global band (tempo, markers, arrangement) and the seam closing it.
     int headerHeight() const { return rulerHeight() + lane.laneHeight() + markers.totalHeight() + chords.totalHeight() + blocks.totalHeight() + style::trackBandHeight; }
+    // D101: the track band closes the global band. It is a child in front of the rows' controls, so a row scrolled
+    // under it never shows through; it paints the band, its top rule and the filter's count.
+    struct TrackBand : juce::Component
+    {
+        explicit TrackBand(Timeline& t) : timeline(t) {}
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(palette::background);
+            g.setColour(palette::divider);
+            g.fillRect(0, 0, getWidth(), 1);
+            if (timeline.filter.isEmpty()) return;
+            g.setColour(palette::secondary);
+            g.setFont(style::font(style::metrics::small));
+            g.drawText(timeline.filterCount(), timeline.labelWidth + 10, 0, 260, getHeight(), juce::Justification::centredLeft, true);
+        }
+        Timeline& timeline;
+    };
+    TrackBand band { *this };
     // D101: the track band's search field and "+" menu button; `filter` is its normalised text.
     style::SearchField search;
     style::ToolButton addButton { style::Icon::plus, "Add track" };
@@ -2409,29 +2429,28 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             std::erase_if(waveformOutlines, [this](const auto& kept) { return kept.second.used + 2 < outlinePaint; });
         const juce::ScopeGuard forget { [this] { paintModel.reset(); } };
         paintRows(g);
-        // D101: the track band closes the global band (no seam): rows scrolled under it never show through.
-        const int bandTop = bodyTop() - style::trackBandHeight, left = owner.viewport.getViewPositionX();
-        g.setColour(palette::background);
-        g.fillRect(0, bandTop, getWidth(), style::trackBandHeight);
-        // A 1-pixel `divider` line closes the global band (the light replacement for the old 2-px seam).
-        g.setColour(palette::divider);
-        g.fillRect(0, bandTop, getWidth(), 1);
-        if (filter.isEmpty()) return;
-        int shown = 0, total = 0;
-        for (const auto& row : rows)
-            if (row.track >= 0 && !row.isFolder && !row.pinned) ++shown;
-        for (int i = 0; i < owner.session.trackNames().size(); ++i)
-            if (!trackRole::isPinned(owner.session.role(owner.session.trackIdentity(i)))) ++total;
-        g.setColour(palette::secondary);
-        g.setFont(style::font(style::metrics::small));
-        g.drawText(juce::String(shown) + " of " + juce::String(total) + " tracks" + juce::String::fromUTF8(" \xc2\xb7 ") + "Esc clears",
-                   left + labelWidth + 10, bandTop, 260, style::trackBandHeight, juce::Justification::centredLeft, true);
-        if (shown == 0)
+        if (filter.isNotEmpty() && shownTracks() == 0)
         {
+            const int left = owner.viewport.getViewPositionX();
+            g.setColour(palette::secondary);
             g.setFont(style::font(style::metrics::body));
             g.drawText("No tracks match \"" + search.getText().trim() + "\"", left + labelWidth + 16, bodyTop() + 12, 420, 20,
                        juce::Justification::centredLeft, true);
         }
+    }
+    int shownTracks() const
+    {
+        int shown = 0;
+        for (const auto& row : rows)
+            if (row.track >= 0 && !row.isFolder && !row.pinned) ++shown;
+        return shown;
+    }
+    juce::String filterCount() const
+    {
+        int total = 0;
+        for (int i = 0; i < owner.session.trackNames().size(); ++i)
+            if (!trackRole::isPinned(owner.session.role(owner.session.trackIdentity(i)))) ++total;
+        return juce::String(shownTracks()) + " of " + juce::String(total) + " tracks" + juce::String::fromUTF8(" \xc2\xb7 ") + "Esc clears";
     }
     // What one paint asks the session more than once, read once: every such question walks the edit's tracks,
     // and a paint asks them per part (its colour, its audio view, its fades) whatever the size of its clip.
@@ -3063,6 +3082,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const int y = pinnedTop(), band = pinnedHeight();
         const int laneX = left + labelWidth;
         const int laneWidth = std::max(0, getWidth() - laneX);
+        // A stronger rule separates the pinned footer from the scrolling music above it.
+        g.setColour(palette::divider);
+        g.drawHorizontalLine(y - 1, 0, static_cast<float>(getWidth()));
+        // The grid, the markers and the playhead stay in the lane: a bar or a playhead scrolled left of it never
+        // crosses the pinned headers.
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(laneX, y, laneWidth, band);
         g.setColour(palette::canvas);
         g.fillRect(laneX, y, laneWidth, band);
         // D43: the footer's bar grid is the same meter map the ruler above it draws.
@@ -3077,14 +3103,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.setColour(palette::divider);
             g.drawHorizontalLine(top(r + 1), static_cast<float>(laneX), static_cast<float>(getWidth()));
         }
-        // A stronger rule separates the pinned footer from the scrolling music above it.
-        g.setColour(palette::divider);
-        g.drawHorizontalLine(y - 1, 0, static_cast<float>(getWidth()));
-        {
-            const juce::Graphics::ScopedSaveState saved(g);
-            g.reduceClipRegion(laneX, y, laneWidth, band);
-            paintMarkerLines(g, static_cast<float>(y), static_cast<float>(y + band));
-        }
+        paintMarkerLines(g, static_cast<float>(y), static_cast<float>(y + band));
         drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), static_cast<float>(y),
                      static_cast<float>(y + band), palette::accent);
     }

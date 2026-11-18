@@ -483,6 +483,9 @@ void AudioEditorPanel::paint(juce::Graphics& g)
 
 void AudioEditorPanel::paintRuler(juce::Graphics& g, juce::Rectangle<int> r) const
 {
+    // A bar that starts left of the ruler keeps its line and labels out of the caption column.
+    const juce::Graphics::ScopedSaveState keep(g);
+    g.reduceClipRegion(r);
     g.setColour(palette::surface);
     g.fillRect(r);
     g.setColour(palette::divider);
@@ -530,7 +533,10 @@ void AudioEditorPanel::paintLane(juce::Graphics& g, const Lane& lane, juce::Rect
     g.setColour(palette::secondary);
     g.setFont(style::font(11.0f));
     g.drawText(lane.name, label.getX() + 10, label.getY() + 24, labelWidth - 14, 16, juce::Justification::centredLeft, true);
-    // Grid, part body, waveform through the warp map.
+    // Grid, part body, waveform through the warp map, inside the lane: a bar or a part that starts left of it stays
+    // out of the label column.
+    const juce::Graphics::ScopedSaveState keep(g);
+    g.reduceClipRegion(r);
     g.setColour(palette::canvas);
     g.fillRect(r);
     const auto fromBeat = session.beatAtSeconds(std::max(0.0, secondsAt(static_cast<float>(r.getX()))));
