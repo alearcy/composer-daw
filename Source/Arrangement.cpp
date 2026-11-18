@@ -23,6 +23,7 @@
 #include "AudioImportViews.h"
 #include "AudioProcessViews.h"
 #include "AudioMedia.h"
+#include "WaveformDrawing.h"
 #include "MonitorButtonState.h"
 #include "TrackFilter.h"
 #include <charconv>
@@ -5031,33 +5032,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         return juce::String(whole / 3600) + ":" + juce::String((whole / 60) % 60).paddedLeft('0', 2) + ":"
              + juce::String(whole % 60).paddedLeft('0', 2) + "." + juce::String(ticks % unit).paddedLeft('0', decimals);
     }
-    // D105: a cached reader per file for the depths the overview cannot show; memory-mapped where the format
-    // allows (imported media is WAV/AIFF, D05). A file changed on disk since it was opened is opened again.
-    struct SampleSource { std::unique_ptr<juce::AudioFormatReader> reader; juce::Time modified; double checked = -1.0e9; bool present = false; };
-    std::map<juce::String, SampleSource> sampleSources;
-    juce::AudioFormatReader* samplesFor(const juce::File& file)
-    {
-        auto& source = sampleSources[file.getFullPathName()];
-        // Every audio part asks on every paint: the disk is asked at most twice a second per file.
-        const auto now = juce::Time::getMillisecondCounterHiRes();
-        if (now - source.checked < 500.0) return source.present ? source.reader.get() : nullptr;
-        source.checked = now;
-        source.present = file.existsAsFile();
-        if (!source.present) return nullptr;
-        if (source.reader == nullptr || source.modified != file.getLastModificationTime())
-        {
-            if (thumbnailFormats.getNumKnownFormats() == 0) thumbnailFormats.registerBasicFormats();
-            source.reader.reset();
-            source.modified = file.getLastModificationTime();
-            if (auto* format = thumbnailFormats.findFormatForFileExtension(file.getFileExtension()))
-                if (std::unique_ptr<juce::MemoryMappedAudioFormatReader> mapped { format->createMemoryMappedReader(file) }; mapped && mapped->mapEntireFile())
-                    source.reader = std::move(mapped);
-            if (source.reader == nullptr) source.reader.reset(thumbnailFormats.createReaderFor(file));
-        }
-        return source.reader.get();
-    }
-    // The overview keeps one point per 256 samples: below that the file itself is read (D105).
-    static constexpr double overviewSamplesPerPixel = 256.0;
+    waveform::SampleReaders sampleReaders;
     // D73: `toFile` maps the seconds [from, to) are given in (a warped copy's) to the seconds of `file` (its
     // original), so a warped part draws at once from the original's overview, without waiting for its copy.
     void paintWaveform(juce::Graphics& g, juce::Rectangle<float> area, const juce::File& file, double from, double to, juce::Colour ink, bool split,
@@ -5080,8 +5055,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         auto upper = box, lower = box;
         if (halves) lower = upper.removeFromBottom(box.getHeight() / 2);
         g.setColour(ink);
-        auto* reader = toFile ? nullptr : samplesFor(file);
-        const auto samplesPerPixel = reader != nullptr ? (to - from) / area.getWidth() * reader->sampleRate : overviewSamplesPerPixel;
+        auto* reader = toFile ? nullptr : sampleReaders.readerFor(file);
+        const auto samplesPerPixel = reader != nullptr ? (to - from) / area.getWidth() * reader->sampleRate : waveform::overviewSamplesPerPixel;
         if (reader != nullptr && samplesPerPixel < 1.0)
         {
             // D105: single samples, a line through them; a dot on each once they are 6 px apart.
@@ -5095,24 +5070,24 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         else
         {
             // From 1 to 256 samples per pixel the column peaks come from the file, so transients stay exact.
-            const bool raw = reader != nullptr && samplesPerPixel < overviewSamplesPerPixel;
+            const bool raw = reader != nullptr && samplesPerPixel < waveform::overviewSamplesPerPixel;
             const auto paint = [&](juce::Rectangle<int> into, int first, int last)
             {
                 WaveformOutline of;
                 of.file = file.getFullPathName();
                 of.thumbnail = thumb->getHashCode(); of.loaded = thumb->getNumSamplesFinished();
                 of.map = map; of.first = first; of.last = last; of.from = from; of.to = to; of.zoom = zoom;
-                if (raw) fillSmoothWaveform(g, into, visible, from, to, zoom, filePeaks(*reader, into, visible, from, to, first, last), 2);
+                if (raw) waveform::fillSmooth(g, into, visible, from, to, zoom, rawPeaks(*reader, into, visible, from, to, first, last), 2);
                 else if (toFile)
                 {
-                    auto peaks = thumbnailPeaks(*thumb, first, last);
+                    auto peaks = waveform::thumbnailPeaks(*thumb, first, last);
                     fillKeptWaveform(g, into, visible, of, [peaks, toFile](double s, double e)
                     {
                         const auto a = toFile(s), b = toFile(e);
                         return peaks(std::min(a, b), std::max(a, b) + 1.0e-5);
                     });
                 }
-                else fillKeptWaveform(g, into, visible, of, thumbnailPeaks(*thumb, first, last));
+                else fillKeptWaveform(g, into, visible, of, waveform::thumbnailPeaks(*thumb, first, last));
             };
             if (halves) { paint(upper, 0, 1); paint(lower, 1, 2); }
             else paint(box, 0, channels);
@@ -5124,51 +5099,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.fillRect(box.getX(), lower.getY(), box.getWidth(), 1);
         }
     }
-    // Each pixel column's lowest and highest value over [start, end) seconds of the file, channels [first, last).
-    using ColumnPeaks = std::function<std::pair<float, float>(double start, double end)>;
-    static ColumnPeaks thumbnailPeaks(const juce::AudioThumbnailBase& thumb, int first, int last)
-    {
-        return [&thumb, first, last](double start, double end)
-        {
-            float least = 0.0f, most = 0.0f;
-            for (int channel = first; channel < last; ++channel)
-            {
-                float lo = 0.0f, hi = 0.0f;
-                thumb.getApproximateMinMax(start, end, channel, lo, hi);
-                most = std::max(most, hi);
-                least = std::min(least, lo);
-            }
-            return std::pair { least, most };
-        };
-    }
     // D105: the file's own samples for the visible columns (plus the smoothing margin), read once per paint.
-    static ColumnPeaks filePeaks(juce::AudioFormatReader& reader, juce::Rectangle<int> into, juce::Rectangle<int> visible,
-                                 double from, double to, int first, int last)
+    static waveform::ColumnPeaks rawPeaks(juce::AudioFormatReader& reader, juce::Rectangle<int> into, juce::Rectangle<int> visible,
+                                          double from, double to, int first, int last)
     {
         const auto secondsPerPixel = (to - from) / into.getWidth();
         const auto left = std::max(into.getX(), visible.getX() - 4), right = std::min(into.getRight(), visible.getRight() + 4);
-        const auto rate = reader.sampleRate;
-        const auto start = static_cast<juce::int64>(std::floor((from + (left - into.getX()) * secondsPerPixel) * rate));
-        const auto end = static_cast<juce::int64>(std::ceil((from + (right - into.getX()) * secondsPerPixel) * rate)) + 1;
-        const auto count = static_cast<int>(std::max<juce::int64>(0, end - start));
-        auto buffer = std::make_shared<juce::AudioBuffer<float>>(static_cast<int>(reader.numChannels), std::max(1, count));
-        buffer->clear();
-        if (count > 0) reader.read(buffer.get(), 0, count, start, true, true);
-        const auto channels = std::min(last, buffer->getNumChannels());
-        return [buffer, start, rate, first, channels, count](double a, double b)
-        {
-            const auto i0 = std::clamp<juce::int64>(static_cast<juce::int64>(std::floor(a * rate)) - start, 0, count);
-            const auto i1 = std::clamp<juce::int64>(std::max<juce::int64>(static_cast<juce::int64>(std::ceil(b * rate)) - start, i0 + 1), 0, count);
-            float least = 0.0f, most = 0.0f;
-            for (int channel = first; channel < channels; ++channel)
-                if (i1 > i0)
-                {
-                    const auto range = juce::FloatVectorOperations::findMinAndMax(buffer->getReadPointer(channel, static_cast<int>(i0)), static_cast<int>(i1 - i0));
-                    least = std::min(least, range.getStart());
-                    most = std::max(most, range.getEnd());
-                }
-            return std::pair { least, most };
-        };
+        return waveform::filePeaks(reader, from + (left - into.getX()) * secondsPerPixel, from + (right - into.getX()) * secondsPerPixel, first, last);
     }
     // D105: below one sample per pixel, one line through the samples of channels [first, last) (their mean, when
     // several share the area), a hairline at zero, and a dot on each sample once samples are 6 px apart. Values are
@@ -5216,18 +5153,6 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         for (int i = 0; i < count; ++i)
             g.fillEllipse(xOf(firstSample + i) - radius, yOf(i) - radius, radius * 2, radius * 2);
     }
-    // Waveform refinement (2026-11-14, Smooth Waveform board, variant A): one filled, anti-aliased outline
-    // through each pixel column's peaks instead of a 1-pixel min/max line per column. A max over the neighbouring
-    // columns before a 5-column average smooths the edge and keeps transients at their height (D105: the file's own
-    // peaks take a 5-column max, so a single-sample click keeps its full height). Values are scaled by zoom and
-    // flattened at the area's edge.
-    static void fillSmoothWaveform(juce::Graphics& g, juce::Rectangle<int> into, juce::Rectangle<int> visible, double from, double to,
-                                   float zoom, const ColumnPeaks& peaksOf, int peakRadius)
-    {
-        const auto columns = into.getHorizontalRange().getIntersectionWith(visible.getHorizontalRange());
-        if (columns.isEmpty() || into.getHeight() < 2) return;
-        g.fillPath(smoothWaveformOutline(into, columns, from, to, zoom, peaksOf, peakRadius));
-    }
     // The outline of a waveform drawn from the overview, kept between paints: reading the peaks and tracing the
     // curve is most of a repaint, and a scroll only moves the drawing. It is drawn again for another region, size,
     // zoom or file (or a file still being read), in runs of 512 columns so a long part keeps what a scroll reveals.
@@ -5255,7 +5180,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     struct KeptOutline { WaveformOutline of; juce::Path path; std::uint64_t used = 0; };
     std::unordered_map<std::uint64_t, KeptOutline> waveformOutlines;
     std::uint64_t outlinePaint = 0; // counts paints: an outline not drawn in the last two can go
-    void fillKeptWaveform(juce::Graphics& g, juce::Rectangle<int> into, juce::Rectangle<int> visible, WaveformOutline of, const ColumnPeaks& peaksOf)
+    void fillKeptWaveform(juce::Graphics& g, juce::Rectangle<int> into, juce::Rectangle<int> visible, WaveformOutline of, const waveform::ColumnPeaks& peaksOf)
     {
         auto columns = into.getHorizontalRange().getIntersectionWith(visible.getHorizontalRange());
         columns = columns.getIntersectionWith(g.getClipBounds().getHorizontalRange()); // a playhead strip fills only its own runs
@@ -5275,81 +5200,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (!(kept.of == of) || kept.path.isEmpty())
             {
                 kept.of = of;
-                kept.path = smoothWaveformOutline({ 0, 0, of.width, of.height }, { std::max(0, of.columnsFrom - overlap), std::min(of.width, of.columnsTo + overlap) },
+                kept.path = waveform::smoothOutline({ 0, 0, of.width, of.height }, { std::max(0, of.columnsFrom - overlap), std::min(of.width, of.columnsTo + overlap) },
                                                   of.from, of.to, of.zoom, peaksOf, 1);
             }
             const juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(into.getX() + of.columnsFrom, into.getY() - 1, of.columnsTo - of.columnsFrom, into.getHeight() + 2);
             g.fillPath(kept.path, place);
         }
-    }
-    static juce::Path smoothWaveformOutline(juce::Rectangle<int> into, juce::Range<int> columns, double from, double to,
-                                            float zoom, const ColumnPeaks& peaksOf, int peakRadius)
-    {
-        constexpr int radius = 2;
-        // Read a few columns past the visible ones so the smoothing at the clip edge matches its neighbours.
-        const auto readStart = std::max(into.getX(), columns.getStart() - radius - peakRadius);
-        const auto readEnd = std::min(into.getRight(), columns.getEnd() + radius + peakRadius);
-        const auto count = static_cast<size_t>(readEnd - readStart);
-        const auto secondsPerPixel = (to - from) / into.getWidth();
-        std::vector<float> high(count), low(count);
-        for (size_t i = 0; i < count; ++i)
-        {
-            const auto start = from + (static_cast<int>(i) + readStart - into.getX()) * secondsPerPixel;
-            const auto [least, most] = peaksOf(start, start + secondsPerPixel);
-            high[i] = most;
-            low[i] = -least;
-        }
-        const auto smooth = [count, peakRadius](std::vector<float>& values)
-        {
-            std::vector<float> peaks(count);
-            for (size_t i = 0; i < count; ++i)
-            {
-                const auto lo = i >= static_cast<size_t>(peakRadius) ? i - static_cast<size_t>(peakRadius) : 0;
-                const auto hi = std::min(count - 1, i + static_cast<size_t>(peakRadius));
-                peaks[i] = *std::max_element(values.begin() + static_cast<std::ptrdiff_t>(lo), values.begin() + static_cast<std::ptrdiff_t>(hi) + 1);
-            }
-            for (size_t i = 0; i < count; ++i)
-            {
-                const auto lo = i >= radius ? i - radius : 0, hi = std::min(count - 1, i + radius);
-                float sum = 0.0f;
-                for (auto k = lo; k <= hi; ++k) sum += peaks[k];
-                values[i] = sum / static_cast<float>(hi - lo + 1);
-            }
-        };
-        smooth(high);
-        smooth(low);
-        const auto mid = into.getY() + into.getHeight() * 0.5f;
-        const auto half = into.getHeight() * 0.5f;
-        const auto edge = [&](size_t i, bool upper)
-        {
-            const auto value = juce::jlimit(0.0f, 1.0f, (upper ? high[i] : low[i]) * zoom) * half;
-            // Silence still shows as a hairline across the centre.
-            return juce::Point<float>(static_cast<float>(readStart + static_cast<int>(i)) + 0.5f, upper ? mid - std::max(value, 0.25f) : mid + std::max(value, 0.25f));
-        };
-        juce::Path outline;
-        const auto trace = [&](bool upper)
-        {
-            // Quadratic segments through the midpoints between columns: a curve with no corners at the columns.
-            for (size_t n = 0; n < count; ++n)
-            {
-                const auto i = upper ? n : count - 1 - n;
-                const auto point = edge(i, upper);
-                if (n == 0)
-                {
-                    if (upper) outline.startNewSubPath(point);
-                    else outline.lineTo(point);
-                    continue;
-                }
-                if (n == count - 1) { outline.lineTo(point); continue; }
-                const auto next = edge(upper ? i + 1 : i - 1, upper);
-                outline.quadraticTo(point, (point + next) * 0.5f);
-            }
-        };
-        trace(true);
-        trace(false);
-        outline.closeSubPath();
-        return outline;
     }
     void paintAudioPart(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect, juce::Colour colour)
     {

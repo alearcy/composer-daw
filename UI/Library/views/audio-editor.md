@@ -42,7 +42,8 @@ Quantise audio to the grid by warping or slicing at its transients, and edit tra
   not previewed. Snapshot `snapshots/audio-editor-stretch.png` (scrolled to the section).
 - **Timeline**: a 112-pixel label column, the Bars and Time rows (40), the transient band (16, `automationLane`),
   then one lane per part (at least 96 high): a 14-pixel warp row and the waveform in the track colour over a 10 %
-  body, drawn through the part's warp map. A lane also draws the other pieces of the same file on its track (a
+  body, drawn through the part's warp map with the arrangement's smoothed filled outline (`Source/WaveformDrawing.h`:
+  the file's own peaks below 256 samples per pixel, the overview above). A lane also draws the other pieces of the same file on its track (a
   Slice leaves several).
 - **Markers band** (caption "Markers"): the transients that count, merged in time — the guide lanes', or the focused lane's when no
   part is a guide. Detected ticks `accent` (2 px), hand-placed ticks `capLight` with a 6-px dot, selected ones

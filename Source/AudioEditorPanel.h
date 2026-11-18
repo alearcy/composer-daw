@@ -1,6 +1,7 @@
 #pragma once
 #include "ComposerTheme.h"
 #include "ProjectSession.h"
+#include "WaveformDrawing.h"
 #include <set>
 
 namespace composer
@@ -131,6 +132,7 @@ private:
     juce::ValueTree focusPart, lastActive;
     std::vector<Lane> lanes;
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnailBase>> thumbnails;
+    mutable waveform::SampleReaders sampleReaders; // the file's own samples where the overview is too coarse
     double viewStart = 0, pixelsPerSecond = 200;
     bool viewFitted = false;
     std::set<size_t> selectedTransients;      // indices into marks()

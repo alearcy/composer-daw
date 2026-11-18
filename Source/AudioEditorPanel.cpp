@@ -626,31 +626,31 @@ void AudioEditorPanel::paintWave(juce::Graphics& g, const Lane& piece, const Lan
     if (x1 <= x0) return;
     g.setColour(piece.colour.withAlpha(0.10f));
     g.fillRect(juce::Rectangle<float>(x0, static_cast<float>(body.getY()), x1 - x0, static_cast<float>(body.getHeight())));
-    if (piece.thumbnail != nullptr && piece.thumbnail->getTotalLength() > 0)
+    if (piece.thumbnail == nullptr || piece.thumbnail->getTotalLength() <= 0) return;
+    // The arrangement's smoothed outline, read through the warp map: the file's own samples where the overview is
+    // coarser than a column (D105), the overview otherwise.
+    const auto from = secondsAt(static_cast<float>(body.getX())), to = secondsAt(static_cast<float>(body.getRight()));
+    const auto toSource = [&shown, &piece](double seconds) { return shown.sourceOf(seconds - piece.start); };
+    // Only the columns inside the clip are read and drawn (a playhead strip repaints a few).
+    const auto clip = g.getClipBounds();
+    const auto xa = std::max(x0, static_cast<float>(clip.getX())), xb = std::min(x1, static_cast<float>(clip.getRight()));
+    if (xb <= xa) return;
+    const auto s0 = toSource(secondsAt(xa - 8.0f)), s1 = toSource(secondsAt(xb + 8.0f));
+    const auto channels = piece.thumbnail->getNumChannels();
+    waveform::ColumnPeaks peaks = waveform::thumbnailPeaks(*piece.thumbnail, 0, channels);
+    if (auto* reader = sampleReaders.readerFor(juce::File(piece.reference)); reader != nullptr && to > from
+        && std::abs(s1 - s0) / (xb - xa + 16.0f) * reader->sampleRate < waveform::overviewSamplesPerPixel)
+        peaks = waveform::filePeaks(*reader, std::max(0.0, std::min(s0, s1)), std::max(s0, s1), 0, channels);
+    const juce::Graphics::ScopedSaveState saved(g);
+    g.reduceClipRegion(juce::Rectangle<float>(x0, static_cast<float>(body.getY()), x1 - x0, static_cast<float>(body.getHeight())).getSmallestIntegerContainer());
+    g.setColour(piece.colour.withAlpha(piece.preparing ? 0.45f : 0.95f));
+    const auto inner = body.reduced(0, 2);
+    const juce::Rectangle<int> columns(juce::roundToInt(std::floor(xa)), inner.getY(), juce::roundToInt(std::ceil(xb - std::floor(xa))), inner.getHeight());
+    waveform::fillSmooth(g, inner, columns, from, to, 1.0f, [&peaks, &toSource](double s, double e)
     {
-        const auto mid = static_cast<float>(body.getCentreY()), half = body.getHeight() * 0.5f - 2.0f;
-        std::vector<juce::Point<float>> upper, lower;
-        for (float x = x0; x <= x1; x += 2.0f)
-        {
-            const auto a = shown.sourceOf(secondsAt(x) - piece.start), b = shown.sourceOf(secondsAt(x + 2.0f) - piece.start);
-            float level = 0;
-            for (int c = 0; c < piece.thumbnail->getNumChannels(); ++c)
-            {
-                float lo = 0, hi = 0;
-                piece.thumbnail->getApproximateMinMax(std::min(a, b), std::max(a, b) + 1.0e-4, c, lo, hi);
-                level = std::max({ level, std::abs(lo), std::abs(hi) });
-            }
-            const auto y = std::min(level, 1.0f) * half;
-            upper.push_back({ x, mid - y });
-            lower.push_back({ x, mid + y });
-        }
-        juce::Path outline;
-        for (size_t i = 0; i < upper.size(); ++i) { if (i == 0) outline.startNewSubPath(upper[i]); else outline.lineTo(upper[i]); }
-        for (auto it = lower.rbegin(); it != lower.rend(); ++it) outline.lineTo(*it);
-        outline.closeSubPath();
-        g.setColour(piece.colour.withAlpha(piece.preparing ? 0.45f : 0.95f));
-        g.fillPath(outline);
-    }
+        const auto a = toSource(s), b = toSource(e);
+        return peaks(std::min(a, b), std::max(a, b) + 1.0e-5);
+    }, 2);
 }
 
 void AudioEditorPanel::resized()
