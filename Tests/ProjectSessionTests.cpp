@@ -38,6 +38,7 @@ void require(bool condition, const char* message)
 #include "TrackSearchChecks.h"
 #include "TrackRenameChecks.h"
 #include "TrackStateChecks.h"
+#include "UIPerformanceChecks.h"
 #include "TrackColourChecks.h"
 #include "PartRenameChecks.h"
 #include "TrackRoutingChecks.h"
@@ -201,6 +202,18 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--stretch-ui")
         {
             composer::StretchUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 2 && juce::String(argv[1]) == "--ui-performance-project")
+        {
+            composer::UIPerformanceChecks::runProject(juce::File(juce::String(argv[2])), argc > 3 ? juce::String(argv[3]) : juce::String());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--ui-performance")
+        {
+            composer::UIPerformanceChecks::run(directory, argc > 2 ? juce::String(argv[2]) : juce::String());
             directory.deleteRecursively();
             return 0;
         }

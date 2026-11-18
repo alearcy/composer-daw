@@ -210,11 +210,9 @@ void TempoLane::paint(juce::Graphics& g)
     const int laneX = viewX + labelWidth;
     g.setColour(palette::globalLane);
     g.fillRect(laneX, top, std::max(0, getWidth() - laneX), height);
+    g.setColour(palette::grid);
     for (const auto& bar : meter::thinned(session.barsInRange(beatOf(static_cast<float>(laneX)) - 1.0, beatOf(static_cast<float>(getWidth())) + 1.0), scale, 8))
-    {
-        g.setColour(palette::grid);
         g.drawVerticalLine(juce::roundToInt(xOf(bar.start)), static_cast<float>(top), static_cast<float>(top + height));
-    }
     painted = session.tempoPoints();
     const auto map = shown();
     {

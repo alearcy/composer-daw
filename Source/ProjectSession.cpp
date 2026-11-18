@@ -1505,9 +1505,31 @@ std::optional<RecordingPreview> ProjectSession::recordingPreview() const
         }
     return {};
 }
+const ProjectSession::ChannelIndex* ProjectSession::channelIndex() const
+{
+    if (edit == nullptr || !juce::MessageManager::existsAndIsCurrentThread()) return nullptr;
+    if (const auto generation = editGeneration(); channelIndexRead.generation != generation)
+    {
+        channelIndexRead.tracks.clear();
+        channelIndexRead.byID.clear();
+        channelIndexRead.clips.clear();
+        for (auto* track : channelTracks(*edit))
+        {
+            channelIndexRead.byID[track->itemID.getRawID()] = channelIndexRead.tracks.size();
+            channelIndexRead.tracks.emplace_back(track);
+            for (auto* item : track->getClips()) channelIndexRead.clips.emplace(item->itemID.getRawID(), item);
+        }
+        channelIndexRead.generation = generation;
+    }
+    return &channelIndexRead;
+}
+te::AudioTrack* ProjectSession::channelOf(const juce::ValueTree& identity) const { return identity.isValid() ? resolveTrack(identity) : nullptr; }
 te::AudioTrack* ProjectSession::resolveTrack(const juce::ValueTree& target) const
 {
     if (!target.isValid()) return selectedTrack();
+    if (const auto* index = channelIndex())
+        if (const auto found = index->byID.find(te::EditItemID::fromID(target).getRawID()); found != index->byID.end())
+            if (auto* track = index->tracks[found->second].get(); track != nullptr && track->state == target) return track;
     for (auto* track : channelTracks(*edit))
         if (track->state == target) return track;
     return nullptr;
@@ -1706,8 +1728,7 @@ juce::Result ProjectSession::record()
 }
 te::AudioTrack* ProjectSession::selectedTrack() const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == activeTrack) return track;
+    if (auto* track = channelOf(activeTrack)) return track;
     return clip ? dynamic_cast<te::AudioTrack*>(clip->getTrack()) : nullptr;
 }
 te::ExternalPlugin* ProjectSession::instrument(te::AudioTrack* track) const
@@ -3148,12 +3169,17 @@ std::vector<PartInfo> ProjectSession::parts() const
     {
         partsRead = readParts();
         partsGeneration = generation;
+        partsPresence.first = ~std::uint64_t {};
     }
-    auto result = partsRead;
-    // A file's presence is not in the edit: it is asked again (at most twice a second per file).
-    for (auto& part : result)
-        if (part.audio) part.missing = mediaMissing(part.identity[te::IDs::source].toString());
-    return result;
+    // A file's presence is not in the edit: it is asked again at most twice a second, and at once after the
+    // presence cache is cleared (an import, a relink, a finished render).
+    if (const auto now = juce::Time::getMillisecondCounterHiRes(); partsPresence.first != mediaPresence.epoch || now - partsPresence.second > 500.0)
+    {
+        for (auto& part : partsRead)
+            if (part.audio) part.missing = mediaMissing(part.identity[te::IDs::source].toString(), now);
+        partsPresence = { mediaPresence.epoch, now };
+    }
+    return partsRead;
 }
 std::vector<PartInfo> ProjectSession::readParts() const
 {
@@ -3187,14 +3213,12 @@ int ProjectSession::musicalTrackCount() const
 }
 bool ProjectSession::trackHasParts(const juce::ValueTree& identity) const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == identity) return !track->getClips().isEmpty();
+    if (auto* track = channelOf(identity)) return !track->getClips().isEmpty();
     return false;
 }
 juce::String ProjectSession::trackName(const juce::ValueTree& identity) const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == identity) return track->getName();
+    if (auto* track = channelOf(identity)) return track->getName();
     return {};
 }
 juce::ValueTree ProjectSession::selectedTrackIdentity() const { auto* track = selectedTrack(); return track ? track->state : juce::ValueTree(); }
@@ -3204,6 +3228,11 @@ int ProjectSession::selectedTrackIndex() const
 }
 juce::ValueTree ProjectSession::trackIdentity(int index) const
 {
+    if (const auto* known = channelIndex())
+    {
+        if (!juce::isPositiveAndBelow(index, known->tracks.size())) return {};
+        if (auto* track = known->tracks[static_cast<size_t>(index)].get()) return track->state;
+    }
     const auto tracks = channelTracks(*edit);
     return juce::isPositiveAndBelow(index, tracks.size()) ? tracks[index]->state : juce::ValueTree();
 }
@@ -3239,12 +3268,20 @@ bool ProjectSession::selectTrack(int index, bool extend)
         trackSelection.push_back(tracks[i]->state);
     return true;
 }
-te::MidiClip* ProjectSession::findPart(const juce::ValueTree& identity) const
+te::Clip* ProjectSession::findClip(const juce::ValueTree& identity) const
 {
+    // The index answers on the message thread; a clip it does not know yet (or no longer) is looked for in full.
+    if (const auto* index = channelIndex())
+        if (const auto found = index->clips.find(te::EditItemID::fromID(identity).getRawID()); found != index->clips.end())
+            if (auto* item = found->second.get(); item != nullptr && item->state == identity) return item;
     for (auto* track : channelTracks(*edit))
         for (auto* item : track->getClips())
-            if (item->state == identity) return dynamic_cast<te::MidiClip*>(item);
+            if (item->state == identity) return item;
     return nullptr;
+}
+te::MidiClip* ProjectSession::findPart(const juce::ValueTree& identity) const
+{
+    return identity.isValid() ? dynamic_cast<te::MidiClip*>(findClip(identity)) : nullptr;
 }
 juce::ValueTree ProjectSession::selectedPart() const { return clip ? clip->state : juce::ValueTree(); }
 bool ProjectSession::selectPart(const juce::ValueTree& identity)
@@ -3768,8 +3805,7 @@ juce::Result ProjectSession::setMasterMono(bool shouldBeMono)
 }
 ProjectSession::TrackRole ProjectSession::role(const juce::ValueTree& identity) const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == identity) return trackRole::read(track->state);
+    if (auto* track = channelOf(identity)) return trackRole::read(track->state);
     return TrackRole::hybrid;
 }
 bool ProjectSession::canHoldParts(const juce::ValueTree& identity) const
@@ -5444,6 +5480,20 @@ double ProjectSession::selectedPartStartInBeats() const
 
 std::vector<NoteEdit> ProjectSession::notes() const
 {
+    // Asked by every editor lane on each paint and pointer move: read again only once the edit, the active part, the
+    // part selection or the take in the editor changed.
+    if (!juce::MessageManager::existsAndIsCurrentThread()) return readEditorNotes();
+    EditorNotesKey key { editGeneration(), selectedPart(), partSelection,
+                         takeInEditor ? takeInEditor->part : juce::ValueTree(), takeInEditor ? takeInEditor->take : -1 };
+    if (!(key == editorNotesKey))
+    {
+        editorNotesRead = readEditorNotes();
+        editorNotesKey = std::move(key);
+    }
+    return editorNotesRead;
+}
+std::vector<NoteEdit> ProjectSession::readEditorNotes() const
+{
     // D46: every shown part of the selection in the editor frame; the active part comes last so it
     // paints on top and wins hit tests.
     std::vector<NoteEdit> result;
@@ -6827,8 +6877,7 @@ ProjectSession::FolderInfo ProjectSession::folder(const juce::String& id) const
 }
 juce::String ProjectSession::trackFolder(const juce::ValueTree& identity) const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == identity) return track->state[trackFolder::trackProperty].toString();
+    if (auto* track = channelOf(identity)) return track->state[trackFolder::trackProperty].toString();
     return {};
 }
 std::vector<juce::ValueTree> ProjectSession::folderTracks(const juce::String& id) const
@@ -7907,8 +7956,18 @@ locator::Range ProjectSession::projectRange() const
     else
     {
         // An empty project has no end, so nothing stops and nothing would render.
-        range.end = range.start;
-        for (const auto& part : parts()) range.end = std::max(range.end, part.start + part.length);
+        // Asked on every ruler paint and transport tick: the parts' end is read again once the edit has changed.
+        const auto contentEnd = [this] {
+            double end = 0;
+            for (const auto& part : parts()) end = std::max(end, part.start + part.length);
+            return end;
+        };
+        if (!juce::MessageManager::existsAndIsCurrentThread()) range.end = std::max(range.start, contentEnd());
+        else
+        {
+            if (const auto generation = editGeneration(); contentEndRead.first != generation) contentEndRead = { generation, contentEnd() };
+            range.end = std::max(range.start, contentEndRead.second);
+        }
     }
     return range;
 }

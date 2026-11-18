@@ -1,0 +1,203 @@
+#pragma once
+#include "AudioEditingUIChecks.h"
+
+namespace composer
+{
+// UI cost at project scale, measured headless in the real window: 200 tracks with 5,000 parts, a 10,000-note
+// part in the piano roll, and the mixer over all of them. It prints the median time of each measured step and
+// fails nothing: it is the measure an optimisation needs before and after, not an acceptance test.
+struct UIPerformanceChecks
+{
+    template <typename Step>
+    static double median(int repetitions, Step&& step)
+    {
+        std::vector<double> times;
+        for (int i = 0; i < repetitions; ++i)
+        {
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            step(i);
+            times.push_back(juce::Time::getMillisecondCounterHiRes() - start);
+        }
+        std::sort(times.begin(), times.end());
+        return times[times.size() / 2];
+    }
+    static void report(const char* what, double ms) { std::printf("  %-58s %8.3f ms\n", what, ms); }
+    // What the window pays for one dirty rectangle: JUCE paints every component under it, clipped to it.
+    static void paintArea(juce::Component& root, juce::Rectangle<int> area)
+    {
+        juce::Image image(juce::Image::ARGB, root.getWidth(), root.getHeight(), true);
+        juce::Graphics g(image);
+        g.reduceClipRegion(area);
+        root.paintEntireComponent(g, false);
+    }
+
+    // `profile` names one step to repeat for 20 s under a sampler (`sample`, Instruments) instead of the report.
+    static void run(const juce::File& directory, const juce::String& profile = {})
+    {
+        style::LookAndFeel look;
+        juce::LookAndFeel::setDefaultLookAndFeel(&look);
+        struct Reset { ~Reset() { juce::LookAndFeel::setDefaultLookAndFeel(nullptr); } } reset;
+        MainComponent main(directory.getChildFile("UIPerformance"));
+        main.setSize(1600, 1000);
+        auto& s = main.session;
+        require(s.newComposition().wasOk(), "UI performance: a composition");
+        const auto build = juce::Time::getMillisecondCounterHiRes();
+        ProjectSession::NewTracks tracks;
+        tracks.baseName = "Strings";
+        for (const int count : { 64, 64, 64, 7 }) // at most 64 per request
+        {
+            tracks.count = count;
+            require(s.addTracks(tracks).wasOk(), "UI performance: 200 tracks");
+        }
+        std::vector<ProjectSession::PartSpec> parts;
+        for (int track = 1; track < 200; ++track)
+            for (int i = 0; i < 25; ++i) parts.push_back({ track, 8.0 * i, 6.0 });
+        require(s.addParts(parts).wasOk(), "UI performance: 4,975 parts");
+        // The first track's starter part becomes the 10,000-note part the piano roll shows.
+        require(s.selectTrack(0, false), "UI performance: first track");
+        const auto part = s.selectedPart();
+        require(part.isValid() && s.resizePart(part, 1250.0).wasOk(), "UI performance: a long part");
+        std::vector<NoteValue> values;
+        for (int i = 0; i < 10000; ++i) values.push_back({ i * 0.125, 0.25, 36 + (i * 7) % 60, 60 + i % 60 });
+        std::vector<juce::ValueTree> added;
+        require(s.addNotes(values, added).wasOk() && added.size() == 10000, "UI performance: 10,000 notes");
+        std::printf("UI performance fixture: %d tracks, %zu parts, %zu notes in %.0f ms\n", s.trackNames().size(),
+                    s.parts().size(), s.notes().size(), juce::Time::getMillisecondCounterHiRes() - build);
+
+        main.addToDesktop(0);
+        main.setVisible(true);
+        main.setEditorOpen(true);
+        main.showLowerTab(MainComponent::LowerTab::roll);
+        main.refresh();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+        const auto arrangement = main.getLocalArea(&main.arrangement, main.arrangement.getLocalBounds());
+        const auto roll = main.getLocalArea(&main.roll, main.roll.getLocalBounds());
+        std::printf("  window 1600x1000, arrangement %dx%d, piano roll %dx%d\n", arrangement.getWidth(), arrangement.getHeight(),
+                    roll.getWidth(), roll.getHeight());
+        constexpr int reps = 15;
+        const auto rollStrip = roll.withX(roll.getX() + roll.getWidth() / 2).withWidth(10);
+        const auto strip = arrangement.withX(arrangement.getX() + arrangement.getWidth() / 2).withWidth(10);
+        if (profile.isNotEmpty())
+        {
+            const std::map<juce::String, std::function<void()>> steps {
+                { "roll-strip", [&] { paintArea(main, rollStrip); } },
+                { "arrangement-strip", [&] { paintArea(main, strip); } },
+                { "arrangement-refresh", [&] { main.arrangement.refresh(); } },
+                { "mixer-refresh", [&] { main.mixer.refresh(); } },
+                { "tick", [&] { (void) s.seek(4.0); main.timerCallback(); (void) s.seek(5.0); main.timerCallback(); } } };
+            const auto found = steps.find(profile);
+            require(found != steps.end(), "UI performance: a known profile step");
+            if (profile == "mixer-refresh") main.showLowerTab(MainComponent::LowerTab::mixer);
+            std::printf("profiling %s\n", profile.toRawUTF8());
+            std::fflush(stdout);
+            for (const auto until = juce::Time::getMillisecondCounterHiRes() + 20000; juce::Time::getMillisecondCounterHiRes() < until;)
+                found->second();
+            main.removeFromDesktop();
+            return;
+        }
+
+        std::printf("Model reads\n");
+        report("session.parts()", median(reps, [&](int) { (void) s.parts(); }));
+        report("session.notes() (10,000)", median(reps, [&](int) { (void) s.notes(); }));
+        report("session.trackNames()", median(reps, [&](int) { (void) s.trackNames(); }));
+
+        std::printf("Arrangement\n");
+        report("full paint", median(reps, [&](int) { paintArea(main, arrangement); }));
+        // The playhead's two 10-px strips, as setPlayhead invalidates them.
+        report("playhead strip (10 px x full height)", median(reps, [&](int) { paintArea(main, strip); }));
+        report("refresh()", median(reps, [&](int) { main.arrangement.refresh(); }));
+
+        std::printf("Piano roll (10,000 notes)\n");
+        report("full paint", median(reps, [&](int) { paintArea(main, roll); }));
+        report("playhead strip (10 px x full height)", median(reps, [&](int) { paintArea(main, rollStrip); }));
+        report("refresh()", median(reps, [&](int) { main.roll.refresh(); }));
+        main.roll.selectAll();
+        report("full paint, every note selected", median(reps, [&](int) { paintArea(main, roll); }));
+        report("playhead strip, every note selected", median(reps, [&](int) { paintArea(main, rollStrip); }));
+        main.roll.refresh();
+
+        std::printf("Transport tick (stopped)\n");
+        report("MainComponent::timerCallback, playhead moving",
+               median(reps * 4, [&](int i) { (void) s.seek(4.0 + i * 0.05); main.timerCallback(); }));
+        if (s.play().wasOk())
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+            std::printf("Transport tick (playing)\n");
+            report("MainComponent::timerCallback", median(reps * 4, [&](int) { main.timerCallback(); }));
+            report("PianoRoll::setPlayhead", median(reps * 4, [&](int i) { main.roll.setPlayhead(4.0 + i * 0.05); }));
+            report("Arrangement::setPlayhead", median(reps * 4, [&](int i) { main.arrangement.setPlayhead(4.0 + i * 0.05); }));
+            s.stop();
+        }
+        else std::printf("  (no playback device: playing tick not measured)\n");
+
+        std::printf("Mixer (200 channels)\n");
+        main.showLowerTab(MainComponent::LowerTab::mixer);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+        const auto mixer = main.getLocalArea(&main.mixer, main.mixer.getLocalBounds());
+        report("full paint", median(reps, [&](int) { paintArea(main, mixer); }));
+        report("timerCallback (meters)", median(reps * 4, [&](int) { main.mixer.timerCallback(); }));
+        report("refresh()", median(reps, [&](int) { main.mixer.refresh(); }));
+        main.removeFromDesktop();
+    }
+
+    // The same measures on a real project (a copy: opening may write caches next to it).
+    static void runProject(const juce::File& document, const juce::String& profile = {})
+    {
+        style::LookAndFeel look;
+        juce::LookAndFeel::setDefaultLookAndFeel(&look);
+        struct Reset { ~Reset() { juce::LookAndFeel::setDefaultLookAndFeel(nullptr); } } reset;
+        MainComponent main(document.getParentDirectory().getChildFile("UIPerformanceSettings"));
+        main.setSize(1600, 1000);
+        auto& s = main.session;
+        const auto opening = juce::Time::getMillisecondCounterHiRes();
+        require(s.open(document).wasOk(), "UI performance: the project opens");
+        main.documentOpened();
+        main.addToDesktop(0);
+        main.setVisible(true);
+        main.refresh();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(3000); // waveform proxies, thumbnails
+        std::printf("Project %s: %d tracks, %zu parts, opened in %.0f ms\n", document.getFullPathName().toRawUTF8(),
+                    s.trackNames().size(), s.parts().size(), juce::Time::getMillisecondCounterHiRes() - opening);
+        const auto arrangement = main.getLocalArea(&main.arrangement, main.arrangement.getLocalBounds());
+        const auto strip = arrangement.withX(arrangement.getX() + arrangement.getWidth() / 2).withWidth(10);
+        constexpr int reps = 15;
+        if (profile.isNotEmpty())
+        {
+            const std::map<juce::String, std::function<void()>> steps {
+                { "arrangement-paint", [&] { paintArea(main, arrangement); } },
+                { "arrangement-strip", [&] { paintArea(main, strip); } },
+                { "arrangement-refresh", [&] { main.arrangement.refresh(); } },
+                { "refresh", [&] { main.refresh(); } },
+                { "mixer-refresh", [&] { main.mixer.refresh(); } },
+                { "tick", [&] { (void) s.seek(4.0); main.timerCallback(); (void) s.seek(5.0); main.timerCallback(); } } };
+            const auto found = steps.find(profile);
+            require(found != steps.end(), "UI performance: a known profile step");
+            if (profile == "mixer-refresh") main.showLowerTab(MainComponent::LowerTab::mixer);
+            std::printf("profiling %s\n", profile.toRawUTF8());
+            std::fflush(stdout);
+            for (const auto until = juce::Time::getMillisecondCounterHiRes() + 20000; juce::Time::getMillisecondCounterHiRes() < until;)
+                found->second();
+            main.removeFromDesktop();
+            return;
+        }
+        std::printf("Model reads\n");
+        report("session.parts()", median(reps, [&](int) { (void) s.parts(); }));
+        report("session.trackNames()", median(reps, [&](int) { (void) s.trackNames(); }));
+        std::printf("Arrangement\n");
+        report("full paint", median(reps, [&](int) { paintArea(main, arrangement); }));
+        report("playhead strip (10 px x full height)", median(reps, [&](int) { paintArea(main, strip); }));
+        report("arrangement.refresh()", median(reps, [&](int) { main.arrangement.refresh(); }));
+        report("MainComponent::refresh()", median(reps, [&](int) { main.refresh(); }));
+        report("MainComponent::timerCallback, playhead moving",
+               median(reps * 4, [&](int i) { (void) s.seek(4.0 + i * 0.05); main.timerCallback(); }));
+        std::printf("Mixer\n");
+        main.showLowerTab(MainComponent::LowerTab::mixer);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+        const auto mixer = main.getLocalArea(&main.mixer, main.mixer.getLocalBounds());
+        report("full paint", median(reps, [&](int) { paintArea(main, mixer); }));
+        report("timerCallback (meters)", median(reps * 4, [&](int) { main.mixer.timerCallback(); }));
+        report("refresh()", median(reps, [&](int) { main.mixer.refresh(); }));
+        main.removeFromDesktop();
+    }
+};
+} // namespace composer

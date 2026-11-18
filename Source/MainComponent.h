@@ -39,7 +39,8 @@ public:
 private:
     friend struct AudioEditingUIChecks;
     friend struct AudioFadeUIChecks;
-friend struct AudioTakesUIChecks;
+    friend struct AudioTakesUIChecks;
+    friend struct UIPerformanceChecks;
     friend struct StretchUIChecks;
     friend struct StretchModeUIChecks;
     friend struct AudioQuantiseUIChecks;

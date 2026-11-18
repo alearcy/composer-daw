@@ -2177,6 +2177,22 @@ private:
     void resetCapture();
     tracktion::AudioTrack* selectedTrack() const;
     tracktion::AudioTrack* resolveTrack(const juce::ValueTree&) const;
+    tracktion::AudioTrack* channelOf(const juce::ValueTree&) const; // the channel with this identity; never the selected one
+    // channelTracks() by position and by track id, read again only once the edit's state changed: headers, lanes and
+    // paints ask resolveTrack and trackIdentity per track and per property. Each entry is weak; a missing or
+    // deleted one falls back to a walk of the edit. Null off the message thread.
+    struct ChannelIndex
+    {
+        std::uint64_t generation = ~std::uint64_t {};
+        std::vector<tracktion::SafeSelectable<tracktion::AudioTrack>> tracks;
+        std::unordered_map<std::uint64_t, size_t> byID;
+        // Every clip on those tracks by its item ID: a view asks for a part on every paint.
+        std::unordered_map<std::uint64_t, tracktion::SafeSelectable<tracktion::Clip>> clips;
+    };
+    mutable ChannelIndex channelIndexRead;
+    mutable std::pair<std::uint64_t, double> contentEndRead { ~std::uint64_t {}, 0.0 }; // edit generation, last part end
+    const ChannelIndex* channelIndex() const;
+    tracktion::Clip* findClip(const juce::ValueTree&) const;
     tracktion::ExternalPlugin* instrument(tracktion::AudioTrack*) const;
     // D59.3a: what fills the Plugin slot: a hosted instrument or an instrument rack.
     tracktion::Plugin* instrumentSlot(tracktion::AudioTrack*) const;
@@ -2249,8 +2265,15 @@ private:
     void forgetUntitledMedia();
     // parts() runs on every paint and pointer move: whether a stored reference has a file is checked at most
     // twice a second per reference, and at once after an import, a relink or a change of media root.
-    bool mediaMissing(const juce::String& reference) const;
-    mutable std::map<juce::String, std::pair<bool, double>> mediaPresence;
+    bool mediaMissing(const juce::String& reference, double now = 0) const; // now: a list asks once (ms counter)
+    struct MediaPresence
+    {
+        std::map<juce::String, std::pair<bool, double>> entries; // reference: missing, when it was checked
+        std::uint64_t epoch = 0; // bumps on clear: a list that applied presence applies it again
+        std::pair<bool, double>& operator[](const juce::String& reference) { return entries[reference]; }
+        void clear() { entries.clear(); ++epoch; }
+    };
+    mutable MediaPresence mediaPresence;
     juce::File audioClipboardFile; // D05: the file the copied audio part plays, so a paste never picks another
     std::unique_ptr<audioMedia::ImportJob> audioImportJob;
     // D73: warp renders and transient detections in flight; polled on the message thread.
@@ -2330,6 +2353,20 @@ private:
     std::vector<PartInfo> readParts() const;
     mutable std::vector<PartInfo> partsRead;
     mutable std::uint64_t partsGeneration = ~std::uint64_t {};
+    mutable std::pair<std::uint64_t, double> partsPresence { ~std::uint64_t {}, 0.0 }; // presence epoch, when applied
+    // The editor's notes (notes()), kept while the edit and what the editor shows are unchanged.
+    std::vector<NoteEdit> readEditorNotes() const;
+    struct EditorNotesKey
+    {
+        std::uint64_t generation = ~std::uint64_t {};
+        juce::ValueTree active;
+        std::vector<juce::ValueTree> selection;
+        juce::ValueTree takePart;
+        int take = -1;
+        bool operator==(const EditorNotesKey&) const = default;
+    };
+    mutable EditorNotesKey editorNotesKey;
+    mutable std::vector<NoteEdit> editorNotesRead;
     // D70: each audio part's overlap at its start and its end, in seconds, as describeFades reads them.
     mutable std::unordered_map<const tracktion::WaveAudioClip*, std::pair<double, double>> overlapsRead;
     mutable std::uint64_t overlapsGeneration = ~std::uint64_t {};

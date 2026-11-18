@@ -419,8 +419,9 @@ double ProjectSession::audioFileSeconds(const juce::ValueTree& identity) const
 {
     auto* wave = findAudioPart(identity);
     if (!wave) return 0;
-    const auto file = projectPackage::resolve(mediaRoot(), originalReference(*wave));
-    return file.existsAsFile() ? te::AudioFile(*engine, file).getLength() : 0.0;
+    // Views ask on every paint: presence comes from the media cache, not a file system call each time.
+    const auto reference = originalReference(*wave);
+    return mediaMissing(reference) ? 0.0 : te::AudioFile(*engine, projectPackage::resolve(mediaRoot(), reference)).getLength();
 }
 juce::File ProjectSession::audioOriginalFile(const juce::ValueTree& identity) const
 {

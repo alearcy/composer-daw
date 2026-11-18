@@ -57,9 +57,9 @@ juce::File ProjectSession::mediaRoot() const
                             .getChildFile("Composer DAW media").getChildFile(juce::Uuid().toString());
     return untitledMedia;
 }
-bool ProjectSession::mediaMissing(const juce::String& reference) const
+bool ProjectSession::mediaMissing(const juce::String& reference, double now) const
 {
-    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now <= 0) now = juce::Time::getMillisecondCounterHiRes();
     auto& entry = mediaPresence[reference];
     if (entry.second <= 0 || now - entry.second > 500.0)
         entry = { !projectPackage::resolve(mediaRoot(), reference).existsAsFile(), now };
@@ -91,12 +91,12 @@ void ProjectSession::forgetUntitledMedia()
 te::Clip* ProjectSession::findAnyPart(const juce::ValueTree& identity) const
 {
     if (!identity.isValid()) return nullptr;
-    for (auto* track : channelTracks(*edit))
-        for (auto* item : track->getClips())
-            if (item->state == identity)
-                return (dynamic_cast<te::MidiClip*>(item) || dynamic_cast<te::WaveAudioClip*>(item))
-                    && !item->state.hasProperty(audioTakes::segmentOfID) ? item : nullptr; // D76: segments are no parts
-    return nullptr;
+    const auto part = [](te::Clip* item) -> te::Clip* {
+        return (dynamic_cast<te::MidiClip*>(item) || dynamic_cast<te::WaveAudioClip*>(item))
+            && !item->state.hasProperty(audioTakes::segmentOfID) ? item : nullptr; // D76: segments are no parts
+    };
+    auto* item = findClip(identity);
+    return item ? part(item) : nullptr;
 }
 te::WaveAudioClip* ProjectSession::findAudioPart(const juce::ValueTree& identity) const
 {
@@ -160,7 +160,7 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
     if (expected != original && !view.missing)
     {
         // D73 feedback: preparing is silent (nothing to play); a pending copy plays the previous one meanwhile.
-        if (!view.file.existsAsFile()) view.preparing = true;
+        if (mediaMissing(view.reference)) view.preparing = true;
         if (view.preparing || view.warpPending) view.prepared = warpRenderProgress(expected);
     }
     describeFades(view, *wave);

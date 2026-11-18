@@ -1260,7 +1260,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     std::vector<PartInfo> partsOn(int channel) const
     {
         std::vector<PartInfo> result;
-        for (const auto& part : owner.session.parts()) if (part.track == channel) result.push_back(part);
+        for (const auto& part : partsNow()) if (part.track == channel) result.push_back(part);
         return result;
     }
     std::optional<PartInfo> partAt(int channel, float x) const
@@ -2473,6 +2473,15 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         for (const auto& [part, view] : paintModel->audio) if (part == identity) return view;
         return paintModel->audio.emplace_back(identity, owner.session.audioPart(identity)).second;
     }
+    // Caption widths by font and text: shaping a part's name again on every paint costs more than drawing it.
+    mutable std::unordered_map<juce::String, float> textWidths;
+    float textWidth(const juce::Font& font, const juce::String& text) const
+    {
+        if (textWidths.size() > 4096) textWidths.clear();
+        const auto key = font.toString() + "\n" + text;
+        if (const auto found = textWidths.find(key); found != textWidths.end()) return found->second;
+        return textWidths[key] = juce::GlyphArrangement::getStringWidth(font, text);
+    }
     void paintRows(juce::Graphics& g)
     {
         // D50: the sticky top block paints over the rows that scroll under it.
@@ -2538,8 +2547,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                                                        [&](const auto& part) { return !(lifting && isMoving(part)); });
         struct Painted { PartInfo part; juce::Rectangle<float> rect; juce::Colour colour; };
         std::vector<Painted> audioPainted; // D70: their overlaps paint over every part
+        const auto shown = area.toFloat();
         for (auto it = parts.begin(); it != parts.end(); ++it)
         {
+            // A part outside the repaint that no gesture moves or reshapes is skipped before it is copied.
+            if (it != firstLifted && !isMoving(*it) && !bounds(*it).intersects(shown) && !stretching(it->identity)
+                && it->identity != resizingPart && it->identity != trimmingPart)
+                continue;
             auto part = *it;
             const bool selected = contains(selection, part.identity) || contains(marqueeHits, part.identity);
             // D46: a group drag previews every selected part by the dragged part's offset.
@@ -5243,19 +5257,31 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     std::uint64_t outlinePaint = 0; // counts paints: an outline not drawn in the last two can go
     void fillKeptWaveform(juce::Graphics& g, juce::Rectangle<int> into, juce::Rectangle<int> visible, WaveformOutline of, const ColumnPeaks& peaksOf)
     {
-        const auto columns = into.getHorizontalRange().getIntersectionWith(visible.getHorizontalRange());
+        auto columns = into.getHorizontalRange().getIntersectionWith(visible.getHorizontalRange());
+        columns = columns.getIntersectionWith(g.getClipBounds().getHorizontalRange()); // a playhead strip fills only its own runs
         if (columns.isEmpty() || into.getHeight() < 2) return;
-        constexpr int run = 512;
+        // Each run of 128 columns is its own kept outline, filled inside its own columns: a 10-pixel repaint converts
+        // and fills one short outline instead of the whole visible width, and a scroll traces only the runs it reveals.
+        // An outline reaches two columns into its neighbours, so the curve between them is whole at the seam.
+        constexpr int run = 128, overlap = 2;
         of.width = into.getWidth(); of.height = into.getHeight();
-        of.columnsFrom = (columns.getStart() - into.getX()) / run * run;
-        of.columnsTo = std::min(of.width, ((columns.getEnd() - into.getX() + run - 1) / run) * run);
         const auto place = juce::AffineTransform::translation(static_cast<float>(into.getX()), static_cast<float>(into.getY()));
-        auto& kept = waveformOutlines[of.hash()];
-        kept.used = outlinePaint;
-        if (kept.of == of && !kept.path.isEmpty()) { g.fillPath(kept.path, place); return; }
-        kept.of = of;
-        kept.path = smoothWaveformOutline({ 0, 0, of.width, of.height }, { of.columnsFrom, of.columnsTo }, of.from, of.to, of.zoom, peaksOf, 1);
-        g.fillPath(kept.path, place);
+        for (int r = (columns.getStart() - into.getX()) / run, last = (columns.getEnd() - 1 - into.getX()) / run; r <= last; ++r)
+        {
+            of.columnsFrom = r * run;
+            of.columnsTo = std::min(of.width, of.columnsFrom + run);
+            auto& kept = waveformOutlines[of.hash()];
+            kept.used = outlinePaint;
+            if (!(kept.of == of) || kept.path.isEmpty())
+            {
+                kept.of = of;
+                kept.path = smoothWaveformOutline({ 0, 0, of.width, of.height }, { std::max(0, of.columnsFrom - overlap), std::min(of.width, of.columnsTo + overlap) },
+                                                  of.from, of.to, of.zoom, peaksOf, 1);
+            }
+            const juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(into.getX() + of.columnsFrom, into.getY() - 1, of.columnsTo - of.columnsFrom, into.getHeight() + 2);
+            g.fillPath(kept.path, place);
+        }
     }
     static juce::Path smoothWaveformOutline(juce::Rectangle<int> into, juce::Range<int> columns, double from, double to,
                                             float zoom, const ColumnPeaks& peaksOf, int peakRadius)
@@ -5341,7 +5367,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             style::drawIcon(g, style::Icon::warning, line.removeFromLeft(11).withSizeKeepingCentre(11, 11), palette::danger);
             line.removeFromLeft(4);
             g.setColour(palette::text);
-            const int nameWidth = std::min(juce::roundToInt(line.getWidth()), juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), part.name)) + 2);
+            const int nameWidth = std::min(juce::roundToInt(line.getWidth()), juce::roundToInt(textWidth(g.getCurrentFont(), part.name)) + 2);
             g.drawText(part.name, line.removeFromLeft(static_cast<float>(nameWidth)).toNearestInt(), juce::Justification::centredLeft, true);
             g.setColour(palette::danger);
             g.drawText(juce::String::fromUTF8(" · Not found"), line.toNearestInt(), juce::Justification::centredLeft, true);
@@ -5359,7 +5385,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto ink = part.muted ? palette::text : foregroundOn(colour);
         const auto view = slippedView(part.identity, stretchedView(part.identity, audioView(part.identity)));
         const bool takes = owner.session.isAudioTakePart(part.identity); // D76
-        if (part.muted) paintMutedCaption(g, part.name, caption);
+        // A repaint that misses the caption row (a playhead strip lower down) skips its text.
+        if (!g.getClipBounds().toFloat().intersects(caption)) {}
+        else if (part.muted) paintMutedCaption(g, part.name, caption);
         else paintAudioCaption(g, part.name + (takes ? takesSuffix(part.identity) : modeSuffix(view)), caption, ink, view);
         if (!view) return;
         if (takes) { paintAudioComp(g, part, rect, colour, ink); return; }
@@ -6023,7 +6051,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         g.setFont(11.0f);
         const auto text = name + juce::String::fromUTF8(" · Muted");
-        const auto width = std::min(std::max(0.0f, caption.getWidth() - 14.0f), juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) + 2.0f);
+        const auto width = std::min(std::max(0.0f, caption.getWidth() - 14.0f), textWidth(g.getCurrentFont(), text) + 2.0f);
         g.setColour(palette::text);
         g.drawText(text, caption.withWidth(width).toNearestInt(), juce::Justification::centredLeft, true);
         if (caption.getWidth() >= width + 14.0f)
@@ -6035,7 +6063,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto text = juce::String(count) + " muted below";
         const auto font = style::font(10.0f);
         const auto box = juce::Rectangle<float>(rect.getX() + 4.0f, rect.getBottom() - 19.0f,
-                                                juce::GlyphArrangement::getStringWidth(font, text) + 26.0f, 15.0f);
+                                                textWidth(font, text) + 26.0f, 15.0f);
         if (rect.getHeight() < 34.0f || box.getRight() > rect.getRight() - 4.0f) return;
         g.setColour(palette::background.withAlpha(0.55f));
         g.fillRoundedRectangle(box, 2.0f);
@@ -6057,32 +6085,32 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // D88 danger outline, the warning glyph and the plugin's name.
         const auto smallFont = style::font(10.0f);
         if (view && view->araProblem.isNotEmpty())
-            badges.push_back({ view->araPlugin, juce::GlyphArrangement::getStringWidth(smallFont, view->araPlugin) + 10.0f + 4.0f + 12.0f, true });
+            badges.push_back({ view->araPlugin, textWidth(smallFont, view->araPlugin) + 10.0f + 4.0f + 12.0f, true });
         if (view && view->reversed) badges.push_back({ {}, 11.0f });
         if (view && std::abs(view->stretch - 1.0) > 1.0e-6)
         {
             auto text = juce::String::fromUTF8("↔ ") + juce::String(juce::roundToInt(view->stretch * 100.0)) + " %";
             if (view->stretchMode == stretch::Mode::tape) text << juce::String::fromUTF8(" · ") << semitonesText(view->stretch); // D75
-            badges.push_back({ text, juce::GlyphArrangement::getStringWidth(font, text) + 2.0f });
+            badges.push_back({ text, textWidth(font, text) + 2.0f });
         }
         if (view && std::abs(view->gainDb) >= 0.05)
         {
             const auto text = gainText(view->gainDb);
-            badges.push_back({ text, juce::GlyphArrangement::getStringWidth(font, text) + 2.0f });
+            badges.push_back({ text, textWidth(font, text) + 2.0f });
         }
         // D87: the ARA plugin's name closes the row, as plain as the other badges.
         if (view && view->araPlugin.isNotEmpty() && view->araProblem.isEmpty())
-            badges.push_back({ view->araPlugin, juce::GlyphArrangement::getStringWidth(font, view->araPlugin) + 2.0f });
+            badges.push_back({ view->araPlugin, textWidth(font, view->araPlugin) + 2.0f });
         // A rendered part that can still return to the plugin's edits keeps the name, fainter.
         if (view && view->araRenderedFrom.isNotEmpty())
-            badges.push_back({ view->araRenderedFrom, juce::GlyphArrangement::getStringWidth(font, view->araRenderedFrom) + 2.0f, false, 0.45f });
+            badges.push_back({ view->araRenderedFrom, textWidth(font, view->araRenderedFrom) + 2.0f, false, 0.45f });
         const auto badgesWidth = [&badges] { float w = 0; for (const auto& b : badges) w += b.width + 6.0f; return w; };
         while (!badges.empty() && caption.getWidth() < badgesWidth() + 24.0f) badges.pop_back();
         if (badges.empty())
             g.drawText(name, caption.toNearestInt(), juce::Justification::centredLeft);
         else
         {
-            const auto nameWidth = std::min(caption.getWidth() - badgesWidth(), juce::GlyphArrangement::getStringWidth(font, name) + 2.0f);
+            const auto nameWidth = std::min(caption.getWidth() - badgesWidth(), textWidth(font, name) + 2.0f);
             g.drawText(name, caption.withWidth(nameWidth).toNearestInt(), juce::Justification::centredLeft, true);
             auto x = caption.getX() + nameWidth + 6.0f;
             for (const auto& b : badges)

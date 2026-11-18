@@ -149,6 +149,14 @@ struct PianoRoll::Canvas : juce::Component
             if (found == ranges.end()) found = ranges.insert(ranges.end(), { track, track.isValid() ? owner.session.instrumentRange(track) : std::nullopt });
             return found->second && (note.value.pitch < found->second->first || note.value.pitch > found->second->second);
         };
+        // A note's colour is its part's: looked up once per part a paint shows, never per note.
+        std::vector<std::pair<juce::ValueTree, juce::Colour>> partColours;
+        const auto colourOf = [&](const juce::ValueTree& identity)
+        {
+            const auto part = identity.isValid() ? owner.session.partOfNote(identity) : juce::ValueTree();
+            for (const auto& [known, colour] : partColours) if (known == part) return colour;
+            return partColours.emplace_back(part, owner.noteColour(identity)).second;
+        };
         for (auto it = notes.begin(); it != notes.end(); ++it)
         {
             const auto& note = *it;
@@ -159,9 +167,9 @@ struct PianoRoll::Canvas : juce::Component
                     lifted.addRoundedRectangle(owner.noteBounds(l->value).reduced(0.5f, 1.0f), 2.0f);
                 style::paintLiftShadow(g, lifted);
             }
-            const auto noteColour = owner.noteColour(note.identity);
             auto bounds = owner.noteBounds(note.value).reduced(0.5f, 1.0f);
             if (!bounds.intersects(clip.toFloat())) continue;
+            const auto noteColour = colourOf(note.identity);
             // Every note keeps its part's track colour; selected and transient notes add a white
             // outline (composer, 2026-11-13: no red selection). Only the primary selected note carries
             // the two handles.
@@ -757,10 +765,14 @@ struct PianoRoll::Velocity : juce::Component
         g.drawHorizontalLine(getHeight() / 2, 0, static_cast<float>(getWidth()));
         const auto partColour = owner.partTrackColour();
         std::optional<std::pair<juce::Point<float>, int>> bubble;
+        // Only the stems the repainted area crosses (a stem and its dot span x - 2 to x + 5); the pointed dot always
+        // counts, since its bubble is wider than its stem.
+        const auto clip = g.getClipBounds().toFloat();
         for (const auto& note : owner.visibleNotes())
         {
-            if (!owner.isActivePartNote(note.identity)) continue;
             const float x = xOf(note.value);
+            if ((x + 5 < clip.getX() || x - 2 > clip.getRight()) && !(shown.isValid() && note.identity == shown)) continue;
+            if (!owner.isActivePartNote(note.identity)) continue;
             const float height = (getHeight() - 12.0f) * note.value.velocity / 127.0f;
             const auto selected = owner.isSelected(note.identity);
             const float alpha = owner.session.notePlays(note.identity) ? 1.0f : 0.35f;
@@ -2168,11 +2180,9 @@ juce::Colour PianoRoll::noteColour(const juce::ValueTree& note) const
 }
 juce::Colour PianoRoll::partTrackColour() const
 {
-    const auto selected = session.selectedPart();
-    for (const auto& part : session.parts())
-        if (part.identity == selected)
-            return session.trackColour(session.trackIdentity(part.track));
-    return defaultTrackColour;
+    // The part's own track (its parent tree), not a scan of every part: this is asked per painted note.
+    const auto track = session.selectedPart().getParent();
+    return track.isValid() ? session.trackColour(track) : defaultTrackColour;
 }
 bool PianoRoll::isActivePartNote(const juce::ValueTree& note) const
 {
