@@ -141,7 +141,7 @@ struct UIPerformanceChecks
     }
 
     // The arrangement with every track fitted and zoomed in 4x, scrolled sideways in 40-px steps (the first call
-    // fits and zooms): each step's paint time and x, slowest last.
+    // fits and zooms): each step's time (the move and its paint) and x, slowest last.
     static std::vector<std::pair<double, int>> scrollSideways(MainComponent& main, juce::Rectangle<int> arrangement)
     {
         auto& view = main.arrangement.viewport;
@@ -155,8 +155,9 @@ struct UIPerformanceChecks
         std::vector<std::pair<double, int>> steps;
         for (int x = 0; x <= end; x += 40)
         {
-            view.setViewPosition(x, y);
+            // The scroll itself (the view's own layout on the move) and the repaint it asks for.
             const auto start = juce::Time::getMillisecondCounterHiRes();
+            view.setViewPosition(x, y);
             paintArea(main, arrangement);
             steps.emplace_back(juce::Time::getMillisecondCounterHiRes() - start, x);
         }

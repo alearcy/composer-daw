@@ -801,9 +801,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         return std::max(20, headerLayout(width, height, headerKind(role, folder)).nameRight - 6);
     }
-    void updateControls()
+    // `contentChanged` false (a scroll) only moves the sticky controls: what they show is read on the refreshes that
+    // follow a change, and reading every header again on each scroll step cost a sixth of the step.
+    void updateControls(bool contentChanged = true)
     {
-        updateHeaderColumns();
+        if (contentChanged) updateHeaderColumns();
         const int count = owner.session.trackNames().size();
         bool changed = static_cast<int>(controls.size()) != count;
         for (int i = 0; !changed && i < count; ++i) changed = controls[i]->target != owner.session.trackIdentity(i);
@@ -829,7 +831,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 const int indent = rows[static_cast<size_t>(row)].depth * indentStep;
                 controls[i]->setBounds(owner.viewport.getViewPositionX() + indent, top(row), labelWidth - keybedWidthFor(i) - indent, height(row));
             }
-            controls[i]->refresh();
+            if (contentChanged || changed) controls[i]->refresh();
         }
         // D59.2: one grid of pinned macros in each open macro lane's header.
         juce::StringArray lanesShown;
@@ -6848,7 +6850,7 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
     {
         // D105: a scroll near the axis window's edge moves the window (layoutAxis does nothing otherwise).
         if (!layingAxis && timeline->getWidth() >= Timeline::axisWindow) layoutAxis(horizontalView());
-        timeline->updateControls();
+        timeline->updateControls(false);
         timeline->repaint();
         updateFitButtons();
     };
@@ -8880,18 +8882,24 @@ void Arrangement::zoomTracks(bool in, std::optional<int> anchorY)
     refresh();
     viewport.setViewPosition(viewport.getViewPositionX(), std::max(0, juce::roundToInt(content * ratio) + header - anchor));
 }
-juce::ValueTree Arrangement::trackWithId(const juce::String& id) const
+std::map<juce::String, juce::ValueTree> Arrangement::tracksById() const
 {
-    for (int i = 0; i < session.trackNames().size(); ++i)
-        if (const auto track = session.trackIdentity(i); track[tracktion::IDs::id].toString() == id) return track;
-    return {};
+    std::map<juce::String, juce::ValueTree> tracks;
+    for (int i = 0, count = session.trackNames().size(); i < count; ++i)
+    {
+        const auto track = session.trackIdentity(i);
+        tracks.emplace(track[tracktion::IDs::id].toString(), track);
+    }
+    return tracks;
 }
 Arrangement::Fit Arrangement::fitState(bool width, const std::vector<juce::String>& tracks) const
 {
     if (width) return { timeline->scale, horizontalView(), viewport.getMaximumVisibleWidth(), {} };
     Fit fit { 0, static_cast<double>(viewport.getViewPositionY()), viewport.getMaximumVisibleHeight(), {} };
+    if (tracks.empty()) return fit;
+    const auto byId = tracksById();
     for (const auto& id : tracks)
-        if (const auto track = trackWithId(id); track.isValid()) fit.heights.emplace_back(id, session.trackHeight(track));
+        if (const auto found = byId.find(id); found != byId.end()) fit.heights.emplace_back(id, session.trackHeight(found->second));
     return fit;
 }
 bool Arrangement::restoreFit(int id)
@@ -8907,8 +8915,9 @@ bool Arrangement::restoreFit(int id)
     {
         fits.afterHeight.active = false;
         std::vector<std::pair<juce::ValueTree, int>> heights;
+        const auto byId = tracksById();
         for (const auto& [track, height] : fits.beforeHeight.heights)
-            if (const auto tree = trackWithId(track); tree.isValid()) heights.emplace_back(tree, height);
+            if (const auto found = byId.find(track); found != byId.end()) heights.emplace_back(found->second, height);
         apply(session.setTrackHeights(heights));
         refresh();
         viewport.setViewPosition(viewport.getViewPositionX(), static_cast<int>(fits.beforeHeight.view));

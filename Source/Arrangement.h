@@ -293,7 +293,8 @@ private:
     void cutParts(std::vector<juce::ValueTree> parts, std::vector<double> beats);
     using Fit = ProjectSession::ArrangementFit;
     Fit fitState(bool width, const std::vector<juce::String>& tracks = {}) const;
-    juce::ValueTree trackWithId(const juce::String&) const;
+    // Every channel track by its id, read once for a whole fit (a fit holds every fitted track's id).
+    std::map<juce::String, juce::ValueTree> tracksById() const;
     std::vector<int> fitHeightRows() const;
     void setScale(double pixelsPerBeat, double view);
     // D105: sizes the axis window around `view` (whole-arrangement pixels) and scrolls to it.
