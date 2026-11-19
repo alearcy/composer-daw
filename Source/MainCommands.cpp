@@ -1367,6 +1367,35 @@ void MainComponent::initialiseCommands()
     add(command::resetPartGain, "Reset Part Gain", "Arrangement", "Return the selected audio parts to 0 dB", {},
         [this, fades] { fades(session.resetAudioPartGain(session.selectedArrangementParts())); },
         [this, audioEditable] { return audioEditable() && session.canResetAudioPartGain(session.selectedArrangementParts()); });
+    // D77: gain-trim curves. No default keystrokes.
+    add(command::showGainLines, "Show Gain Lines", "Arrangement", "Draw and edit each audio part's gain curve over its waveform; again hides the lines", {},
+        [this]
+        {
+            arrangement.setShowGainLines(!session.showGainLines());
+            if (session.showGainLines())
+                showStatus(juce::String::fromUTF8("Arrangement gain lines shown · Draw adds a point, Shift-click selects several, Delete removes them; drag a line without points to change the part gain"));
+            refresh();
+        });
+    add(command::showEditorGainLines, "Show Gain Lines in Audio Editor", "Arrangement",
+        "Draw and edit the gain curves in the audio editor's lanes only; again hides them there", {},
+        [this]
+        {
+            session.setShowEditorGainLines(!session.showEditorGainLines());
+            if (session.showEditorGainLines())
+                showStatus(juce::String::fromUTF8("Audio editor gain lines shown · Cmd-click adds a point, drag to select several, Delete removes them"));
+            refresh();
+        });
+    add(command::partGain, juce::String::fromUTF8("Part Gain…"), "Arrangement", "Set the gain of the selected audio parts, moving them all by the same amount", {},
+        [this] { arrangement.showPartGain(); },
+        [this, audioEditable]
+        {
+            if (!audioEditable() || arrangement.audioProcessOpen()) return false;
+            const auto parts = session.selectedArrangementParts();
+            return std::any_of(parts.begin(), parts.end(), [this](const auto& p) { return session.canEditGainCurve(p) && !session.isAudioTakePart(p); });
+        });
+    add(command::resetGainCurve, "Reset Gain Curve", "Arrangement", "Remove every gain point of the selected audio parts; their part gain stays", {},
+        [this, fades] { fades(session.resetGainCurves(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canResetGainCurve(session.selectedArrangementParts()); });
     add(command::stripSilence, juce::String::fromUTF8("Strip Silence…"), "Arrangement",
         "Split the selected audio parts into their sounding pieces and remove the silence between them", {},
         [this] { afterAraRender("Strip Silence", "Strip Silence measures the audio file.", "opens Strip Silence", [this] { arrangement.showStripSilence(); }); },

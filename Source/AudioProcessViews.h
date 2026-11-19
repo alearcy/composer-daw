@@ -453,4 +453,109 @@ private:
         if (onApply) onApply(planned, settings.fadeIn, settings.fadeOut);
     }
 };
+
+// D77 board 3: Part Gain…, hung from the first selected audio part. One value slider on the gain line's scale (0 dB at
+// 70 % of the travel, +24 dB at its end, silence at its start) shows the first part's gain; moving it moves every
+// part by the same amount (their relative levels stay) and applies live, one undo step per drag (a typed value or a
+// wheel step is one too). No buttons: Escape or a click outside closes.
+class PartGainView final : public juce::Component
+{
+public:
+    struct Part { juce::ValueTree identity; juce::String name; double db = 0; };
+    // gains: the new gain of each part; continuing: the change joins the drag's undo step.
+    std::function<void(std::vector<std::pair<juce::ValueTree, double>> gains, bool continuing)> onChange;
+
+    explicit PartGainView(std::vector<Part> p) : parts(std::move(p))
+    {
+        const auto first = parts.empty() ? 0.0 : parts.front().db;
+        gain.setNormalisableRange(juce::NormalisableRange<double>(gainCurve::silentDb, gainCurve::maximumDb,
+            [](double, double, double position) { return gainCurve::dbOf(position); },
+            [](double, double, double db) { return gainCurve::positionOf(db); }));
+        style::makeValueSlider(gain, 0.0, true);
+        gain.setTextBoxStyle(juce::Slider::TextBoxRight, false, 58, 22);
+        gain.setTitle("Gain");
+        gain.textFromValueFunction = [](double db) { return ProjectSession::gainText(db); };
+        gain.valueFromTextFunction = [](const juce::String& text)
+        {
+            const auto plain = text.replace(juce::String::fromUTF8("−"), "-").upToFirstOccurrenceOf("dB", false, true).trim();
+            return plain.containsIgnoreCase("inf") ? gainCurve::silentDb : plain.retainCharacters("-+0123456789.").getDoubleValue();
+        };
+        gain.setValue(first, juce::dontSendNotification);
+        gain.onDragStart = [this] { dragging = true; continuing = false; };
+        gain.onDragEnd = [this] { dragging = false; continuing = false; };
+        gain.onValueChange = [this] { changed(); };
+        addAndMakeVisible(gain);
+        setWantsKeyboardFocus(true);
+        setSize(268, 92 + 16 * static_cast<int>(std::min<size_t>(parts.size(), 6)) + (parts.size() > 1 ? 18 : 0));
+    }
+    juce::Slider& slider() { return gain; }
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::escapeKey || key == juce::KeyPress::returnKey)
+        {
+            if (auto* box = findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+            return true;
+        }
+        return false;
+    }
+    void resized() override { gain.setBounds(pad, pad + 40, getWidth() - pad * 2, 22); }
+    void paint(juce::Graphics& g) override
+    {
+        auto area = getLocalBounds().reduced(pad);
+        auto title = area.removeFromTop(16);
+        g.setColour(palette::text);
+        g.setFont(style::font(13.0f).boldened());
+        const auto width = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), "Part Gain")) + 2;
+        g.drawText("Part Gain", title.removeFromLeft(width), juce::Justification::centredLeft, false);
+        if (parts.size() > 1)
+        {
+            g.setColour(palette::secondary);
+            g.setFont(style::font(11.0f));
+            g.drawText(juce::String::fromUTF8("  · ") + juce::String(static_cast<int>(parts.size())) + " audio parts", title, juce::Justification::centredLeft, false);
+        }
+        g.setColour(palette::secondary);
+        g.setFont(style::font(11.0f));
+        g.drawText("Gain", area.removeFromTop(24).withTrimmedTop(8), juce::Justification::centredLeft, false);
+        area.removeFromTop(30);
+        g.setColour(palette::divider);
+        g.fillRect(area.removeFromTop(1));
+        area.removeFromTop(6);
+        g.setFont(style::font(11.0f));
+        if (parts.size() > 1)
+        {
+            g.setColour(palette::secondary);
+            g.drawText("Every part moves by " + ProjectSession::gainText(delta()), area.removeFromTop(16), juce::Justification::centredLeft, false);
+            area.removeFromTop(2);
+        }
+        for (size_t i = 0; i < std::min<size_t>(parts.size(), 6); ++i)
+        {
+            auto line = area.removeFromTop(16);
+            g.setColour(palette::text);
+            g.drawText(parts[i].name, line.removeFromLeft(line.getWidth() / 2), juce::Justification::centredLeft, true);
+            g.setColour(palette::secondary);
+            g.drawText(ProjectSession::gainText(parts[i].db) + juce::String::fromUTF8(" → ") + ProjectSession::gainText(target(parts[i].db)),
+                       line, juce::Justification::centredRight, false);
+        }
+    }
+
+private:
+    static constexpr int pad = 12;
+    std::vector<Part> parts;
+    juce::Slider gain;
+    bool dragging = false, continuing = false;
+    double delta() const { return parts.empty() ? 0.0 : gain.getValue() - parts.front().db; }
+    double target(double from) const
+    {
+        if (gain.getValue() <= audioAnalysis::minimumGain) return audioAnalysis::minimumGain;
+        return juce::jlimit(audioAnalysis::minimumGain, audioAnalysis::maximumGain, from + delta());
+    }
+    void changed()
+    {
+        std::vector<std::pair<juce::ValueTree, double>> gains;
+        for (const auto& part : parts) gains.emplace_back(part.identity, target(part.db));
+        if (onChange) onChange(std::move(gains), continuing);
+        continuing = dragging;
+        repaint();
+    }
+};
 }

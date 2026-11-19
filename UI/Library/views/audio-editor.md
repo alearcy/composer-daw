@@ -62,6 +62,17 @@ Quantise audio to the grid by warping or slicing at its transients, and edit tra
   has nothing to play (its copy missing). A marker edit never dims it: the waveform redraws through the new map at
   once while the previous copy keeps playing until the new one is ready.
 
+- **Gain line** (D77, board 4 of [D77](https://claude.ai/artifact/N8Nar147QgKg46vieC4Hup), `snapshots/gain-editor.png`):
+  while Show Gain Lines is on (a "Gain lines" [text button](../components/text-button.md), 92 × 22, `peacock` while
+  on, at the foot of each lane's label column, left-aligned with Guide — composer, 2026-11-19; registry **Show Gain Lines
+  in Audio Editor**, its own document view state `composerShowEditorGainLines`, independent of the arrangement's), every lane shows its part's gain line as the arrangement draws it (see [arrangement](arrangement.md#gain-lines-d77)),
+  with "0 dB" in 10-px `secondary` at the right end of the dashed 0 dB level; the waveform is scaled by the curve. The
+  lane runs in seconds (key `ProjectSession::gainLaneSecondsKey`). Select near the line or a point edits it (D61
+  gestures); **Cmd-click** adds a point, **Alt-click** on a point removes it; a part without points drags its part
+  gain. Select on empty waveform drags a marquee over the lane's points (Shift or Cmd adds); Delete removes the
+  selected gain points; Escape cancels a drag. Pressed before the threshold pair. With the lines hidden the lane
+  keeps only its D73 gestures (the waveform is still drawn through the curve).
+
 ## Behaviour
 - Shown in the Editor tab while the active arrangement part is a plain audio part and no MIDI part is selected;
   double-click on the part, Return (Open part) or Toggle editor opens it. Its lanes are the selected plain audio

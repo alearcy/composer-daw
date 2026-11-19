@@ -42,6 +42,14 @@ in the arrangement instead of a CallOutBox, so it updates at the timer rate whil
 being written, Cancel import. `RefusedFilesView` is the content of a CallOutBox: warning glyph, "N files were
 not imported", FILE and REASON rows, the primary OK (Return or Escape closes).
 
+## Part Gain (D77, `Source/AudioProcessViews.h` `PartGainView`)
+Board 3 of [D77](https://claude.ai/artifact/N8Nar147QgKg46vieC4Hup); snapshot `part-gain-callout.png`. 268 wide, hung from
+the first selected audio part: bold "Part Gain" with "· N audio parts", the "Gain" caption and one bipolar
+[value slider](fader.md#value-slider) on the gain line's scale (−∞ … +24 dB, 0 dB at 70 % of the travel; 58-px value
+text, "+4.5 dB", "−∞ dB"), a divider, "Every part moves by +2.5 dB" with several parts, and up to six rows "name ·
++2.0 dB → +4.5 dB". It shows the first part's gain and moves every part by the same amount, **live**: one undo step per
+drag (a typed value or wheel step is one). No buttons; Escape, Return or a click outside closes.
+
 ## Normalise and Strip Silence (D72, `Source/AudioProcessViews.h`)
 Approved boards 2 and 3 of [D72](https://claude.ai/artifact/WVbhEKQzLmSgenbcg1M35P); snapshots
 `normalise-analysing.png`, `normalise-callout.png`, `strip-silence-callout.png`. Both hang from the first selected

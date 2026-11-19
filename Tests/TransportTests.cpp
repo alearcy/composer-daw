@@ -44,6 +44,7 @@ void checkAudioQuantisePlayback();
 void checkStretchModePlayback();
 int checkAraPlayback();
 void checkAudioProcessPlayback();
+void checkGainCurvePlayback();
 void checkPlaybackStartup();
 #include "TapTempoChecks.h"
 #include "ConductorChecks.h"
@@ -491,6 +492,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--audio-process")
         {
             checkAudioProcessPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--gain-curve")
+        {
+            checkGainCurvePlayback();
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--track-kinds")

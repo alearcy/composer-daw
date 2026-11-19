@@ -191,6 +191,34 @@ Snapshots: `snapshots/audio-reverse.png`, `audio-gain-badges.png`, `strip-silenc
   after Reset Stretch, registry commands with their live bindings (none by default); Reset Part Gain is disabled
   unless a selected audio part has a gain.
 
+## Gain lines (D77)
+Approved boards: [D77 Gain-Trim Automation](https://claude.ai/artifact/N8Nar147QgKg46vieC4Hup), boards 1–3. Snapshots:
+`snapshots/gain-lines.png`, `gain-drag.png`, `part-gain-callout.png` (the call-out: [callout](../components/callout.md)).
+- **Show Gain Lines** (registry, View menu ticked, the tool row's `gainLine` [tool button](../components/tool-button.md)
+  right after Paint, lit `accent` while on, `snapshots/gain-tool-row.png` (composer, 2026-11-19); the arrangement only —
+  the audio editor has its own, Show Gain Lines in Audio Editor; document view state, off in a new document; turning it on puts the gestures in the status row) draws one line over every audio part's waveform area
+  (`previewBounds`): the total level, part gain plus curve, on the gain line's scale (`gainCurve::positionOf`: 0 dB at
+  70 % of the band, +24 dB at its top, silence at its bottom), 1.5-px `capLight`, sampled every 2 px through the part's
+  stretch, warp and reverse, so the drawing is what plays. A dashed 1-px `text` 28 % line (3 on, 3 off) marks 0 dB.
+- **Points**: 8-px circles, `canvas` fill with a 1.5-px `capLight` ring; selected `selection` (oxblood) fill; doomed
+  (Erase, Paint) `danger`. A bent segment shows its 6-px hollow bend handle (`capLight` 75 %). A part without points
+  shows a flat line at its part gain.
+- **Waveform**: each column is scaled by the curve at its original-file second (on top of D72's part gain and the
+  waveform zoom), live during a drag.
+- **Gestures** (only while the lines are shown; the name row, trim edges, fade handles and Scissors keep their part
+  gestures): Draw, Paint, Erase and Shape act anywhere on the waveform area; Select within 6 px of the line, a point or
+  a bend handle — D61's editing (`automationLane::Editor`, key `ProjectSession::gainLaneKey`, part-local beats).
+  Select on the flat line of a part without points drags its part gain (⇧ fine, one undo step, the D72 badge
+  follows). Double-click a point types its level ("−6 dB", "-inf") and position. Shift- or Cmd-click adds a point to
+  the selection; Delete (the key or the registry's Delete selection) removes the selected points before any part.
+- **Readouts** (the D70 fade chip, `peacock`): "−14.5 dB · 3.2.240" beside a dragged point, "Part gain +4.5 dB" over the
+  flat line's drag. While a point moves, the line before the drag stays dashed (`capLight` 50 %, 4 on, 3 off).
+- **Missing part**: the line greyed (`disabled`) and dashed, edits refused with "Relink the file to edit its gain
+  curve." An ARA part refuses with "Render the part's ARA edits to audio before drawing its gain." MIDI parts have no
+  line.
+- The audio part menu adds **Part Gain…** and **Reset Gain Curve** after Reset Part Gain, registry commands with live
+  bindings (none by default).
+
 ## ARA parts (D87)
 Approved board 1 and 4 of [ARA Support (D87)](https://claude.ai/artifact/348XW3KKYWjvwpLsSwXPtH). Snapshot:
 `snapshots/ara-parts.png`. The editor is the [ARA editor](ara-editor.md).

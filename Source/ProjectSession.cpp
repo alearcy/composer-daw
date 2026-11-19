@@ -10,6 +10,7 @@
 #include "MidiChaseState.h"
 #include "CountIn.h"
 #include "StereoWidthPlugin.h"
+#include "PartGainPlugin.h"
 #include "ChannelMutePlugin.h"
 #include "ParameterAction.h"
 #include "RackModulatorNodes.h"
@@ -183,6 +184,8 @@ struct EditorBehaviour : te::EngineBehaviour
             return new inputTrim::InputTrimPlugin(std::move(info));
         if (type == stereoWidth::xmlTypeName)
             return new stereoWidth::StereoWidthPlugin(std::move(info));
+        if (type == partGain::xmlTypeName)
+            return new partGain::PartGainPlugin(std::move(info));
         if (type == channelMute::xmlTypeName)
             return new channelMute::ChannelMutePlugin(std::move(info));
         if (type == masterMono::xmlTypeName)
@@ -851,6 +854,7 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
     { if (onPluginQuarantined) onPluginQuarantined(entry.name + " is quarantined: " + entry.reason.toLowerCase() + ". Its slots keep their settings."); };
     if (quarantine->adoptedAtLaunch()) markStartupLoad({});
     morphFollower.startTimerHz(20);
+    gainStageFollower.startTimerHz(20);
     // The click level is an application setting kept by the engine's property storage, so a new
     // session starts where the composer left it.
     metronomeGain = juce::jlimit(0.2f, 1.0f, static_cast<float>(static_cast<double>(
@@ -2154,6 +2158,8 @@ void ProjectSession::restoreDocumentViewState()
                   edit->state.getProperty("composerRollRowHeight", defaults.rollRowHeight) });
     // D05 refinement: a document without the attribute opens at ×1.
     setWaveformZoom(edit->state.getProperty("composerWaveformZoom", 1.0));
+    showGainLinesState = edit->state.getProperty("composerShowGainLines", false);
+    showEditorGainLinesState = edit->state.getProperty("composerShowEditorGainLines", false);
     auto& fits = arrangementFitsState;
     ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) *fitSlots[i] = fitFromText(edit->state[fitProperties[i]].toString());
@@ -6271,6 +6277,8 @@ bool ProjectSession::redo()
 }
 bool ProjectSession::canUndo() const { return edit->getUndoManager().canUndo(); }
 bool ProjectSession::canRedo() const { return edit->getUndoManager().canRedo(); }
+juce::String ProjectSession::undoDescription() const { return edit->getUndoManager().getUndoDescription(); }
+juce::String ProjectSession::redoDescription() const { return edit->getUndoManager().getRedoDescription(); }
 
 juce::Result ProjectSession::save(const juce::File& file)
 {
@@ -6298,6 +6306,8 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerRollZoom", viewZoomState.rollPixelsPerQuarter, nullptr);
     edit->state.setProperty("composerRollRowHeight", viewZoomState.rollRowHeight, nullptr);
     edit->state.setProperty("composerWaveformZoom", waveformZoomState, nullptr);
+    edit->state.setProperty("composerShowGainLines", showGainLinesState, nullptr);
+    edit->state.setProperty("composerShowEditorGainLines", showEditorGainLinesState, nullptr);
     const auto& fits = arrangementFitsState;
     const ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) edit->state.setProperty(fitProperties[i], fitText(*fitSlots[i]), nullptr);

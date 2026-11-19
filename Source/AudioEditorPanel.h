@@ -2,6 +2,7 @@
 #include "ComposerTheme.h"
 #include "ProjectSession.h"
 #include "WaveformDrawing.h"
+#include "AutomationLane.h"
 #include <set>
 
 namespace composer
@@ -38,7 +39,7 @@ public:
     bool canSliceAtMarkers() const;
     void sliceAtMarkers();
     bool hasMarkers() const { return !marks().empty(); }
-    bool hasSelection() const { return !selectedTransients.empty() || !selectedMarkers.empty(); }
+    bool hasSelection() const { return !selectedTransients.empty() || !selectedMarkers.empty() || gainEditor.hasSelection(); }
     void deleteSelection();
     void toggleGuide(const juce::ValueTree& part);
     void cancelPreview();
@@ -48,6 +49,8 @@ public:
     std::function<void()> onDeleteKey;
     // D75: the Stretch section's Mode menu (the part menu's Stretch Mode rows, bound to the registry).
     std::function<juce::PopupMenu()> stretchModeMenu;
+    // D77: the lanes' Gain lines toggle runs the registry's Show Gain Lines in Audio Editor (the editor's own).
+    std::function<void()> onToggleGainLines;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -63,6 +66,7 @@ public:
 
 private:
     friend struct AudioQuantiseUIChecks;
+    friend struct GainCurveUIChecks;
     friend struct StretchModeUIChecks;
     struct Drawer;
     struct Lane
@@ -159,5 +163,18 @@ private:
     bool wasDetecting = false;
     double playheadSeconds = 0; // where the playhead is drawn; the timer moves it
     std::unique_ptr<Drawer> drawer;
+    // D77: every lane shows its part's gain line, edited as the arrangement's (the lane runs in seconds). Select
+    // near the line or a point; Cmd-click adds a point, Alt-click on a point removes it; a part without points drags
+    // its part gain.
+    automationLane::Editor gainEditor;
+    std::vector<std::unique_ptr<juce::TextButton>> gainButtons; // D77: one per lane, under Guide at the label column's foot
+    struct GainDrag { size_t lane = 0; double startDb = 0, db = 0; float downY = 0; bool moved = false; };
+    std::optional<GainDrag> gainDrag;
+    juce::Rectangle<int> laneBody(size_t lane) const { return laneBounds(lane).withTrimmedTop(handleHeight).withTrimmedBottom(1); }
+    automationLane::Editor::Context gainContext(size_t lane) const;
+    std::function<double(double)> gainPositionAt(const Lane&) const; // edit seconds → the line's position
+    std::function<float(double)> gainScale(const Lane&) const;        // original-file seconds → relative gain
+    void paintGainLine(juce::Graphics&, size_t lane, juce::Rectangle<int> body) const;
+    bool pressGain(size_t lane, const juce::MouseEvent&);
 };
 }

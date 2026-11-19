@@ -836,7 +836,9 @@ juce::Result ProjectSession::setAutomationEdits(const std::vector<AutomationEdit
         const juce::ScopedValueSetter<bool> batch(automationBatch, true);
         for (const auto& change : edits)
         {
-            const auto result = change.part.isValid() ? setRegionAutomationPoints(change.part, change.key, change.points, undoName)
+            const bool gain = change.key == gainLaneKey || change.key == gainLaneSecondsKey; // D77: a part's gain line
+            const auto result = gain ? setGainLanePoints(change.part, change.points, undoName, change.key == gainLaneSecondsKey)
+                              : change.part.isValid() ? setRegionAutomationPoints(change.part, change.key, change.points, undoName)
                                                       : setAutomationPoints(change.track, change.key, change.points, undoName);
             if (result.failed())
             {
@@ -891,9 +893,17 @@ juce::Result ProjectSession::resetAutomation(const juce::ValueTree& identity, co
     return juce::Result::ok();
 }
 
+juce::String ProjectSession::gainText(double db)
+{
+    if (db <= gainCurve::silentDb) return juce::String::fromUTF8("\xe2\x88\x92\xe2\x88\x9e dB");
+    const auto rounded = std::round(db * 10.0) / 10.0;
+    return (rounded > 0 ? "+" : rounded < 0 ? juce::String::fromUTF8("\xe2\x88\x92") : juce::String()) + juce::String(std::abs(rounded), 1) + " dB";
+}
+
 juce::String ProjectSession::automationValueText(const juce::ValueTree& identity, const juce::String& key, double normalised) const
 {
     if (key == muteKey) return normalised >= 0.5 ? "on" : "off";
+    if (key == gainLaneKey || key == gainLaneSecondsKey) return gainText(gainCurve::dbOf(normalised)); // D77: the gain line's total level
     auto* parameter = automationParameter(identity, key);
     if (parameter == nullptr)
     {
@@ -911,6 +921,14 @@ std::optional<double> ProjectSession::automationValueFromText(const juce::ValueT
 {
     const auto trimmed = text.trim();
     if (trimmed.isEmpty()) return {};
+    if (key == gainLaneKey || key == gainLaneSecondsKey)
+    {
+        // D77: "-6", "-6 dB", "−6.0 dB"; "-inf" is silence.
+        const auto plain = trimmed.replace(juce::String::fromUTF8("\xe2\x88\x92"), "-").upToFirstOccurrenceOf("dB", false, true).trim();
+        if (plain.containsIgnoreCase("inf")) return 0.0;
+        if (!plain.containsOnly("+-.0123456789")) return {};
+        return gainCurve::positionOf(plain.getDoubleValue());
+    }
     if (key == muteKey)
     {
         if (trimmed.equalsIgnoreCase("on") || trimmed == "1") return 1.0;

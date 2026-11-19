@@ -183,7 +183,12 @@ enum ID
     projectStretchModePolyphonic, projectStretchModeRhythmic, projectStretchModeLight, projectStretchModeTape,
     // D76 audio takes: the take lane pressed last (solo, gain), the selected parts' take group, the comp cut
     // pressed or hovered last on a part.
-    takeSolo, takeResetGain, takeUnlink, compCrossfadeEqualPower, compCrossfadeEqualGain
+    takeSolo, takeResetGain, takeUnlink, compCrossfadeEqualPower, compCrossfadeEqualGain,
+    // D77 gain-trim curves: the arrangement's gain lines, the Part Gain call-out and Reset Gain Curve. The audio part
+    // menu dispatches partGain and resetGainCurve as a range: keep them contiguous.
+    showGainLines, partGain, resetGainCurve,
+    // D77 feedback: the audio editor shows its gain lines on its own.
+    showEditorGainLines
 };
 }
 

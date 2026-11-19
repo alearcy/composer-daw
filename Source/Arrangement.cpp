@@ -1257,6 +1257,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     struct TakeSlip { juce::ValueTree part; int row = -1, take = 0; double downBeat = 0, beats = 0; bool snapped = false; };
     std::optional<TakeSlip> takeSlip;
     automationLane::Editor automationEditor;
+    // D77: the flat gain line's drag (a part without points): the part gain follows, one undo step.
+    struct GainDrag { juce::ValueTree part; double startDb = 0, db = 0; float downY = 0; juce::Rectangle<float> band; bool moved = false; };
+    std::optional<GainDrag> gainDrag;
     juce::ValueTree resizingLaneTrack;
     juce::String resizingLaneKey;
     juce::ValueTree resizingTakeTrack;
@@ -1335,6 +1338,228 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         return result;
     }
+    // ---- D77 gain lines -------------------------------------------------------------------------------------
+    // The gain line's band on an audio part: its waveform area under the name row.
+    automationLane::Frame gainFrame(const PartInfo& part) const
+    {
+        return { previewBounds(bounds(part)), xOfBeatExact(part.start), scale };
+    }
+    automationLane::Editor::Context gainContext(const PartInfo& part) const
+    {
+        automationLane::Editor::Context context;
+        context.track = owner.session.trackIdentity(part.track);
+        context.key = ProjectSession::gainLaneKey;
+        regionFrame(context, part);
+        context.frame = gainFrame(part);
+        std::tie(context.period, context.periodName) = automationLane::shapePeriod(owner.session, part.start, scale);
+        // A marquee stays on the part it starts on.
+        context.lanesIn = [this, part](juce::Rectangle<float>) { return std::vector<automationLane::Editor::Context> { gainContext(part) }; };
+        return context;
+    }
+    bool gainPointsSelected() const
+    {
+        const auto& picked = automationEditor.selection();
+        return std::any_of(picked.begin(), picked.end(), [](const auto& lane) { return lane.key == ProjectSession::gainLaneKey && !lane.indices.empty(); });
+    }
+    bool editingGain(const PartInfo& part) const
+    {
+        return automationEditor.editing(owner.session.trackIdentity(part.track), ProjectSession::gainLaneKey, part.identity);
+    }
+    // The line's position (0…1) at an arrangement beat. Exact (through the part's stretch, warp and reverse) from the
+    // stored points; the editor's working copy while a gesture runs.
+    std::function<double(double)> gainPositionAt(const PartInfo& part, bool stored = false) const
+    {
+        const auto gain = owner.session.partGainDb(part.identity);
+        if (!stored && editingGain(part))
+        {
+            const auto lane = automationEditor.pointsFor(owner.session, owner.session.trackIdentity(part.track), ProjectSession::gainLaneKey, part.identity);
+            if (!lane.empty())
+                return [lane, start = part.start](double beat) { return automationLane::valueAt(lane, beat - start, false); };
+        }
+        const auto points = owner.session.gainCurvePoints(part.identity);
+        const auto mapping = owner.session.gainCurveMapping(part.identity);
+        if (points.empty() || !mapping) return [level = gainCurve::positionOf(gain)](double) { return level; };
+        return [points, gain, map = *mapping, &session = owner.session](double beat)
+        { return gainCurve::positionAt(points, gain, map.anchorOf(session.secondsAtBeat(beat))); };
+    }
+    // The waveform's scale by the curve at an original-file second (relative to the part gain); empty without points.
+    std::pair<std::function<float(double)>, std::uint64_t> gainScale(const PartInfo& part) const
+    {
+        const auto points = owner.session.gainCurvePoints(part.identity);
+        if (points.empty() && !editingGain(part)) return {};
+        const auto mapping = owner.session.gainCurveMapping(part.identity);
+        if (!mapping) return {};
+        const auto gain = owner.session.partGainDb(part.identity);
+        const auto at = gainPositionAt(part);
+        std::uint64_t key = 1469598103934665603ull;
+        const auto mix = [&key](double value) { key = (key ^ std::hash<double> {}(value)) * 1099511628211ull; };
+        mix(gain);
+        if (editingGain(part))
+            for (const auto& p : automationEditor.pointsFor(owner.session, owner.session.trackIdentity(part.track), ProjectSession::gainLaneKey, part.identity))
+            { mix(p.beat); mix(p.value); mix(p.curve); }
+        else
+            for (const auto& p : points) { mix(p.time); mix(p.db); mix(p.bend); }
+        mix(mapping->origin);
+        return { [at, map = *mapping, gain, &session = owner.session](double source)
+                 {
+                     const auto total = gainCurve::dbOf(at(session.beatAtSeconds(map.editOf(source))));
+                     return static_cast<float>(gainCurve::gainOf(total) / gainCurve::gainOf(gain));
+                 }, key };
+    }
+    // Paints the line over an audio part: the dashed 0 dB level, the total as it plays, the points (selected in oxblood),
+    // the bend handles and, while a point or the flat line is dragged, its readout.
+    void paintGainLine(juce::Graphics& g, const PartInfo& part, juce::Rectangle<float> rect)
+    {
+        const auto frame = gainFrame(part);
+        const auto band = frame.band;
+        if (band.getHeight() < 8 || rect.getWidth() < 4) return;
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(rect.toNearestInt());
+        const bool live = owner.session.canEditGainCurve(part.identity);
+        const auto zeroY = frame.y(gainCurve::unityPosition);
+        {
+            juce::Path zero;
+            zero.startNewSubPath(rect.getX(), zeroY);
+            zero.lineTo(rect.getRight(), zeroY);
+            const float dashes[] { 3.0f, 3.0f };
+            juce::Path dashed;
+            juce::PathStrokeType(1.0f).createDashedStroke(dashed, zero, dashes, 2);
+            g.setColour(palette::text.withAlpha(0.28f));
+            g.fillPath(dashed);
+        }
+        const auto at = gainPositionAt(part);
+        const auto clip = g.getClipBounds().toFloat().getIntersection(rect);
+        const auto trace = [&](const std::function<double(double)>& position)
+        {
+            juce::Path path;
+            for (float x = clip.getX(); ; x += 2.0f)
+            {
+                const auto px = std::min(x, clip.getRight());
+                const auto y = frame.y(position(beatOfX(px)));
+                if (x == clip.getX()) path.startNewSubPath(px, y); else path.lineTo(px, y);
+                if (px >= clip.getRight()) break;
+            }
+            return path;
+        };
+        // Board 2: while a point moves, the line before the drag stays dashed until release.
+        if (automationEditor.active() && editingGain(part))
+        {
+            const float dashes[] { 4.0f, 3.0f };
+            juce::Path dashed;
+            juce::PathStrokeType(1.0f).createDashedStroke(dashed, trace(gainPositionAt(part, true)), dashes, 2);
+            g.setColour(style::colours::capLight.withAlpha(0.5f));
+            g.fillPath(dashed);
+        }
+        const auto line = trace(at);
+        g.setColour(live ? style::colours::capLight : palette::disabled);
+        if (live) g.strokePath(line, juce::PathStrokeType(1.5f));
+        else
+        {
+            const float dashes[] { 4.0f, 3.0f };
+            juce::Path dashed;
+            juce::PathStrokeType(1.5f).createDashedStroke(dashed, line, dashes, 2);
+            g.fillPath(dashed);
+        }
+        const auto track = owner.session.trackIdentity(part.track);
+        const auto lane = automationEditor.pointsFor(owner.session, track, ProjectSession::gainLaneKey, part.identity);
+        const auto selected = automationEditor.selectionFor(track, ProjectSession::gainLaneKey, part.identity);
+        const auto doomed = automationEditor.doomedFor(track, ProjectSession::gainLaneKey, part.identity);
+        for (size_t i = 0; i + 1 < lane.size(); ++i)
+            if (automationLane::bendable(lane, i) && std::abs(lane[i].curve) > 1.0e-6)
+            {
+                const auto handle = automationLane::bendHandle(lane, i, frame);
+                g.setColour(style::colours::capLight.withAlpha(0.75f));
+                g.drawEllipse(juce::Rectangle<float>(6, 6).withCentre(handle), 1.0f);
+            }
+        for (size_t i = 0; i < lane.size(); ++i)
+        {
+            const auto centre = juce::Point<float>(frame.x(lane[i].beat), frame.y(lane[i].value));
+            const auto dot = juce::Rectangle<float>(8, 8).withCentre(centre);
+            const bool chosen = selected.count(i) > 0;
+            g.setColour(doomed.count(i) ? palette::danger : chosen ? palette::selection : palette::canvas);
+            g.fillEllipse(dot);
+            g.setColour(live ? style::colours::capLight : palette::disabled);
+            g.drawEllipse(dot.reduced(0.75f), 1.5f);
+        }
+        // Readouts: the dragged (first selected) point, or the flat line's part gain.
+        if (gainDrag && gainDrag->part == part.identity && gainDrag->moved)
+            paintFadeChip(g, juce::jlimit(rect.getX() + 2, std::max(rect.getX() + 2, rect.getRight() - 110), clip.getCentreX() - 50),
+                          std::max(band.getY() + 2, frame.y(gainCurve::positionOf(gainDrag->db)) - 26),
+                          "Part gain " + ProjectSession::gainText(gainDrag->db));
+        else if (automationEditor.active() && editingGain(part) && !selected.empty() && *selected.begin() < lane.size())
+        {
+            const auto& p = lane[*selected.begin()];
+            const auto x = frame.x(p.beat), y = frame.y(p.value);
+            paintFadeChip(g, x + 8, std::max(band.getY() + 2, y - 26),
+                          ProjectSession::gainText(gainCurve::dbOf(p.value)) + juce::String::fromUTF8(" \xc2\xb7 ")
+                          + owner.session.formatPosition(timecode::Format::bars, part.start + p.beat));
+        }
+    }
+    // A press on a gain line (Show Gain Lines on): the armed tool edits the part's curve; Select only near the line
+    // or a point, where a part without points drags its part gain. Name row, edges, fade handles and Scissors keep
+    // their part gestures.
+    bool beginGainGesture(const juce::MouseEvent& e)
+    {
+        if (!owner.session.showGainLines() || owner.tool == Arrangement::Tool::cut || e.mods.isPopupMenu()) return false;
+        const auto part = partAt(e.position);
+        if (!part || !part->audio) return false;
+        const auto frame = gainFrame(*part);
+        if (e.position.y < frame.band.getY() - 3 || fadeHandleAt(e.position) || partStartAt(e.position) || partEndAt(e.position)) return false;
+        const bool select = owner.tool != Arrangement::Tool::draw && owner.tool != Arrangement::Tool::paint
+                         && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::shape;
+        const auto lane = owner.session.gainLanePoints(part->identity);
+        const auto lineY = frame.y(gainPositionAt(*part)(beatOfX(e.position.x)));
+        const bool near = std::abs(e.position.y - lineY) <= automationLane::hitRadius
+                       || automationLane::pointAt(lane, frame, e.position).has_value()
+                       || automationLane::bendAt(lane, frame, e.position, false).has_value();
+        if (select && !near) return false;
+        if (!owner.session.canEditGainCurve(part->identity))
+        {
+            owner.apply(juce::Result::fail(owner.session.isAraPart(part->identity)
+                ? "Render the part's ARA edits to audio before drawing its gain."
+                : part->missing ? "Relink the file to edit its gain curve." : "Stop recording to edit the gain curve."));
+            return true;
+        }
+        // Selecting refreshes the timeline and cancels gestures: select first, then start.
+        if (!owner.session.isPartSelected(part->identity))
+        {
+            partKeyboardTarget = true;
+            owner.session.selectPart(part->identity);
+            if (owner.onChanged) owner.onChanged();
+        }
+        if (select && lane.empty())
+        {
+            if (owner.session.isAudioTakePart(part->identity)) return true; // D76: a part with takes has no part gain
+            const auto db = owner.session.partGainDb(part->identity);
+            gainDrag = GainDrag { part->identity, db, db, e.position.y, frame.band };
+            setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+            return true;
+        }
+        const auto tool = owner.tool == Arrangement::Tool::draw ? automationLane::Editor::Tool::draw
+                        : owner.tool == Arrangement::Tool::paint ? automationLane::Editor::Tool::paint
+                        : owner.tool == Arrangement::Tool::erase ? automationLane::Editor::Tool::erase
+                        : owner.tool == Arrangement::Tool::shape ? automationLane::Editor::Tool::shape
+                                                                : automationLane::Editor::Tool::select;
+        automationEditor.press(owner.session, gainContext(*part), tool, e);
+        repaint();
+        return true;
+    }
+    void dragGain(const juce::MouseEvent& e)
+    {
+        auto& drag = *gainDrag;
+        // ⇧ fine: a tenth of the travel.
+        const auto fine = e.mods.isShiftDown() ? 0.1f : 1.0f;
+        const auto y = drag.downY + (e.position.y - drag.downY) * fine;
+        const auto startY = drag.band.getBottom() - static_cast<float>(gainCurve::positionOf(drag.startDb)) * drag.band.getHeight();
+        const auto value = juce::jlimit(0.0, 1.0, static_cast<double>((drag.band.getBottom() - (startY + (y - drag.downY))) / std::max(1.0f, drag.band.getHeight())));
+        const auto db = std::max(audioAnalysis::minimumGain, gainCurve::dbOf(value));
+        if (std::abs(db - drag.db) < 1.0e-4) return;
+        owner.apply(owner.session.changeAudioPartGains({ { drag.part, db } }, drag.moved));
+        drag.db = db;
+        drag.moved = true;
+        repaint();
+    }
+
     void regionFrame(automationLane::Editor::Context& context, const PartInfo& part) const
     {
         const auto origin = part.start;
@@ -3157,6 +3382,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 }
             return;
         }
+        // D77: double-click a gain point to type its level and position.
+        if (owner.session.showGainLines())
+            if (const auto part = partAt(e.position); part && part->audio && owner.session.canEditGainCurve(part->identity))
+                if (const auto point = automationLane::pointAt(owner.session.gainLanePoints(part->identity), gainFrame(*part), e.position))
+                {
+                    owner.editAutomationPoint(owner.session.trackIdentity(part->track), ProjectSession::gainLaneKey, *point, e.getScreenPosition(), part->identity);
+                    return;
+                }
         if (const int laneRow = rowAt(e.position.y); laneRow >= 0 && rows[static_cast<size_t>(laneRow)].automationLane()
             && e.position.x >= owner.viewport.getViewPositionX() + labelWidth)
         {
@@ -3502,6 +3735,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             scrubTo(e.position.x, true);
             return;
         }
+        if (beginGainGesture(e)) return; // D77
         if (owner.tool == Arrangement::Tool::cut && e.position.y >= bodyTop())
         {
             beginCut(e);
@@ -3681,6 +3915,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         if (stretchDrag) { dragStretch(e); return; } // D71
         if (slipDrag) { dragSlip(e); return; } // D104
+        if (gainDrag) { dragGain(e); return; } // D77
         if (automationEditor.active()) { automationEditor.drag(e); repaint(); return; }
         if (compRow >= 0)
         {
@@ -3885,6 +4120,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             repaint();
             return;
         }
+        if (gainDrag)
+        {
+            gainDrag.reset();
+            setMouseCursor(juce::MouseCursor::NormalCursor);
+            owner.refresh();
+            return;
+        }
         if (automationEditor.active())
         {
             const auto result = automationEditor.release(owner.session);
@@ -4020,6 +4262,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     void cancel()
     {
         automationEditor.cancel();
+        gainDrag.reset();
         if (compRow >= 0) { compRow = -1; repaint(); }
         if (draggingCut) { draggingCut.reset(); repaint(); }
         if (draggingFade || takeSlip) { draggingFade.reset(); takeSlip.reset(); repaint(); } // D76
@@ -5086,9 +5329,24 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     waveform::SampleReaders sampleReaders;
     // D73: `toFile` maps the seconds [from, to) are given in (a warped copy's) to the seconds of `file` (its
     // original), so a warped part draws at once from the original's overview, without waiting for its copy.
+    // D77: `curve` scales each column by the part's gain curve at that column's original-file second (relative to
+    // the part gain, which `gain` carries); `curveKey` tells one curve from another for the kept outlines.
     void paintWaveform(juce::Graphics& g, juce::Rectangle<float> area, const juce::File& file, double from, double to, juce::Colour ink, bool split,
-                       float gain = 1.0f, bool flipped = false, std::function<double(double)> toFile = {}, std::uint64_t map = 0)
+                       float gain = 1.0f, bool flipped = false, std::function<double(double)> toFile = {}, std::uint64_t map = 0,
+                       std::function<float(double)> curve = {}, std::uint64_t curveKey = 0)
     {
+        if (curve) map = (map ^ curveKey) * 1099511628211ull | 1ull;
+        const auto scaled = [&curve, &toFile](waveform::ColumnPeaks peaks) -> waveform::ColumnPeaks
+        {
+            if (!curve) return peaks;
+            return [peaks, curve = curve, toFile = toFile](double s, double e)
+            {
+                const auto [least, most] = peaks(s, e);
+                const auto middle = (s + e) * 0.5;
+                const auto k = curve(toFile ? toFile(middle) : middle);
+                return std::pair { least * k, most * k };
+            };
+        };
         auto* thumb = thumbnailFor(file);
         if (thumb == nullptr || thumb->getTotalLength() <= 0 || to <= from || area.getHeight() < 2) return;
         const auto box = area.toNearestInt();
@@ -5110,13 +5368,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto samplesPerPixel = reader != nullptr ? (to - from) / area.getWidth() * reader->sampleRate : waveform::overviewSamplesPerPixel;
         if (reader != nullptr && samplesPerPixel < 1.0)
         {
+            const auto zoomAt = curve ? zoom * curve((from + to) * 0.5) : zoom; // D77: one sample's width: the curve is level
             // D105: single samples, a line through them; a dot on each once they are 6 px apart.
             if (halves)
             {
-                paintSampleLine(g, *reader, area.withTop(static_cast<float>(upper.getY())).withHeight(static_cast<float>(upper.getHeight())), visible, from, to, 0, 1, zoom, ink);
-                paintSampleLine(g, *reader, area.withTop(static_cast<float>(lower.getY())).withHeight(static_cast<float>(lower.getHeight())), visible, from, to, 1, 2, zoom, ink);
+                paintSampleLine(g, *reader, area.withTop(static_cast<float>(upper.getY())).withHeight(static_cast<float>(upper.getHeight())), visible, from, to, 0, 1, zoomAt, ink);
+                paintSampleLine(g, *reader, area.withTop(static_cast<float>(lower.getY())).withHeight(static_cast<float>(lower.getHeight())), visible, from, to, 1, 2, zoomAt, ink);
             }
-            else paintSampleLine(g, *reader, area, visible, from, to, 0, static_cast<int>(reader->numChannels), zoom, ink);
+            else paintSampleLine(g, *reader, area, visible, from, to, 0, static_cast<int>(reader->numChannels), zoomAt, ink);
         }
         else
         {
@@ -5128,17 +5387,17 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 of.file = file.getFullPathName();
                 of.thumbnail = thumb->getHashCode(); of.loaded = thumb->getNumSamplesFinished();
                 of.map = map; of.first = first; of.last = last; of.from = from; of.to = to; of.zoom = zoom;
-                if (raw) waveform::fillSmooth(g, into, visible, from, to, zoom, rawPeaks(*reader, into, visible, from, to, first, last), 2);
+                if (raw) waveform::fillSmooth(g, into, visible, from, to, zoom, scaled(rawPeaks(*reader, into, visible, from, to, first, last)), 2);
                 else if (toFile)
                 {
                     auto peaks = waveform::thumbnailPeaks(*thumb, first, last);
-                    fillKeptWaveform(g, into, visible, of, [peaks, toFile](double s, double e)
+                    fillKeptWaveform(g, into, visible, of, scaled([peaks, toFile](double s, double e)
                     {
                         const auto a = toFile(s), b = toFile(e);
                         return peaks(std::min(a, b), std::max(a, b) + 1.0e-5);
-                    });
+                    }));
                 }
-                else fillKeptWaveform(g, into, visible, of, waveform::thumbnailPeaks(*thumb, first, last));
+                else fillKeptWaveform(g, into, visible, of, scaled(waveform::thumbnailPeaks(*thumb, first, last)));
             };
             if (halves) { paint(upper, 0, 1); paint(lower, 1, 2); }
             else paint(box, 0, channels);
@@ -5288,6 +5547,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                            juce::Justification::centredLeft, true);
             }
             paintFades(g, part, rect, colour);
+            if (owner.session.showGainLines() && !owner.session.gainCurvePoints(part.identity).empty()) paintGainLine(g, part, rect); // D77: greyed
             return;
         }
         const auto ink = part.muted ? palette::text : foregroundOn(colour);
@@ -5298,7 +5558,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         else if (part.muted) paintMutedCaption(g, part.name, caption);
         else paintAudioCaption(g, part.name + (takes ? takesSuffix(part.identity) : modeSuffix(view)), caption, ink, view);
         if (!view) return;
-        if (takes) { paintAudioComp(g, part, rect, colour, ink); return; }
+        if (takes)
+        {
+            paintAudioComp(g, part, rect, colour, ink);
+            if (owner.session.showGainLines()) paintGainLine(g, part, rect); // D77
+            return;
+        }
         // D71: offsets and lengths are in the part's (stretched) time; the file's own seconds divide by the stretch.
         double from = view->offsetSeconds;
         if (trimmingPart.isValid() && part.identity == trimmingPart)
@@ -5313,9 +5578,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         const int row = rowOfTrack(part.track);
         const bool split = row >= 0 && height(row) >= trackHeight::presets[3];
-        paintPartWaveform(g, previewBounds(rect), *view, from, to, ink.withAlpha(part.muted ? 0.4f : view->preparing ? 0.41f : 0.75f), split);
+        paintPartWaveform(g, previewBounds(rect), *view, from, to, ink.withAlpha(part.muted ? 0.4f : view->preparing ? 0.41f : 0.75f), split, gainScale(part));
         paintStripPreview(g, part, rect, *view, split);
         paintFades(g, part, rect, colour);
+        if (owner.session.showGainLines()) paintGainLine(g, part, rect); // D77
     }
     // D76: " · 3 takes · linked 2" after an audio part's name.
     juce::String takesSuffix(const juce::ValueTree& identity) const
@@ -5439,7 +5705,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // The part's own region of its file, from..to in the part's (stretched) time: D71 divides by the stretch, D72
     // mirrors a reversed part into its original file and draws it flipped, and scales the drawing by its gain.
     void paintPartWaveform(juce::Graphics& g, juce::Rectangle<float> area, const ProjectSession::AudioPartView& view, double from, double to,
-                           juce::Colour ink, bool split)
+                           juce::Colour ink, bool split, const std::pair<std::function<float(double)>, std::uint64_t>& curve = {})
     {
         auto fileFrom = from / view.stretch, fileTo = to / view.stretch;
         if (view.reversed)
@@ -5454,10 +5720,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             const auto markers = view.warpMarkers;
             const auto length = view.originalSeconds;
             paintWaveform(g, area, view.originalFile, fileFrom, fileTo, ink, split, static_cast<float>(audioAnalysis::dbToGain(view.gainDb)), view.reversed,
-                          [markers, length](double w) { return audioQuantise::sourceOf(markers, length, w); }, warpMapKey(markers, length));
+                          [markers, length](double w) { return audioQuantise::sourceOf(markers, length, w); }, warpMapKey(markers, length),
+                          curve.first, curve.second);
             return;
         }
-        paintWaveform(g, area, view.file, fileFrom, fileTo, ink, split, static_cast<float>(audioAnalysis::dbToGain(view.gainDb)), view.reversed);
+        paintWaveform(g, area, view.file, fileFrom, fileTo, ink, split, static_cast<float>(audioAnalysis::dbToGain(view.gainDb)), view.reversed,
+                      {}, 0, curve.first, curve.second);
     }
     // D72 board 3: while the Strip silence call-out is open, every previewed part dims what would go with the canvas
     // at 60 %, marks each new piece edge with a 1-px capLight line and draws the threshold as a dashed accent pair.
@@ -6836,6 +7104,9 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
     }
     fitWidthButton.onClick = [this] { fitWidth(); };
     fitHeightButton.onClick = [this] { fitHeight(); };
+    addAndMakeVisible(gainLinesButton);
+    gainLinesButton.setMouseClickGrabsKeyboardFocus(false);
+    gainLinesButton.onClick = [this] { if (onCommand) onCommand(command::showGainLines); else setShowGainLines(!session.showGainLines()); };
     // D05 refinement: the waveform zoom glyph fills the scroll bars' corner; secondary at ×1, accent above.
     waveformZoomButton.setRestColour(palette::secondary);
     waveformZoomButton.setMouseClickGrabsKeyboardFocus(false);
@@ -6997,6 +7268,7 @@ void Arrangement::updateCommandHints()
     hint(paintButton, command::arrangementPaint); hint(eraseButton, command::arrangementErase); hint(cutButton, command::arrangementCut);
     hint(shapeButton, command::arrangementShape);
     hint(fitWidthButton, command::fitArrangementWidth); hint(fitHeightButton, command::fitArrangementHeight);
+    hint(gainLinesButton, command::showGainLines);
     updateWaveformZoomButton();
 }
 void Arrangement::updateWaveformZoomButton()
@@ -7067,6 +7339,45 @@ void Arrangement::launchAudioProcess(std::unique_ptr<juce::Component> view, cons
         const auto local = timeline->bounds(*anchor).toNearestInt().getIntersection(timeline->getLocalBounds());
         if (!local.isEmpty()) area = timeline->localAreaToGlobal(local.withWidth(std::min(local.getWidth(), 120)));
     }
+    auto& box = juce::CallOutBox::launchAsynchronously(std::move(view), area, nullptr);
+    box.setLookAndFeel(&getLookAndFeel());
+    processBox = &box;
+}
+void Arrangement::setShowGainLines(bool shown)
+{
+    session.setShowGainLines(shown);
+    gainLinesButton.setToggleState(shown, juce::dontSendNotification);
+    timeline->repaint();
+}
+void Arrangement::showPartGain()
+{
+    if (processBox != nullptr) return;
+    std::vector<PartGainView::Part> parts;
+    std::optional<PartInfo> anchor;
+    const auto selection = session.selectedArrangementParts();
+    for (const auto& part : session.parts())
+    {
+        if (std::find(selection.begin(), selection.end(), part.identity) == selection.end()) continue;
+        if (!part.audio || !session.canEditGainCurve(part.identity) || session.isAudioTakePart(part.identity)) continue;
+        parts.push_back({ part.identity, part.name, session.partGainDb(part.identity) });
+        if (!anchor || part.start < anchor->start) anchor = part;
+    }
+    if (parts.empty()) return;
+    // The anchor part's gain is the one the slider shows.
+    std::stable_partition(parts.begin(), parts.end(), [&anchor](const auto& p) { return p.identity == anchor->identity; });
+    auto view = std::make_unique<PartGainView>(std::move(parts));
+    juce::Component::SafePointer<Arrangement> safe(this);
+    view->onChange = [safe](std::vector<std::pair<juce::ValueTree, double>> gains, bool continuing)
+    {
+        if (!safe) return;
+        const auto result = safe->session.changeAudioPartGains(gains, continuing);
+        if (result.failed() && safe->onError) safe->onError(result.getErrorMessage());
+        safe->timeline->repaint();
+        if (safe->onChanged) safe->onChanged();
+    };
+    auto area = timeline->getScreenBounds().withSizeKeepingCentre(1, 1);
+    const auto local = timeline->bounds(*anchor).toNearestInt().getIntersection(timeline->getLocalBounds());
+    if (!local.isEmpty()) area = timeline->localAreaToGlobal(local.withWidth(std::min(local.getWidth(), 120)));
     auto& box = juce::CallOutBox::launchAsynchronously(std::move(view), area, nullptr);
     box.setLookAndFeel(&getLookAndFeel());
     processBox = &box;
@@ -7415,6 +7726,13 @@ void Arrangement::performCommand(int id)
             break;
         case command::stopChordPlayback: timeline->chords.setPlayVia({}); break;
         case command::deleteSelection:
+            // D77: selected gain points go before the parts that hold them.
+            if (timeline->gainPointsSelected())
+            {
+                apply(timeline->automationEditor.deleteSelection(session, "Delete gain points"));
+                refresh();
+                break;
+            }
             if (tempoKeysTarget()) { timeline->lane.deleteSelection(); break; }
             if (markerKeysTarget()) { timeline->markers.deleteSelection(); break; }
             if (chordKeysTarget()) { timeline->chords.deleteSelection(); break; }
@@ -8012,6 +8330,8 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addCommand(menu, command::reverseAudio, "Reverse");
         addCommand(menu, command::normaliseAudio, juce::String::fromUTF8("Normalise…"));
         addCommand(menu, command::resetPartGain, "Reset Part Gain");
+        addCommand(menu, command::partGain, juce::String::fromUTF8("Part Gain…")); // D77
+        addCommand(menu, command::resetGainCurve, "Reset Gain Curve");
         addCommand(menu, command::stripSilence, juce::String::fromUTF8("Strip Silence…"));
         menu.addSeparator();
     }
@@ -8108,6 +8428,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     // The audio part menu's registry rows: D70 fades, D71 Reset Stretch, D72 Reverse … Strip Silence (contiguous ids).
     if (action >= command::fadeInToPlayhead && action <= command::setGuidePart && onCommand) { onCommand(action); return; }
     if (action >= command::stretchModeAuto && action <= command::stretchModeTape && onCommand) { onCommand(action); return; } // D75
+    if (action >= command::partGain && action <= command::resetGainCurve && onCommand) { onCommand(action); return; } // D77
     if ((action == command::pluginQuarantine || action == command::pluginReleaseQuarantined) && onCommand) { onCommand(action); return; }
     if (action >= araPluginAction && action < araPluginAction + 256) // D87: the submenu's plugin rows
     {
@@ -8783,6 +9104,7 @@ void Arrangement::refresh()
     noteLengthBox.setVisible(inlineTrack);
     timeline->setScale(session.viewZoom().arrangementPixelsPerBeat);
     updateWaveformZoomButton();
+    gainLinesButton.setToggleState(session.showGainLines(), juce::dontSendNotification);
     syncGrid();
     setPlayhead(session.positionInBeats());
     timeline->cancel();
@@ -9008,7 +9330,8 @@ void Arrangement::resized()
     // itself (click, context menu, inline rename), so no selector row duplicates the model.
     auto row = getLocalBounds().removeFromTop(28);
     int x = 0;
-    for (auto* button : { &selectButton, &drawButton, &paintButton, &eraseButton, &cutButton, &shapeButton })
+    // D77: the Show Gain Lines toggle right after Paint (composer, 2026-11-19).
+    for (auto* button : std::initializer_list<juce::Button*> { &selectButton, &drawButton, &paintButton, &gainLinesButton, &eraseButton, &cutButton, &shapeButton })
     { button->setBounds(row.getX() + x, row.getY(), 28, 28); x += 32; }
     // The board: the shape menu right beside the Shape tool, then the project grid.
     shapeMenu.setBounds(row.getX() + x + 2, row.getY() + 2, 150, 24);

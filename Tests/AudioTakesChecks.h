@@ -228,6 +228,16 @@ inline void checkAudioTakes(const juce::File& directory)
     audio = render(edit, rate, 512, session.secondsAtBeat(end) + 0.2);
     check("the slipped take plays its audio 50 ms later", 2.0e-3, [&](double t) { return unity * takeA(t - 0.05); }, audio, { cut + 0.2, cut + 0.4 });
     require(session.undo() && session.takeSlip(vPart, 0) == 0, "slip undone");
+
+    // D77: the host's gain curve plays on every comp segment (content seconds), over take 2 and take 1 alike.
+    require(session.canEditGainCurve(vPart) && session.setGainCurve(vPart, { { 0.0, -6.0, 0.0 } }).wasOk(), "D77 a -6 dB curve on the part with takes");
+    session.syncGainStages();
+    audio = render(edit, rate, 512, session.secondsAtBeat(end) + 0.2);
+    const auto down = static_cast<float>(gainCurve::gainOf(-6.0));
+    check("D77 the curve over take 2", 2.0e-3, [&](double t) { return unity * down * takeB(t); }, audio, { partStart + 0.1, inB });
+    check("D77 the curve over take 1", 2.0e-3, [&](double t) { return unity * down * takeA(t); }, audio, { cut + 0.2, cut + 0.3 });
+    require(session.undo() && session.gainCurvePoints(vPart).empty(), "D77 the curve is one undo step");
+    session.syncGainStages();
     require(session.setTakeGain(violin, 0, -6).wasOk() && std::abs(session.takeGain(violin, 0) + 6) < 1.0e-9, "take gain");
     audio = render(edit, rate, 512, session.secondsAtBeat(end) + 0.2);
     check("take 1 at -6 dB", 2.0e-3, [&](double t) { return unity * takeA(t) * juce::Decibels::decibelsToGain(-6.0f); }, audio, { cut + 0.2, cut + 0.4 });

@@ -25,6 +25,7 @@
 #include "AudioQuantise.h"
 #include "MidiTakes.h"
 #include "AudioTakes.h"
+#include "GainCurve.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <vector>
 #include <optional>
@@ -372,6 +373,12 @@ public:
     void setWaveformZoom(double factor);
     // The next step above (in) or below the current scale; the current scale at a limit.
     double waveformZoomStep(bool in) const;
+    // D77: Show Gain Lines, document view state saved with the zoom (off in a new document). The arrangement and the
+    // audio editor each have their own (composer, 2026-11-19).
+    bool showGainLines() const { return showGainLinesState; }
+    void setShowGainLines(bool shown) { showGainLinesState = shown; }
+    bool showEditorGainLines() const { return showEditorGainLinesState; }
+    void setShowEditorGainLines(bool shown) { showEditorGainLinesState = shown; }
     // D48: the arrangement W/H fits with their previous views, document view state so W and H
     // still toggle back after reopening. Width keeps scale, x scroll and width; height keeps the
     // track heights (by track id), y scroll and height.
@@ -1699,6 +1706,34 @@ public:
     juce::Result setAudioPartGains(const std::vector<std::pair<juce::ValueTree, double>>& gains);
     juce::Result resetAudioPartGain(const std::vector<juce::ValueTree>& parts);
     bool canResetAudioPartGain(const std::vector<juce::ValueTree>& parts) const;
+    // D77 gain-trim curves (Specs/D77-Gain-Trim-Automation.md): points anchored to the part's original file seconds
+    // (content seconds for a part with takes), each level relative to the part gain. Online plain parts and parts with
+    // takes; never ARA parts (Tracktion plays them past the clip's plugin list), missing parts or while recording.
+    static constexpr const char* gainLaneKey = "composer.gainCurve";
+    // The audio editor's lanes run in seconds: the same curve, its lane times in part-local seconds.
+    static constexpr const char* gainLaneSecondsKey = "composer.gainCurve.seconds";
+    // "+4.2 dB", "−6.0 dB" (a true minus), "−∞ dB".
+    static juce::String gainText(double db);
+    bool canEditGainCurve(const juce::ValueTree& part) const;
+    std::vector<gainCurve::Point> gainCurvePoints(const juce::ValueTree& part) const;
+    std::optional<gainCurve::Mapping> gainCurveMapping(const juce::ValueTree& part) const;
+    // The part gain the curve is relative to (0 for a part with takes).
+    double partGainDb(const juce::ValueTree& part) const;
+    // Replaces the whole curve in one undo step (an empty list removes it) and gives the part its playback stage.
+    juce::Result setGainCurve(const juce::ValueTree& part, std::vector<gainCurve::Point>, const juce::String& undoName = "Edit gain curve");
+    bool canResetGainCurve(const std::vector<juce::ValueTree>& parts) const;
+    juce::Result resetGainCurves(const std::vector<juce::ValueTree>& parts);
+    // The D61 lane editor's view of the visible curve: part-local beats from the part's start, the line's position
+    // 0…1 (gainCurve::positionOf of the total). Setting replaces the visible points and keeps the hidden ones.
+    std::vector<AutomationPoint> gainLanePoints(const juce::ValueTree& part, bool inSeconds = false) const;
+    juce::Result setGainLanePoints(const juce::ValueTree& part, const std::vector<AutomationPoint>&, const juce::String& undoName = "Edit gain curve",
+                                   bool inSeconds = false);
+    // Part gain as a gesture: the first call (continuing false) opens the "Change part gain" undo step, the next
+    // ones join it. Parts with takes, missing and ARA parts are left unchanged.
+    juce::Result changeAudioPartGains(const std::vector<std::pair<juce::ValueTree, double>>& gains, bool continuing);
+    // Hands every playback stage the curve as its part plays it. Runs by itself after any edit change (20 Hz
+    // follower); call it directly before an offline render.
+    void syncGainStages();
     // Strip silence: each part becomes its kept pieces (part-local seconds) at their timeline positions; the first
     // and last piece keep the part's own fade at the part's edges, every new edge gets fadeIn / fadeOut. No kept
     // piece removes the part; a piece covering the whole part leaves it unchanged.
@@ -1845,6 +1880,9 @@ public:
     bool undo();
     bool redo();
     bool canUndo() const;
+    // The step Undo and Redo would take (its undo name), for the status row.
+    juce::String undoDescription() const;
+    juce::String redoDescription() const;
     bool canRedo() const;
     bool isModified() const;
     void synchronisePluginState();
@@ -1963,6 +2001,12 @@ private:
     // Undo restores a macro's stored value, not Tracktion's live one: this rejoins them.
     void syncMacrosFromState();
     juce::TimedCallback morphFollower { [this] { followMorphs(); } };
+    // D77: the playback stages follow every edit change.
+    juce::TimedCallback gainStageFollower { [this] { followGainStages(); } };
+    std::uint64_t gainStagesGeneration = 0;
+    void followGainStages();
+    void ensureGainStages(tracktion::AudioTrack&, juce::UndoManager*);
+    void renewCopiedGainStages(juce::UndoManager*);
     void applyTempo(double bpm);
     struct ConductorPass
     {
@@ -2439,6 +2483,7 @@ private:
     std::set<juce::String> mixerCollapsedState;
     ViewZoom viewZoomState;
     double waveformZoomState = 1;
+    bool showGainLinesState = false, showEditorGainLinesState = false;
     ArrangementFits arrangementFitsState;
     struct MarkerLaneView { int height = marker::defaultHeight; bool collapsed = false; };
     std::map<juce::String, MarkerLaneView> markerLaneViews;

@@ -333,6 +333,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     addChildComponent(audioPanel);
     audioPanel.onStatus = [this](const juce::String& text) { showStatus(text); };
     audioPanel.onDeleteKey = [this] { commands.invoke(command::deleteAudioMarkers); };
+    audioPanel.onToggleGainLines = [this] { commands.invoke(command::showEditorGainLines); }; // D77: the editor's own
     audioPanel.stretchModeMenu = [this] { auto menu = arrangement.stretchModeMenu(); bindToRegistry(menu); return menu; }; // D75
     rackEditor.onResult = [this](const juce::Result& result) { showResult(result); };
     rackEditor.onChanged = [this] { refresh(); };
@@ -849,6 +850,19 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::fitRollWidth, true); add(command::fitRollHeight);
         add(command::zoomIn); add(command::zoomOut);
         add(command::rollZoomInVertically); add(command::rollZoomOutVertically);
+        {
+            // D77: ticked while the arrangement shows its gain lines.
+            if (const auto* entry = owner.commands.find(command::showGainLines))
+            {
+                menu.addSeparator();
+                juce::PopupMenu::Item item(entry->name);
+                item.itemID = command::showGainLines;
+                item.shortcutKeyDescription = owner.commands.shortcut(command::showGainLines);
+                item.isEnabled = owner.commands.enabled(command::showGainLines);
+                item.isTicked = owner.session.showGainLines();
+                menu.addItem(std::move(item));
+            }
+        }
         // D54: track visibility and view presets.
         add(command::trackVisibility, true); add(command::hideSelectedTracks); add(command::showAllTracks);
         add(command::saveViewPreset);
@@ -3829,16 +3843,29 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component* sourc
 void MainComponent::undo()
 {
     const auto context = commandContext();
-    roll.cancelGesture(); session.undo(); refresh();
-    if (context == CommandContext::notes) roll.focusEditor();
+    const bool inAudioEditor = audioPanel.isVisible() && audioPanel.hasKeyboardFocus(true); // D77: it keeps the keys
+    const auto step = session.undoDescription();
+    roll.cancelGesture();
+    const bool undone = session.undo();
+    refresh();
+    // The status row names the step, so a run of undos shows what each one took back.
+    showStatus(undone ? "Undo" + juce::String::fromUTF8(" \xc2\xb7 ") + (step.isNotEmpty() ? step : juce::String("unnamed step")) : juce::String("Nothing to undo"));
+    if (inAudioEditor) audioPanel.grabKeyboardFocus();
+    else if (context == CommandContext::notes) roll.focusEditor();
     else if (context == CommandContext::tempo) arrangement.focusTempo();
     else arrangement.focusTimeline();
 }
 void MainComponent::redo()
 {
     const auto context = commandContext();
-    roll.cancelGesture(); session.redo(); refresh();
-    if (context == CommandContext::notes) roll.focusEditor();
+    const bool inAudioEditor = audioPanel.isVisible() && audioPanel.hasKeyboardFocus(true); // D77: it keeps the keys
+    const auto step = session.redoDescription();
+    roll.cancelGesture();
+    const bool redone = session.redo();
+    refresh();
+    showStatus(redone ? "Redo" + juce::String::fromUTF8(" \xc2\xb7 ") + (step.isNotEmpty() ? step : juce::String("unnamed step")) : juce::String("Nothing to redo"));
+    if (inAudioEditor) audioPanel.grabKeyboardFocus();
+    else if (context == CommandContext::notes) roll.focusEditor();
     else if (context == CommandContext::tempo) arrangement.focusTempo();
     else arrangement.focusTimeline();
 }

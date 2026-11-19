@@ -107,6 +107,9 @@ public:
     // them in time. While Strip Silence is open the arrangement previews its pieces on every analysed part.
     void showNormalise();
     void showStripSilence();
+    // D77: the gain lines (document view state) and the Part Gain call-out.
+    void setShowGainLines(bool);
+    void showPartGain();
     bool audioProcessOpen() const { return processBox != nullptr; }
     AudioProcessView* audioProcessView() const;
     // "Cello take 3.wav · Reversed · Stretch 125 % · Gain +4.2 dB"; empty without a badge.
@@ -221,6 +224,7 @@ private:
     friend struct SampleZoomChecks; // D105: the axis window, sample drawing and sample snap
     friend struct AraUIChecks; // D87: the ARA rows of the part menu and its actions
     friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
+    friend struct GainCurveUIChecks; // D77: the gain lines, the Part Gain call-out and snapshots
     friend struct UIPerformanceChecks; // scrolls the view to measure its paints
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
@@ -334,6 +338,8 @@ private:
         fitWidthButton { style::Icon::fitWidth, "Fit arrangement width" },
         fitHeightButton { style::Icon::fitHeight, "Fit arrangement height" };
     style::ToolButton waveformZoomButton { style::Icon::trackAudio, "Waveform zoom" };
+    // D77: Show Gain Lines in the tool row, lit accent while on.
+    style::ToolButton gainLinesButton { style::Icon::gainLine, "Show Gain Lines" };
     juce::Component::SafePointer<juce::CallOutBox> waveformZoomBox, processBox;
     std::optional<StripPreview> stripPreview;
     void launchAudioProcess(std::unique_ptr<juce::Component>, const std::vector<std::pair<juce::ValueTree, audioAnalysis::Region>>&);

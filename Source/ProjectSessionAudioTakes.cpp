@@ -83,6 +83,8 @@ std::vector<double> ProjectSession::laneGains(const juce::ValueTree& track) cons
 void ProjectSession::reconcileAudioTakes(juce::UndoManager* history)
 {
     if (!edit) return;
+    // D77: Tracktion's split and copies keep a clip plugin's item ID; each copy's gain stage gets its own.
+    renewCopiedGainStages(history);
     for (auto* track : channelTracks(*edit)) reconcileAudioTakes(*track, history);
 }
 void ProjectSession::reconcileAudioTakes(te::AudioTrack& track, juce::UndoManager* history)
@@ -150,6 +152,8 @@ void ProjectSession::reconcileAudioTakes(te::AudioTrack& track, juce::UndoManage
         for (size_t i = specs.size(); i < existing.size(); ++i) existing[i].getParent().removeChild(existing[i], history);
         segments.erase(id);
     }
+    // D77: segments of a host with a gain curve play it through their own stage.
+    ensureGainStages(track, history);
     // Segments whose host is gone (deleted, or no longer has takes).
     for (auto& [id, list] : segments)
         for (auto& v : list) v.getParent().removeChild(v, history);
