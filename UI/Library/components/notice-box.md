@@ -25,7 +25,7 @@ twelve, then "… and N more"; bottom right a secondary text button and the prim
 `NoticeContent::question = true`: no warning glyph, no columns and no rows; the heading, two lines of `secondary`
 text and the two buttons. Used only for a question that stands between a command and its effect ("Render ARA
 edits first?", snapshot `snapshots/ara-render-question.png`); the primary button names what will happen
-("Render and Reverse ↩").
+("Render and Reverse ↩"; D79 "Glue to Audio ↩" before MIDI with audio is rendered).
 
 ## Stopped form (D106)
 A take the disk stopped (it could not keep up, filled or failed) is already committed, so the box has nothing to choose:

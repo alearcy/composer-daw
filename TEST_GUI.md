@@ -1,5 +1,18 @@
 # Provare la GUI
 
+## Colla (D79)
+
+1. Riga strumenti dell'arrangiamento: dopo le forbici c'è il tubetto di colla (tasto **J**; tooltip "Glue tool  (J)"). Il puntatore diventa il tubetto, con la punta sulla goccia.
+2. Su una traccia MIDI con tre parti (una staccata): premere sulla prima e trascinare sopra la seconda. Le parti toccate hanno il bordo bianco, la banda colorata copre dall'inizio della prima alla fine dell'ultima, il chip dice "→ 1 MIDI part". Al rilascio: una parte sola, note al loro posto (anche sovrapposte), automazione di regione spostata; un solo Annulla torna indietro.
+3. Un click su una parte senza trascinare la unisce alla successiva della stessa traccia; sull'ultima parte non fa nulla.
+4. Trascinare attraverso più tracce: ogni traccia si incolla per conto suo; una traccia con una sola parte toccata mostra "1 part crossed · nothing to glue" e resta com'è.
+5. Parti audio con gain, gain line, fade, stretch o reverse, e un vuoto tra loro: **Glue Parts** (⌘J, anche nel menu della parte e in Edit). In basso compare la riga "Rendering … · 1 of 1 track" con barra e percentuale; poi una sola parte audio, file "… Glue.wav" nella cartella Audio del progetto. **Ascolto**: suona identica a prima, con insert e fader della traccia applicati una volta sola (non doppi).
+6. Durante il render premere **Esc** (o Cancel): nessun file nuovo, nessun passo di annullamento, parti intatte.
+7. Una parte audio che fa crossfade con una vicina non incollata: dopo la colla il crossfade resta (fade sul bordo della nuova parte), senza buco di volume.
+8. Su una traccia MIDI con strumento e una parte audio: selezionare una parte MIDI e una audio, ⌘J. Compare "Glue <traccia> to audio?" con Cancel e "Glue to Audio ↩". Cancel non cambia nulla. Glue to Audio: una parte audio con lo strumento renderizzato più l'audio. **Ascolto**: stesso suono e stesso tempo di prima, coda tagliata alla fine dell'ultima parte; provare anche uno strumento con latenza (sampler con look-ahead).
+9. **Sotto un transpose** (es. +3 dalla battuta 1): incollare parti audio, e una parte MIDI con una audio. **Ascolto**: dopo la colla suonano alla stessa altezza di prima (+3 una volta sola, non +6). Poi spostare o togliere il transpose: la parte incollata lo segue.
+10. Rifiuti nella riga di stato, senza cambiare nulla: durante la registrazione, file mancante, parte in ARA, traccia ibrida senza strumento o con strumento in quarantena.
+
 ## ARA con Melodyne (D87)
 
 Prima volta soltanto: Settings › Plugins, togliere Melodyne dall'elenco e rifare la scansione VST3 (la scansione fatta prima di D87 non registra l'estensione ARA; finché non si rifà, "Edit with ARA Plugin" resta grigio).

@@ -3,7 +3,7 @@ name: Arrangement
 kind: view
 kit: paintFolderPreview, folderPartBounds, paintGlobalHeader, trackBandHeight, SearchField, paintMatchHighlight, paintRangeOverlay, paintLiftShadow, paintNote
 status: mixed
-source: [Source/Arrangement.cpp, Source/ArrangementLane.cpp, Source/MarkerLanes.cpp, Source/ChordLane.cpp, Source/TransposeLane.cpp, Source/TempoLane.h, Source/AudioImportViews.h]
+source: [Source/Arrangement.cpp, Source/GlueRenderBar.h, Source/ArrangementLane.cpp, Source/MarkerLanes.cpp, Source/ChordLane.cpp, Source/TransposeLane.cpp, Source/TempoLane.h, Source/AudioImportViews.h]
 components: [note, range-overlay, shadows, chip, colour-picker, scroll-zoom-bars, search-field, menus, notice-box, callout]
 views: [track-header, timeline-rulers, track-lanes, tool-row, chord-lane, transpose-lane]
 snapshot: snapshots/arrangement.png
@@ -276,6 +276,29 @@ Mockup: https://claude.ai/artifact/AcwED72hqk1mM1NRAivNJ2 (approved 2026-11-14).
 - **Ruler**: rows keep their format; Bars adds beats, then sixteenths and ticks between bars ("24.3", "24.3.240");
   Time reaches tenths of a millisecond; Timecode adds subframes (80 per frame, "…:ff.40"); Samples reaches single
   samples.
+
+## Glue (D79)
+
+Mockup (approved 2026-11-19): https://claude.ai/artifact/RsZTGfnWfnPs2H6nKv9uKE.
+
+- **Stroke**: the Glue tool (after Scissors; pointer the `glue` glyph, hotspot on the drop) presses on a part and drags.
+  The stroke is a 1.5-pixel `accent` line with a 7-pixel dot at the press; every part it crosses is outlined
+  `capLight` at 1.5 px. Per track with two or more crossed parts, an `accent` band at 12 % with 1-pixel `accent`
+  top and bottom edges spans the first crossed start to the last crossed end, gaps included (the glued part's range).
+- **Chip** (11 px, `panel` fill, 2-pixel corners) 8 px right of the band, at its bottom: "→ 1 MIDI part",
+  "→ 1 audio part · rendered" or "→ asks · MIDI rendered with the audio", with an `accent` edge; a track with one
+  crossed part gets "1 part crossed · nothing to glue" in `secondary` with a `divider` edge and no band.
+- A press on a selected part brings the selected parts of the crossed tracks; a click glues a part to the next one
+  on its track. A press off every part acts as Select (marquee).
+- **Question** (MIDI with audio): the [notice box](../components/notice-box.md) question form, "Glue <track> to
+  audio?", Cancel and "Glue to Audio ↩"; several rendered tracks get one line per track (hybrid tracks with their
+  instrument, then audio tracks).
+- **Render** (`GlueRenderBar`): the window takes no input; a 40-pixel `panel` row at its bottom with a `divider`
+  top edge: "Rendering <track> · i of n tracks" (11 px `text`), a 240 × 4 `field` track filled `accent` to the known
+  proportion (never the sweep bar), the percentage in `secondary`, a "Cancel  Esc" text button and, right-aligned in
+  `secondary`, "Cancel deletes the file; nothing in the project changed."
+- Part menu (both kinds) and Edit menu: Split at Playhead and Glue Parts, with live bindings, greyed when unavailable.
+- Real-component snapshots: `snapshots/glue-stroke.png` (board 1), `snapshots/glue-question.png` (board 2), `snapshots/glue-tool-row.png`.
 
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse

@@ -1269,6 +1269,27 @@ void ProjectSession::copyRegionAutomation(te::Clip& source, te::Clip& target, ju
     }
 }
 
+void ProjectSession::mergeRegionAutomation(te::Clip& source, te::Clip& target, double delta, double from, double to, juce::UndoManager& history)
+{
+    auto* list = source.getAutomationCurveList(false);
+    if (list == nullptr) return;
+    for (auto& item : list->getItems())
+    {
+        auto parameter = te::getParameter(*item);
+        auto& curve = absoluteCurve(*item);
+        if (parameter == nullptr || curve.getNumPoints() == 0) continue;
+        auto* destination = regionModifier(target, *parameter, true);
+        if (destination == nullptr) continue;
+        auto& into = absoluteCurve(*destination);
+        for (int i = 0; i < curve.getNumPoints(); ++i)
+        {
+            const auto beat = contentBeat(curve.getPointPosition(i), edit->tempoSequence);
+            if (beat < from - 1.0e-9 || beat >= to - 1.0e-9) continue;
+            into.addPoint(te::EditPosition(te::BeatPosition::fromBeats(beat + delta)), curve.getPointValue(i), curve.getPointCurve(i), &history);
+        }
+    }
+}
+
 bool ProjectSession::automationRead() const { return edit == nullptr || edit->getAutomationRecordManager().isReadingAutomation(); }
 
 void ProjectSession::setAutomationRead(bool read)

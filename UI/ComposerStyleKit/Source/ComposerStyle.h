@@ -73,7 +73,7 @@ juce::Colour foregroundFor(juce::Colour opaqueBackground);
 enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
     rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
     sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden, triplet, dotted,
-    trackMidi, trackAudio, reverse, muted, layers, gainLine, transpose };
+    trackMidi, trackAudio, reverse, muted, layers, gainLine, transpose, glue };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 // The indeterminate progress bar (D97 loading screen, D87 ARA render): a `field` track with 2-px corners and a 30 %
 // `accent` highlight crossing it, eased at both ends. `phase` is 0…1 through one sweep (1.6 s).

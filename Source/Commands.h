@@ -193,7 +193,9 @@ enum ID
     showTransposeTrack, collapseTransposeLane, addTranspositionAtPlayhead, editTransposition, transpositionUp, transpositionDown,
     deleteTransposition, resetTransposition, toggleFollowTransposition,
     // D78 revision: the piano roll's Transpose row.
-    toggleRollTransposeRow
+    toggleRollTransposeRow,
+    // D79: the arrangement's Glue tool and Glue Parts on the selection.
+    arrangementGlue, glueParts
 };
 }
 

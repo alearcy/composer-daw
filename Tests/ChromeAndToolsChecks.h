@@ -188,7 +188,7 @@ struct ChromeChecks
         arrangement.setSize(1000, 320);
         arrangement.onChanged = [&] { arrangement.refresh(); };
         for (const auto tool : { Arrangement::Tool::select, Arrangement::Tool::draw, Arrangement::Tool::paint,
-                                 Arrangement::Tool::erase, Arrangement::Tool::cut })
+                                 Arrangement::Tool::erase, Arrangement::Tool::cut, Arrangement::Tool::glue })
         {
             arrangement.setTool(tool);
             require(arrangement.currentTool() == tool, "Arrangement tool state follows the tool command");
@@ -233,6 +233,32 @@ struct ChromeChecks
         timeline->mouseDown(event(*timeline, { beatAt(64), lane }));
         timeline->mouseUp(event(*timeline, { beatAt(64), lane }));
         require(session.parts().size() == partsAtSelect, "Select never creates parts");
+
+        // D79: a Glue stroke glues the parts it crosses on each track; a click glues a part to the next one.
+        std::vector<juce::ValueTree> glued;
+        arrangement.onGlue = [&](std::vector<juce::ValueTree> parts) { glued = parts; require(session.glueParts(parts).wasOk(), "D79 UI: glue"); arrangement.refresh(); };
+        require(session.addParts({ { 0, 16, 16 }, { 0, 40, 8 } }).wasOk(), "D79 UI: two more parts on the track");
+        arrangement.refresh();
+        const auto three = session.parts().size();
+        arrangement.setTool(Arrangement::Tool::glue);
+        timeline->mouseDown(event(*timeline, { beatAt(2), lane }));
+        timeline->mouseDrag(event(*timeline, { beatAt(10), lane }));
+        timeline->mouseDrag(event(*timeline, { beatAt(20), lane }));
+        timeline->mouseUp(event(*timeline, { beatAt(20), lane }));
+        require(glued.size() == 2 && session.parts().size() == three - 1 && session.undoDescription() == "Glue",
+                "D79 UI: the stroke glues the two parts it crossed, one undo step");
+        require(session.undo() && session.parts().size() == three, "D79 UI: one undo restores them");
+        arrangement.refresh();
+        glued.clear();
+        timeline->mouseDown(event(*timeline, { beatAt(20), lane }));
+        timeline->mouseUp(event(*timeline, { beatAt(20), lane }));
+        require(glued.size() == 2 && session.parts().size() == three - 1, "D79 UI: a click glues the part to the next one on its track");
+        require(session.undo(), "D79 UI: undo the click glue");
+        arrangement.refresh();
+        glued.clear();
+        timeline->mouseDown(event(*timeline, { beatAt(44), lane }));
+        timeline->mouseUp(event(*timeline, { beatAt(44), lane }));
+        require(glued.empty() && session.parts().size() == three, "D79 UI: the last part has no next one: nothing");
     }
     static void checkPianoRollTools(const juce::File& directory)
     {
@@ -967,7 +993,9 @@ struct ChromeChecks
                                          0 }; // D75: the Project Stretch Mode submenu
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.
         const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,
-                                        command::duplicate, command::deleteSelection, command::legato, // D47
+                                        command::duplicate, command::deleteSelection,
+                                        command::splitAtPlayhead, command::glueParts, // D79
+                                        command::legato, // D47
                                         command::araEdit, command::araRender, command::araRemove, // D87
                                         command::addMarkerTrack, command::addMarkerAtPlayhead, command::showMarkerList, // D45
                                         command::showChordTrack, command::addChordAtPlayhead, command::addScaleChangeAtPlayhead, // D06.1

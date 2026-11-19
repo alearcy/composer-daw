@@ -451,6 +451,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     };
     arrangement.onNoteLength = [this](double beats) { roll.setNoteLength(beats); };
     arrangement.onReadout = [this](juce::String text) { showStatus(text); };
+    arrangement.onGlue = [this](std::vector<juce::ValueTree> parts) { glueParts(parts); }; // D79
     roll.onReadout = [this](juce::String text) { showStatus(text); };
     arrangement.onDrawLength = [this](double beats) { roll.rememberDrawLength(beats); };
     duplicateButton.onClick = [this] { roll.duplicateSelection(); };
@@ -880,6 +881,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::undo); add(command::redo, true);
         add(command::copy, true); add(command::paste);
         add(command::duplicate); add(command::deleteSelection);
+        add(command::splitAtPlayhead, true); add(command::glueParts); // D79
         add(command::legato, true);
         // D87: ARA on the selected audio parts.
         add(command::araEdit, true); add(command::araRender); add(command::araRemove);
@@ -2393,6 +2395,85 @@ bool MainComponent::renderAraParts(const std::vector<juce::ValueTree>& parts)
     if (ok) showStatus(parts.size() > 1 ? "The ARA parts are rendered to audio." : "The ARA part is rendered to audio.");
     refresh();
     return ok;
+}
+// D79: glue. MIDI parts alone join at once; audio is rendered; MIDI with audio asks first (board 2).
+void MainComponent::glueParts(const std::vector<juce::ValueTree>& parts)
+{
+    if (glueRendering || glueQuestion) return;
+    const auto groups = session.glueGroups(parts);
+    if (groups.empty()) { showStatus("Glue: choose two or more parts on a track.", true); return; }
+    if (const auto refusal = session.glueRefusal(groups); refusal.isNotEmpty()) { showStatus(refusal, true); return; }
+    std::vector<const ProjectSession::GlueGroup*> hybrid, audio;
+    for (const auto& group : groups)
+    {
+        if (group.kind == ProjectSession::GlueKind::hybrid) hybrid.push_back(&group);
+        if (group.kind == ProjectSession::GlueKind::audio) audio.push_back(&group);
+    }
+    if (hybrid.empty()) { runGlue(parts); return; }
+    style::NoticeContent content;
+    content.question = true;
+    if (hybrid.size() == 1 && audio.empty())
+    {
+        const auto& group = *hybrid.front();
+        juce::StringArray midi, wave;
+        for (const auto& part : group.parts) (session.isAudioPart(part) ? wave : midi).add(session.partName(part));
+        content.heading = "Glue " + group.trackName + " to audio?";
+        content.body = (midi.size() == 1 ? "The MIDI part " + midi[0] + " is" : "The MIDI parts " + midi.joinIntoString(", ") + " are")
+                       + " played through " + group.instrument + " and become" + (midi.size() == 1 ? "s" : "") + " audio, together with "
+                       + wave.joinIntoString(", ") + ".\nThe result is one audio part. Undo restores "
+                       + (group.parts.size() == 2 ? "both parts." : "the parts.");
+    }
+    else
+    {
+        // One line per track (board 2, second wording): the hybrid tracks with their instruments, then the audio ones.
+        juce::StringArray names, first, second;
+        for (const auto& group : groups) if (group.kind != ProjectSession::GlueKind::midi) names.add(group.trackName);
+        for (const auto* group : hybrid) first.add(group->trackName + ": the MIDI is played through " + group->instrument);
+        for (const auto* group : audio) second.add(group->trackName + ": " + juce::String(static_cast<int>(group->parts.size())) + " audio parts are rendered into one");
+        content.heading = "Glue " + names.joinIntoString(", ") + " to audio?";
+        content.body = first.joinIntoString("; ") + "." + (second.isEmpty() ? juce::String() : "\n" + second.joinIntoString("; ") + ".");
+    }
+    content.secondary = "Cancel";
+    content.primary = juce::String::fromUTF8("Glue to Audio \xe2\x86\xa9");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->glueQuestion.reset(); safe->focusEditor(); } }); };
+    glueQuestion = std::make_unique<style::NoticeBox>(content, nullptr,
+        [close, safe, parts] { close(); juce::MessageManager::callAsync([safe, parts] { if (safe) safe->runGlue(parts); }); }, close);
+    addAndMakeVisible(*glueQuestion);
+    glueQuestion->setBounds(getLocalBounds());
+    glueQuestion->toFront(true);
+    juce::MessageManager::callAsync([safe] { if (safe && safe->glueQuestion && safe->glueQuestion->isShowing()) safe->glueQuestion->grabKeyboardFocus(); });
+}
+void MainComponent::runGlue(const std::vector<juce::ValueTree>& parts)
+{
+    if (glueRendering) return;
+    const auto groups = session.glueGroups(parts);
+    std::vector<juce::String> rendering;
+    for (const auto& group : groups) if (group.kind != ProjectSession::GlueKind::midi) rendering.push_back(group.trackName);
+    juce::Result result = juce::Result::ok();
+    if (rendering.empty()) result = session.glueParts(parts);
+    else
+    {
+        // The render blocks and runs the message loop: the bar covers the window and every command is suspended.
+        const juce::ScopedValueSetter<bool> busy(glueRendering, true);
+        auto bar = std::make_unique<GlueRenderBar>();
+        addAndMakeVisible(*bar);
+        bar->setBounds(getLocalBounds());
+        bar->toFront(true);
+        if (bar->isShowing()) bar->grabKeyboardFocus(); // Escape cancels
+        const auto total = static_cast<int>(rendering.size());
+        result = session.glueParts(parts, [&](float progress)
+        {
+            const auto index = std::min(total - 1, static_cast<int>(progress * static_cast<float>(total)));
+            bar->setProgress(progress, "Rendering " + rendering[static_cast<size_t>(index)] + juce::String::fromUTF8(" \xc2\xb7 ")
+                                       + juce::String(index + 1) + " of " + juce::String(total) + (total == 1 ? " track" : " tracks"));
+            return !bar->cancelled;
+        });
+        bar.reset();
+    }
+    if (showResult(result)) showStatus("Glued.");
+    refresh();
+    focusEditor();
 }
 // Reverse, Normalise and Strip Silence work on the audio file: an ARA part among the selection is rendered
 // first, after a question (board 4 of the D87 mockup).

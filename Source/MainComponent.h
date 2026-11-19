@@ -1,6 +1,7 @@
 #pragma once
 #include "Arrangement.h"
 #include "AraEditorPanel.h"
+#include "GlueRenderBar.h"
 #include "AudioEditorPanel.h"
 #include "AraKeyMonitor.h"
 #include "MidiFunctionsDrawer.h"
@@ -74,6 +75,7 @@ private:
     friend struct MixerChecks;
     friend struct TrackKindChecks;
     friend struct SidechainChecks;
+    friend struct GlueUIChecks; // D79
     // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
     enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, chords, text, racks };
     CommandContext commandContext() const;
@@ -102,6 +104,8 @@ private:
     bool audioEditorShown() const;
     void editWithAra(juce::String plugin);
     bool renderAraParts(const std::vector<juce::ValueTree>& parts);
+    // D79: glue per track; MIDI with audio asks first; a render shows its status row and can be cancelled.
+    void glueParts(const std::vector<juce::ValueTree>& parts);
     void afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then);
     juce::PopupMenu mixerSectionsMenu() const;
     void updateTransport();
@@ -348,6 +352,9 @@ private:
     bool araRendering = false;
     std::unique_ptr<style::NoticeBox> araQuestion;
     std::unique_ptr<juce::Component> araRenderView; // shown while Render ARA to Audio runs
+    std::unique_ptr<style::NoticeBox> glueQuestion; // D79: MIDI with audio becomes audio
+    bool glueRendering = false;
+    void runGlue(const std::vector<juce::ValueTree>& parts);
     // The plugin's native view takes the keyboard: the transport keys are picked up before it (macOS).
     bool handleAraEditorKey(const juce::KeyPress&);
     AraKeyMonitor araKeys { *this, [this](const juce::KeyPress& key) { return handleAraEditorKey(key); } };

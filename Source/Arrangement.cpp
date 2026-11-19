@@ -1515,7 +1515,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // their part gestures.
     bool beginGainGesture(const juce::MouseEvent& e)
     {
-        if (!owner.session.showGainLines() || owner.tool == Arrangement::Tool::cut || e.mods.isPopupMenu()) return false;
+        if (!owner.session.showGainLines() || owner.tool == Arrangement::Tool::cut || owner.tool == Arrangement::Tool::glue || e.mods.isPopupMenu()) return false;
         const auto part = partAt(e.position);
         if (!part || !part->audio) return false;
         const auto frame = gainFrame(*part);
@@ -2537,7 +2537,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (updateSlipHover(e.position, e.mods)) return; // D104: Cmd + Option over a part's body
         if (owner.tool == Arrangement::Tool::cut) repaint();
         const bool partEnd = resizingPart.isValid() || trimmingPart.isValid() || (owner.tool != Arrangement::Tool::paint
-            && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut
+            && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut && owner.tool != Arrangement::Tool::glue
             && (partEndAt(e.position).has_value() || partStartAt(e.position).has_value()) && !inlineAreaAt(e.position));
         if (inLocatorBand(e.position))
         {
@@ -2546,7 +2546,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             return;
         }
         // D70: the fade handles and, with Option, the fade curves.
-        if (owner.tool != Arrangement::Tool::paint && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut)
+        if (owner.tool != Arrangement::Tool::paint && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut
+            && owner.tool != Arrangement::Tool::glue)
         {
             if (e.mods.isAltDown() && fadeShapeAt(e.position)) { setMouseCursor(juce::MouseCursor::UpDownResizeCursor); return; }
             if (fadeHandleAt(e.position)) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
@@ -2964,6 +2965,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             g.reduceClipRegion(static_cast<int>(labelWidth), 0, std::max(0, getWidth() - static_cast<int>(labelWidth)), getHeight());
             paintPendingParts(g);
             paintCuts(g);
+            paintGlue(g);
             // D45: every marker crosses the track rows, over the parts; a range also marks its end.
             // The lanes' live preview is drawn, so a line follows the marker while it is dragged.
             paintMarkerLines(g, static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
@@ -3767,6 +3769,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             beginCut(e);
             return;
         }
+        // D79: a press on a part starts a Glue stroke; elsewhere Glue acts as Select.
+        if (owner.tool == Arrangement::Tool::glue && e.position.y >= bodyTop() && !e.mods.isPopupMenu() && partAt(e.position))
+        {
+            beginGlue(e.position);
+            return;
+        }
         // D49: an inline part's note area edits notes; its label strip keeps part behaviour below.
         if (const auto part = inlineAreaAt(e.position))
         {
@@ -3995,6 +4003,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         if (noteGesture != NoteGesture::none) { dragNoteGesture(e); return; }
         if (erasing) { collectErase(e.position, false); return; }
         if (cutting) { extendCut(e); return; }
+        if (gluing) { extendGlue(e.position); return; }
         if (painting) { extendPaint(e.position.x); return; }
         if (locatorGesture)
         {
@@ -4200,6 +4209,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             owner.cutParts(targets, beats);
             return;
         }
+        if (gluing)
+        {
+            const auto targets = glueTargets();
+            cancelGlue();
+            if (owner.onGlue && owner.session.glueGroups(targets).size() > 0) owner.onGlue(targets);
+            return;
+        }
         if (erasing || painting)
         {
             const auto erased = eraseTargets;
@@ -4300,6 +4316,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         eraseTargets.clear();
         paintPreview.clear();
         cancelCut();
+        cancelGlue();
         dragArmed = dragActive = false;
         draggedTrack = {};
         dropRow = -1;
@@ -4649,7 +4666,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     bool inlineEdgeAt(juce::Point<float> position) const
     {
         if (owner.tool == Arrangement::Tool::erase || owner.tool == Arrangement::Tool::paint
-            || owner.tool == Arrangement::Tool::cut) return false;
+            || owner.tool == Arrangement::Tool::cut || owner.tool == Arrangement::Tool::glue) return false;
         const auto part = inlineAreaAt(position);
         const auto hit = part ? inlineNoteAt(*part, position) : std::nullopt;
         return hit && (hit->start || hit->end);
@@ -5257,6 +5274,120 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     std::vector<double> cutBeats;
     float cutPointerX = 0;
     bool cutting = false;
+    // D79 glue: the parts the stroke crossed, in order, and the stroke itself. A press on a selected part brings the
+    // selected parts of every crossed track; a stroke that crossed one part glues it to the next part on its track.
+    std::vector<juce::ValueTree> glueCrossed;
+    std::vector<juce::Point<float>> glueStroke;
+    bool gluing = false, glueWithSelection = false;
+    void beginGlue(juce::Point<float> at)
+    {
+        partKeyboardTarget = true;
+        glueCrossed.clear();
+        glueStroke = { at };
+        const auto part = partAt(at);
+        glueWithSelection = part && contains(owner.session.selectedArrangementParts(), part->identity);
+        gluing = true;
+        collectGlue(at);
+        repaint();
+    }
+    void collectGlue(juce::Point<float> at)
+    {
+        if (const auto part = partAt(at); part && !contains(glueCrossed, part->identity)) glueCrossed.push_back(part->identity);
+    }
+    void extendGlue(juce::Point<float> at)
+    {
+        // Every 4 pixels along the drag, so a fast stroke still crosses the parts between two mouse events.
+        const auto from = glueStroke.back();
+        const auto steps = std::max(1, juce::roundToInt(from.getDistanceFrom(at) / 4.0f));
+        for (int i = 1; i <= steps; ++i) collectGlue(from + (at - from) * (static_cast<float>(i) / static_cast<float>(steps)));
+        if (glueStroke.size() < 4096) glueStroke.push_back(at);
+        repaint();
+    }
+    void cancelGlue() { if (gluing) repaint(); gluing = glueWithSelection = false; glueCrossed.clear(); glueStroke.clear(); }
+    std::vector<juce::ValueTree> glueTargets() const
+    {
+        auto targets = glueCrossed;
+        const auto parts = owner.session.parts();
+        const auto infoOf = [&](const juce::ValueTree& id) { return std::find_if(parts.begin(), parts.end(), [&](const auto& p) { return p.identity == id; }); };
+        if (glueWithSelection)
+        {
+            std::set<int> tracks;
+            for (const auto& id : glueCrossed) if (const auto it = infoOf(id); it != parts.end()) tracks.insert(it->track);
+            for (const auto& id : owner.session.selectedArrangementParts())
+                if (const auto it = infoOf(id); it != parts.end() && tracks.count(it->track) && !contains(targets, id)) targets.push_back(id);
+        }
+        if (targets.size() == 1)
+            if (const auto it = infoOf(targets.front()); it != parts.end())
+            {
+                // A click: the next part on the track, the one starting soonest at or after this one's start.
+                const PartInfo* next = nullptr;
+                for (const auto& p : parts)
+                    if (p.track == it->track && p.identity != it->identity && p.start > it->start + 1.0e-9 && (!next || p.start < next->start)) next = &p;
+                if (next) targets.push_back(next->identity);
+            }
+        return targets;
+    }
+    void paintGlue(juce::Graphics& g)
+    {
+        if (!gluing) return;
+        const auto targets = glueTargets();
+        const auto parts = owner.session.parts();
+        std::map<int, std::pair<juce::Rectangle<float>, int>> perTrack; // union of the crossed parts' bounds, count
+        for (const auto& p : parts)
+            if (contains(targets, p.identity))
+            {
+                auto& [box, count] = perTrack[p.track];
+                box = count == 0 ? bounds(p) : box.getUnion(bounds(p));
+                ++count;
+            }
+        const auto groups = owner.session.glueGroups(targets);
+        const auto kindOf = [&](int track) -> std::optional<ProjectSession::GlueKind>
+        {
+            for (const auto& group : groups)
+                if (group.track == owner.session.trackIdentity(track)) return group.kind;
+            return std::nullopt;
+        };
+        g.setFont(style::font(11.0f));
+        for (const auto& [track, entry] : perTrack)
+        {
+            const auto& [box, count] = entry;
+            const auto kind = kindOf(track);
+            if (kind)
+            {
+                // The span: what the glued part will cover, gaps included.
+                const auto band = box.expanded(0, 3.0f);
+                g.setColour(palette::accent.withAlpha(0.12f));
+                g.fillRect(band);
+                g.setColour(palette::accent);
+                g.fillRect(band.withHeight(1.0f));
+                g.fillRect(band.withTop(band.getBottom() - 1.0f));
+            }
+            const juce::String text = !kind ? juce::String("1 part crossed") + juce::String::fromUTF8(" \xc2\xb7 nothing to glue")
+                : *kind == ProjectSession::GlueKind::midi ? juce::String::fromUTF8("\xe2\x86\x92 1 MIDI part")
+                : *kind == ProjectSession::GlueKind::audio ? juce::String::fromUTF8("\xe2\x86\x92 1 audio part \xc2\xb7 rendered")
+                : juce::String::fromUTF8("\xe2\x86\x92 asks \xc2\xb7 MIDI rendered with the audio");
+            const auto width = static_cast<float>(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text)) + 16.0f;
+            const auto chip = juce::Rectangle<float>(box.getRight() + 8.0f, box.getBottom() - 23.0f, width, 20.0f);
+            g.setColour(palette::surface);
+            g.fillRoundedRectangle(chip, 2.0f);
+            g.setColour(kind ? palette::accent : palette::divider);
+            g.drawRoundedRectangle(chip.reduced(0.5f), 2.0f, 1.0f);
+            g.setColour(kind ? palette::text : palette::secondary);
+            g.drawText(text, chip.toNearestInt(), juce::Justification::centred, false);
+        }
+        // The crossed parts, outlined.
+        g.setColour(style::colours::capLight);
+        for (const auto& p : parts)
+            if (contains(targets, p.identity)) g.drawRoundedRectangle(bounds(p).reduced(0.75f), 2.0f, 1.5f);
+        // The stroke and its start.
+        if (glueStroke.empty()) return;
+        juce::Path stroke;
+        stroke.startNewSubPath(glueStroke.front());
+        for (size_t i = 1; i < glueStroke.size(); ++i) stroke.lineTo(glueStroke[i]);
+        g.setColour(palette::accent);
+        g.strokePath(stroke, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(glueStroke.front()));
+    }
     void beginPaint(juce::Point<float> position)
     {
         const int track = trackAt(position.y);
@@ -5869,7 +6000,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     static constexpr float stretchThreshold = 3.0f;
     bool stretchTool() const
     {
-        return owner.tool != Arrangement::Tool::paint && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut;
+        return owner.tool != Arrangement::Tool::paint && owner.tool != Arrangement::Tool::erase && owner.tool != Arrangement::Tool::cut
+            && owner.tool != Arrangement::Tool::glue;
     }
     // The part whose edge band is under the pointer and whether it is the left edge.
     std::optional<std::pair<PartInfo, bool>> stretchEdgeAt(juce::Point<float> position) const
@@ -7084,7 +7216,7 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
 {
     chordWrites = std::make_unique<ChordWriter>(session, *this);
     chordWrites->onDone = [this](const juce::Result& result) { apply(result); };
-    for (auto* button : { &selectButton, &drawButton, &paintButton, &eraseButton, &cutButton, &shapeButton })
+    for (auto* button : { &selectButton, &drawButton, &paintButton, &eraseButton, &cutButton, &glueButton, &shapeButton })
     {
         // Icon-only tools: the active tool is a glyph colour, never a filled tile or underline.
         addAndMakeVisible(button);
@@ -7108,6 +7240,7 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
     paintButton.onClick = [this] { setTool(Tool::paint); };
     eraseButton.onClick = [this] { setTool(Tool::erase); };
     cutButton.onClick = [this] { setTool(Tool::cut); };
+    glueButton.onClick = [this] { setTool(Tool::glue); };
     shapeButton.onClick = [this] { setTool(Tool::shape); };
     addAndMakeVisible(shapeMenu);
     shapeMenu.onCommand = [this](int id)
@@ -7177,6 +7310,7 @@ style::Icon Arrangement::currentToolIcon() const
         case Tool::paint: return style::Icon::paint;
         case Tool::erase: return style::Icon::erase;
         case Tool::cut: return style::Icon::scissors;
+        case Tool::glue: return style::Icon::glue;
         case Tool::shape: return style::Icon::shape;
         case Tool::select: break;
     }
@@ -7188,7 +7322,7 @@ void Arrangement::setTool(Tool value)
     tool = value;
     // The pointer follows the tool immediately, even before the mouse moves again.
     timeline->setMouseCursor(style::toolCursor(currentToolIcon()));
-    const bool selects = tool == Tool::select || tool == Tool::cut || tool == Tool::shape;
+    const bool selects = tool == Tool::select || tool == Tool::cut || tool == Tool::glue || tool == Tool::shape;
     timeline->lane.setTool(tool == Tool::erase ? TempoLane::Tool::erase : selects ? TempoLane::Tool::select : TempoLane::Tool::draw);
     timeline->markers.setTool(tool == Tool::erase ? MarkerLanes::Tool::erase : selects ? MarkerLanes::Tool::select : MarkerLanes::Tool::draw);
     timeline->lane.setToolCursor(style::toolCursor(currentToolIcon()));
@@ -7203,6 +7337,7 @@ void Arrangement::setTool(Tool value)
     paintButton.setToggleState(tool == Tool::paint, juce::dontSendNotification);
     eraseButton.setToggleState(tool == Tool::erase, juce::dontSendNotification);
     cutButton.setToggleState(tool == Tool::cut, juce::dontSendNotification);
+    glueButton.setToggleState(tool == Tool::glue, juce::dontSendNotification);
     shapeButton.setToggleState(tool == Tool::shape, juce::dontSendNotification);
     if (tool == Tool::select || tool == Tool::draw) timeline->partKeyboardTarget = true;
     timeline->repaint();
@@ -7294,6 +7429,7 @@ void Arrangement::updateCommandHints()
     { button.setTooltip(withShortcut(button.getTitle(), commandShortcut(id), "  (")); };
     hint(selectButton, command::arrangementSelect); hint(drawButton, command::arrangementDraw);
     hint(paintButton, command::arrangementPaint); hint(eraseButton, command::arrangementErase); hint(cutButton, command::arrangementCut);
+    hint(glueButton, command::arrangementGlue);
     hint(shapeButton, command::arrangementShape);
     hint(fitWidthButton, command::fitArrangementWidth); hint(fitHeightButton, command::fitArrangementHeight);
     hint(gainLinesButton, command::showGainLines);
@@ -7726,6 +7862,7 @@ void Arrangement::performCommand(int id)
         case command::arrangementPaint: setTool(Tool::paint); break;
         case command::arrangementErase: setTool(Tool::erase); break;
         case command::arrangementCut: setTool(Tool::cut); break;
+        case command::arrangementGlue: setTool(Tool::glue); break;
         case command::arrangementShape: setTool(Tool::shape); break;
         case command::insertTempoPoint: timeline->lane.insertAtPlayhead(); break;
         case command::editTempoPoint: timeline->lane.editSelected(); break;
@@ -8286,6 +8423,22 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         if (commandShortcut) item.shortcutKeyDescription = commandShortcut(command::mutePart);
         menu.addItem(std::move(item));
     };
+    // D79: Split at Playhead and Glue Parts under their registry ids, with live bindings and availability.
+    const auto addSplitGlue = [&]
+    {
+        menu.addSeparator();
+        for (const auto& [id, label] : { std::pair { int(command::splitAtPlayhead), "Split at Playhead" }, std::pair { int(command::glueParts), "Glue Parts" } })
+        {
+            juce::PopupMenu::Item item(label);
+            item.itemID = id;
+            item.isEnabled = !commandEnabled || commandEnabled(id);
+            // Without the registry (a bare arrangement), the default keys: Cmd+T and Cmd+J.
+            item.shortcutKeyDescription = commandShortcut ? commandShortcut(id)
+                : juce::KeyPress(id == command::glueParts ? 'J' : 'T', juce::ModifierKeys::commandModifier, 0).getTextDescriptionWithIcons();
+            menu.addItem(std::move(item));
+        }
+        menu.addSeparator();
+    };
     if (identity.isValid() && session.isAudioPart(identity))
     {
         // D05: an audio part has the arrangement's part actions only; no editor and no MIDI functions.
@@ -8295,6 +8448,7 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addTakesMenu(menu, identity); // D76
         menu.addSeparator();
         addMuteItem();
+        addSplitGlue();
         addAction(4, "Delete");
         menu.addSeparator();
         // D70: the fade commands under their registry ids, with their live bindings and availability.
@@ -8385,6 +8539,7 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(6, "Rename Part...");
         addAction(3, "Duplicate");
         addMuteItem();
+        addSplitGlue();
         addAction(7, juce::String::fromUTF8("Split chord into tracks…"),
                   !session.isRecording() && (!commandEnabled || commandEnabled(command::splitChordIntoTracks))); // D68
         addAction(8, "Quantise pitch to scale", !session.isRecording()); // D69
@@ -8473,6 +8628,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action >= command::stretchModeAuto && action <= command::stretchModeTape && onCommand) { onCommand(action); return; } // D75
     if (action >= command::partGain && action <= command::resetGainCurve && onCommand) { onCommand(action); return; } // D77
     if ((action == command::pluginQuarantine || action == command::pluginReleaseQuarantined) && onCommand) { onCommand(action); return; }
+    if ((action == command::splitAtPlayhead || action == command::glueParts) && onCommand) { onCommand(action); return; } // D79
     if (action >= araPluginAction && action < araPluginAction + 256) // D87: the submenu's plugin rows
     {
         const auto plugins = session.araPlugins();
@@ -9388,7 +9544,7 @@ void Arrangement::resized()
     auto row = getLocalBounds().removeFromTop(28);
     int x = 0;
     // D77: the Show Gain Lines toggle right after Paint (composer, 2026-11-19).
-    for (auto* button : std::initializer_list<juce::Button*> { &selectButton, &drawButton, &paintButton, &gainLinesButton, &eraseButton, &cutButton, &shapeButton })
+    for (auto* button : std::initializer_list<juce::Button*> { &selectButton, &drawButton, &paintButton, &gainLinesButton, &eraseButton, &cutButton, &glueButton, &shapeButton })
     { button->setBounds(row.getX() + x, row.getY(), 28, 28); x += 32; }
     // The board: the shape menu right beside the Shape tool, then the project grid.
     shapeMenu.setBounds(row.getX() + x + 2, row.getY() + 2, 150, 24);

@@ -1919,6 +1919,23 @@ public:
     bool splitCrossesNotes(const std::vector<juce::ValueTree>& parts, const std::vector<double>& beats) const;
     // cutNotes: notes crossing a cut are cut there; otherwise a crossing note stays whole in the left piece.
     juce::Result splitParts(const std::vector<juce::ValueTree>& parts, const std::vector<double>& beats, bool cutNotes);
+    // D79 glue: per track, two or more of the given parts become one. MIDI parts alone are joined; audio parts, or
+    // MIDI and audio together, are rendered (the Plugin slot and the parts' own stages, nothing of the channel)
+    // into one audio part on a new file. A track with fewer than two of the parts is left alone.
+    enum class GlueKind { midi, audio, hybrid };
+    struct GlueGroup
+    {
+        juce::ValueTree track;
+        std::vector<juce::ValueTree> parts; // by start
+        GlueKind kind = GlueKind::midi;
+        juce::String trackName, instrument; // instrument: the Plugin slot's name, for a hybrid group
+    };
+    std::vector<GlueGroup> glueGroups(const std::vector<juce::ValueTree>& parts) const;
+    // Why the groups cannot be glued (recording, missing media, ARA, no or a quarantined instrument), or empty.
+    juce::String glueRefusal(const std::vector<GlueGroup>&) const;
+    // One undo step "Glue". While a group renders, `progress` (0…1 over all renders) runs on the message thread;
+    // returning false cancels: the files go and nothing in the project changes.
+    juce::Result glueParts(const std::vector<juce::ValueTree>& parts, const std::function<bool(float)>& progress = {});
     bool undo();
     bool redo();
     bool canUndo() const;
@@ -2033,6 +2050,11 @@ private:
     // D71: a stretched part's region curves scale with its content (content beats times factor).
     void scaleRegionAutomation(tracktion::Clip&, double factor, juce::UndoManager&);
     void copyRegionAutomation(tracktion::Clip& source, tracktion::Clip& target, juce::UndoManager&);
+    // D79: the source's Region points inside [from, to) (its content beats) join the target's curves for the
+    // same parameters, `delta` beats later (the target's content frame). No transaction of its own.
+    void mergeRegionAutomation(tracktion::Clip& source, tracktion::Clip& target, double delta, double from, double to, juce::UndoManager&);
+    // D79: what a glue group plays, from its first start to its last end, rendered into `target`.
+    juce::Result renderGlue(const GlueGroup&, const juce::File& target, const std::function<bool(float)>& progress);
     void reconnectRegionAutomation();
     // Inside setAutomationEdits: the curve setters join its transaction.
     bool automationBatch = false;

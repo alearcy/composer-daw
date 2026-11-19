@@ -99,6 +99,7 @@ void require(bool condition, const char* message)
 #include "AudioProcessUIChecks.h"
 #include "GainCurveUIChecks.h"
 #include "AraUIChecks.h"
+#include "GlueUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
 
@@ -156,6 +157,12 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--stretch")
         {
             composer::StretchChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--glue-ui")
+        {
+            composer::GlueUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }
@@ -425,7 +432,7 @@ int main(int argc, char** argv)
                     if (b->getTitle() == "Draw tool") draw = b;
                 }
             }
-            require(viewport && draw && tools == 6, "Arrangement carries the six independent tools (D61.3 Shape)");
+            require(viewport && draw && tools == 7, "Arrangement carries the seven independent tools (D61.3 Shape, D79 Glue)");
             int opens = 0;
             arrangement.onOpenEditor = [&] { ++opens; };
             arrangement.onChanged = [&] { arrangement.refresh(); };
@@ -475,7 +482,7 @@ int main(int argc, char** argv)
                                 || it.getItem().itemID == command::mutePart,
                             "Every part menu action displays its shortcut");
                 }
-            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", "Mute Part", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
+            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", "Mute Part", "Split at Playhead", "Glue Parts", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
                 "Part menu exposes the requested actions and Paste");
             require(!session.canPastePart() && session.pastePart(0, 0).failed(), "Empty clipboard cannot paste");
             ArrangementChecks::act(arrangement, 1, source);

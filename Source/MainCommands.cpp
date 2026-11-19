@@ -1196,6 +1196,7 @@ void MainComponent::initialiseCommands()
     { roll.setTool(PianoRoll::Tool::paint); updateToolStates(); }, rollTools);
     add(command::noteErase, "Piano Roll: Erase tool", "Piano Roll", "Erase notes under the pointer in one undoable stroke", {key('4')}, [this]
     { roll.setTool(PianoRoll::Tool::erase); updateToolStates(); }, rollTools);
+    add(command::arrangementGlue, "Arrangement: Glue tool", "Arrangement", "Drag through parts; each track's crossed parts become one", {key('J')}, arrange(command::arrangementGlue), arrangementTools);
     add(command::arrangementCut, "Arrangement: Scissors tool", "Arrangement", "Cut parts at the pointer; drag to cut at every grid line (Alt: no snap)", {key('C')}, arrange(command::arrangementCut), arrangementTools);
     add(command::noteCut, "Piano Roll: Scissors tool", "Piano Roll", "Cut notes at the pointer; drag to cut at every grid line (Alt: no snap)", {key('C')}, [this]
     { roll.setTool(PianoRoll::Tool::cut); updateToolStates(); }, rollTools);
@@ -1233,6 +1234,11 @@ void MainComponent::initialiseCommands()
     add(command::shapePeriodTriplet, "Shape period: triplet", "Edit", "Switch the Shape tool's own period between straight and triplet", {},
         [setPeriod] { setPeriod([](auto& p) { p.triplet = !p.triplet; }); },
         [] { return automationLane::currentShapePeriod().value > 0; });
+    // D79: the selected parts of each track become one (audio, and MIDI with audio, are rendered).
+    add(command::glueParts, "Glue Parts", "Arrangement", "Glue the selected parts of each track into one part (audio and hybrid are rendered)", {key('J', cmd)},
+        [this] { glueParts(session.selectedArrangementParts()); },
+        [this, editable] { return editable() && commandContext() != CommandContext::notes && !session.isRecording()
+                                  && !session.glueGroups(session.selectedArrangementParts()).empty(); });
     add(command::splitAtPlayhead, "Split at playhead", "Edit", "Cut the selected parts or notes at the playhead; with no selection, everything it crosses", {key('T', cmd)}, [this]
     { if (commandContext() == CommandContext::notes) roll.splitAtPlayhead(); else arrangement.splitAtPlayhead(); }, [this, editable]
     { return editable() && (commandContext() == CommandContext::notes ? editorOpen && session.selectedPart().isValid() : true); });
@@ -1533,7 +1539,7 @@ void MainComponent::initialiseCommands()
     add(command::addNote, "Add MIDI note", "Piano Roll", "Insert a note at the visible grid start", {key('N')}, [this] { roll.addNote(); }, notes);
 
     commands.onError = [this](auto message) { showStatus(message, true); };
-    commands.suspended = [this] { return loadingView != nullptr || araRendering; }; // D87: or an ARA render is running
+    commands.suspended = [this] { return loadingView != nullptr || araRendering || glueRendering; }; // D87, D79: or a render is running
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
     commands.initialise(std::move(entries));
     installMacMenu();

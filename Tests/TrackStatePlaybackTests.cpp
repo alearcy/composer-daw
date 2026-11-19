@@ -698,3 +698,4 @@ void checkTrackStatePlayback()
 #include "AraPlaybackChecks.h"
 #include "AudioProcessPlaybackChecks.h"
 #include "GainCurvePlaybackChecks.h"
+#include "GluePlaybackChecks.h"

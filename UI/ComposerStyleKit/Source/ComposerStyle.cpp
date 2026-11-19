@@ -71,6 +71,17 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             p.startNewSubPath(5.6f, 13.2f); p.lineTo(15.5f, 2.2f);
             p.startNewSubPath(14.4f, 13.2f); p.lineTo(4.5f, 2.2f);
             p.addEllipse(2.6f, 12.4f, 5.0f, 5.0f); p.addEllipse(12.4f, 12.4f, 5.0f, 5.0f); break;
+        case Icon::glue:
+        {
+            // D79: a glue tube tilted 45 degrees, its nozzle down-left, one drop at the tip.
+            p.addRoundedRectangle(6.8f, 0.7f, 6.4f, 10.0f, 1.4f);
+            p.startNewSubPath(7.5f, 10.7f); p.lineTo(9.1f, 13.7f); p.lineTo(10.9f, 13.7f); p.lineTo(12.5f, 10.7f);
+            p.startNewSubPath(10, 13.7f); p.lineTo(10, 17.0f);
+            p.startNewSubPath(6.8f, 3.7f); p.lineTo(13.2f, 3.7f);
+            p.applyTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi / 4, 10, 10));
+            solid.addEllipse(2.3f, 15.6f, 2.6f, 2.6f);
+            break;
+        }
         case Icon::shape:
             // D61.3: one and a half sine periods, the board's Shape glyph.
             p.startNewSubPath(1.9f, 10); p.cubicTo(3.75f, 3.1f, 6.25f, 3.1f, 7.5f, 10);
@@ -232,6 +243,7 @@ namespace
 // The pencil and the brush point with their lower-left tip; the eraser sits on its centre.
 juce::Point<int> toolCursorHotspot(Icon icon)
 {
+    if (icon == Icon::glue) return { 7, 20 }; // D79: the drop
     return icon == Icon::draw || icon == Icon::paint ? juce::Point<int>(6, 21) : juce::Point<int>(13, 13); // scissors: pivot
 }
 juce::MouseCursor makeToolCursor(Icon icon)
@@ -258,10 +270,10 @@ juce::Image toolCursorImage(Icon icon)
 juce::MouseCursor toolCursor(Icon icon)
 {
     if (icon == Icon::select) return juce::MouseCursor::NormalCursor;
-    static const std::array<Icon, 5> tools { Icon::draw, Icon::paint, Icon::erase, Icon::scissors, Icon::shape };
-    static const std::array<juce::MouseCursor, 5> cursors {
+    static const std::array<Icon, 6> tools { Icon::draw, Icon::paint, Icon::erase, Icon::scissors, Icon::shape, Icon::glue };
+    static const std::array<juce::MouseCursor, 6> cursors {
         makeToolCursor(Icon::draw), makeToolCursor(Icon::paint), makeToolCursor(Icon::erase), makeToolCursor(Icon::scissors),
-        makeToolCursor(Icon::shape) };
+        makeToolCursor(Icon::shape), makeToolCursor(Icon::glue) };
     for (size_t i = 0; i < tools.size(); ++i)
         if (tools[i] == icon) return cursors[i];
     return juce::MouseCursor::NormalCursor;
