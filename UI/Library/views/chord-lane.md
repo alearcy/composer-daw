@@ -27,7 +27,9 @@ board 3 (Write chords to track, conflict prompt).
   **Play via** [menu button](../components/menu-button.md) ("Play via: Strings pad ▾", "Play via:
   None ▾"; 18 px high, up to 150 wide) and after it the scale at the playhead in 10 px `secondary`.
 - **Scale row**: 15 px at the top of the lane. Each change is a 2-pixel `accent` edge and its scale
-  name in 9 px `secondary`; with no change, "C major" from bar 1. Hidden while collapsed.
+  name in 9 px `secondary`; with no change, "C major" from bar 1. Hidden while collapsed. D78: the row reads
+  the sounding scale, and a transposition change gets its own edge: "Eb major (C major +3)"; the header's scale
+  at the playhead reads the same way. Chord names are the sounding chords; numerals stay relative (unchanged).
 - **Chord row**: one rounded (2 px) event per chord on `field`; name bold 12 px `text`, numeral
   10 px `secondary` below when the lane is at least 26 px tall inside (a locked inversion adds
   "· locked" there). Selected: `selection`

@@ -7,6 +7,7 @@
 #include "ChordLane.h"
 #include "ChordEditor.h"
 #include "ChordWriteDialog.h"
+#include "TransposeLane.h"
 
 namespace composer
 {
@@ -96,6 +97,41 @@ struct LibrarySnapshotChecks
             editor.setLookAndFeel(nullptr);
         }
         {
+            // D78 board 1: the chord lane (sounding names, scale row) over the Transpose lane, 0 / +3 (selected) / +1;
+            // board 2's call-out; board 3's badge.
+            ProjectSession s(directory.getChildFile("LibrarySnapshotsTranspose"));
+            s.setChordLaneShown(true);
+            s.setTransposeLaneShown(true);
+            const auto add = [&s](double start, double end, const char* name) { s.addChord(start, end, *chord::parse(name)); };
+            add(0, 8, "C"); add(8, 16, "Am"); add(16, 24, "F"); add(24, 32, "G7"); add(32, 40, "C"); add(40, 47, "F");
+            int selected = 0;
+            s.addTransposition(0, 0); s.addTransposition(16, 3, &selected); s.addTransposition(32, 1);
+            ChordLane chords(s, 19);
+            TransposeLane lane(s, 19);
+            for (juce::Component* c : { static_cast<juce::Component*>(&chords), static_cast<juce::Component*>(&lane) })
+                c->setLookAndFeel(&main.getLookAndFeel());
+            chords.setSize(1240, chords.totalHeight());
+            chords.setView(320, 0);
+            lane.setSize(1240, lane.totalHeight());
+            lane.setView(320, 0);
+            lane.select({ selected });
+            juce::Image image(juce::Image::ARGB, 1242, chords.getHeight() + lane.getHeight() + 4, true);
+            {
+                juce::Graphics g(image);
+                g.fillAll(palette::background);
+                g.drawImageAt(chords.createComponentSnapshot(chords.getLocalBounds()), 1, 1);
+                g.drawImageAt(lane.createComponentSnapshot(lane.getLocalBounds()), 1, chords.getHeight() + 3);
+            }
+            write(image, folder, "transpose-lane.png");
+            const auto event = s.transpositions()[1];
+            auto editor = TransposeLane::makeEditor(s, event, 5);
+            editor->setLookAndFeel(&main.getLookAndFeel());
+            write(on(*editor, palette::surface, true), folder, "transpose-editor.png");
+            editor->setLookAndFeel(nullptr);
+            chords.setLookAndFeel(nullptr);
+            lane.setLookAndFeel(nullptr);
+        }
+        {
             // D102: the MIDI functions drawer beside the keybed, a Quantize preview pending; then collapsed.
             MainComponent host(directory.getChildFile("LibrarySnapshotsFunctions"));
             host.setSize(1500, 900);
@@ -118,6 +154,16 @@ struct LibrarySnapshotChecks
             const auto area = host.functionsDrawer.getBounds().withTop(host.rollScaleButton.getY() - 8)
                                   .withRight(host.closeEditorButton.getRight() + 8).withBottom(host.roll.getBottom());
             write(host.createComponentSnapshot(area), folder, "midi-functions.png");
+            {
+                // D78 revision: the roll's Transpose row above the articulations, 0 then +3 from beat 2.
+                s.addTransposition(2, 3);
+                host.refresh();
+                host.resized();
+                const auto top = host.roll.getBounds().withHeight(host.roll.noteTop() + 60);
+                write(host.createComponentSnapshot(top), folder, "piano-roll-transpose.png");
+                s.resetTransposition();
+                host.refresh();
+            }
             host.cancelFunctionPreview();
             settings.open = { true, true, true, true, true, true, true };
             settings.noteOperator.curve = 60; settings.noteOperator.count = 6; settings.noteOperator.velocityEnd = 0.6;

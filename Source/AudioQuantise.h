@@ -61,6 +61,10 @@ struct Plan
     double ratio = 1;
     stretch::Mode mode = stretch::Mode::polyphonic;
     std::vector<double> attacks;
+    // D78: the global transposition, (seconds in the copy, semitones) from each change on; empty = untransposed.
+    // Pitch is shifted by the stretcher; a Tape part follows its map's speed as pitch plus this offset, and no
+    // attack keeps its own samples where the offset is not 0.
+    std::vector<std::pair<double, int>> pitch;
     bool operator==(const Plan&) const = default;
 };
 // A stable name for a played copy. A plain warp (ratio 1, Polyphonic) keeps warpKey, so pre-D75 copies stay valid.
@@ -83,6 +87,7 @@ struct Base
     double ratio = 1;
     stretch::Mode mode = stretch::Mode::polyphonic;
     std::vector<double> attacks;
+    std::vector<std::pair<double, int>> pitch;
 };
 bool renderStretch(const juce::File& source, const juce::File& destination, const Plan& plan,
                    const std::atomic<bool>& cancel, std::atomic<float>& progress, const Base& base = {});

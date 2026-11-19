@@ -1649,6 +1649,7 @@ juce::Result ProjectSession::record()
         // then places; Merge keeps Tracktion's own merge.
         takeMode = effectiveRecordMode(target);
         for (auto* item : track->getClips()) clipsBeforeTake.push_back(item->state);
+        rememberNotesBeforeTransposedTake(*track); // D78
         if (takePunch)
             for (auto* item : track->getClips())
                 if (auto* midi = dynamic_cast<te::MidiClip*>(item))
@@ -1811,6 +1812,9 @@ void ProjectSession::stop()
     {
         restoreTakeInput();
         unmuteTakeParts();
+        // D78: the take sounded at played + offset; its notes are written at played − offset before they are placed.
+        if (auto* track = wasRecording ? resolveTrack(recordingTrack) : nullptr) transposeRecordedTake(*track);
+        else notesBeforeTransposedTake.clear();
         if (auto* track = wasRecording && takeMode != takes::Mode::merge ? resolveTrack(recordingTrack) : nullptr)
             applyRecordMode(*track, takeMode, clipsBeforeTake, takePunch);
         else if (wasRecording && takePunch) applyPunch();
@@ -2124,6 +2128,7 @@ void ProjectSession::resetDocumentViewState()
     mixerCollapsedState.clear();
     markerLaneViews.clear();
     chordLaneView = {};
+    transposeLaneView = {};
     chordRollState = {};
     chordWrite = {};
     chordPlayViaID = {};
@@ -2169,10 +2174,16 @@ void ProjectSession::restoreDocumentViewState()
     chordLaneView.collapsed = edit->state["composerChordLaneCollapsed"];
     chordLaneView.armed = edit->state["composerChordLaneArmed"];
     chordLaneView.shown = edit->state["composerChordLaneShown"];
+    // D78: the transposition lane's view state, likewise.
+    transposeLaneView = {};
+    setTransposeLaneHeight(edit->state.getProperty("composerTransposeLaneHeight", transpose::defaultHeight));
+    transposeLaneView.collapsed = edit->state["composerTransposeLaneCollapsed"];
+    transposeLaneView.shown = edit->state["composerTransposeLaneShown"];
     // D06.3: the piano roll's harmony view; missing attributes are the defaults (no fold, both marks on).
     chordRollState = {};
     chordRollState.fold = static_cast<chord::Fold>(std::clamp(static_cast<int>(edit->state["composerRollFold"]), 0, 2));
     chordRollState.scaleRows = edit->state.getProperty("composerRollScaleRows", true);
+    chordRollState.transposeRow = edit->state.getProperty("composerRollTransposeRow", true);
     readChordWriteState();
     // D45: each marker lane keeps its height and collapsed state on its own list entry.
     markerLaneViews.clear();
@@ -3129,6 +3140,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     clip = nullptr;
     chase::Registry::instance().clear();
     chordPlayback::Registry::instance().clear();
+    transpose::Registry::instance().clear();
     chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
@@ -6315,8 +6327,12 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerChordLaneCollapsed", chordLaneView.collapsed, nullptr);
     edit->state.setProperty("composerChordLaneArmed", chordLaneView.armed, nullptr);
     edit->state.setProperty("composerChordLaneShown", chordLaneView.shown, nullptr);
+    edit->state.setProperty("composerTransposeLaneHeight", transposeLaneView.height, nullptr);
+    edit->state.setProperty("composerTransposeLaneCollapsed", transposeLaneView.collapsed, nullptr);
+    edit->state.setProperty("composerTransposeLaneShown", transposeLaneView.shown, nullptr);
     edit->state.setProperty("composerRollFold", static_cast<int>(chordRollState.fold), nullptr);
     edit->state.setProperty("composerRollScaleRows", chordRollState.scaleRows, nullptr);
+    edit->state.setProperty("composerRollTransposeRow", chordRollState.transposeRow, nullptr);
     edit->state.removeProperty("composerRollChordTones", nullptr); // CHORD TONES retired (2026-11-13).
     writeChordWriteState();
     for (auto lane : edit->state.getChildWithName(markerLaneList))
@@ -6482,6 +6498,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     clip = nullptr;
     chase::Registry::instance().clear();
     chordPlayback::Registry::instance().clear();
+    transpose::Registry::instance().clear();
     chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
@@ -6702,6 +6719,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     clip = nullptr;
     chase::Registry::instance().clear();
     chordPlayback::Registry::instance().clear();
+    transpose::Registry::instance().clear();
     chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit

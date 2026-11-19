@@ -185,6 +185,7 @@ public:
     std::function<void(juce::Component&)> onFoldMenu;
     void syncFoldButton();
     void toggleScaleRows();
+    void toggleTransposeRow();
     // The rows shown, top to bottom (all 128 with no fold).
     const std::vector<int>& shownPitches() const { return rowPitches; }
     // D06.3 build (⌃-drag up from a note) and strum (⌃⌥-drag on a chord): the ghosts of a build in
@@ -195,6 +196,7 @@ public:
 private:
     friend struct CommandChecks;
     friend struct ChordChecks;
+    friend struct TranspositionChecks; // D78: the Transpose row
     friend struct LibrarySnapshotChecks;
     friend struct TimecodeChecks;
     friend struct MarkerChecks;
@@ -265,6 +267,11 @@ private:
     // chords or scale changes.
     bool hasScaleRow() const;
     int scaleRowTop() const;
+    // D78 revision (composer, 2026-11-19): the Transpose row, read-only, between the locator band and the
+    // articulations, while the project has a transposition (cached by refresh()) and the composer shows it.
+    static constexpr int transposeRowHeight = 16;
+    bool transposed = false;
+    int transposeRowExtent() const { return transposed && session.chordRollView().transposeRow ? transposeRowHeight : 0; }
     std::vector<NoteEdit> visibleNotes() const;
     double displayLengthInBeats() const;
     // D37: while a preview moves notes left of the part, display them after the new boundary.

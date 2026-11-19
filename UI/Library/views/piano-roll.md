@@ -76,3 +76,15 @@ Transpose, Note operator and Strum with the drawer's values. On macOS ⌃-click 
 ## Rules
 Host owns zoom, scroll and quantization; the kit paints. Several open parts keep their colours,
 non-active at 70 %, ghosts at 22 % never hit-tested.
+
+## Transposition (D78)
+Revised by the composer on 2026-11-19 after the GUI check (replaces the mockup's board 3 badge); snapshot
+`snapshots/piano-roll-transpose.png`. Notes, the keybed, the scale rows and the chord band stay at the **written**
+pitch. The **Transpose row** (16 px `globalLane`, caption "Transpose" in the key column) sits under the locator
+band, directly above the articulation band, while the project has a transposition (shown by default; *Show
+transposition row in piano roll* in Commands and the ruler menu's Chords section hides it, ticked while shown; saved
+with the document). From each
+transposition change: a 2-pixel `accent` edge and "+3 · Eb major" (10 px `secondary`, the offset and the sounding key
+of the written scale there), the range tinted 8 % `accent` going up, `midi` going down, as the arrangement lane. On a
+track that plays as written it reads "Plays as written". Read-only: edit offsets in the arrangement's lane. Auditions
+from the keybed or a note sound at the sounding pitch (they go through the track).

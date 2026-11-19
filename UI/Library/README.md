@@ -138,6 +138,7 @@ Code. Omit a section only when it would be empty.
 | [arrangement](views/arrangement.md) | Timeline, MIDI and audio parts, drops, folders, pinned and global bands |
 | [timeline-rulers](views/timeline-rulers.md) | Timeline rows and locator band |
 | [chord-lane](views/chord-lane.md) | D06 Chords lane, scale row, chord editor and Write chords to track |
+| [transpose-lane](views/transpose-lane.md) | D78 Transpose lane, its call-out, the excluded mark and the roll's Sounds badge |
 | [track-lanes](views/track-lanes.md) | Automation, take and macro lanes under a track |
 | [piano-roll](views/piano-roll.md) | Keybed, grid, notes, part column |
 | [midi-functions](views/midi-functions.md) | D102 drawer: Quantize, Humanize, Transpose, Note operator; collapsed rail |

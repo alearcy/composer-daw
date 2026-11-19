@@ -7,6 +7,7 @@
 #include "ChordMap.h"
 #include "ChordVoicing.h"
 #include "ChordNotes.h"
+#include "Transposition.h"
 #include "MidiFunctions.h"
 #include "StepQueue.h"
 #include "ArrangementTrack.h"
@@ -481,6 +482,9 @@ public:
     {
         chord::Fold fold = chord::Fold::off;
         bool scaleRows = true;
+        // D78 revision: the Transpose row between the locator band and the articulations, shown by default while
+        // the project has a transposition.
+        bool transposeRow = true;
         bool operator==(const ChordRollView&) const = default;
     };
     const ChordRollView& chordRollView() const { return chordRollState; }
@@ -547,6 +551,44 @@ public:
     // D102 addition: it runs the drawer's Scale quantize function (one path, one undo name).
     juce::Result quantisePitchToScale(const std::vector<juce::ValueTree>& notes, int& moved,
                                       chord::ScaleDirection = chord::ScaleDirection::nearest);
+    // D78: the global transposition lane. Events (bar/beat, −12…+12 semitones) are children of the edit state written
+    // through the edit's undo manager; a document without them is untransposed (no schema bump). The offset applies
+    // when notes sound: parts, Play via, auditions and live input on every track that follows it; audio parts play a
+    // copy shifted by it. Written notes never change, except a recorded take, which is written at played − offset.
+    std::vector<transpose::Event> transpositions() const;
+    int transpositionAt(double beat) const;
+    // An event at an existing event's start replaces its offset.
+    juce::Result addTransposition(double start, int semitones, int* createdId = nullptr);
+    // Several events as one undo step (a drag of a selection); ids are kept. A moved event landing on another's
+    // start replaces it.
+    juce::Result updateTranspositions(const std::vector<transpose::Event>& changed, const juce::String& undoName);
+    juce::Result removeTranspositions(const std::vector<int>& ids);
+    // Removes every event: one undo step.
+    juce::Result resetTransposition();
+    // The given events (else the one in force at `beat`, else a new one at bar 1) up or down by `delta`.
+    juce::Result nudgeTranspositions(const std::vector<int>& ids, int delta, double beat);
+    // Follow global transposition: a track (or folder) follows unless it, or a folder around it, is excluded.
+    bool followsTransposition(const juce::ValueTree& track) const;
+    bool ownFollowsTransposition(const juce::ValueTree& track) const;
+    bool folderFollowsTransposition(const juce::String& folder) const;
+    bool ownFolderFollowsTransposition(const juce::String& folder) const;
+    // One undo step; folders apply to their members through followsTransposition.
+    juce::Result setFollowsTransposition(const std::vector<juce::ValueTree>& tracks, const std::vector<juce::String>& folders, bool follows);
+    // The offset a track sounds at a beat (0 when it plays as written).
+    int transpositionFor(const juce::ValueTree& track, double beat) const;
+    // Notes of following MIDI tracks starting in [from, to) whose sounding pitch is outside 0–127.
+    int notesOutOfTranspositionRange(double from, double to) const;
+    // The pitch of an audio part's played copy (seconds in the copy), empty when it plays untransposed.
+    transpose::PitchCurve pitchCurveOf(const tracktion::WaveAudioClip&) const;
+    // Shown, height and collapsed are document view state, saved with it. A new document hides the lane.
+    bool transposeLaneShown() const { return transposeLaneView.shown; }
+    void setTransposeLaneShown(bool shown) { transposeLaneView.shown = shown; }
+    int transposeLaneHeight() const { return transposeLaneView.height; }
+    void setTransposeLaneHeight(int logicalPixels) { transposeLaneView.height = std::clamp(logicalPixels, transpose::minimumHeight, transpose::maximumHeight); }
+    bool transposeLaneCollapsed() const { return transposeLaneView.collapsed; }
+    void setTransposeLaneCollapsed(bool collapsed) { transposeLaneView.collapsed = collapsed; }
+    // Notes a take recorded with an offset could not write (below 0 or above 127), for the status line.
+    int droppedTransposedNotes() const { return transposeDropped; }
     // How many of the given notes lie outside the scale in force at their start.
     int notesOutsideScale(const std::vector<juce::ValueTree>& notes) const;
     // D102 MIDI functions on the given notes (note states: the selected notes, else every note of the
@@ -1941,6 +1983,16 @@ private:
     juce::ValueTree chordAuditionTrack;
     struct ChordLaneView { int height = chord::defaultHeight; bool shown = false, collapsed = false, armed = false; } chordLaneView;
     ChordRollView chordRollState;
+    struct TransposeLaneView { int height = transpose::defaultHeight; bool shown = false, collapsed = false; } transposeLaneView;
+    // D78: the notes a track held when its take began, so Stop writes only the take's notes at played − offset.
+    std::vector<juce::ValueTree> notesBeforeTransposedTake;
+    int transposeDropped = 0;
+    juce::ValueTree transpositionList(bool create);
+    void storeTranspositions(std::vector<transpose::Event>);
+    // Publishes each track's events to its playback node and lets audio parts follow; after every change.
+    void refreshTransposition();
+    void rememberNotesBeforeTransposedTake(tracktion::AudioTrack&);
+    void transposeRecordedTake(tracktion::AudioTrack&);
     bool chordEditorListening = false;
     // Armed chord recording: the pass being heard and what earlier loop passes heard.
     std::optional<chord::Recorder> chordTake;
@@ -2258,6 +2310,7 @@ private:
     friend struct StretchChecks; // D71: adds a take to a part as a recording leaves it
     friend struct StretchModeChecks; // D75: writes a pre-D75 stretch into a part
     friend struct SlipChecks; // D104: adds a take to a part
+    friend struct TranspositionChecks; // D78: drives a take recorded under an offset without a MIDI device
     friend struct AudioTakesUIChecks; // D76: builds a part with takes as a New take pass leaves it
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;
     // D102 preview state: the inhibitor keeps the preview's changes in one transaction.

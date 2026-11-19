@@ -188,7 +188,12 @@ enum ID
     // menu dispatches partGain and resetGainCurve as a range: keep them contiguous.
     showGainLines, partGain, resetGainCurve,
     // D77 feedback: the audio editor shows its gain lines on its own.
-    showEditorGainLines
+    showEditorGainLines,
+    // D78: the global transposition lane and each track's Follow flag.
+    showTransposeTrack, collapseTransposeLane, addTranspositionAtPlayhead, editTransposition, transpositionUp, transpositionDown,
+    deleteTransposition, resetTransposition, toggleFollowTransposition,
+    // D78 revision: the piano roll's Transpose row.
+    toggleRollTransposeRow
 };
 }
 

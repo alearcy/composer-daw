@@ -14,7 +14,7 @@ snapshot: snapshots/channel-strip.png
 The selected channel's full strip in the left drawer (`inspectorWidth` 208), one scrolling column.
 
 ## Anatomy (top to bottom, since UI10.4)
-Name row with arm and monitor (audio monitoring on an audio track, whose arm is unavailable); TRACK (record mode "Global (Merge) ▾" for MIDI tracks, the "Delay"
+Name row with arm and monitor (audio monitoring on an audio track, whose arm is unavailable); TRACK (record mode "Global (Merge) ▾" for MIDI tracks, D78's "Transpose" caption with a *Follow* [checkbox](../components/checkbox.md) under it on MIDI and audio tracks (the registry's Follow global transposition), the "Delay"
 caption with the track offset field and − / +, Chain and PDC wait readouts, Lanes); then the signal chain: INPUT (D100: the MIDI
 input on a MIDI track, the physical audio input on an audio track), TRIM, INSERTS (the Plugin slot on
 MIDI tracks only; an audio track's inserts start at FX 1; inserts with power and latency rows, "Add

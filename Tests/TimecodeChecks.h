@@ -131,7 +131,8 @@ struct TimecodeChecks
         const auto menu = main.rulerRowsMenu();
         int ticked = 0;
         for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) ticked += it.getItem().isTicked;
-        require(ticked == 2, "The ruler menu ticks the rows that are on");
+        // Bars and Samples, plus D78's piano-roll Transpose row, on by default.
+        require(ticked == 3, "The ruler menu ticks the rows that are on");
     }
 
     static void run(const juce::File& directory)

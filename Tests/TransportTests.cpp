@@ -42,6 +42,7 @@ void checkAudioFadePlayback();
 void checkStretchPlayback();
 void checkAudioQuantisePlayback();
 void checkStretchModePlayback();
+void checkTranspositionPlayback();
 int checkAraPlayback();
 void checkAudioProcessPlayback();
 void checkGainCurvePlayback();
@@ -486,6 +487,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--stretch-modes")
         {
             checkStretchModePlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--transposition")
+        {
+            checkTranspositionPlayback();
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--ara") return checkAraPlayback(); // 77: Melodyne is not installed
