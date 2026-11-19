@@ -74,7 +74,8 @@ juce::Result ProjectSession::setTrackRecordMode(const juce::ValueTree& identity,
 {
     auto* track = resolveTrack(identity);
     if (!track) return juce::Result::fail("Track no longer exists.");
-    if (!trackKind::isMidi(track->state)) return juce::Result::fail("Only MIDI tracks record MIDI.");
+    // D76: audio tracks follow the record modes too.
+    if (!trackKind::isMidi(track->state) && !trackKind::isAudio(track->state)) return juce::Result::fail("Only MIDI and audio tracks record.");
     if (isRecording()) return juce::Result::fail("Stop recording before changing the record mode.");
     if (trackRecordMode(identity) == mode) return juce::Result::ok();
     auto& history = edit->getUndoManager();
@@ -92,6 +93,7 @@ takes::Mode ProjectSession::effectiveRecordMode(const juce::ValueTree& track) co
 // ---- Queries -------------------------------------------------------------------------------------
 int ProjectSession::partTakeCount(const juce::ValueTree& part) const
 {
+    if (auto* host = findAudioHost(part)) return static_cast<int>(audioTakes::read(host->state).takes.size()); // D76
     auto* midi = findPart(part);
     return midi ? takes::count(midi->state) : 0;
 }
@@ -99,7 +101,10 @@ int ProjectSession::trackTakeCount(const juce::ValueTree& identity) const
 {
     int most = 0;
     if (auto* track = resolveTrack(identity))
+    {
         for (auto* midi : midiParts(*track)) most = std::max(most, takes::count(midi->state));
+        for (auto* host : audioHosts(*track)) most = std::max(most, static_cast<int>(audioTakes::read(host->state).takes.size()));
+    }
     return most;
 }
 bool ProjectSession::takeLanesShown(const juce::ValueTree& identity) const
@@ -129,6 +134,20 @@ std::vector<ProjectSession::TakeNote> ProjectSession::takeNotes(const juce::Valu
 }
 std::vector<std::pair<double, double>> ProjectSession::takeRanges(const juce::ValueTree& part, int take) const
 {
+    if (auto* host = findAudioHost(part))
+    {
+        // D76: content seconds to project beats.
+        const auto position = host->getPosition();
+        const double origin = contentOrigin(*host), from = position.getOffset().inSeconds();
+        const auto solo = soloTake(host->getTrack()->state);
+        auto comp = audioTakes::read(host->state).comp;
+        if (solo) comp = { { audioTakes::origin, *solo } };
+        std::vector<std::pair<double, double>> result;
+        for (const auto& [a, b] : audioTakes::ranges(comp, take, from, from + position.getLength().inSeconds()))
+            result.emplace_back(edit->tempoSequence.toBeats(te::TimePosition::fromSeconds(origin + a)).inBeats(),
+                                edit->tempoSequence.toBeats(te::TimePosition::fromSeconds(origin + b)).inBeats());
+        return result;
+    }
     auto* midi = findPart(part);
     if (!midi) return {};
     const double origin = contentStart(*midi);
@@ -141,8 +160,12 @@ std::vector<juce::ValueTree> ProjectSession::partsWithTake(const juce::ValueTree
 {
     std::vector<juce::ValueTree> result;
     if (auto* track = resolveTrack(identity))
+    {
         for (auto* midi : midiParts(*track))
             if (takes::count(midi->state) > take) result.push_back(midi->state);
+        for (auto* host : audioHosts(*track))
+            if (static_cast<int>(audioTakes::read(host->state).takes.size()) > take) result.push_back(host->state);
+    }
     return result;
 }
 
@@ -156,9 +179,11 @@ juce::Result ProjectSession::compTake(const juce::ValueTree& identity, int take,
     std::vector<te::MidiClip*> targets;
     for (auto* midi : midiParts(*track))
         if (const auto [start, end] = beatRange(*midi); takes::count(midi->state) > take && end > from && start < to) targets.push_back(midi);
-    if (targets.empty()) return juce::Result::fail("No part on this track holds Take " + juce::String(take + 1) + " there.");
+    // D76: the audio parts of the track comp in the same step.
+    if (targets.empty()) return compAudioTake(*track, take, from, to, false);
     auto& history = edit->getUndoManager();
     history.beginNewTransaction("Comp take");
+    (void) compAudioTake(*track, take, from, to, true);
     for (auto* midi : targets)
     {
         const double origin = contentStart(*midi);
@@ -171,6 +196,11 @@ juce::Result ProjectSession::compTake(const juce::ValueTree& identity, int take,
 std::vector<double> ProjectSession::compBoundaries(const juce::ValueTree& identity) const
 {
     std::vector<double> result;
+    if (auto* host = findAudioHost(identity))
+    {
+        for (const auto& cut : compCrossfades(identity)) result.push_back(cut.beat); // D76
+        return result;
+    }
     auto* midi = findPart(identity);
     if (!midi || takes::count(midi->state) < 2) return result;
     const double origin = contentStart(*midi);
@@ -181,6 +211,33 @@ std::vector<double> ProjectSession::compBoundaries(const juce::ValueTree& identi
 }
 juce::Result ProjectSession::moveCompBoundary(const juce::ValueTree& identity, double from, double to)
 {
+    if (auto* host = findAudioHost(identity))
+    {
+        // D76: the cut moves with its crossfade; the group follows.
+        if (isRecording()) return juce::Result::fail("Stop recording before comping.");
+        const double origin = contentOrigin(*host);
+        const auto position = host->getPosition();
+        const double start = position.getOffset().inSeconds(), end = start + position.getLength().inSeconds();
+        const double a = secondsAtBeat(from) - origin, b = secondsAtBeat(to) - origin;
+        auto state = audioTakes::read(host->state);
+        auto& next = state.comp;
+        for (size_t i = 1; i < next.size(); ++i)
+        {
+            if (std::abs(next[i].start - a) > 1.0e-6) continue;
+            const double low = std::max(start, next[i - 1].start), high = std::min(end, i + 1 < next.size() ? next[i + 1].start : end);
+            if (!(b > low + 1.0e-9 && b < high - 1.0e-9)) return juce::Result::fail("A comp cut stays between its neighbours.");
+            if (std::abs(b - a) <= 1.0e-9) return juce::Result::ok();
+            endTakeSolos();
+            next[i].start = b;
+            auto& history = edit->getUndoManager();
+            history.beginNewTransaction("Move comp cut");
+            writeHost(*host, state, history);
+            reconcileAudioTakes(&history);
+            modified = true;
+            return juce::Result::ok();
+        }
+        return juce::Result::fail("No comp cut there.");
+    }
     auto* midi = findPart(identity);
     if (!midi) return juce::Result::fail("Part no longer exists.");
     if (isRecording()) return juce::Result::fail("Stop recording before comping.");
@@ -213,6 +270,16 @@ juce::Result ProjectSession::useWholeTake(const std::vector<juce::ValueTree>& pa
             begun = true;
             takes::recomp(*midi, { { takes::origin, take } }, &history);
         }
+    for (const auto& identity : parts)
+        if (auto* host = findAudioHost(identity))
+            if (auto state = audioTakes::read(host->state); static_cast<int>(state.takes.size()) > take)
+            {
+                if (!begun) { endTakeSolos(); history.beginNewTransaction("Use whole take"); }
+                begun = true;
+                state.comp = { { audioTakes::origin, take } };
+                writeHost(*host, state, history);
+            }
+    if (begun) reconcileAudioTakes(&history);
     if (!begun) return juce::Result::fail("No part holds Take " + juce::String(take + 1) + ".");
     modified = true;
     return juce::Result::ok();
@@ -240,6 +307,22 @@ juce::Result ProjectSession::deleteTake(const std::vector<juce::ValueTree>& part
             begun = true;
             takes::remove(*midi, take, &history);
         }
+    // D76: an audio part's take (and its group's); one take left flattens it into ordinary parts.
+    std::vector<te::WaveAudioClip*> hosts;
+    for (const auto& identity : parts)
+        if (auto* host = findAudioHost(identity))
+            for (auto* member : groupOf(*host))
+                if (std::find(hosts.begin(), hosts.end(), member) == hosts.end()) hosts.push_back(member);
+    for (auto* host : hosts)
+        if (auto state = audioTakes::read(host->state); static_cast<int>(state.takes.size()) > take)
+        {
+            if (!begun) { endTakeSolos(); history.beginNewTransaction("Delete take"); }
+            begun = true;
+            state = audioTakes::without(state, take);
+            writeHost(*host, state, history, false);
+            if (state.takes.size() < 2) (void) flattenAudioHost(*host, history);
+        }
+    if (begun) reconcileAudioTakes(&history);
     if (!begun) return juce::Result::fail("No part holds Take " + juce::String(take + 1) + ".");
     for (const auto& [track, whole] : tracks) shiftTakeLanes(*track, whole ? take : -1, history);
     modified = true;
@@ -278,6 +361,20 @@ juce::Result ProjectSession::flattenComp(const std::vector<juce::ValueTree>& par
             takes::flatten(*midi, &history);
             if (auto* track = dynamic_cast<te::AudioTrack*>(midi->getTrack())) shiftTakeLanes(*track, -1, history);
         }
+    // D76: an audio part's comp (and its group's) becomes ordinary parts with D70 crossfades.
+    std::vector<te::WaveAudioClip*> hosts;
+    for (const auto& identity : parts)
+        if (auto* host = findAudioHost(identity))
+            for (auto* member : groupOf(*host))
+                if (std::find(hosts.begin(), hosts.end(), member) == hosts.end()) hosts.push_back(member);
+    for (auto* host : hosts)
+    {
+        if (!begun) { endTakeSolos(); history.beginNewTransaction("Flatten comp"); }
+        begun = true;
+        auto* track = dynamic_cast<te::AudioTrack*>(host->getTrack());
+        (void) flattenAudioHost(*host, history);
+        if (track) shiftTakeLanes(*track, -1, history);
+    }
     if (!begun) return juce::Result::fail("No selected part has takes.");
     modified = true;
     return juce::Result::ok();
@@ -288,7 +385,7 @@ juce::Result ProjectSession::takeToNewTrack(const std::vector<juce::ValueTree>& 
     std::vector<te::MidiClip*> sources;
     for (const auto& identity : parts)
         if (auto* midi = findPart(identity); midi && takes::count(midi->state) > take) sources.push_back(midi);
-    if (sources.empty()) return juce::Result::fail("No part holds Take " + juce::String(take + 1) + ".");
+    if (sources.empty()) return audioTakeToNewTrack(parts, take);
     auto* owner = dynamic_cast<te::AudioTrack*>(sources.front()->getTrack());
     if (!owner) return juce::Result::fail("Track no longer exists.");
     auto& history = edit->getUndoManager();
@@ -391,6 +488,7 @@ void ProjectSession::shiftTakeLanes(te::AudioTrack& track, int removed, juce::Un
 // ---- Editing a take ------------------------------------------------------------------------------
 juce::Result ProjectSession::editTake(const juce::ValueTree& identity, int take)
 {
+    if (isAudioTakePart(identity)) return juce::Result::fail("Audio takes are edited on their take lanes."); // D76
     auto* midi = findPart(identity);
     if (!midi) return juce::Result::fail("Part no longer exists.");
     if (take < 0 || take >= takes::count(midi->state)) return juce::Result::fail("This part has no Take " + juce::String(take + 1) + ".");

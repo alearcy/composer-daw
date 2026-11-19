@@ -5,6 +5,7 @@
 #include "MonitorFxChecks.h"
 #include "AudioInputChecks.h"
 #include "AudioRecordingChecks.h"
+#include "AudioTakesChecks.h"
 #include "AudioInputDeviceChecks.h"
 #include "LatencyChecks.h"
 #include <tracktion_engine/testing/tracktion_EnginePlayer.h>
@@ -43,6 +44,7 @@ void checkAudioQuantisePlayback();
 void checkStretchModePlayback();
 int checkAraPlayback();
 void checkAudioProcessPlayback();
+void checkGainCurvePlayback();
 void checkPlaybackStartup();
 #include "TapTempoChecks.h"
 #include "ConductorChecks.h"
@@ -492,6 +494,11 @@ int main(int argc, char** argv)
             checkAudioProcessPlayback();
             return 0;
         }
+        if (argc > 1 && juce::String(argv[1]) == "--gain-curve")
+        {
+            checkGainCurvePlayback();
+            return 0;
+        }
         if (argc > 1 && juce::String(argv[1]) == "--track-kinds")
         {
             checkTrackKindPlayback();
@@ -500,6 +507,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--audio-recording")
         {
             checkAudioRecording(directory);
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-takes")
+        {
+            checkAudioTakes(directory);
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--takes")

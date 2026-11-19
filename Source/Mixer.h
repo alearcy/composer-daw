@@ -77,6 +77,7 @@ private:
     int columnWidth(const juce::ValueTree& track, int height) const;
     void syncMacroColumns();
     friend struct MixerChecks;
+    friend struct UIPerformanceChecks;
     friend struct TrackKindChecks;
     friend struct SidechainChecks;
     struct Painted : juce::Component

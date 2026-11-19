@@ -99,6 +99,16 @@ void AudioEditorPanel::reload()
         addChildComponent(*button);
         guideButtons.push_back(std::move(button));
     }
+    while (gainButtons.size() < lanes.size())
+    {
+        auto button = std::make_unique<juce::TextButton>("Gain lines");
+        button->setTitle("Show Gain Lines");
+        button->setColour(juce::TextButton::buttonOnColourId, palette::content);
+        button->setMouseClickGrabsKeyboardFocus(false);
+        button->onClick = [this] { if (onToggleGainLines) onToggleGainLines(); };
+        addChildComponent(*button);
+        gainButtons.push_back(std::move(button));
+    }
     for (size_t i = 0; i < guideButtons.size(); ++i)
     {
         auto& button = *guideButtons[i];
@@ -127,6 +137,8 @@ void AudioEditorPanel::reload()
     if (!viewFitted) fitView();
     clampLaneScroll();
     playheadSeconds = session.secondsAtBeat(session.positionInBeats());
+    for (auto& button : gainButtons) button->setToggleState(session.showEditorGainLines(), juce::dontSendNotification);
+    if (!session.showEditorGainLines()) { gainEditor.cancel(); gainEditor.clearSelection(); }
     repaint();
 }
 
@@ -286,6 +298,15 @@ void AudioEditorPanel::layoutGuideButtons()
         if (shown) { const auto lane = laneBounds(i); r = { lane.getX() - labelWidth + 10, lane.getY() + 46, 60, 22 }; }
         guideButtons[i]->setBounds(r);
         guideButtons[i]->setVisible(shown && visible.contains(r));
+    }
+    // D77 (composer, 2026-11-19): Gain lines at the foot of each lane's header, aligned with Guide.
+    for (size_t i = 0; i < gainButtons.size(); ++i)
+    {
+        const bool shown = i < lanes.size();
+        juce::Rectangle<int> r;
+        if (shown) { const auto lane = laneBounds(i); r = { lane.getX() - labelWidth + 10, std::max(lane.getY() + 74, lane.getBottom() - 30), 92, 22 }; }
+        gainButtons[i]->setBounds(r);
+        gainButtons[i]->setVisible(shown && visible.contains(r));
     }
 }
 void AudioEditorPanel::scrollBarMoved(juce::ScrollBar*, double start)
@@ -483,6 +504,9 @@ void AudioEditorPanel::paint(juce::Graphics& g)
 
 void AudioEditorPanel::paintRuler(juce::Graphics& g, juce::Rectangle<int> r) const
 {
+    // A bar that starts left of the ruler keeps its line and labels out of the caption column.
+    const juce::Graphics::ScopedSaveState keep(g);
+    g.reduceClipRegion(r);
     g.setColour(palette::surface);
     g.fillRect(r);
     g.setColour(palette::divider);
@@ -530,7 +554,10 @@ void AudioEditorPanel::paintLane(juce::Graphics& g, const Lane& lane, juce::Rect
     g.setColour(palette::secondary);
     g.setFont(style::font(11.0f));
     g.drawText(lane.name, label.getX() + 10, label.getY() + 24, labelWidth - 14, 16, juce::Justification::centredLeft, true);
-    // Grid, part body, waveform through the warp map.
+    // Grid, part body, waveform through the warp map, inside the lane: a bar or a part that starts left of it stays
+    // out of the label column.
+    const juce::Graphics::ScopedSaveState keep(g);
+    g.reduceClipRegion(r);
     g.setColour(palette::canvas);
     g.fillRect(r);
     const auto fromBeat = session.beatAtSeconds(std::max(0.0, secondsAt(static_cast<float>(r.getX()))));
@@ -599,6 +626,7 @@ void AudioEditorPanel::paintLane(juce::Graphics& g, const Lane& lane, juce::Rect
         g.setFont(style::font(10.0f).boldened());
         g.drawText(text, chip, juce::Justification::centred);
     }
+    paintGainLine(g, laneIndex, body); // D77
     // The markers: a dashed line through the waveform and a handle in the warp row.
     for (size_t i = 0; i < shown.points.size(); ++i)
     {
@@ -626,31 +654,35 @@ void AudioEditorPanel::paintWave(juce::Graphics& g, const Lane& piece, const Lan
     if (x1 <= x0) return;
     g.setColour(piece.colour.withAlpha(0.10f));
     g.fillRect(juce::Rectangle<float>(x0, static_cast<float>(body.getY()), x1 - x0, static_cast<float>(body.getHeight())));
-    if (piece.thumbnail != nullptr && piece.thumbnail->getTotalLength() > 0)
+    if (piece.thumbnail == nullptr || piece.thumbnail->getTotalLength() <= 0) return;
+    // The arrangement's smoothed outline, read through the warp map: the file's own samples where the overview is
+    // coarser than a column (D105), the overview otherwise.
+    const auto from = secondsAt(static_cast<float>(body.getX())), to = secondsAt(static_cast<float>(body.getRight()));
+    const auto toSource = [&shown, &piece](double seconds) { return shown.sourceOf(seconds - piece.start); };
+    // Only the columns inside the clip are read and drawn (a playhead strip repaints a few).
+    const auto clip = g.getClipBounds();
+    const auto xa = std::max(x0, static_cast<float>(clip.getX())), xb = std::min(x1, static_cast<float>(clip.getRight()));
+    if (xb <= xa) return;
+    const auto s0 = toSource(secondsAt(xa - 8.0f)), s1 = toSource(secondsAt(xb + 8.0f));
+    const auto channels = piece.thumbnail->getNumChannels();
+    waveform::ColumnPeaks peaks = waveform::thumbnailPeaks(*piece.thumbnail, 0, channels);
+    if (auto* reader = sampleReaders.readerFor(juce::File(piece.reference)); reader != nullptr && to > from
+        && std::abs(s1 - s0) / (xb - xa + 16.0f) * reader->sampleRate < waveform::overviewSamplesPerPixel)
+        peaks = waveform::filePeaks(*reader, std::max(0.0, std::min(s0, s1)), std::max(s0, s1), 0, channels);
+    const juce::Graphics::ScopedSaveState saved(g);
+    g.reduceClipRegion(juce::Rectangle<float>(x0, static_cast<float>(body.getY()), x1 - x0, static_cast<float>(body.getHeight())).getSmallestIntegerContainer());
+    g.setColour(piece.colour.withAlpha(piece.preparing ? 0.45f : 0.95f));
+    const auto inner = body.reduced(0, 2);
+    const juce::Rectangle<int> columns(juce::roundToInt(std::floor(xa)), inner.getY(), juce::roundToInt(std::ceil(xb - std::floor(xa))), inner.getHeight());
+    // D77: scaled by the part's gain curve at each column's original-file second.
+    const auto curve = gainScale(piece);
+    waveform::fillSmooth(g, inner, columns, from, to, 1.0f, [&peaks, &toSource, &curve](double s, double e)
     {
-        const auto mid = static_cast<float>(body.getCentreY()), half = body.getHeight() * 0.5f - 2.0f;
-        std::vector<juce::Point<float>> upper, lower;
-        for (float x = x0; x <= x1; x += 2.0f)
-        {
-            const auto a = shown.sourceOf(secondsAt(x) - piece.start), b = shown.sourceOf(secondsAt(x + 2.0f) - piece.start);
-            float level = 0;
-            for (int c = 0; c < piece.thumbnail->getNumChannels(); ++c)
-            {
-                float lo = 0, hi = 0;
-                piece.thumbnail->getApproximateMinMax(std::min(a, b), std::max(a, b) + 1.0e-4, c, lo, hi);
-                level = std::max({ level, std::abs(lo), std::abs(hi) });
-            }
-            const auto y = std::min(level, 1.0f) * half;
-            upper.push_back({ x, mid - y });
-            lower.push_back({ x, mid + y });
-        }
-        juce::Path outline;
-        for (size_t i = 0; i < upper.size(); ++i) { if (i == 0) outline.startNewSubPath(upper[i]); else outline.lineTo(upper[i]); }
-        for (auto it = lower.rbegin(); it != lower.rend(); ++it) outline.lineTo(*it);
-        outline.closeSubPath();
-        g.setColour(piece.colour.withAlpha(piece.preparing ? 0.45f : 0.95f));
-        g.fillPath(outline);
-    }
+        const auto a = toSource(s), b = toSource(e);
+        const auto [least, most] = peaks(std::min(a, b), std::max(a, b) + 1.0e-5);
+        const auto k = curve ? curve((a + b) * 0.5) : 1.0f;
+        return std::pair { least * k, most * k };
+    }, 2);
 }
 
 void AudioEditorPanel::resized()
@@ -761,6 +793,7 @@ void AudioEditorPanel::mouseDown(const juce::MouseEvent& e)
             repaint();
             return;
         }
+    if (pressGain(laneIndex, e)) return; // D77
     if (const auto lane = thresholdAt(p))
     {
         const auto db = session.transientThreshold(lanes[*lane].part);
@@ -771,12 +804,33 @@ void AudioEditorPanel::mouseDown(const juce::MouseEvent& e)
     }
     selectedTransients.clear();
     selectedMarkers.clear();
+    // D77: with the gain lines shown, Select on empty waveform starts a marquee over the lane's gain points (Shift or
+    // Cmd adds to the selection); a plain click clears it.
+    if (session.showEditorGainLines() && laneBody(laneIndex).contains(p.toInt()) && session.canEditGainCurve(lanes[laneIndex].part))
+        gainEditor.press(session, gainContext(laneIndex), automationLane::Editor::Tool::select, e);
     repaint();
 }
 
 void AudioEditorPanel::mouseDrag(const juce::MouseEvent& e)
 {
     if (locating) { locate(e.position.x); return; }
+    if (gainEditor.active()) { gainEditor.drag(e); repaint(); return; }
+    if (gainDrag && gainDrag->lane < lanes.size())
+    {
+        // ⇧ fine: a tenth of the travel.
+        const auto body = laneBody(gainDrag->lane).toFloat();
+        const auto y = gainDrag->downY + (e.position.y - gainDrag->downY) * (e.mods.isShiftDown() ? 0.1f : 1.0f);
+        const auto startY = body.getBottom() - static_cast<float>(gainCurve::positionOf(gainDrag->startDb)) * body.getHeight();
+        const auto value = juce::jlimit(0.0, 1.0, static_cast<double>((body.getBottom() - (startY + (y - gainDrag->downY))) / std::max(1.0f, body.getHeight())));
+        const auto db = std::max(audioAnalysis::minimumGain, gainCurve::dbOf(value));
+        if (std::abs(db - gainDrag->db) < 1.0e-4) return;
+        if (const auto result = session.changeAudioPartGains({ { lanes[gainDrag->lane].part, db } }, gainDrag->moved); result.failed()) status(result.getErrorMessage());
+        gainDrag->db = db;
+        gainDrag->moved = true;
+        status("Part gain " + ProjectSession::gainText(db));
+        repaint();
+        return;
+    }
     if (!drag) return;
     if (drag->kind == Drag::Kind::threshold)
     {
@@ -810,6 +864,13 @@ void AudioEditorPanel::mouseDrag(const juce::MouseEvent& e)
 void AudioEditorPanel::mouseUp(const juce::MouseEvent&)
 {
     locating = false;
+    if (gainEditor.active())
+    {
+        if (const auto result = gainEditor.release(session); result.failed()) status(result.getErrorMessage());
+        reload();
+        return;
+    }
+    if (gainDrag) { gainDrag.reset(); reload(); return; }
     if (!drag) return;
     const auto done = *drag;
     drag.reset();
@@ -879,6 +940,7 @@ void AudioEditorPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::Mou
 
 bool AudioEditorPanel::keyPressed(const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::escapeKey && gainEditor.active()) { gainEditor.cancel(); repaint(); return true; }
     if (key == juce::KeyPress::escapeKey && drag)
     {
         if (drag->kind == Drag::Kind::threshold)
@@ -902,6 +964,12 @@ bool AudioEditorPanel::keyPressed(const juce::KeyPress& key)
 
 void AudioEditorPanel::deleteSelection()
 {
+    if (gainEditor.hasSelection()) // D77: the selected gain points, one undo step
+    {
+        if (const auto result = gainEditor.deleteSelection(session, "Delete gain points"); result.failed()) status(result.getErrorMessage());
+        reload();
+        return;
+    }
     if (!selectedTransients.empty())
     {
         const auto list = marks();
@@ -1024,4 +1092,152 @@ void AudioEditorPanel::cancelPreview()
 }
 
 void AudioEditorPanel::status(const juce::String& text) const { if (onStatus) onStatus(text); }
+
+// ---- D77 gain lines ---------------------------------------------------------------------------------
+
+automationLane::Editor::Context AudioEditorPanel::gainContext(size_t index) const
+{
+    const auto& lane = lanes[index];
+    automationLane::Editor::Context context;
+    context.track = lane.part.getParent();
+    context.key = ProjectSession::gainLaneSecondsKey;
+    context.part = lane.part;
+    context.frame = { laneBody(index).toFloat().reduced(0, 2), static_cast<double>(xOf(lane.start)), pixelsPerSecond };
+    context.lowest = 0.0;
+    context.highest = lane.length;
+    const auto start = lane.start;
+    const auto scale = pixelsPerSecond * session.secondsPerBeatAt(start);
+    context.snap = [this, start, scale](double s)
+    { return session.secondsAtBeat(session.snapToGrid(session.beatAtSeconds(start + s), scale)) - start; };
+    context.gridLines = [this, start, scale](double from, double to)
+    {
+        auto lines = session.gridLines(session.beatAtSeconds(start + from), session.beatAtSeconds(start + to), scale);
+        for (auto& line : lines) line = session.secondsAtBeat(line) - start;
+        return lines;
+    };
+    context.lanesIn = [this, index](juce::Rectangle<float>) { return std::vector<automationLane::Editor::Context> { gainContext(index) }; };
+    return context;
+}
+
+std::function<double(double)> AudioEditorPanel::gainPositionAt(const Lane& lane) const
+{
+    const auto gain = session.partGainDb(lane.part);
+    if (gainEditor.editing(lane.part.getParent(), ProjectSession::gainLaneSecondsKey, lane.part))
+    {
+        const auto points = gainEditor.pointsFor(session, lane.part.getParent(), ProjectSession::gainLaneSecondsKey, lane.part);
+        if (!points.empty())
+            return [points, start = lane.start](double seconds) { return automationLane::valueAt(points, seconds - start, false); };
+    }
+    const auto points = session.gainCurvePoints(lane.part);
+    const auto mapping = session.gainCurveMapping(lane.part);
+    if (points.empty() || !mapping) return [level = gainCurve::positionOf(gain)](double) { return level; };
+    return [points, gain, map = *mapping](double seconds) { return gainCurve::positionAt(points, gain, map.anchorOf(seconds)); };
+}
+
+std::function<float(double)> AudioEditorPanel::gainScale(const Lane& lane) const
+{
+    const auto mapping = session.gainCurveMapping(lane.part);
+    const bool editing = gainEditor.editing(lane.part.getParent(), ProjectSession::gainLaneSecondsKey, lane.part);
+    if (!mapping || (!editing && session.gainCurvePoints(lane.part).empty())) return {};
+    const auto gain = session.partGainDb(lane.part);
+    return [at = gainPositionAt(lane), map = *mapping, gain](double source)
+    { return static_cast<float>(gainCurve::gainOf(gainCurve::dbOf(at(map.editOf(source)))) / gainCurve::gainOf(gain)); };
+}
+
+void AudioEditorPanel::paintGainLine(juce::Graphics& g, size_t index, juce::Rectangle<int> body) const
+{
+    if (!session.showEditorGainLines()) return;
+    const auto& lane = lanes[index];
+    const auto context = gainContext(index);
+    const auto& frame = context.frame;
+    const auto x0 = std::max(static_cast<float>(body.getX()), xOf(lane.start)), x1 = std::min(static_cast<float>(body.getRight()), xOf(lane.start + lane.length));
+    if (x1 <= x0 || frame.band.getHeight() < 8) return;
+    const juce::Graphics::ScopedSaveState saved(g);
+    g.reduceClipRegion(juce::Rectangle<float>(x0, frame.band.getY() - 6, x1 - x0, frame.band.getHeight() + 12).getSmallestIntegerContainer());
+    const bool live = session.canEditGainCurve(lane.part);
+    const float zeroY = frame.y(gainCurve::unityPosition);
+    g.setColour(palette::text.withAlpha(0.28f));
+    for (float x = x0; x < x1; x += 6.0f) g.fillRect(x, zeroY, std::min(3.0f, x1 - x), 1.0f);
+    g.setColour(palette::secondary);
+    g.setFont(style::font(10.0f));
+    g.drawText("0 dB", juce::Rectangle<float>(x1 - 40, zeroY - 14, 34, 12), juce::Justification::centredRight, false);
+    const auto at = gainPositionAt(lane);
+    juce::Path line;
+    for (float x = x0; ; x += 2.0f)
+    {
+        const auto px = std::min(x, x1);
+        const auto y = frame.y(at(secondsAt(px)));
+        if (x == x0) line.startNewSubPath(px, y); else line.lineTo(px, y);
+        if (px >= x1) break;
+    }
+    g.setColour(live ? style::colours::capLight : palette::disabled);
+    g.strokePath(line, juce::PathStrokeType(1.5f));
+    const auto track = context.track;
+    const auto points = gainEditor.pointsFor(session, track, context.key, lane.part);
+    const auto selected = gainEditor.selectionFor(track, context.key, lane.part);
+    const auto doomed = gainEditor.doomedFor(track, context.key, lane.part);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        if (automationLane::bendable(points, i) && std::abs(points[i].curve) > 1.0e-6)
+        {
+            g.setColour(style::colours::capLight.withAlpha(0.75f));
+            g.drawEllipse(juce::Rectangle<float>(6, 6).withCentre(automationLane::bendHandle(points, i, frame)), 1.0f);
+        }
+    for (size_t i = 0; i < points.size(); ++i)
+    {
+        const auto dot = juce::Rectangle<float>(8, 8).withCentre({ frame.x(points[i].beat), frame.y(points[i].value) });
+        g.setColour(doomed.count(i) ? palette::danger : selected.count(i) ? palette::selection : palette::canvas);
+        g.fillEllipse(dot);
+        g.setColour(live ? style::colours::capLight : palette::disabled);
+        g.drawEllipse(dot.reduced(0.75f), 1.5f);
+    }
+    if (const auto area = gainEditor.marquee()) style::paintRangeOverlay(g, *area, true);
+    // The dragged point's readout: its level and where it sits.
+    if (gainEditor.active() && !selected.empty() && *selected.begin() < points.size())
+    {
+        const auto& p = points[*selected.begin()];
+        const auto text = ProjectSession::gainText(gainCurve::dbOf(p.value)) + audioEditor::middot()
+                        + session.formatPosition(timecode::Format::bars, session.beatAtSeconds(lane.start + p.beat));
+        g.setFont(style::font(10.0f));
+        const auto w = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) + 12.0f;
+        const juce::Rectangle<float> chip(frame.x(p.beat) + 8, std::max(frame.band.getY(), frame.y(p.value) - 26), w, 18);
+        g.setColour(palette::content);
+        g.fillRoundedRectangle(chip, 2.0f);
+        g.setColour(palette::text);
+        g.drawText(text, chip, juce::Justification::centred);
+    }
+}
+
+bool AudioEditorPanel::pressGain(size_t index, const juce::MouseEvent& e)
+{
+    if (index >= lanes.size() || e.mods.isPopupMenu() || !session.showEditorGainLines()) return false;
+    const auto& lane = lanes[index];
+    const auto context = gainContext(index);
+    const auto points = session.gainLanePoints(lane.part, true);
+    const auto onPoint = automationLane::pointAt(points, context.frame, e.position);
+    const auto lineY = context.frame.y(gainPositionAt(lane)(secondsAt(e.position.x)));
+    const bool inPart = e.position.x >= xOf(lane.start) && e.position.x <= xOf(lane.start + lane.length);
+    const bool near = inPart && (std::abs(e.position.y - lineY) <= automationLane::hitRadius || onPoint
+                                 || automationLane::bendAt(points, context.frame, e.position, false));
+    if (!near && !(e.mods.isCommandDown() && inPart && context.frame.band.contains(e.position))) return false;
+    if (!session.canEditGainCurve(lane.part))
+    {
+        status(session.isAraPart(lane.part) ? "Render the part's ARA edits to audio before drawing its gain." : "Relink the file to edit its gain curve.");
+        return true;
+    }
+    selectedTransients.clear();
+    selectedMarkers.clear();
+    if (!e.mods.isCommandDown() && !e.mods.isAltDown() && points.empty())
+    {
+        if (session.isAudioTakePart(lane.part)) return true;
+        const auto db = session.partGainDb(lane.part);
+        gainDrag = GainDrag { index, db, db, e.position.y, false };
+        return true;
+    }
+    const auto tool = e.mods.isCommandDown() ? automationLane::Editor::Tool::draw
+                    : e.mods.isAltDown() && onPoint ? automationLane::Editor::Tool::erase
+                                                    : automationLane::Editor::Tool::select;
+    gainEditor.press(session, context, tool, e);
+    repaint();
+    return true;
+}
 }

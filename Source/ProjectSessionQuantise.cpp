@@ -324,6 +324,7 @@ float ProjectSession::transientProgress(const juce::ValueTree& identity) const {
 
 juce::Result ProjectSession::detectTransients(const std::vector<juce::ValueTree>& identities)
 {
+    if (const auto refused = refuseAudioTakes(identities); refused.failed()) return refused; // D76
     if (!edit) return juce::Result::fail("No composition is open.");
     if (!quantiseJobs) quantiseJobs.reset(new AudioQuantiseJobs(*this));
     int started = 0;
@@ -418,8 +419,9 @@ double ProjectSession::audioFileSeconds(const juce::ValueTree& identity) const
 {
     auto* wave = findAudioPart(identity);
     if (!wave) return 0;
-    const auto file = projectPackage::resolve(mediaRoot(), originalReference(*wave));
-    return file.existsAsFile() ? te::AudioFile(*engine, file).getLength() : 0.0;
+    // Views ask on every paint: presence comes from the media cache, not a file system call each time.
+    const auto reference = originalReference(*wave);
+    return mediaMissing(reference) ? 0.0 : te::AudioFile(*engine, projectPackage::resolve(mediaRoot(), reference)).getLength();
 }
 juce::File ProjectSession::audioOriginalFile(const juce::ValueTree& identity) const
 {
@@ -950,6 +952,7 @@ juce::Result ProjectSession::writeQuantiseGroup(const AudioQuantiseRequest& requ
 
 juce::Result ProjectSession::runAudioQuantise(const AudioQuantiseRequest& request, int& moved)
 {
+    if (const auto refused = refuseAudioTakes(request.parts); refused.failed()) return refused; // D76
     moved = 0;
     if (auto refusal = audioQuantiseRefusal(request.parts); refusal.isNotEmpty()) return juce::Result::fail(refusal);
     cancelAudioQuantisePreview();
@@ -963,6 +966,7 @@ juce::Result ProjectSession::runAudioQuantise(const AudioQuantiseRequest& reques
 
 juce::Result ProjectSession::sliceAtMarkers(const std::vector<juce::ValueTree>& parts, double crossfade, int& cuts)
 {
+    if (const auto refused = refuseAudioTakes(parts); refused.failed()) return refused; // D76
     cuts = 0;
     if (auto refusal = audioQuantiseRefusal(parts); refusal.isNotEmpty()) return juce::Result::fail(refusal);
     cancelAudioQuantisePreview();
@@ -989,6 +993,7 @@ bool ProjectSession::audioPreviewIsCurrent() const
 
 juce::Result ProjectSession::previewAudioQuantise(const AudioQuantiseRequest& request, int& moved)
 {
+    if (const auto refused = refuseAudioTakes(request.parts); refused.failed()) return refused; // D76
     moved = 0;
     if (auto refusal = audioQuantiseRefusal(request.parts); refusal.isNotEmpty()) { cancelAudioQuantisePreview(); return juce::Result::fail(refusal); }
     if (audioPreviewState && !audioPreviewIsCurrent()) audioPreviewState.reset();

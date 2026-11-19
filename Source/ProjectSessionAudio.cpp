@@ -57,9 +57,9 @@ juce::File ProjectSession::mediaRoot() const
                             .getChildFile("Composer DAW media").getChildFile(juce::Uuid().toString());
     return untitledMedia;
 }
-bool ProjectSession::mediaMissing(const juce::String& reference) const
+bool ProjectSession::mediaMissing(const juce::String& reference, double now) const
 {
-    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now <= 0) now = juce::Time::getMillisecondCounterHiRes();
     auto& entry = mediaPresence[reference];
     if (entry.second <= 0 || now - entry.second > 500.0)
         entry = { !projectPackage::resolve(mediaRoot(), reference).existsAsFile(), now };
@@ -91,17 +91,36 @@ void ProjectSession::forgetUntitledMedia()
 te::Clip* ProjectSession::findAnyPart(const juce::ValueTree& identity) const
 {
     if (!identity.isValid()) return nullptr;
-    for (auto* track : channelTracks(*edit))
-        for (auto* item : track->getClips())
-            if (item->state == identity)
-                return dynamic_cast<te::MidiClip*>(item) || dynamic_cast<te::WaveAudioClip*>(item) ? item : nullptr;
-    return nullptr;
+    const auto part = [](te::Clip* item) -> te::Clip* {
+        return (dynamic_cast<te::MidiClip*>(item) || dynamic_cast<te::WaveAudioClip*>(item))
+            && !item->state.hasProperty(audioTakes::segmentOfID) ? item : nullptr; // D76: segments are no parts
+    };
+    auto* item = findClip(identity);
+    return item ? part(item) : nullptr;
 }
 te::WaveAudioClip* ProjectSession::findAudioPart(const juce::ValueTree& identity) const
 {
     return dynamic_cast<te::WaveAudioClip*>(findAnyPart(identity));
 }
 std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juce::ValueTree& identity) const
+{
+    // Asked per part on every paint (a sliced drum kit shows hundreds): settled views are kept, see audioPartsRead.
+    if (!edit || !juce::MessageManager::existsAndIsCurrentThread()) return readAudioPart(identity);
+    const auto id = identity[te::IDs::id].toString();
+    const auto generation = editGeneration();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (const auto found = audioPartsRead.find(id); found != audioPartsRead.end() && found->second.generation == generation
+        && found->second.presence == mediaPresence.epoch && now - found->second.when <= 500.0)
+        return found->second.view;
+    auto view = readAudioPart(identity);
+    if (audioPartsRead.size() > 8192) audioPartsRead.clear();
+    // A preparing view moves with its render, an ARA one with its plugin: neither is in the edit's state.
+    if (view && id.isNotEmpty() && !view->preparing && !view->warpPending && view->araPlugin.isEmpty() && view->araRenderedFrom.isEmpty())
+        audioPartsRead[id] = { generation, mediaPresence.epoch, now, *view };
+    else audioPartsRead.erase(id);
+    return view;
+}
+std::optional<ProjectSession::AudioPartView> ProjectSession::readAudioPart(const juce::ValueTree& identity) const
 {
     auto* wave = findAudioPart(identity);
     if (!wave) return std::nullopt;
@@ -159,7 +178,7 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juc
     if (expected != original && !view.missing)
     {
         // D73 feedback: preparing is silent (nothing to play); a pending copy plays the previous one meanwhile.
-        if (!view.file.existsAsFile()) view.preparing = true;
+        if (mediaMissing(view.reference)) view.preparing = true;
         if (view.preparing || view.warpPending) view.prepared = warpRenderProgress(expected);
     }
     describeFades(view, *wave);

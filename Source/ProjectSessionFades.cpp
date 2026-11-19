@@ -48,11 +48,12 @@ Overlap overlapAmong(const std::vector<Span>& spans, const te::WaveAudioClip* se
 Overlap overlapOf(const te::WaveAudioClip& part)
 {
     auto* track = part.getClipTrack();
-    // D106: a muted part plays nothing, so it neither overlaps nor crossfades a part over it.
-    if (!track || part.isMuted()) return {};
+    // D106: a muted part plays nothing, so it neither overlaps nor crossfades a part over it. D76: a host's
+    // segments are its comp, never parts of their own.
+    if (!track || part.isMuted() || part.state.hasProperty(audioTakes::segmentOfID)) return {};
     std::vector<Span> spans;
     for (auto* item : track->getClips())
-        if (auto* other = dynamic_cast<te::WaveAudioClip*>(item); other && !other->isMuted())
+        if (auto* other = dynamic_cast<te::WaveAudioClip*>(item); other && !other->isMuted() && !other->state.hasProperty(audioTakes::segmentOfID))
             spans.push_back({ other, other->getPosition().getStart().inSeconds(), other->getPosition().getEnd().inSeconds() });
     return overlapAmong(spans, &part, part.getPosition().getStart().inSeconds(), part.getPosition().getEnd().inSeconds());
 }
@@ -134,7 +135,7 @@ void ProjectSession::reconcileCrossfades()
         for (auto* item : track->getClips())
         {
             auto* part = dynamic_cast<te::WaveAudioClip*>(item);
-            if (!part) continue;
+            if (!part || part->state.hasProperty(audioTakes::segmentOfID)) continue;
             const auto overlap = overlapOf(*part);
             bool changed = false;
             const auto follow = [&](const juce::Identifier& id, double now, bool fadeIn)
@@ -152,6 +153,8 @@ void ProjectSession::reconcileCrossfades()
             const auto out = follow(crossfadeOutID, overlap.out, false);
             if (changed) writeFades(*part, in, out);
         }
+    // D76: every host's segments follow its new place, length, fades and mute.
+    reconcileAudioTakes(history);
 }
 std::optional<ProjectSession::AudioPartView> ProjectSession::audioPartMoved(const juce::ValueTree& identity, const std::vector<juce::ValueTree>& moving,
                                                                            int trackOffset, double beatOffset) const
@@ -176,7 +179,8 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::audioPartMoved(cons
     std::vector<Span> spans;
     for (auto* channel : tracks)
         for (auto* item : channel->getClips())
-            if (auto* other = dynamic_cast<te::WaveAudioClip*>(item); other && (!other->isMuted() || other == part))
+            if (auto* other = dynamic_cast<te::WaveAudioClip*>(item); other && (!other->isMuted() || other == part)
+                && !other->state.hasProperty(audioTakes::segmentOfID))
                 if (const auto [t, span] = placed(*other); t == track) spans.push_back(span);
     const auto overlap = overlapAmong(spans, part, self.start, self.end);
     const auto in = followOverlap(part->state.getProperty(crossfadeInID, 0.0), overlap.in, { view->fadeInSeconds, view->fadeInShape });
@@ -196,7 +200,7 @@ void ProjectSession::adoptCrossfades(te::Edit& target)
     // until an edit changes them. Not an edit: no undo step, the document is not modified.
     for (auto* track : channelTracks(target))
         for (auto* item : track->getClips())
-            if (auto* part = dynamic_cast<te::WaveAudioClip*>(item))
+            if (auto* part = dynamic_cast<te::WaveAudioClip*>(item); part && !part->state.hasProperty(audioTakes::segmentOfID))
             {
                 const auto overlap = overlapOf(*part);
                 if (overlap.in > epsilon && !part->state.hasProperty(crossfadeInID)) part->state.setProperty(crossfadeInID, overlap.in, nullptr);
@@ -223,6 +227,7 @@ juce::Result ProjectSession::setAudioFade(const juce::ValueTree& identity, bool 
     edit->getUndoManager().beginNewTransaction(fadeIn ? "Fade in" : "Fade out");
     if (previous <= 0 && fade > 0) setShape(*part, fadeIn, equalPower); // a new fade is Convex
     writeFades(*part, in, out);
+    reconcileAudioTakes(&edit->getUndoManager()); // D76: a host's edge fades reach its segments
     modified = true;
     return juce::Result::ok();
 }
@@ -282,6 +287,7 @@ juce::Result ProjectSession::setAudioFadeShape(const std::vector<juce::ValueTree
                 setShape(*overlap.after, true, shape);
             }
         }
+    reconcileAudioTakes(&edit->getUndoManager()); // D76: a host's edge fades reach its segments
     modified = true;
     return juce::Result::ok();
 }
@@ -296,6 +302,7 @@ juce::Result ProjectSession::setCrossfadeShape(const juce::ValueTree& identity, 
     edit->getUndoManager().beginNewTransaction("Crossfade shape");
     setShape(*part, true, shape);
     setShape(*overlap.before, false, shape);
+    reconcileAudioTakes(&edit->getUndoManager()); // D76: a host's edge fades reach its segments
     modified = true;
     return juce::Result::ok();
 }
@@ -341,6 +348,7 @@ juce::Result ProjectSession::fadeToPlayhead(bool fadeIn)
             }
             writeFades(*part, in, out);
         }
+    reconcileAudioTakes(&edit->getUndoManager()); // D76: a host's edge fades reach its segments
     modified = true;
     return juce::Result::ok();
 }
@@ -366,6 +374,7 @@ juce::Result ProjectSession::removeAudioFades(const std::vector<juce::ValueTree>
             if (overlap.out > epsilon) writeFades(*overlap.after, 0, overlap.after->getFadeOut().inSeconds());
             writeFades(*part, 0, 0);
         }
+    reconcileAudioTakes(&edit->getUndoManager()); // D76: a host's edge fades reach its segments
     modified = true;
     return juce::Result::ok();
 }
@@ -429,6 +438,7 @@ juce::Result ProjectSession::crossfadeAudioParts(const std::vector<juce::ValueTr
         plan.second->setPosition({ { b.getStart() - extendSecond, b.getEnd() }, b.getOffset() - extendSecond });
     }
     reconcileCrossfades(); // the new overlaps crossfade at Equal power
+    reconcileAudioTakes(&edit->getUndoManager()); // D76: a host's edge fades reach its segments
     modified = true;
     return juce::Result::ok();
 }

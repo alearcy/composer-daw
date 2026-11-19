@@ -38,6 +38,7 @@ void require(bool condition, const char* message)
 #include "TrackSearchChecks.h"
 #include "TrackRenameChecks.h"
 #include "TrackStateChecks.h"
+#include "UIPerformanceChecks.h"
 #include "TrackColourChecks.h"
 #include "PartRenameChecks.h"
 #include "TrackRoutingChecks.h"
@@ -84,6 +85,7 @@ void require(bool condition, const char* message)
 #include "AudioEditingUIChecks.h"
 #include "AudioFadeChecks.h"
 #include "AudioFadeUIChecks.h"
+#include "AudioTakesUIChecks.h"
 #include "StretchChecks.h"
 #include "AudioQuantiseChecks.h"
 #include "AudioQuantiseUIChecks.h"
@@ -94,6 +96,7 @@ void require(bool condition, const char* message)
 #include "SampleZoomChecks.h"
 #include "AudioProcessChecks.h"
 #include "AudioProcessUIChecks.h"
+#include "GainCurveUIChecks.h"
 #include "AraUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
@@ -155,6 +158,12 @@ int main(int argc, char** argv)
             directory.deleteRecursively();
             return 0;
         }
+        if (argc > 1 && juce::String(argv[1]) == "--gain-curve-ui")
+        {
+            composer::GainCurveUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
         if (argc > 1 && juce::String(argv[1]) == "--audio-process-ui")
         {
             composer::AudioProcessUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
@@ -200,6 +209,24 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--stretch-ui")
         {
             composer::StretchUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 2 && juce::String(argv[1]) == "--ui-performance-project")
+        {
+            composer::UIPerformanceChecks::runProject(juce::File(juce::String(argv[2])), argc > 3 ? juce::String(argv[3]) : juce::String());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--ui-performance")
+        {
+            composer::UIPerformanceChecks::run(directory, argc > 2 ? juce::String(argv[2]) : juce::String());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--audio-takes-ui")
+        {
+            composer::AudioTakesUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }

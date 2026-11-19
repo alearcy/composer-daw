@@ -308,12 +308,16 @@ void paintShape(juce::Graphics& g, const std::vector<Point>& points, const Frame
 //==============================================================================
 std::vector<Point> Editor::load(const ProjectSession& session, const juce::ValueTree& t, const juce::String& k, const juce::ValueTree& part)
 {
+    if (k == ProjectSession::gainLaneKey || k == ProjectSession::gainLaneSecondsKey) // D77: an audio part's gain line
+        return session.gainLanePoints(part, k == ProjectSession::gainLaneSecondsKey);
     return part.isValid() ? session.regionAutomationPoints(part, k) : session.automationPoints(t, k);
 }
 
 juce::Result Editor::store(ProjectSession& session, const juce::ValueTree& t, const juce::String& k, const juce::ValueTree& part,
                            const std::vector<Point>& points, const juce::String& undoName)
 {
+    if (k == ProjectSession::gainLaneKey || k == ProjectSession::gainLaneSecondsKey)
+        return session.setGainLanePoints(part, points, undoName.replace("automation", "gain curve"), k == ProjectSession::gainLaneSecondsKey);
     return part.isValid() ? session.setRegionAutomationPoints(part, k, points, undoName) : session.setAutomationPoints(t, k, points, undoName);
 }
 

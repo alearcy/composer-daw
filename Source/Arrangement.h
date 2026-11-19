@@ -44,6 +44,8 @@ public:
     std::optional<std::pair<juce::ValueTree, juce::String>> focusedAutomationLane() const;
     // D66: the take lane pressed last (track, take index), the target of the take commands, and its menu.
     std::optional<std::pair<juce::ValueTree, int>> focusedTakeLane() const;
+    // D76: the comp cut of an audio part pressed or pointed at last (part, project beat).
+    std::optional<std::pair<juce::ValueTree, double>> focusedCompCut() const;
     void showTakeLaneMenu(juce::Point<int> screen);
     // The picker's choice: opens (or shows) the lane, as a Region lane with region, and focuses it.
     void openAutomationLane(const juce::ValueTree& track, const juce::String& key, bool region = false);
@@ -105,6 +107,9 @@ public:
     // them in time. While Strip Silence is open the arrangement previews its pieces on every analysed part.
     void showNormalise();
     void showStripSilence();
+    // D77: the gain lines (document view state) and the Part Gain call-out.
+    void setShowGainLines(bool);
+    void showPartGain();
     bool audioProcessOpen() const { return processBox != nullptr; }
     AudioProcessView* audioProcessView() const;
     // "Cello take 3.wav · Reversed · Stretch 125 % · Gain +4.2 dB"; empty without a badge.
@@ -212,12 +217,15 @@ private:
     friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
     friend struct StretchModeUIChecks; // D75: the Stretch Mode submenus
     friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
+    friend struct AudioTakesUIChecks; // D76: take lanes, cut crossfades and slip
     friend struct AudioQuantiseUIChecks; // D73: the audio part menu rows
     friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
     friend struct SlipUIChecks; // D104: the Cmd + Option slip, its ghosts, readout and snapshots
     friend struct SampleZoomChecks; // D105: the axis window, sample drawing and sample snap
     friend struct AraUIChecks; // D87: the ARA rows of the part menu and its actions
     friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
+    friend struct GainCurveUIChecks; // D77: the gain lines, the Part Gain call-out and snapshots
+    friend struct UIPerformanceChecks; // scrolls the view to measure its paints
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
     bool audioTrimBandAt(juce::Point<float>) const;
@@ -276,11 +284,12 @@ private:
     struct Timeline;
     struct ColourDialogWindow;
     // D66: part-menu actions of the Takes submenu (the take index is added to the per-take ones).
-    static constexpr int takeActionLanes = 1000, takeActionFlatten = 1001, takeActionWhole = 1100,
+    static constexpr int takeActionLanes = 1000, takeActionFlatten = 1001, takeActionUnlink = 1002, takeActionWhole = 1100,
                          takeActionCopy = 1200, takeActionDelete = 1300, takeActionEdit = 1400;
     // D66 addition: shows the part's take in the MIDI editor (the comp is unchanged).
     void editTake(const juce::ValueTree& part, int take);
     juce::PopupMenu partMenu(const juce::ValueTree&) const;
+    void addTakesMenu(juce::PopupMenu&, const juce::ValueTree& part) const;
     void showPartMenu(const juce::ValueTree&, const juce::ValueTree& track, double start, juce::Point<int>);
     void performPartAction(int action, const juce::ValueTree&, const juce::ValueTree& track, double start);
     void apply(const juce::Result&);
@@ -288,7 +297,8 @@ private:
     void cutParts(std::vector<juce::ValueTree> parts, std::vector<double> beats);
     using Fit = ProjectSession::ArrangementFit;
     Fit fitState(bool width, const std::vector<juce::String>& tracks = {}) const;
-    juce::ValueTree trackWithId(const juce::String&) const;
+    // Every channel track by its id, read once for a whole fit (a fit holds every fitted track's id).
+    std::map<juce::String, juce::ValueTree> tracksById() const;
     std::vector<int> fitHeightRows() const;
     void setScale(double pixelsPerBeat, double view);
     // D105: sizes the axis window around `view` (whole-arrangement pixels) and scrolls to it.
@@ -328,6 +338,8 @@ private:
         fitWidthButton { style::Icon::fitWidth, "Fit arrangement width" },
         fitHeightButton { style::Icon::fitHeight, "Fit arrangement height" };
     style::ToolButton waveformZoomButton { style::Icon::trackAudio, "Waveform zoom" };
+    // D77: Show Gain Lines in the tool row, lit accent while on.
+    style::ToolButton gainLinesButton { style::Icon::gainLine, "Show Gain Lines" };
     juce::Component::SafePointer<juce::CallOutBox> waveformZoomBox, processBox;
     std::optional<StripPreview> stripPreview;
     void launchAudioProcess(std::unique_ptr<juce::Component>, const std::vector<std::pair<juce::ValueTree, audioAnalysis::Region>>&);

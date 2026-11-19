@@ -64,6 +64,7 @@ ProjectSession::SlipLimits ProjectSession::slipLimits(const std::vector<juce::Va
 
 juce::Result ProjectSession::slipParts(const std::vector<juce::ValueTree>& identities, double beats)
 {
+    if (const auto refused = refuseAudioTakes(identities); refused.failed()) return refused; // D76
     const auto limits = slipLimits(identities);
     if (limits.refusal.isNotEmpty()) return juce::Result::fail(limits.refusal);
     if (!std::isfinite(beats) || beats < limits.low - 1.0e-6 || beats > limits.high + 1.0e-6)

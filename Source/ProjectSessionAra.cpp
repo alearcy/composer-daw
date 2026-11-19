@@ -116,6 +116,7 @@ bool ProjectSession::araEditSwitchesPlugin(const std::vector<juce::ValueTree>& i
 
 juce::Result ProjectSession::editWithAra(const std::vector<juce::ValueTree>& identities, const juce::String& plugin)
 {
+    if (const auto refused = refuseAudioTakes(identities); refused.failed()) return refused; // D76
     if (!canEditWithAra(identities, plugin)) return juce::Result::fail("Select an audio part to edit with an ARA plugin.");
     juce::PluginDescription description;
     for (const auto& candidate : engine->getPluginManager().getARACompatiblePlugDescriptions())

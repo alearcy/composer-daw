@@ -116,22 +116,26 @@ std::vector<juce::ValueTree> ProjectSession::finishAudioTake()
     const auto audio = mediaRoot().getChildFile(projectPackage::audioFolder);
     const auto reference = [&](const juce::File& file)
     { return file.isAChildOf(audio) ? projectPackage::reference(file.getFileName()) : file.getFullPathName(); };
+    const auto isSegment = [](const te::Clip* clip) { return clip->state.hasProperty(audioTakes::segmentOfID); };
     std::vector<juce::ValueTree> placed;
+    std::vector<te::WaveAudioClip*> newTakeHosts; // D76: one per track that recorded a New take onto takes
     for (size_t i = 0; i < recordingAudioTracks.size(); ++i)
     {
         auto* track = resolveTrack(recordingAudioTracks[i]);
         if (!track) continue;
+        const auto mode = effectiveRecordMode(track->state); // D76: the record modes apply to audio too
         const auto& before = i < audioClipsBeforeTake.size() ? audioClipsBeforeTake[i] : std::vector<juce::ValueTree>();
-        std::vector<te::WaveAudioClip*> fresh, older;
+        std::vector<te::WaveAudioClip*> fresh;
         for (auto* item : track->getClips())
-            if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item))
-                (std::find(before.begin(), before.end(), wave->state) == before.end() ? fresh : older).push_back(wave);
-        std::vector<te::WaveAudioClip*> kept;
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item); wave && !isSegment(wave)
+                && std::find(before.begin(), before.end(), wave->state) == before.end()) fresh.push_back(wave);
+        std::vector<std::pair<te::WaveAudioClip*, std::vector<juce::String>>> kept; // each part and its complete passes
         for (auto* wave : fresh)
         {
             auto file = wave->getSourceFileReference().getFile();
+            std::vector<juce::File> complete { file };
             // A loop take: Tracktion cut each pass into its own file and listed them as takes. The part plays
-            // the last complete pass; the other passes stay in Audio/ for takes (D76).
+            // the last complete pass; New take keeps every complete pass as a take (D76).
             if (const auto takesTree = wave->state.getChildWithName(te::IDs::TAKES); takesTree.isValid())
             {
                 std::vector<juce::File> passes { file };
@@ -140,12 +144,15 @@ std::vector<juce::ValueTree> ProjectSession::finishAudioTake()
                     const auto pass = te::SourceFileReference(*edit, take, te::IDs::source).getFile();
                     if (pass != juce::File() && std::find(passes.begin(), passes.end(), pass) == passes.end()) passes.push_back(pass);
                 }
+                complete = passes;
                 if (audioTakeLoop)
                 {
                     const auto loopSeconds = (edit->tempoSequence.toTime(te::BeatPosition::fromBeats(audioTakeLoop->end))
                         - edit->tempoSequence.toTime(te::BeatPosition::fromBeats(audioTakeLoop->start))).inSeconds();
+                    complete.clear();
                     for (const auto& pass : passes)
-                        if (te::AudioFile(*engine, pass).getLength() >= loopSeconds - 0.01) file = pass;
+                        if (te::AudioFile(*engine, pass).getLength() >= loopSeconds - 0.01) { file = pass; complete.push_back(pass); }
+                    if (complete.empty()) complete.push_back(file);
                 }
                 wave->state.removeChild(takesTree, &history);
             }
@@ -163,30 +170,117 @@ std::vector<juce::ValueTree> ProjectSession::finishAudioTake()
                 if (start > range.getStart()) wave->setStart(start, true, false);
                 if (end < range.getEnd()) wave->setEnd(end, true);
             }
-            kept.push_back(wave);
+            std::vector<juce::String> references;
+            for (const auto& pass : complete) references.push_back(reference(pass));
+            kept.emplace_back(wave, references);
+        }
+        // The older unmuted parts a new one covers, read from the track each time (joins and splits change them).
+        const auto overlapping = [&](const te::WaveAudioClip& wave)
+        {
+            std::vector<te::WaveAudioClip*> result;
+            const auto range = wave.getPosition().time;
+            for (auto* item : track->getClips())
+                if (auto* old = dynamic_cast<te::WaveAudioClip*>(item); old && old != &wave && !isSegment(old) && !old->isMuted()
+                    && std::none_of(kept.begin(), kept.end(), [old](const auto& k) { return k.first == old; })
+                    && old->getPosition().getEnd().inSeconds() > range.getStart().inSeconds() + epsilon
+                    && old->getPosition().getStart().inSeconds() < range.getEnd().inSeconds() - epsilon) result.push_back(old);
+            return result;
+        };
+        if (mode == takes::Mode::newTake)
+        {
+            // D76: the touched parts join into one part with takes; each complete pass is a new take, the last one
+            // playing over the recorded range. On empty space a single pass stays an ordinary part.
+            for (auto& [wave, passes] : kept)
+            {
+                const auto touched = overlapping(*wave);
+                if (touched.empty() && passes.size() < 2) { placed.push_back(wave->state); continue; }
+                const auto position = wave->getPosition();
+                te::WaveAudioClip* host = nullptr;
+                audioTakes::State state;
+                if (touched.empty())
+                {
+                    host = wave;
+                    for (const auto& pass : passes)
+                        state.takes.push_back({ { { pass, position.getOffset().inSeconds(), position.getLength().inSeconds(), position.getOffset().inSeconds() } }, 0 });
+                    state.comp = { { audioTakes::origin, static_cast<int>(state.takes.size()) - 1 } };
+                    audioTakes::write(host->state, state, &history);
+                }
+                else
+                {
+                    host = joinAudioParts(touched);
+                    if (!host) continue;
+                    coverHostRange(*host, position.getStart().inSeconds(), position.getEnd().inSeconds());
+                    state = audioTakes::read(host->state);
+                    const double origin = contentOrigin(*host);
+                    const double from = position.getStart().inSeconds() - origin, to = position.getEnd().inSeconds() - origin;
+                    for (const auto& pass : passes)
+                    {
+                        state.takes.push_back({ { { pass, from, to - from, position.getOffset().inSeconds() } }, 0 });
+                        state.comp = audioTakes::with(state.comp, from, to, static_cast<int>(state.takes.size()) - 1);
+                    }
+                    audioTakes::write(host->state, state, &history);
+                    if (host != wave) wave->removeFromParent();
+                }
+                newTakeHosts.push_back(host);
+                placed.push_back(host->state);
+            }
+            continue;
         }
         // The new part is on top: in the stretch of every older part it covers, the older part is split at the
-        // new part's edges and the covered piece muted (kept in place, never deleted).
-        for (auto* wave : kept)
+        // new part's edges and the covered piece muted (Merge, kept in place) or removed (Replace, D76; its file
+        // stays).
+        for (auto& [wave, passes] : kept)
         {
             const auto range = wave->getPosition().time;
-            for (auto* old : older)
+            for (auto* old : overlapping(*wave))
             {
-                if (old->isMuted()) continue;
                 auto oldRange = old->getPosition().time;
-                if (oldRange.getEnd().inSeconds() <= range.getStart().inSeconds() + epsilon
-                    || oldRange.getStart().inSeconds() >= range.getEnd().inSeconds() - epsilon) continue;
                 te::Clip* covered = old;
                 if (oldRange.getStart().inSeconds() < range.getStart().inSeconds() - epsilon)
                     covered = track->splitClip(*old, range.getStart());
                 if (covered && covered->getPosition().getEnd().inSeconds() > range.getEnd().inSeconds() + epsilon)
-                {
-                    auto* after = dynamic_cast<te::WaveAudioClip*>(track->splitClip(*covered, range.getEnd()));
-                    if (after) older.push_back(after);
-                }
-                if (covered) covered->setMuted(true);
+                    track->splitClip(*covered, range.getEnd());
+                if (!covered) continue;
+                if (mode == takes::Mode::replace) covered->removeFromParent();
+                else covered->setMuted(true);
             }
             placed.push_back(wave->state);
+        }
+    }
+    // D76: tracks that recorded a New take together share their comp. A group whose every member recorded stays;
+    // the tracks of a group that recorded without the others leave it.
+    if (!newTakeHosts.empty())
+    {
+        std::set<juce::String> groups;
+        for (auto* host : newTakeHosts)
+            if (const auto group = host->state[audioTakes::groupID].toString(); group.isNotEmpty()) groups.insert(group);
+        const auto recordedAll = [&](const juce::String& group)
+        {
+            for (auto* track : channelTracks(*edit))
+                for (auto* other : audioHosts(*track))
+                    if (other->state[audioTakes::groupID].toString() == group
+                        && std::find(newTakeHosts.begin(), newTakeHosts.end(), other) == newTakeHosts.end()) return false;
+            return true;
+        };
+        const bool keep = groups.size() == 1 && newTakeHosts.size() >= 2 && recordedAll(*groups.begin())
+            && std::all_of(newTakeHosts.begin(), newTakeHosts.end(), [&](auto* h) { return h->state[audioTakes::groupID].toString() == *groups.begin(); });
+        if (!keep)
+        {
+            juce::StringArray left;
+            for (auto* host : newTakeHosts)
+                if (const auto group = host->state[audioTakes::groupID].toString(); group.isNotEmpty())
+                {
+                    if (!recordedAll(group)) left.addIfNotAlreadyThere(host->getTrack()->getName());
+                    host->state.removeProperty(audioTakes::groupID, &history);
+                }
+            if (!left.isEmpty())
+                takeGroupNotice = left.joinIntoString(", ") + (left.size() == 1 ? ": unlinked from its take group" : ": unlinked from their take group")
+                                + " (the other tracks did not record).";
+            if (newTakeHosts.size() >= 2)
+            {
+                const auto group = juce::Uuid().toString();
+                for (auto* host : newTakeHosts) host->state.setProperty(audioTakes::groupID, group, &history);
+            }
         }
     }
     if (!placed.empty()) reconcileCrossfades();

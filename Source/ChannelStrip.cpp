@@ -541,9 +541,9 @@ void ChannelStrip::rebuild()
         return &shown;
     };
     pushHeading("Track");
-    if (trackKind::isMidi(target))
+    if (trackKind::isMidi(target) || trackKind::isAudio(target))
     {
-        // D66: the track's record mode (UI10.4: in the Track block); Global shows the global word.
+        // D66: the track's record mode (D76: audio tracks too) (UI10.4: in the Track block); Global shows the global word.
         const auto own = session.trackRecordMode(target);
         const auto mode = own.value_or(session.recordMode());
         auto& record = addButton((own ? takes::name(mode) : "Global (" + takes::name(mode) + ")") + juce::String::fromUTF8(" \xe2\x96\xbe"),

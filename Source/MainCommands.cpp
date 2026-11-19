@@ -476,7 +476,7 @@ void MainComponent::initialiseCommands()
                                           std::tuple { command::trackRecordModeNewTake, std::optional(takes::Mode::newTake), "always New take" } })
         add(id, "Track record mode: " + (mode ? takes::name(*mode) : juce::String("Global")), "Track", juce::String("Selected track: ") + text, {},
             [this, mode = mode] { showResult(session.setTrackRecordMode(session.selectedTrackIdentity(), mode)); refresh(); },
-            [this, midiTrack] { return midiTrack() && !session.isRecording(); });
+            [this, midiTrack, audioTrack] { return (midiTrack() || audioTrack()) && !session.isRecording(); }); // D76: audio too
     // D66: take lanes and the take actions (on the take lane pressed last; Flatten also on selected parts).
     add(command::takeLanes, "Show take lanes", "Track", "Show or hide the selected track's take lanes", {},
         arrange(command::takeLanes), [this, hasTrack] { return hasTrack() && session.trackTakeCount(session.selectedTrackIdentity()) >= 2; });
@@ -510,6 +510,40 @@ void MainComponent::initialiseCommands()
             for (const auto& part : session.selectedParts()) if (session.partTakeCount(part) >= 2) return true;
             return takeReady();
         });
+    // D76 audio takes.
+    const auto audioTakeReady = [this, takeReady]
+    {
+        if (!takeReady()) return false;
+        const auto lane = arrangement.focusedTakeLane();
+        for (const auto& part : session.partsWithTake(lane->first, lane->second)) if (session.isAudioTakePart(part)) return true;
+        return false;
+    };
+    add(command::takeSolo, "Takes: Solo Take", "Track", "Play the take lane pressed last over its whole parts instead of the comp; again to return to the comp. Not saved, no undo step", {},
+        arrange(command::takeSolo), audioTakeReady);
+    add(command::takeResetGain, "Takes: Reset Take Gain", "Track", "Return the take lane pressed last to 0 dB", {},
+        arrange(command::takeResetGain), [this, audioTakeReady]
+        {
+            const auto lane = arrangement.focusedTakeLane();
+            return audioTakeReady() && std::abs(session.takeGain(lane->first, lane->second)) > 1.0e-9;
+        });
+    const auto linkedParts = [this]
+    {
+        std::vector<juce::ValueTree> parts;
+        for (const auto& part : session.selectedArrangementParts()) if (session.takeGroupSize(part) > 0) parts.push_back(part);
+        return parts;
+    };
+    add(command::takeUnlink, "Takes: Unlink takes", "Track", "The selected parts stop sharing their comp with the tracks recorded with them", {},
+        [this, linkedParts] { showResult(session.unlinkTakes(linkedParts())); refresh(); },
+        [this, editable, linkedParts] { return editable() && !session.isRecording() && !linkedParts().empty(); });
+    for (const auto& [id, equalGain, name] : { std::tuple { command::compCrossfadeEqualPower, false, "Comp Crossfade Shape: Equal Power" },
+                                               std::tuple { command::compCrossfadeEqualGain, true, "Comp Crossfade Shape: Equal Gain" } })
+        add(id, name, "Arrangement", "Give the comp cut pressed or pointed at last this crossfade shape", {},
+            [this, equalGain = equalGain]
+            {
+                if (const auto cut = arrangement.focusedCompCut()) showResult(session.setCompCrossfadeShape(cut->first, cut->second, equalGain));
+                refresh();
+            },
+            [this, editable] { return editable() && !session.isRecording() && arrangement.focusedCompCut().has_value(); });
     add(command::monitor, "Cycle Track MIDI Monitoring (Auto/On/Off)", "Track", "Auto follows the automatic monitoring mode; On always forwards the MIDI input to the instrument; Off never does (recording still monitors)", {key('M')}, [this]
     {
         session.cycleMonitorMode(); refresh();
@@ -1333,6 +1367,35 @@ void MainComponent::initialiseCommands()
     add(command::resetPartGain, "Reset Part Gain", "Arrangement", "Return the selected audio parts to 0 dB", {},
         [this, fades] { fades(session.resetAudioPartGain(session.selectedArrangementParts())); },
         [this, audioEditable] { return audioEditable() && session.canResetAudioPartGain(session.selectedArrangementParts()); });
+    // D77: gain-trim curves. No default keystrokes.
+    add(command::showGainLines, "Show Gain Lines", "Arrangement", "Draw and edit each audio part's gain curve over its waveform; again hides the lines", {},
+        [this]
+        {
+            arrangement.setShowGainLines(!session.showGainLines());
+            if (session.showGainLines())
+                showStatus(juce::String::fromUTF8("Arrangement gain lines shown · Draw adds a point, Shift-click selects several, Delete removes them; drag a line without points to change the part gain"));
+            refresh();
+        });
+    add(command::showEditorGainLines, "Show Gain Lines in Audio Editor", "Arrangement",
+        "Draw and edit the gain curves in the audio editor's lanes only; again hides them there", {},
+        [this]
+        {
+            session.setShowEditorGainLines(!session.showEditorGainLines());
+            if (session.showEditorGainLines())
+                showStatus(juce::String::fromUTF8("Audio editor gain lines shown · Cmd-click adds a point, drag to select several, Delete removes them"));
+            refresh();
+        });
+    add(command::partGain, juce::String::fromUTF8("Part Gain…"), "Arrangement", "Set the gain of the selected audio parts, moving them all by the same amount", {},
+        [this] { arrangement.showPartGain(); },
+        [this, audioEditable]
+        {
+            if (!audioEditable() || arrangement.audioProcessOpen()) return false;
+            const auto parts = session.selectedArrangementParts();
+            return std::any_of(parts.begin(), parts.end(), [this](const auto& p) { return session.canEditGainCurve(p) && !session.isAudioTakePart(p); });
+        });
+    add(command::resetGainCurve, "Reset Gain Curve", "Arrangement", "Remove every gain point of the selected audio parts; their part gain stays", {},
+        [this, fades] { fades(session.resetGainCurves(session.selectedArrangementParts())); },
+        [this, audioEditable] { return audioEditable() && session.canResetGainCurve(session.selectedArrangementParts()); });
     add(command::stripSilence, juce::String::fromUTF8("Strip Silence…"), "Arrangement",
         "Split the selected audio parts into their sounding pieces and remove the silence between them", {},
         [this] { afterAraRender("Strip Silence", "Strip Silence measures the audio file.", "opens Strip Silence", [this] { arrangement.showStripSilence(); }); },

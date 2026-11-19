@@ -10,6 +10,7 @@
 #include "MidiChaseState.h"
 #include "CountIn.h"
 #include "StereoWidthPlugin.h"
+#include "PartGainPlugin.h"
 #include "ChannelMutePlugin.h"
 #include "ParameterAction.h"
 #include "RackModulatorNodes.h"
@@ -183,6 +184,8 @@ struct EditorBehaviour : te::EngineBehaviour
             return new inputTrim::InputTrimPlugin(std::move(info));
         if (type == stereoWidth::xmlTypeName)
             return new stereoWidth::StereoWidthPlugin(std::move(info));
+        if (type == partGain::xmlTypeName)
+            return new partGain::PartGainPlugin(std::move(info));
         if (type == channelMute::xmlTypeName)
             return new channelMute::ChannelMutePlugin(std::move(info));
         if (type == masterMono::xmlTypeName)
@@ -851,6 +854,7 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
     { if (onPluginQuarantined) onPluginQuarantined(entry.name + " is quarantined: " + entry.reason.toLowerCase() + ". Its slots keep their settings."); };
     if (quarantine->adoptedAtLaunch()) markStartupLoad({});
     morphFollower.startTimerHz(20);
+    gainStageFollower.startTimerHz(20);
     // The click level is an application setting kept by the engine's property storage, so a new
     // session starts where the composer left it.
     metronomeGain = juce::jlimit(0.2f, 1.0f, static_cast<float>(static_cast<double>(
@@ -1505,9 +1509,31 @@ std::optional<RecordingPreview> ProjectSession::recordingPreview() const
         }
     return {};
 }
+const ProjectSession::ChannelIndex* ProjectSession::channelIndex() const
+{
+    if (edit == nullptr || !juce::MessageManager::existsAndIsCurrentThread()) return nullptr;
+    if (const auto generation = editGeneration(); channelIndexRead.generation != generation)
+    {
+        channelIndexRead.tracks.clear();
+        channelIndexRead.byID.clear();
+        channelIndexRead.clips.clear();
+        for (auto* track : channelTracks(*edit))
+        {
+            channelIndexRead.byID[track->itemID.getRawID()] = channelIndexRead.tracks.size();
+            channelIndexRead.tracks.emplace_back(track);
+            for (auto* item : track->getClips()) channelIndexRead.clips.emplace(item->itemID.getRawID(), item);
+        }
+        channelIndexRead.generation = generation;
+    }
+    return &channelIndexRead;
+}
+te::AudioTrack* ProjectSession::channelOf(const juce::ValueTree& identity) const { return identity.isValid() ? resolveTrack(identity) : nullptr; }
 te::AudioTrack* ProjectSession::resolveTrack(const juce::ValueTree& target) const
 {
     if (!target.isValid()) return selectedTrack();
+    if (const auto* index = channelIndex())
+        if (const auto found = index->byID.find(te::EditItemID::fromID(target).getRawID()); found != index->byID.end())
+            if (auto* track = index->tracks[found->second].get(); track != nullptr && track->state == target) return track;
     for (auto* track : channelTracks(*edit))
         if (track->state == target) return track;
     return nullptr;
@@ -1706,8 +1732,7 @@ juce::Result ProjectSession::record()
 }
 te::AudioTrack* ProjectSession::selectedTrack() const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == activeTrack) return track;
+    if (auto* track = channelOf(activeTrack)) return track;
     return clip ? dynamic_cast<te::AudioTrack*>(clip->getTrack()) : nullptr;
 }
 te::ExternalPlugin* ProjectSession::instrument(te::AudioTrack* track) const
@@ -2133,6 +2158,8 @@ void ProjectSession::restoreDocumentViewState()
                   edit->state.getProperty("composerRollRowHeight", defaults.rollRowHeight) });
     // D05 refinement: a document without the attribute opens at ×1.
     setWaveformZoom(edit->state.getProperty("composerWaveformZoom", 1.0));
+    showGainLinesState = edit->state.getProperty("composerShowGainLines", false);
+    showEditorGainLinesState = edit->state.getProperty("composerShowEditorGainLines", false);
     auto& fits = arrangementFitsState;
     ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) *fitSlots[i] = fitFromText(edit->state[fitProperties[i]].toString());
@@ -3148,12 +3175,17 @@ std::vector<PartInfo> ProjectSession::parts() const
     {
         partsRead = readParts();
         partsGeneration = generation;
+        partsPresence.first = ~std::uint64_t {};
     }
-    auto result = partsRead;
-    // A file's presence is not in the edit: it is asked again (at most twice a second per file).
-    for (auto& part : result)
-        if (part.audio) part.missing = mediaMissing(part.identity[te::IDs::source].toString());
-    return result;
+    // A file's presence is not in the edit: it is asked again at most twice a second, and at once after the
+    // presence cache is cleared (an import, a relink, a finished render).
+    if (const auto now = juce::Time::getMillisecondCounterHiRes(); partsPresence.first != mediaPresence.epoch || now - partsPresence.second > 500.0)
+    {
+        for (auto& part : partsRead)
+            if (part.audio) part.missing = mediaMissing(part.identity[te::IDs::source].toString(), now);
+        partsPresence = { mediaPresence.epoch, now };
+    }
+    return partsRead;
 }
 std::vector<PartInfo> ProjectSession::readParts() const
 {
@@ -3161,7 +3193,8 @@ std::vector<PartInfo> ProjectSession::readParts() const
     auto tracks = channelTracks(*edit);
     for (int i = 0; i < tracks.size(); ++i)
         for (auto* item : tracks[i]->getClips())
-            if (auto* midi = dynamic_cast<te::MidiClip*>(item))
+            if (item->state.hasProperty(audioTakes::segmentOfID)) continue; // D76: a host's comp, not a part
+            else if (auto* midi = dynamic_cast<te::MidiClip*>(item))
                 result.push_back({ midi->state, midi->getName(), i,
                     edit->tempoSequence.toBeats(midi->getPosition().time.getStart()).inBeats(), clipBeats(*midi) });
             else if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item))
@@ -3186,14 +3219,12 @@ int ProjectSession::musicalTrackCount() const
 }
 bool ProjectSession::trackHasParts(const juce::ValueTree& identity) const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == identity) return !track->getClips().isEmpty();
+    if (auto* track = channelOf(identity)) return !track->getClips().isEmpty();
     return false;
 }
 juce::String ProjectSession::trackName(const juce::ValueTree& identity) const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == identity) return track->getName();
+    if (auto* track = channelOf(identity)) return track->getName();
     return {};
 }
 juce::ValueTree ProjectSession::selectedTrackIdentity() const { auto* track = selectedTrack(); return track ? track->state : juce::ValueTree(); }
@@ -3203,6 +3234,11 @@ int ProjectSession::selectedTrackIndex() const
 }
 juce::ValueTree ProjectSession::trackIdentity(int index) const
 {
+    if (const auto* known = channelIndex())
+    {
+        if (!juce::isPositiveAndBelow(index, known->tracks.size())) return {};
+        if (auto* track = known->tracks[static_cast<size_t>(index)].get()) return track->state;
+    }
     const auto tracks = channelTracks(*edit);
     return juce::isPositiveAndBelow(index, tracks.size()) ? tracks[index]->state : juce::ValueTree();
 }
@@ -3238,12 +3274,20 @@ bool ProjectSession::selectTrack(int index, bool extend)
         trackSelection.push_back(tracks[i]->state);
     return true;
 }
-te::MidiClip* ProjectSession::findPart(const juce::ValueTree& identity) const
+te::Clip* ProjectSession::findClip(const juce::ValueTree& identity) const
 {
+    // The index answers on the message thread; a clip it does not know yet (or no longer) is looked for in full.
+    if (const auto* index = channelIndex())
+        if (const auto found = index->clips.find(te::EditItemID::fromID(identity).getRawID()); found != index->clips.end())
+            if (auto* item = found->second.get(); item != nullptr && item->state == identity) return item;
     for (auto* track : channelTracks(*edit))
         for (auto* item : track->getClips())
-            if (item->state == identity) return dynamic_cast<te::MidiClip*>(item);
+            if (item->state == identity) return item;
     return nullptr;
+}
+te::MidiClip* ProjectSession::findPart(const juce::ValueTree& identity) const
+{
+    return identity.isValid() ? dynamic_cast<te::MidiClip*>(findClip(identity)) : nullptr;
 }
 juce::ValueTree ProjectSession::selectedPart() const { return clip ? clip->state : juce::ValueTree(); }
 bool ProjectSession::selectPart(const juce::ValueTree& identity)
@@ -3767,8 +3811,7 @@ juce::Result ProjectSession::setMasterMono(bool shouldBeMono)
 }
 ProjectSession::TrackRole ProjectSession::role(const juce::ValueTree& identity) const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == identity) return trackRole::read(track->state);
+    if (auto* track = channelOf(identity)) return trackRole::read(track->state);
     return TrackRole::hybrid;
 }
 bool ProjectSession::canHoldParts(const juce::ValueTree& identity) const
@@ -5306,6 +5349,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
         const auto seconds = te::TimeDuration::fromSeconds(static_cast<double>(partClipboard->getState()[te::IDs::length]));
         const auto at = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(start));
         added->setPosition({ { at, at + seconds }, added->getPosition().offset });
+        added->state.removeProperty(audioTakes::groupID, &edit->getUndoManager()); // D76: a copy comps on its own
         reconcileCrossfades(); // D70
         reconcileAra(); // D87: a pasted ARA part is live at once
         partSelection = { added->state };
@@ -5347,6 +5391,7 @@ juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
         if (!added) return juce::Result::fail("Could not duplicate the part.");
         added->setName(audio->getName() + " copy");
         added->setPosition({ { position.getEnd(), position.getEnd() + position.getLength() }, position.getOffset() });
+        added->state.removeProperty(audioTakes::groupID, &edit->getUndoManager()); // D76: a copy comps on its own
         reconcileCrossfades(); // D70
         reconcileAra(); // D87: the copy of an ARA part is live at once
         partSelection = { added->state };
@@ -5440,6 +5485,20 @@ double ProjectSession::selectedPartStartInBeats() const
 }
 
 std::vector<NoteEdit> ProjectSession::notes() const
+{
+    // Asked by every editor lane on each paint and pointer move: read again only once the edit, the active part, the
+    // part selection or the take in the editor changed.
+    if (!juce::MessageManager::existsAndIsCurrentThread()) return readEditorNotes();
+    EditorNotesKey key { editGeneration(), selectedPart(), partSelection,
+                         takeInEditor ? takeInEditor->part : juce::ValueTree(), takeInEditor ? takeInEditor->take : -1 };
+    if (!(key == editorNotesKey))
+    {
+        editorNotesRead = readEditorNotes();
+        editorNotesKey = std::move(key);
+    }
+    return editorNotesRead;
+}
+std::vector<NoteEdit> ProjectSession::readEditorNotes() const
 {
     // D46: every shown part of the selection in the editor frame; the active part comes last so it
     // paints on top and wins hit tests.
@@ -6164,6 +6223,7 @@ bool ProjectSession::undo()
     endChannelGesture();
     endTrackStateGesture();
     stop();
+    endTakeSolos(); // D76: the history holds the comp, never a solo
     edit->getUndoManager().beginNewTransaction();
     {
         // D87: an undone step may take a part out of ARA; its proxy must not outlive it in the playback graph.
@@ -6194,6 +6254,7 @@ bool ProjectSession::redo()
     endTrackStateGesture();
     cancelInstrumentLoad();
     stop();
+    endTakeSolos();
     {
         const std::optional<AraGraphRelease> release = captureAraEdits() ? std::optional<AraGraphRelease>(std::in_place, *this) : std::nullopt;
         if (!edit->getUndoManager().redo()) return false;
@@ -6216,6 +6277,8 @@ bool ProjectSession::redo()
 }
 bool ProjectSession::canUndo() const { return edit->getUndoManager().canUndo(); }
 bool ProjectSession::canRedo() const { return edit->getUndoManager().canRedo(); }
+juce::String ProjectSession::undoDescription() const { return edit->getUndoManager().getUndoDescription(); }
+juce::String ProjectSession::redoDescription() const { return edit->getUndoManager().getRedoDescription(); }
 
 juce::Result ProjectSession::save(const juce::File& file)
 {
@@ -6223,6 +6286,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     endTrackStateGesture();
     releaseHeldAutomation(); // D61: a hand hold's bypass is never saved
     stop();
+    endTakeSolos(); // D76: the document keeps the comp
     for (auto* p : te::getAllPlugins(*edit, false)) p->flushPluginStateToValueTree();
     edit->state.setProperty("composerSchemaVersion", 3, nullptr);
     // F03 view state: on the document root, with no undo manager, so it reopens with the project
@@ -6242,6 +6306,8 @@ juce::Result ProjectSession::save(const juce::File& file)
     edit->state.setProperty("composerRollZoom", viewZoomState.rollPixelsPerQuarter, nullptr);
     edit->state.setProperty("composerRollRowHeight", viewZoomState.rollRowHeight, nullptr);
     edit->state.setProperty("composerWaveformZoom", waveformZoomState, nullptr);
+    edit->state.setProperty("composerShowGainLines", showGainLinesState, nullptr);
+    edit->state.setProperty("composerShowEditorGainLines", showEditorGainLinesState, nullptr);
     const auto& fits = arrangementFitsState;
     const ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
     for (int i = 0; i < 4; ++i) edit->state.setProperty(fitProperties[i], fitText(*fitSlots[i]), nullptr);
@@ -6821,8 +6887,7 @@ ProjectSession::FolderInfo ProjectSession::folder(const juce::String& id) const
 }
 juce::String ProjectSession::trackFolder(const juce::ValueTree& identity) const
 {
-    for (auto* track : channelTracks(*edit))
-        if (track->state == identity) return track->state[trackFolder::trackProperty].toString();
+    if (auto* track = channelOf(identity)) return track->state[trackFolder::trackProperty].toString();
     return {};
 }
 std::vector<juce::ValueTree> ProjectSession::folderTracks(const juce::String& id) const
@@ -7901,8 +7966,18 @@ locator::Range ProjectSession::projectRange() const
     else
     {
         // An empty project has no end, so nothing stops and nothing would render.
-        range.end = range.start;
-        for (const auto& part : parts()) range.end = std::max(range.end, part.start + part.length);
+        // Asked on every ruler paint and transport tick: the parts' end is read again once the edit has changed.
+        const auto contentEnd = [this] {
+            double end = 0;
+            for (const auto& part : parts()) end = std::max(end, part.start + part.length);
+            return end;
+        };
+        if (!juce::MessageManager::existsAndIsCurrentThread()) range.end = std::max(range.start, contentEnd());
+        else
+        {
+            if (const auto generation = editGeneration(); contentEndRead.first != generation) contentEndRead = { generation, contentEnd() };
+            range.end = std::max(range.start, contentEndRead.second);
+        }
     }
     return range;
 }

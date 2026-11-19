@@ -182,6 +182,10 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             p.startNewSubPath(2, 7.5f); p.lineTo(5.5f, 7.5f); p.lineTo(10, 3.5f); p.lineTo(10, 16.5f); p.lineTo(5.5f, 12.5f);
             p.lineTo(2, 12.5f); p.closeSubPath();
             p.startNewSubPath(13, 7.5f); p.lineTo(18, 12.5f); p.startNewSubPath(18, 7.5f); p.lineTo(13, 12.5f); break;
+        // D77: a gain line dipping between two points, the Show Gain Lines toggle.
+        case Icon::gainLine:
+            p.startNewSubPath(1.5f, 7); p.lineTo(6, 7); p.lineTo(12, 14); p.lineTo(18.5f, 14);
+            p.addEllipse(4.4f, 5.4f, 3.2f, 3.2f); p.addEllipse(10.4f, 12.4f, 3.2f, 3.2f); break;
         case Icon::layers:
             p.addRectangle(2.5f, 8, 11, 8); p.startNewSubPath(6.5f, 4); p.lineTo(17.5f, 4); p.lineTo(17.5f, 12); break;
         case Icon::chord:
