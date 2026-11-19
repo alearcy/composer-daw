@@ -104,6 +104,24 @@ te::WaveAudioClip* ProjectSession::findAudioPart(const juce::ValueTree& identity
 }
 std::optional<ProjectSession::AudioPartView> ProjectSession::audioPart(const juce::ValueTree& identity) const
 {
+    // Asked per part on every paint (a sliced drum kit shows hundreds): settled views are kept, see audioPartsRead.
+    if (!edit || !juce::MessageManager::existsAndIsCurrentThread()) return readAudioPart(identity);
+    const auto id = identity[te::IDs::id].toString();
+    const auto generation = editGeneration();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (const auto found = audioPartsRead.find(id); found != audioPartsRead.end() && found->second.generation == generation
+        && found->second.presence == mediaPresence.epoch && now - found->second.when <= 500.0)
+        return found->second.view;
+    auto view = readAudioPart(identity);
+    if (audioPartsRead.size() > 8192) audioPartsRead.clear();
+    // A preparing view moves with its render, an ARA one with its plugin: neither is in the edit's state.
+    if (view && id.isNotEmpty() && !view->preparing && !view->warpPending && view->araPlugin.isEmpty() && view->araRenderedFrom.isEmpty())
+        audioPartsRead[id] = { generation, mediaPresence.epoch, now, *view };
+    else audioPartsRead.erase(id);
+    return view;
+}
+std::optional<ProjectSession::AudioPartView> ProjectSession::readAudioPart(const juce::ValueTree& identity) const
+{
     auto* wave = findAudioPart(identity);
     if (!wave) return std::nullopt;
     AudioPartView view;

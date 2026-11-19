@@ -221,6 +221,7 @@ private:
     friend struct SampleZoomChecks; // D105: the axis window, sample drawing and sample snap
     friend struct AraUIChecks; // D87: the ARA rows of the part menu and its actions
     friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
+    friend struct UIPerformanceChecks; // scrolls the view to measure its paints
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
     bool audioTrimBandAt(juce::Point<float>) const;

@@ -2454,12 +2454,20 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     // What one paint asks the session more than once, read once: every such question walks the edit's tracks,
     // and a paint asks them per part (its colour, its audio view, its fades) whatever the size of its clip.
+    // An audio part's fades as fadeLayout reads them, in seconds.
+    struct FadeTimes
+    {
+        double startSeconds = 0, lengthSeconds = 0, fadeInSeconds = 0, fadeOutSeconds = 0, overlapInSeconds = 0, overlapOutSeconds = 0;
+        tracktion::AudioFadeCurve::Type fadeInShape = tracktion::AudioFadeCurve::convex, fadeOutShape = tracktion::AudioFadeCurve::convex;
+    };
     struct PaintModel
     {
         std::vector<juce::ValueTree> tracks;
         std::vector<juce::Colour> colours;
         std::optional<std::vector<PartInfo>> parts;
-        std::vector<std::pair<juce::ValueTree, std::optional<ProjectSession::AudioPartView>>> audio, fades;
+        // By part id: a sliced kit paints hundreds of parts, each asking several times.
+        std::unordered_map<juce::String, std::optional<ProjectSession::AudioPartView>> audio;
+        std::unordered_map<juce::String, std::optional<FadeTimes>> fades;
     };
     mutable std::optional<PaintModel> paintModel; // set only while paint() runs
     juce::ValueTree trackAt(int index) const
@@ -2490,8 +2498,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     std::optional<ProjectSession::AudioPartView> audioView(const juce::ValueTree& identity) const
     {
         if (!paintModel) return owner.session.audioPart(identity);
-        for (const auto& [part, view] : paintModel->audio) if (part == identity) return view;
-        return paintModel->audio.emplace_back(identity, owner.session.audioPart(identity)).second;
+        const auto id = identity[tracktion::IDs::id].toString();
+        if (id.isEmpty()) return owner.session.audioPart(identity);
+        if (const auto found = paintModel->audio.find(id); found != paintModel->audio.end()) return found->second;
+        return paintModel->audio.emplace(id, owner.session.audioPart(identity)).first->second;
     }
     // Caption widths by font and text: shaping a part's name again on every paint costs more than drawing it.
     mutable std::unordered_map<juce::String, float> textWidths;
@@ -2501,6 +2511,26 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto key = font.toString() + "\n" + text;
         if (const auto found = textWidths.find(key); found != textWidths.end()) return found->second;
         return textWidths[key] = juce::GlyphArrangement::getStringWidth(font, text);
+    }
+    // Part captions, shaped once per font, text and box size: as Graphics::drawText, whose own cache keeps 128 and
+    // so shapes again on every paint once a view shows more captions than that (a sliced drum kit shows hundreds).
+    mutable std::unordered_map<juce::String, juce::GlyphArrangement> captionGlyphs;
+    void drawCaption(juce::Graphics& g, const juce::String& text, juce::Rectangle<int> area, bool ellipsis = true) const
+    {
+        if (text.isEmpty() || !g.clipRegionIntersects(area)) return;
+        if (captionGlyphs.size() > 4096) captionGlyphs.clear();
+        const auto font = g.getCurrentFont();
+        const auto key = font.toString() + "\n" + text + "\n" + juce::String(area.getWidth()) + "x" + juce::String(area.getHeight()) + (ellipsis ? "e" : "");
+        auto found = captionGlyphs.find(key);
+        if (found == captionGlyphs.end())
+        {
+            juce::GlyphArrangement glyphs;
+            const auto w = static_cast<float>(area.getWidth()), h = static_cast<float>(area.getHeight());
+            glyphs.addCurtailedLineOfText(font, text, 0.0f, 0.0f, w, ellipsis);
+            glyphs.justifyGlyphs(0, glyphs.getNumGlyphs(), 0.0f, 0.0f, w, h, juce::Justification::centredLeft);
+            found = captionGlyphs.emplace(key, std::move(glyphs)).first;
+        }
+        found->second.draw(g, juce::AffineTransform::translation(static_cast<float>(area.getX()), static_cast<float>(area.getY())));
     }
     void paintRows(juce::Graphics& g)
     {
@@ -5929,7 +5959,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto text = name + juce::String::fromUTF8(" · Muted");
         const auto width = std::min(std::max(0.0f, caption.getWidth() - 14.0f), textWidth(g.getCurrentFont(), text) + 2.0f);
         g.setColour(palette::text);
-        g.drawText(text, caption.withWidth(width).toNearestInt(), juce::Justification::centredLeft, true);
+        drawCaption(g, text, caption.withWidth(width).toNearestInt());
         if (caption.getWidth() >= width + 14.0f)
             style::drawIcon(g, style::Icon::muted, { caption.getX() + width + 2.0f, caption.getCentreY() - 5.5f, 11.0f, 11.0f }, palette::text);
     }
@@ -5946,7 +5976,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         style::drawIcon(g, style::Icon::layers, box.withWidth(12.0f).withX(box.getX() + 4.0f).withSizeKeepingCentre(11.0f, 11.0f), ink.withAlpha(0.75f));
         g.setColour(ink.withAlpha(0.75f));
         g.setFont(font);
-        g.drawText(text, box.withTrimmedLeft(19.0f).toNearestInt(), juce::Justification::centredLeft, false);
+        drawCaption(g, text, box.withTrimmedLeft(19.0f).toNearestInt(), false);
     }
     void paintAudioCaption(juce::Graphics& g, const juce::String& name, juce::Rectangle<float> caption, juce::Colour ink,
                            const std::optional<ProjectSession::AudioPartView>& view)
@@ -5983,11 +6013,11 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto badgesWidth = [&badges] { float w = 0; for (const auto& b : badges) w += b.width + 6.0f; return w; };
         while (!badges.empty() && caption.getWidth() < badgesWidth() + 24.0f) badges.pop_back();
         if (badges.empty())
-            g.drawText(name, caption.toNearestInt(), juce::Justification::centredLeft);
+            drawCaption(g, name, caption.toNearestInt());
         else
         {
             const auto nameWidth = std::min(caption.getWidth() - badgesWidth(), textWidth(font, name) + 2.0f);
-            g.drawText(name, caption.withWidth(nameWidth).toNearestInt(), juce::Justification::centredLeft, true);
+            drawCaption(g, name, caption.withWidth(nameWidth).toNearestInt());
             auto x = caption.getX() + nameWidth + 6.0f;
             for (const auto& b : badges)
             {
@@ -6011,7 +6041,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 else
                 {
                     g.setColour(ink.withAlpha(b.alpha));
-                    g.drawText(b.text, box.toNearestInt(), juce::Justification::centredLeft, false);
+                    drawCaption(g, b.text, box.toNearestInt(), false);
                 }
                 x += b.width + 6.0f;
             }
@@ -6115,11 +6145,22 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     }
     // While parts are dragged, every audio part shows the fades the move would leave: a crossfade forms as two
     // parts meet, follows the overlap and goes once they part, before the mouse is released.
-    std::optional<ProjectSession::AudioPartView> fadeView(const juce::ValueTree& identity) const
+    // What fadeLayout reads of a part's view: a paint asks it three times per part (its body, fades and overlap),
+    // and copying the whole view (a warped slice's markers among it) each time costs more than the layout.
+    std::optional<FadeTimes> fadeView(const juce::ValueTree& identity) const
     {
-        if (!paintModel) return readFadeView(identity);
-        for (const auto& [part, view] : paintModel->fades) if (part == identity) return view;
-        return paintModel->fades.emplace_back(identity, readFadeView(identity)).second;
+        const auto read = [this, &identity]() -> std::optional<FadeTimes>
+        {
+            const auto view = readFadeView(identity);
+            if (!view) return std::nullopt;
+            return FadeTimes { view->startSeconds, view->lengthSeconds, view->fadeInSeconds, view->fadeOutSeconds,
+                               view->overlapInSeconds, view->overlapOutSeconds, view->fadeInShape, view->fadeOutShape };
+        };
+        if (!paintModel) return read();
+        const auto id = identity[tracktion::IDs::id].toString();
+        if (id.isEmpty()) return read();
+        if (const auto found = paintModel->fades.find(id); found != paintModel->fades.end()) return found->second;
+        return paintModel->fades.emplace(id, read()).first->second;
     }
     std::optional<ProjectSession::AudioPartView> readFadeView(const juce::ValueTree& identity) const
     {
@@ -6159,7 +6200,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     static juce::Path fadePath(juce::Rectangle<float> rect, float x0, float x1, FadeShape shape, bool rising, bool area)
     {
         juce::Path path;
-        constexpr int steps = 32;
+        // About one point every 2 px, at most 32: a slice's crossfade a few pixels wide needs no 33-point curve.
+        const int steps = std::clamp(static_cast<int>(std::ceil(std::abs(x1 - x0) / 2.0f)), 2, 32);
         if (area) path.startNewSubPath(x0, rect.getY());
         for (int i = 0; i <= steps; ++i)
         {
@@ -6220,9 +6262,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         {
             g.setColour(palette::canvas.withAlpha(0.18f));
             g.fillRect(rect.withRight(l.overlapEnd));
-            g.setColour(ink);
-            g.strokePath(fadePath(rect, rect.getX(), l.overlapEnd, l.inShape, false, false), juce::PathStrokeType(1.5f));
-            g.strokePath(fadePath(rect, rect.getX(), l.overlapEnd, l.inShape, true, false), juce::PathStrokeType(1.5f));
+            // Both curves in one stroke; an X narrower than 2 px would only blur into the line that ends it.
+            if (l.overlapEnd - rect.getX() >= 2.0f)
+            {
+                auto cross = fadePath(rect, rect.getX(), l.overlapEnd, l.inShape, false, false);
+                cross.addPath(fadePath(rect, rect.getX(), l.overlapEnd, l.inShape, true, false));
+                g.setColour(ink);
+                g.strokePath(cross, juce::PathStrokeType(1.5f));
+            }
             g.setColour(ink.withAlpha(0.5f));
             g.fillRect(l.overlapEnd - 0.5f, rect.getY(), 1.0f, rect.getHeight());
             return;

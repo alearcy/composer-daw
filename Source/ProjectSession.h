@@ -2354,6 +2354,11 @@ private:
     mutable std::vector<PartInfo> partsRead;
     mutable std::uint64_t partsGeneration = ~std::uint64_t {};
     mutable std::pair<std::uint64_t, double> partsPresence { ~std::uint64_t {}, 0.0 }; // presence epoch, when applied
+    // audioPart() views, kept as parts() keeps its list: while the edit and file presence are unchanged, for at most
+    // half a second. A view still preparing a copy, or of an ARA part, is read again every time.
+    std::optional<AudioPartView> readAudioPart(const juce::ValueTree&) const;
+    struct AudioPartRead { std::uint64_t generation = 0, presence = 0; double when = 0; AudioPartView view; };
+    mutable std::unordered_map<juce::String, AudioPartRead> audioPartsRead;
     // The editor's notes (notes()), kept while the edit and what the editor shows are unchanged.
     std::vector<NoteEdit> readEditorNotes() const;
     struct EditorNotesKey

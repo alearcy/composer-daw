@@ -140,6 +140,29 @@ struct UIPerformanceChecks
         main.removeFromDesktop();
     }
 
+    // The arrangement with every track fitted and zoomed in 4x, scrolled sideways in 40-px steps (the first call
+    // fits and zooms): each step's paint time and x, slowest last.
+    static std::vector<std::pair<double, int>> scrollSideways(MainComponent& main, juce::Rectangle<int> arrangement)
+    {
+        auto& view = main.arrangement.viewport;
+        if (!main.arrangement.fitActive(command::fitArrangementHeight))
+        {
+            main.arrangement.fitHeight();
+            main.arrangement.zoom(4.0);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+        }
+        const int y = view.getViewPositionY(), end = view.getViewedComponent()->getWidth() - view.getViewWidth();
+        std::vector<std::pair<double, int>> steps;
+        for (int x = 0; x <= end; x += 40)
+        {
+            view.setViewPosition(x, y);
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            paintArea(main, arrangement);
+            steps.emplace_back(juce::Time::getMillisecondCounterHiRes() - start, x);
+        }
+        std::sort(steps.begin(), steps.end());
+        return steps;
+    }
     // The same measures on a real project (a copy: opening may write caches next to it).
     static void runProject(const juce::File& document, const juce::String& profile = {})
     {
@@ -166,6 +189,7 @@ struct UIPerformanceChecks
             const std::map<juce::String, std::function<void()>> steps {
                 { "arrangement-paint", [&] { paintArea(main, arrangement); } },
                 { "arrangement-strip", [&] { paintArea(main, strip); } },
+                { "arrangement-scroll", [&] { (void) scrollSideways(main, arrangement); } },
                 { "arrangement-refresh", [&] { main.arrangement.refresh(); } },
                 { "refresh", [&] { main.refresh(); } },
                 { "mixer-refresh", [&] { main.mixer.refresh(); } },
@@ -190,6 +214,19 @@ struct UIPerformanceChecks
         report("MainComponent::refresh()", median(reps, [&](int) { main.refresh(); }));
         report("MainComponent::timerCallback, playhead moving",
                median(reps * 4, [&](int i) { (void) s.seek(4.0 + i * 0.05); main.timerCallback(); }));
+        for (const int pass : { 1, 2 })
+        {
+            // Every track fitted into the window, zoomed in 4x, then a sideways scroll in 40-px steps: each step
+            // repaints the view. The second pass scrolls over what the first one drew. A window never in front may be
+            // throttled by macOS after a second or so: compare runs on their first steps, or time a fixed loop beside them.
+            const auto steps = scrollSideways(main, arrangement);
+            std::printf("Arrangement, heights fitted, zoomed in, scrolling sideways, pass %d (%zu steps)\n", pass, steps.size());
+            if (steps.empty()) continue;
+            report("median step", steps[steps.size() / 2].first);
+            report("slowest step", steps.back().first);
+            for (size_t i = steps.size(); i-- > 0 && i + 4 > steps.size();)
+                std::printf("    %8.3f ms at x %d\n", steps[i].first, steps[i].second);
+        }
         std::printf("Mixer\n");
         main.showLowerTab(MainComponent::LowerTab::mixer);
         juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
