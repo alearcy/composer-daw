@@ -65,6 +65,8 @@ public:
     // The label a chord shows: name spelled by the scale at its start, and its numeral.
     juce::String nameOf(const chord::Event&) const;
     juce::String numeralOf(const chord::Event&) const;
+    // D78: the scale heard at a beat: "E♭ major (C major +3)" under a transposition, else the written scale's name.
+    juce::String soundingScaleName(double beat) const;
 
     std::function<void()> onChanged, onLayout, onPreview;
     std::function<void(juce::String)> onError;

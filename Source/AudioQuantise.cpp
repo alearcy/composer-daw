@@ -176,12 +176,14 @@ std::pair<double, double> changedRange(const std::vector<Marker>& before, const 
 
 juce::String stretchKey(const juce::String& sourceReference, const Plan& plan)
 {
-    if (std::abs(plan.ratio - 1.0) < 1.0e-9 && plan.mode == stretch::Mode::polyphonic) return warpKey(sourceReference, plan.markers);
+    if (std::abs(plan.ratio - 1.0) < 1.0e-9 && plan.mode == stretch::Mode::polyphonic && plan.pitch.empty())
+        return warpKey(sourceReference, plan.markers);
     juce::String text = sourceReference;
     for (const auto& m : plan.markers) text << "|" << juce::String(m.source, 6) << ">" << juce::String(m.warp, 6);
     text << "|r" << juce::String(plan.ratio, 9) << "|" << stretch::idOf(plan.mode);
     if (plan.mode == stretch::Mode::rhythmic)
         for (const auto a : plan.attacks) text << "|a" << juce::String(a, 6);
+    for (const auto& [at, semitones] : plan.pitch) text << "|p" << juce::String(at, 6) << ":" << semitones;
     return juce::String::toHexString(text.hashCode64());
 }
 
@@ -290,21 +292,29 @@ bool renderStretch(const juce::File& source, const juce::File& destination, cons
                    const std::atomic<bool>& cancel, std::atomic<float>& progress, const Base& base)
 {
     auto reader = readerFor(source);
-    if (!reader || reader->lengthInSamples <= 0 || !(plan.ratio > 0)) return false;
+    if (!reader || reader->lengthInSamples <= 0 || !(plan.ratio > 0) || reader->numChannels > 64) return false;
     const auto rate = reader->sampleRate;
     const auto channels = static_cast<int>(reader->numChannels);
     const auto sourceTotal = reader->lengthInSamples;
     const auto total = stretchedLength(sourceTotal, plan.ratio);
     const auto length = sourceTotal / rate;
     const auto markers = normalised(plan.markers, length);
-    const auto tape = plan.mode == stretch::Mode::tape;
+    // D78: a transposed copy always goes through the stretcher, Tape too (its speed then becomes pitch).
+    const auto pitched = !plan.pitch.empty();
+    const auto tape = plan.mode == stretch::Mode::tape && !pitched;
+    const auto pitchAt = [&plan](double seconds)
+    {
+        int semitones = 0;
+        for (const auto& [at, value] : plan.pitch) { if (at > seconds) break; semitones = value; }
+        return semitones;
+    };
     const auto map = outputMapOf(markers, length, plan.ratio, plan.mode, plan.attacks);
 
     // Incremental: outside the range where the map changed the previous copy is already right. The rendered
     // stretch reaches `pad` past both ends and fades in and out over `blend` against the copy.
     std::unique_ptr<juce::AudioFormatReader> previous;
     const auto sameEngine = std::abs(base.ratio - plan.ratio) < 1.0e-9 && base.mode == plan.mode
-                         && (plan.mode != stretch::Mode::rhythmic || base.attacks == plan.attacks);
+                         && (plan.mode != stretch::Mode::rhythmic || base.attacks == plan.attacks) && base.pitch == plan.pitch;
     if (sameEngine && base.file.existsAsFile())
         if (auto r = readerFor(base.file); r && r->lengthInSamples == total && static_cast<int>(r->numChannels) == channels && r->sampleRate == rate)
             previous = std::move(r);
@@ -346,7 +356,7 @@ bool renderStretch(const juce::File& source, const juce::File& destination, cons
     // Attacks keep their own samples: around each marker (and each Rhythmic attack) the output is the source itself
     // (speed 1), blended into the stretched stream with short linear fades, so an attack is neither smeared nor moved.
     std::vector<std::pair<juce::int64, juce::int64>> splices; // (output sample, source sample)
-    if (!tape)
+    if (!tape && plan.mode != stretch::Mode::tape)
     {
         for (const auto& m : markers) splices.push_back({ std::llround(map.outAt(m.source) * rate), std::llround(m.source * rate) });
         if (plan.mode == stretch::Mode::rhythmic)
@@ -355,6 +365,8 @@ bool renderStretch(const juce::File& source, const juce::File& destination, cons
                     && std::none_of(markers.begin(), markers.end(), [a](const Marker& m) { return std::abs(m.source - a) < minimumGap; }))
                     splices.push_back({ std::llround(map.outAt(a) * rate), std::llround(a * rate) });
         std::sort(splices.begin(), splices.end());
+        // D78: an attack's own samples would sound at the written pitch where the part is transposed.
+        std::erase_if(splices, [&](const auto& splice) { return pitchAt(static_cast<double>(splice.first) / rate) != 0; });
     }
     const auto before = static_cast<juce::int64>(std::llround(spliceBefore * rate)), after = static_cast<juce::int64>(std::llround(spliceAfter * rate));
     const auto fade = static_cast<juce::int64>(std::llround(spliceFade * rate));
@@ -472,12 +484,35 @@ bool renderStretch(const juce::File& source, const juce::File& destination, cons
         else
         {
             if (std::binary_search(restarts.begin(), restarts.end(), out)) prime(out);
-            // Keep the input `inputLatency` ahead of where the output's latency puts it.
-            const auto target = std::max(fed, static_cast<juce::int64>(std::llround(sourceSample(out + block + outputLatency) + inputLatency)));
-            const auto count = static_cast<int>(target - fed);
-            readInput(fed, count);
-            stretcher.process(input.getArrayOfReadPointers(), count, output.getArrayOfWritePointers(), block);
-            fed = target;
+            // D78: the block is cut where the transposition changes, so each piece plays at its own pitch.
+            for (int done = 0; done < block;)
+            {
+                const auto at = out + done;
+                int length = block - done;
+                for (const auto& [change, value] : plan.pitch)
+                    if (const auto sample = static_cast<juce::int64>(std::llround(change * rate)); sample > at && sample < out + block)
+                    {
+                        length = static_cast<int>(sample - at);
+                        break;
+                    }
+                if (pitched)
+                {
+                    // Tape plays its speed as pitch: d source / d output above 1 sounds higher.
+                    const auto middle = (static_cast<double>(at) + length / 2.0) / rate;
+                    const auto tapeShift = plan.mode == stretch::Mode::tape ? 12.0 * std::log2(std::max(1.0e-6, map.speedAt(middle))) : 0.0;
+                    stretcher.setTransposeSemitones(static_cast<float>(pitchAt(static_cast<double>(at) / rate) + tapeShift));
+                }
+                // Keep the input `inputLatency` ahead of where the output's latency puts it.
+                const auto target = std::max(fed, static_cast<juce::int64>(std::llround(sourceSample(at + length + outputLatency) + inputLatency)));
+                const auto count = static_cast<int>(target - fed);
+                readInput(fed, count);
+                float* pieces[64];
+                const auto channelsUsed = std::min(channels, 64);
+                for (int c = 0; c < channelsUsed; ++c) pieces[c] = output.getWritePointer(c, done);
+                stretcher.process(input.getArrayOfReadPointers(), count, pieces, length);
+                fed = target;
+                done += length;
+            }
             spliceAttacks(out, block);
         }
         if (previous)

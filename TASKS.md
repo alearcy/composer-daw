@@ -25,7 +25,6 @@ A spec in `Specs/` that this list does not link is done.
 **7b MIDI functions.** Done.
 
 **8 Audio** — needs its own `UI/` pass before implementation
-- D78 — Global pitch/key change on the timeline
 - D79 — Glue tool: MIDI to MIDI, audio to bounce, hybrid asks
 
 **9 Render and resources**

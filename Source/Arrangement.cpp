@@ -10,6 +10,7 @@
 #include "TempoLane.h"
 #include "MarkerLanes.h"
 #include "ChordLane.h"
+#include "TransposeLane.h"
 #include "ChordWriteDialog.h"
 #include "ArrangementLane.h"
 #include "TimelineRows.h"
@@ -55,6 +56,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         : lane(a.session, a.session.viewZoom().arrangementPixelsPerBeat, rulerBase),
           markers(a.session, a.session.viewZoom().arrangementPixelsPerBeat),
           chords(a.session, a.session.viewZoom().arrangementPixelsPerBeat),
+          transposition(a.session, a.session.viewZoom().arrangementPixelsPerBeat),
           blocks(a.session, a.session.viewZoom().arrangementPixelsPerBeat), scale(a.session.viewZoom().arrangementPixelsPerBeat), owner(a)
     {
         setTitle("MIDI arrangement");
@@ -94,6 +96,14 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         chords.commandShortcut = [this](int id) { return owner.commandShortcut ? owner.commandShortcut(id) : juce::String(); };
         chords.onCommand = [this](int id) { if (owner.onCommand) owner.onCommand(id); };
         chords.onPreview = [this] { repaint(); };
+        // D78: the Transpose lane follows the chord lane.
+        addAndMakeVisible(transposition);
+        transposition.onLayout = [this] { updateHeight(); };
+        transposition.onChanged = [this] { chords.repaint(); repaint(); if (owner.onChanged) owner.onChanged(); };
+        transposition.onError = [this](juce::String text) { if (owner.onError) owner.onError(text); };
+        transposition.onCommandKey = [this](const juce::KeyPress& key) { return owner.onCommandKey && owner.onCommandKey(key, false); };
+        transposition.commandShortcut = [this](int id) { return owner.commandShortcut ? owner.commandShortcut(id) : juce::String(); };
+        transposition.onCommand = [this](int id) { if (owner.onCommand) owner.onCommand(id); };
         markers.onLayout = [this] { updateHeight(); };
         markers.onChanged = [this] { if (owner.onChanged) owner.onChanged(); };
         markers.onError = [this](juce::String text) { if (owner.onError) owner.onError(text); };
@@ -492,7 +502,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // order. A toFront that reorders repaints the child's whole bounds, so nothing moves while the order holds.
     void keepInFront()
     {
-        std::vector<juce::Component*> front { &lane, &blocks, &markers, &chords, &band, &search, &addButton, &divider };
+        std::vector<juce::Component*> front { &lane, &blocks, &markers, &chords, &transposition, &band, &search, &addButton, &divider };
         if (nameEditor.isVisible()) front.push_back(&nameEditor);
         if (partNameEditor.isVisible()) front.push_back(&partNameEditor);
         const int first = getNumChildComponents() - static_cast<int>(front.size());
@@ -870,7 +880,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         chords.setVisible(chords.totalHeight() > 0);
         chords.setView(labelWidth, owner.viewport.getViewPositionX(), axisOffset);
         // D53: the arrangement track closes the sticky header.
-        blocks.setBounds(0, chords.getBottom(), getWidth(), blocks.totalHeight());
+        transposition.setBounds(0, chords.getBottom(), getWidth(), transposition.totalHeight());
+        transposition.setVisible(transposition.totalHeight() > 0);
+        transposition.setView(labelWidth, owner.viewport.getViewPositionX(), axisOffset);
+        blocks.setBounds(0, transposition.getBottom(), getWidth(), blocks.totalHeight());
         blocks.setVisible(blocks.totalHeight() > 0);
         blocks.setView(labelWidth, owner.viewport.getViewPositionX(), axisOffset);
         // D101: the track band closes the sticky header: search, then "+", in the header column.
@@ -990,6 +1003,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     TempoLane lane; // built from the constructor argument: `owner` is declared later
     MarkerLanes markers;
     ChordLane chords;
+    TransposeLane transposition;
     ArrangementLane blocks;
     // D48: the horizontal zoom in pixels per beat; the session owns it as document view state.
     double scale;
@@ -999,12 +1013,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         lane.setScale(pixelsPerBeat);
         markers.setScale(pixelsPerBeat);
         chords.setScale(pixelsPerBeat);
+        transposition.setScale(pixelsPerBeat);
         blocks.setScale(pixelsPerBeat);
     }
     // The sticky header: the ruler band, the tempo row and the marker lanes. Rows start under it in
     // content coordinates.
     // The sticky header: ruler, the global band (tempo, markers, arrangement) and the seam closing it.
-    int headerHeight() const { return rulerHeight() + lane.laneHeight() + markers.totalHeight() + chords.totalHeight() + blocks.totalHeight() + style::trackBandHeight; }
+    int headerHeight() const { return rulerHeight() + lane.laneHeight() + markers.totalHeight() + chords.totalHeight() + transposition.totalHeight() + blocks.totalHeight() + style::trackBandHeight; }
     // D101: the track band closes the global band. It is a child in front of the rows' controls, so a row scrolled
     // under it never shows through; it paints the band, its top rule and the filter's count.
     struct TrackBand : juce::Component
@@ -3194,6 +3209,17 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                                            nameArea.toFloat(), juce::Justification::centredLeft);
                 g.setColour(hiddenMatch ? palette::secondary : palette::text);
                 g.drawText(name, nameArea, juce::Justification::centredLeft);
+                // D78 board 1: a track that plays as written while the project is transposed shows the crossed glyph
+                // after its name.
+                if (role == ProjectSession::TrackRole::hybrid && !owner.session.followsTransposition(identity)
+                    && transpose::anyNonZero(owner.session.transpositions()))
+                {
+                    const auto after = nameX + std::min(nameWidth - 16, juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), name)) + 6);
+                    const auto mark = juce::Rectangle<float>(14.0f, 14.0f).withPosition(static_cast<float>(after), y + (nameLine - 14) * 0.5f);
+                    style::drawIcon(g, style::Icon::transpose, mark, palette::secondary);
+                    g.setColour(palette::danger);
+                    g.drawLine(mark.getX() + 1, mark.getBottom() - 1, mark.getRight() - 1, mark.getY() + 1, 1.3f);
+                }
             }
             g.setColour(palette::divider);
             g.drawHorizontalLine(y + rowHeight, static_cast<float>(left), static_cast<float>(left + labelWidth));
@@ -7169,6 +7195,8 @@ void Arrangement::setTool(Tool value)
     timeline->markers.setToolCursor(style::toolCursor(currentToolIcon()));
     timeline->chords.setTool(tool == Tool::erase ? ChordLane::Tool::erase : selects ? ChordLane::Tool::select : ChordLane::Tool::draw);
     timeline->chords.setToolCursor(style::toolCursor(currentToolIcon()));
+    timeline->transposition.setTool(tool == Tool::erase ? TransposeLane::Tool::erase : selects ? TransposeLane::Tool::select : TransposeLane::Tool::draw);
+    timeline->transposition.setToolCursor(style::toolCursor(currentToolIcon()));
     timeline->blocks.setToolCursor(style::toolCursor(currentToolIcon()));
     selectButton.setToggleState(tool == Tool::select, juce::dontSendNotification);
     drawButton.setToggleState(tool == Tool::draw, juce::dontSendNotification);
@@ -7482,6 +7510,9 @@ bool Arrangement::chordKeysTarget() const { return timeline->chords.hasKeyboardF
 bool Arrangement::chordHasSelection() const { return !timeline->chords.selectedChords().empty(); }
 bool Arrangement::chordCanPaste() const { return timeline->chords.canPaste(); }
 ChordLane& Arrangement::chordLane() const { return timeline->chords; }
+bool Arrangement::transposeKeysTarget() const { return timeline->transposition.hasKeyboardFocus(false); }
+bool Arrangement::transposeHasSelection() const { return !timeline->transposition.selectedEvents().empty(); }
+TransposeLane& Arrangement::transposeLane() const { return timeline->transposition; }
 void Arrangement::writeChords(const juce::ValueTree& track, std::vector<chord::Event> events, const juce::ValueTree& part, bool dialog)
 {
     if (dialog) chordWrites->open(track, std::move(events));
@@ -7725,6 +7756,13 @@ void Arrangement::performCommand(int id)
             else if (onError) onError("Select an instrument track first.");
             break;
         case command::stopChordPlayback: timeline->chords.setPlayVia({}); break;
+        case command::showTransposeTrack: timeline->transposition.toggleShown(); break;
+        case command::collapseTransposeLane: timeline->transposition.toggleCollapsed(); break;
+        case command::addTranspositionAtPlayhead: timeline->transposition.addAtPlayhead(); break;
+        case command::editTransposition: timeline->transposition.editSelected(); break;
+        case command::transpositionUp: timeline->transposition.nudge(1); break;
+        case command::transpositionDown: timeline->transposition.nudge(-1); break;
+        case command::deleteTransposition: timeline->transposition.deleteSelection(); break;
         case command::deleteSelection:
             // D77: selected gain points go before the parts that hold them.
             if (timeline->gainPointsSelected())
@@ -7736,22 +7774,27 @@ void Arrangement::performCommand(int id)
             if (tempoKeysTarget()) { timeline->lane.deleteSelection(); break; }
             if (markerKeysTarget()) { timeline->markers.deleteSelection(); break; }
             if (chordKeysTarget()) { timeline->chords.deleteSelection(); break; }
+            if (transposeKeysTarget()) { timeline->transposition.deleteSelection(); break; }
             if (!timeline->partKeyboardTarget) { confirmDeleteTracks(session.selectedTrackIdentities()); break; }
             performPartAction(4, session.activeArrangementPart(), {}, 0); break;
         case command::copy:
             if (chordKeysTarget()) { timeline->chords.copySelection(false); break; }
+            if (transposeKeysTarget()) { timeline->transposition.copySelection(false); break; }
             if (hasAutomationSelection()) { automationClipboard(id); break; }
             performPartAction(1, session.activeArrangementPart(), {}, 0); break;
         case command::cutSelection:
             if (chordKeysTarget()) { timeline->chords.copySelection(true); break; }
+            if (transposeKeysTarget()) { timeline->transposition.copySelection(true); break; }
             automationClipboard(id); break;
         case command::openPart: performPartAction(2, session.selectedPart(), {}, 0); break;
         case command::duplicate:
             if (chordKeysTarget()) { timeline->chords.duplicateSelection(); break; }
+            if (transposeKeysTarget()) { timeline->transposition.duplicateSelection(); break; }
             if (hasAutomationSelection()) { automationClipboard(id); break; }
             performPartAction(3, session.activeArrangementPart(), {}, 0); break;
         case command::paste:
             if (chordKeysTarget()) { timeline->chords.pasteAtPlayhead(); break; }
+            if (transposeKeysTarget() && timeline->transposition.canPaste()) { timeline->transposition.pasteAtPlayhead(); break; }
             if (canPasteAutomation()) { automationClipboard(id); break; }
             performPartAction(5, {}, session.selectedTrackIdentity(), session.positionInBeats());
             timeline->partKeyboardTarget = true;
@@ -8543,6 +8586,8 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
             if (id == command::trackRecordModeGlobal) modes.addSeparator();
         }
         menu.addSubMenu("Record Mode: " + (own ? takes::name(*own) : juce::String("Global")), modes, !recording);
+        // D78 board 4: ticked = follows the Transpose lane; unticked plays as written.
+        add(command::toggleFollowTransposition, "Follow Global Transposition", !recording, session.ownFollowsTransposition(identity));
         // Always listed, so the take lanes are found before a track has two takes.
         const int takes = session.trackTakeCount(identity);
         add(command::takeLanes, takes >= 2 ? "Show Take Lanes (" + juce::String(takes) + ")" : juce::String("Show Take Lanes"),
@@ -8743,6 +8788,15 @@ juce::PopupMenu Arrangement::folderMenu(const juce::String& id) const
     add(command::folderToBus, "Convert to Bus Folder", !info.hasBus());
     add(command::folderToVisual, "Convert to Visual Folder", info.hasBus());
     add(command::saveTrackPreset, juce::String::fromUTF8("Save Folder as Preset…"));
+    // D78: its members follow the global transposition unless the folder (or one around it) plays as written.
+    {
+        juce::PopupMenu::Item item("Follow Global Transposition");
+        item.itemID = 5;
+        item.isTicked = session.ownFolderFollowsTransposition(id);
+        item.isEnabled = !session.isRecording();
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(command::toggleFollowTransposition);
+        menu.addItem(std::move(item));
+    }
     menu.addSeparator();
     add(command::unfoldFolder, "Remove Folder (Keep Tracks)");
     add(command::deleteFolder, "Delete Folder and Tracks...");
@@ -8779,6 +8833,7 @@ void Arrangement::showFolderMenu(const juce::String& id, juce::Point<int> positi
                 return;
             }
             if (result == 4) { safe->apply(safe->session.setFolderColour(id, juce::Colours::transparentBlack)); return; }
+            if (result == 5) { safe->apply(safe->session.setFollowsTransposition({}, { id }, !safe->session.ownFolderFollowsTransposition(id))); return; }
             safe->performFolderCommand(result);
         });
 }
@@ -9056,6 +9111,7 @@ void Arrangement::setPlayhead(double projectBeat)
     timeline->lane.setPlayhead(projectBeat);
     timeline->markers.setPlayhead(projectBeat);
     timeline->chords.setPlayhead(projectBeat);
+    timeline->transposition.setPlayhead(projectBeat);
     timeline->blocks.setPlayhead(projectBeat);
     juce::Rectangle<int> area;
     if (const auto recording = session.recordingPreview())
@@ -9111,6 +9167,7 @@ void Arrangement::refresh()
     timeline->lane.refresh();
     timeline->markers.refresh();
     timeline->chords.refresh();
+    timeline->transposition.refresh();
     timeline->blocks.refresh();
     displayed = session.parts();
     const auto names = session.trackNames();

@@ -221,7 +221,20 @@ std::vector<chord::Event> ChordLane::shown() const
 }
 bool ChordLane::editorOpen() const { return callout != nullptr; }
 
-juce::String ChordLane::nameOf(const chord::Event& e) const { return chord::name(e.chord, session.scaleAt(e.start)); }
+// D78: the chord as it sounds (the transposition at its start moves it), spelled by the sounding scale; the numeral
+// is relative, so it reads the written chord in the written scale.
+juce::String ChordLane::nameOf(const chord::Event& e) const
+{
+    const int offset = session.transpositionAt(e.start);
+    return chord::name(transpose::sounding(e.chord, offset), transpose::sounding(session.scaleAt(e.start), offset));
+}
+juce::String ChordLane::soundingScaleName(double beat) const
+{
+    const auto written = session.scaleAt(beat);
+    const int offset = session.transpositionAt(beat);
+    if (offset == 0) return chord::scaleName(written);
+    return chord::scaleName(transpose::sounding(written, offset)) + " (" + chord::scaleName(written) + " " + transpose::offsetText(offset) + ")";
+}
 juce::String ChordLane::numeralOf(const chord::Event& e) const { return chord::numeral(e.chord, session.scaleAt(e.start)); }
 
 juce::Rectangle<float> ChordLane::boundsOf(const chord::Event& e) const
@@ -313,25 +326,39 @@ void ChordLane::paint(juce::Graphics& g)
     {
         const juce::Graphics::ScopedSaveState saved(g);
         g.reduceClipRegion(laneX, 0, std::max(0, getWidth() - laneX), height);
-        // The scale row: an accent edge and the scale's name at each change; C major from bar 1 without any.
+        // The scale row: an accent edge and the sounding scale's name at each scale change and, D78, at each
+        // transposition change; C major from bar 1 without any.
         if (const auto row = scaleRow(); !row.isEmpty())
         {
             auto changes = session.scaleChanges();
             if (movedScale)
                 for (auto& s : changes) if (s.id == movedScale->id) s = *movedScale;
+            std::vector<double> starts { 0.0 };
+            for (const auto& s : changes) starts.push_back(s.start);
+            for (const auto& t : session.transpositions()) starts.push_back(t.start);
+            std::sort(starts.begin(), starts.end());
+            starts.erase(std::unique(starts.begin(), starts.end(), [](double a, double b) { return std::abs(a - b) < chord::epsilon; }), starts.end());
             g.setFont(9.0f);
-            if (changes.empty() || changes.front().start > chord::epsilon)
+            for (const auto start : starts)
             {
+                const bool scaleChange = std::any_of(changes.begin(), changes.end(), [start](const chord::ScaleEvent& s) { return std::abs(s.start - start) < chord::epsilon; });
+                const bool transposition = start > chord::epsilon && session.transpositionAt(start) != session.transpositionAt(start - 1.0e-3);
+                if (start > chord::epsilon && !scaleChange && !transposition) continue;
+                const auto x = xOf(start);
+                if (scaleChange || transposition)
+                {
+                    g.setColour(palette::accent);
+                    g.fillRect(x, static_cast<float>(row.getY() + 2), 2.0f, static_cast<float>(row.getHeight() - 3));
+                }
+                // A moved scale change shows its own scale at its new place.
+                juce::String label = soundingScaleName(start);
+                if (movedScale && std::abs(movedScale->start - start) < chord::epsilon)
+                {
+                    const int offset = session.transpositionAt(start);
+                    label = chord::scaleName(transpose::sounding(movedScale->scale, offset));
+                }
                 g.setColour(palette::secondary);
-                g.drawText(chord::scaleName({}), juce::roundToInt(xOf(0)) + 5, row.getY(), 200, row.getHeight(), juce::Justification::centredLeft);
-            }
-            for (const auto& s : changes)
-            {
-                const auto x = xOf(s.start);
-                g.setColour(palette::accent);
-                g.fillRect(x, static_cast<float>(row.getY() + 2), 2.0f, static_cast<float>(row.getHeight() - 3));
-                g.setColour(palette::secondary);
-                g.drawText(chord::scaleName(s.scale), juce::roundToInt(x) + 5, row.getY(), 220, row.getHeight(), juce::Justification::centredLeft);
+                g.drawText(label, juce::roundToInt(x) + 5, row.getY(), 260, row.getHeight(), juce::Justification::centredLeft);
             }
         }
         auto events = shown();
@@ -397,7 +424,7 @@ void ChordLane::paint(juce::Graphics& g)
         g.setFont(10.0f);
         // After the Play via button: the scale in force at the playhead.
         const int x = playViaButton.isVisible() ? playViaButton.getRight() + 8 : viewX + 24;
-        g.drawText(chord::scaleName(session.scaleAt(playheadBeat)), x, 22, std::max(0, viewX + labelWidth - 8 - x), 16,
+        g.drawText(soundingScaleName(playheadBeat), x, 22, std::max(0, viewX + labelWidth - 8 - x), 16,
                    juce::Justification::centredLeft, true);
     }
     g.setColour(palette::divider);

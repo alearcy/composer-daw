@@ -378,5 +378,5 @@ bool PianoRoll::hasArticulationSelection() const { return articulationFocus() &&
 bool PianoRoll::canPasteArticulations() const { return articulationFocus() && !articulations->clipboard.empty() && canEditArticulations(); }
 void PianoRoll::articulationCommand(int id) { articulations->command(id); }
 int PianoRoll::articulationHeight() const { return articulations ? articulations->height() : 0; }
-int PianoRoll::noteTop() const { return rulerHeight() + articulationHeight(); }
+int PianoRoll::noteTop() const { return rulerHeight() + transposeRowExtent() + articulationHeight(); }
 juce::Component* PianoRoll::articulationLane() const { return articulations.get(); }

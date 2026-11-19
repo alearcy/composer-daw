@@ -468,6 +468,8 @@ void ProjectSession::refreshChordPlayback()
     for (auto* track : channelTracks(*edit))
         registry.publish(track->itemID.getRawID(), track == target ? snapshot : nullptr);
     registry.sweep();
+    // D78: the same moments (a document, a play start, undo and redo) republish the transposition.
+    refreshTransposition();
 }
 
 void ProjectSession::auditionChord(const chord::Chord& value)

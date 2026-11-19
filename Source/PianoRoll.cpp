@@ -727,6 +727,53 @@ struct PianoRoll::Ruler : juce::Component
             }
         }
         locatorBand::paint(g, owner.session, { 0, owner.locatorTop(), getWidth(), locator::bandHeight }, xOf(), locatorGesture);
+        // D78 revision: the Transpose row. Notes stay at their written pitch; the row says what the open part's
+        // track sounds: the offset and sounding key from each change, tinted as the arrangement's lane.
+        if (owner.transposeRowExtent() > 0)
+        {
+            const auto top = static_cast<float>(owner.rulerHeight());
+            const auto height = static_cast<float>(PianoRoll::transposeRowHeight);
+            g.setColour(palette::globalLane);
+            g.fillRect(0.0f, top, static_cast<float>(getWidth()), height);
+            g.setFont(style::font(10.0f));
+            const auto track = owner.session.selectedPart().getParent();
+            if (track.isValid() && !owner.session.followsTransposition(track))
+            {
+                g.setColour(palette::secondary);
+                g.drawText("Plays as written", juce::Rectangle<float>(5.0f, top, 200.0f, height), juce::Justification::centredLeft, true);
+            }
+            else
+            {
+                const auto events = owner.session.transpositions();
+                std::vector<transpose::Event> segments { { 0, 0.0, 0 } };
+                for (const auto& e : events)
+                    if (e.start > chord::epsilon) segments.push_back(e);
+                    else segments.front().semitones = e.semitones;
+                for (size_t i = 0; i < segments.size(); ++i)
+                {
+                    const auto left = static_cast<float>(canvas(segments[i].start) * owner.pixelsPerQuarter - offset);
+                    const auto right = i + 1 < segments.size() ? static_cast<float>(canvas(segments[i + 1].start) * owner.pixelsPerQuarter - offset)
+                                                               : static_cast<float>(getWidth());
+                    if (right < 0 || left > getWidth()) continue;
+                    const juce::Rectangle<float> box(left, top, std::max(2.0f, right - left - 1.0f), height);
+                    const int semitones = segments[i].semitones;
+                    if (semitones != 0)
+                    {
+                        g.setColour((semitones > 0 ? palette::accent : palette::midi).withAlpha(0.08f));
+                        g.fillRect(box);
+                    }
+                    if (i > 0 || semitones != 0)
+                    {
+                        g.setColour(palette::accent);
+                        g.fillRect(box.withWidth(2.0f));
+                    }
+                    const auto scale = transpose::sounding(owner.session.scaleAt(segments[i].start), semitones);
+                    g.setColour(palette::secondary);
+                    g.drawText(transpose::offsetText(semitones) + juce::String::fromUTF8(" \xc2\xb7 ") + chord::scaleName(scale),
+                               box.withTrimmedLeft(5.0f), juce::Justification::centredLeft, true);
+                }
+            }
+        }
         // The part end is the only ruler object that is not the playhead: one line plus a grip.
         if (owner.session.editorLengthInBeats() > 0)
         {
@@ -1847,6 +1894,8 @@ void PianoRoll::paint(juce::Graphics& g)
     if (locatorTop() > chordRowTop())
         g.drawText("Chords", 8, chordRowTop(), keyWidth - 14, chordRowHeight, juce::Justification::centredRight);
     locatorBand::paintCaptions(g, { 0, locatorTop(), keyWidth, locator::bandHeight });
+    if (transposeRowExtent() > 0)
+        g.drawText("Transpose", 8, rulerHeight(), keyWidth - 14, transposeRowHeight, juce::Justification::centredRight);
     // The velocity and controller headers are painted by LaneHeaders so they share one column.
 }
 
@@ -1969,6 +2018,14 @@ void PianoRoll::setFold(chord::Fold fold)
     session.setChordRollView(view);
     rebuildRows();
     syncFoldButton();
+    resized();
+    repaintAll();
+}
+void PianoRoll::toggleTransposeRow()
+{
+    auto view = session.chordRollView();
+    view.transposeRow = !view.transposeRow;
+    session.setChordRollView(view);
     resized();
     repaintAll();
 }
@@ -2128,10 +2185,11 @@ void PianoRoll::resized()
     partColumn->setBounds(0, 0, column, getHeight());
     scrollBars->layout({ left, noteTop(), getWidth() - left, contentHeight });
     keyboard->setBounds(column, noteTop(), keyWidth, viewport->getMaximumVisibleHeight());
-    ruler->setBounds(left, 0, viewport->getMaximumVisibleWidth(), rulerHeight());
+    // D78: the ruler also paints the Transpose row under its locator band.
+    ruler->setBounds(left, 0, viewport->getMaximumVisibleWidth(), rulerHeight() + transposeRowExtent());
     // D06.3 follow-up: Fold sits by the keys, in the column beside the ruler's bars row.
     foldButton.setBounds(column + 4, 3, std::min(86, keyWidth - 40), rulerBase - 8);
-    articulations->setBounds(column, rulerHeight(), keyWidth + viewport->getMaximumVisibleWidth(), articulationHeight());
+    articulations->setBounds(column, rulerHeight() + transposeRowExtent(), keyWidth + viewport->getMaximumVisibleWidth(), articulationHeight());
     const auto laneWidth = viewport->getMaximumVisibleWidth();
     laneRects.assign(lanes.size(), {});
     int cursor = getHeight() - stack;
@@ -2600,6 +2658,7 @@ void PianoRoll::refresh()
         return std::none_of(notes.begin(), notes.end(), [&](const auto& note) { return note.identity == id; });
     });
     bandChords = session.chords();
+    transposed = !session.transpositions().empty();
     rebuildRows();
     syncFoldButton();
     rebuildLanes();

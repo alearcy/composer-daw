@@ -32,6 +32,9 @@ FX return and master rows. It stays fixed during horizontal scroll.
 - The list always keeps the arm and monitor columns, since the master's MONO spans them; a list
   with only the master never lets MONO cover the mode chip.
 - Selected: `panel` with the [selection edge](../components/selection-edge.md); never a colour wash.
+- D78: a MIDI or audio track that plays as written (its own Follow off, or a folder around it) while the project is
+  transposed shows `Icon::transpose` in `secondary`, crossed by a 1.3-pixel `danger` diagonal, 6 px after its name
+  ([transpose lane](transpose-lane.md)).
 
 ## Density
 `HeaderDensity`: at 30 pixels and above, controls are 20-pixel targets with 13-px names; below 30,
@@ -68,7 +71,7 @@ track context menu as the same commands.
 Right-click on a header (or a mixer strip) opens one menu, `Arrangement::trackMenu`, in sections:
 the track's name (Rename, Track Height ▸, colours); **Play and Record** (Mute, Solo or MONO on the
 master; Record Enable, MIDI Monitoring, Record Mode ▸, take lanes and New Take on MIDI tracks; Record
-Enable and Audio Monitoring on audio tracks; then Import Audio… and D75's Default Stretch Mode ▸ — Auto
+Enable and Audio Monitoring on audio tracks; then D78's Follow Global Transposition (ticked = follows) on MIDI and audio tracks, then Import Audio… and D75's Default Stretch Mode ▸ — Auto
 (Project: …), Polyphonic, Rhythmic, Light, Tape — on tracks that hold audio); **Input** (MIDI Input… on MIDI tracks;
 Audio Input… and Configure Audio Input Groups… on audio tracks); **Routing** (Plugin… on MIDI tracks,
 Audio Effects…, Sends…, Output…, Audio Interface Output… on MIDI and audio tracks, Route to New Bus,

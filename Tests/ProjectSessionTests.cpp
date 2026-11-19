@@ -71,6 +71,7 @@ void require(bool condition, const char* message)
 #include "TimecodeChecks.h"
 #include "MarkerChecks.h"
 #include "ChordChecks.h"
+#include "TranspositionChecks.h"
 #include "LocatorChecks.h"
 #include "MultiPartChecks.h"
 #include "FitViewChecks.h"
@@ -252,6 +253,13 @@ int main(int argc, char** argv)
             composer::checkQuarantine(directory);
             composer::QuarantineUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--transposition")
+        {
+            checkTransposition(directory);
+            directory.deleteRecursively();
+            std::cout << "D78 transposition checks passed\n";
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--chords")

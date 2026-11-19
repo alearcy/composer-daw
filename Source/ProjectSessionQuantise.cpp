@@ -514,7 +514,7 @@ ProjectSession::WarpCache& ProjectSession::warpCacheFor(const te::WaveAudioClip&
     // An ARA part's plugin warps nothing and stretches itself; a plain part plays a copy once it has markers or
     // an edge stretch (D75).
     const auto inAra = wave.isUsingARA() || wave.state.hasProperty("composerAraDormant");
-    const auto copy = !inAra && (!cache.plan.markers.empty() || std::abs(cache.plan.ratio - 1.0) > 1.0e-6);
+    const auto copy = !inAra && (!cache.plan.markers.empty() || std::abs(cache.plan.ratio - 1.0) > 1.0e-6 || !cache.plan.pitch.empty());
     cache.expected = copy ? projectPackage::reference(warpedName(original, audioQuantise::stretchKey(original, cache.plan))) : original;
     return cache;
 }
@@ -577,7 +577,7 @@ void ProjectSession::syncWarp(te::WaveAudioClip& wave)
         base = known->second;
         base.file = projectPackage::resolve(mediaRoot(), current);
     }
-    renderedWarps[expected] = { {}, plan.markers, plan.ratio, plan.mode, plan.attacks };
+    renderedWarps[expected] = { {}, plan.markers, plan.ratio, plan.mode, plan.attacks, plan.pitch };
     quantiseJobs->render(expected, source, target, plan, base);
 }
 
@@ -593,6 +593,7 @@ audioQuantise::Plan ProjectSession::stretchPlanOf(const te::WaveAudioClip& wave)
         plan.mode = stretch::Mode::polyphonic;
     if (plan.mode == stretch::Mode::rhythmic)
         for (const auto& t : transientsOfState(wave.state, false)) plan.attacks.push_back(t.seconds);
+    plan.pitch = pitchCurveOf(wave); // D78
     return plan;
 }
 

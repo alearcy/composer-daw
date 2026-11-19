@@ -65,6 +65,7 @@ private:
     friend struct TimecodeChecks;
     friend struct MarkerChecks;
     friend struct ChordChecks;
+    friend struct TranspositionChecks; // D78
     friend struct MidiFunctionChecks;
     friend struct MultiPartChecks;
     friend struct InlineEditingChecks;
@@ -178,6 +179,8 @@ private:
     void showAddTracksDialog();
     void writeChordsIntoOpenPart(std::vector<chord::Event>);
     void stampChord();
+    void resetTransposition();
+    void toggleFollowTransposition();
     // D06.3: the chords heard in the selected notes (else the selected parts) onto the chord track.
     void chordTrackFromSelection();
     void splitChordIntoTracks();

@@ -575,6 +575,19 @@ void ChannelStrip::rebuild()
             owned.push_back(std::move(note));
             pushControl(shown, 14, 4);
         }
+        // D78: Follow global transposition, the track menu's entry as a checkbox (registry command, ticked = follows).
+        auto follow = std::make_unique<juce::ToggleButton>("Follow");
+        follow->setTitle("Follow global transposition");
+        follow->setTooltip(withShortcut("Follow global transposition: off plays this track as written",
+                                        commandShortcut ? commandShortcut(command::toggleFollowTransposition) : juce::String()));
+        follow->setToggleState(session.ownFollowsTransposition(target), juce::dontSendNotification);
+        follow->setEnabled(!session.isRecording());
+        follow->setWantsKeyboardFocus(false);
+        follow->onClick = [this] { if (onTrackCommand) onTrackCommand(command::toggleFollowTransposition, target); };
+        addAndMakeVisible(*follow);
+        auto& followShown = *follow;
+        owned.push_back(std::move(follow));
+        pushRow({ { caption("Transpose"), captionColumn }, { &followShown, 0 } }, 20, 4);
     }
     const auto latency = session.trackLatency(target);
     const auto text = [&](int samples)
@@ -958,7 +971,8 @@ juce::String ChannelStrip::modelSignature() const
         + "|mon" + juce::String(session.monitoring(identity) ? "1" : "0") + juce::String(static_cast<int>(session.monitorMode(identity)))
         + (session.audioMonitoring(identity) ? "a" : "")
         + "|rec" + juce::String(session.recordingOn(identity) ? "1" : "0")
-        + "|busy" + juce::String(session.isRecording() ? "1" : "0");
+        + "|busy" + juce::String(session.isRecording() ? "1" : "0")
+        + "|tf" + juce::String(session.ownFollowsTransposition(identity) ? "1" : "0");
     const auto effects = session.effectNames(identity);
     for (const auto& name : effects) signature += "|fx:" + name;
     for (int slot = 0; slot < effects.size(); ++slot)

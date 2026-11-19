@@ -186,6 +186,10 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
         case Icon::gainLine:
             p.startNewSubPath(1.5f, 7); p.lineTo(6, 7); p.lineTo(12, 14); p.lineTo(18.5f, 14);
             p.addEllipse(4.4f, 5.4f, 3.2f, 3.2f); p.addEllipse(10.4f, 12.4f, 3.2f, 3.2f); break;
+        // D78: an arrow up beside an arrow down, the global transposition.
+        case Icon::transpose:
+            p.startNewSubPath(6, 16); p.lineTo(6, 4); p.startNewSubPath(3, 7); p.lineTo(6, 4); p.lineTo(9, 7);
+            p.startNewSubPath(14, 4); p.lineTo(14, 16); p.startNewSubPath(11, 13); p.lineTo(14, 16); p.lineTo(17, 13); break;
         case Icon::layers:
             p.addRectangle(2.5f, 8, 11, 8); p.startNewSubPath(6.5f, 4); p.lineTo(17.5f, 4); p.lineTo(17.5f, 12); break;
         case Icon::chord:

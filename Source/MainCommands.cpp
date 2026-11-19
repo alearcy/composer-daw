@@ -1,3 +1,4 @@
+#include "TransposeLane.h"
 #include "MainComponent.h"
 #include "AudioSettingsPanel.h"
 #include "SidechainHeader.h"
@@ -197,6 +198,34 @@ void MainComponent::initialiseCommands()
     add(command::lockChordInversion, "Lock chord inversion", "Chords",
         "Keep the selected chords in the inversion set in Write chords to track; voice leading leads the next chord from them", {},
         arrange(command::lockChordInversion), chordSelection);
+    // D78: the global transposition lane; edits act on its selection, the arrows on it else on the event in force.
+    const auto transposeSelection = [this, editable] { return editable() && arrangement.transposeHasSelection(); };
+    add(command::showTransposeTrack, "Show transposition track", "Transpose",
+        "Show or hide the global Transpose lane under the chord track", {}, arrange(command::showTransposeTrack), editable);
+    add(command::collapseTransposeLane, "Collapse transposition track", "Transpose", "Collapse or expand the Transpose lane", {},
+        arrange(command::collapseTransposeLane), [this, editable] { return editable() && session.transposeLaneShown(); });
+    add(command::addTranspositionAtPlayhead, "Add transposition event at playhead", "Transpose",
+        "Start a transposition at the playhead, carrying the offset in force there; set it with Edit transposition", {},
+        arrange(command::addTranspositionAtPlayhead), editable);
+    add(command::editTransposition, juce::String::fromUTF8("Edit transposition…"), "Transpose",
+        juce::String::fromUTF8("Set the selected event's offset with a slider, \xe2\x88\x92" "12 to +12 semitones"), {},
+        arrange(command::editTransposition), [this, transposeSelection] { return transposeSelection() && arrangement.transposeLane().selectedEvents().size() == 1; });
+    add(command::transpositionUp, "Transposition up a semitone", "Transpose",
+        "Raise the selected transposition events, else the one in force at the playhead (one at bar 1 when there is none)", {},
+        arrange(command::transpositionUp), editable);
+    add(command::transpositionDown, "Transposition down a semitone", "Transpose",
+        "Lower the selected transposition events, else the one in force at the playhead (one at bar 1 when there is none)", {},
+        arrange(command::transpositionDown), editable);
+    add(command::deleteTransposition, "Delete transposition event", "Transpose", "Delete the selected transposition events", {},
+        arrange(command::deleteTransposition), transposeSelection);
+    add(command::resetTransposition, juce::String::fromUTF8("Reset transposition…"), "Transpose",
+        "Remove every transposition event, after asking; the project plays as written again", {},
+        [this] { resetTransposition(); }, [this, editable] { return editable() && !session.transpositions().empty(); });
+    add(command::toggleFollowTransposition, "Follow global transposition", "Tracks",
+        "Turn off to play the selected tracks as written, whatever the Transpose lane says; on a folder it applies to its members", {},
+        [this] { toggleFollowTransposition(); },
+        [this] { return !session.isRecording() && (session.selectedFolder().isNotEmpty() || trackKind::isMidi(session.selectedTrackIdentity())
+                                                   || trackKind::isAudio(session.selectedTrackIdentity())); });
     // D06.3: the piano roll's harmony view (saved with the document) and the chord track from notes.
     add(command::chordTrackFromSelection, "Chord track from selection", "Chords",
         "Write the chords heard in the selected notes (else the selected MIDI parts) on the chord track, one per change on the grid", {},
@@ -271,6 +300,9 @@ void MainComponent::initialiseCommands()
     add(command::toggleScaleRows, "Toggle scale rows", "Chords",
         "Shade the piano-roll rows outside the scale in force and mark the in-scale keys on the keybed", {},
         rollView([this] { roll.toggleScaleRows(); }), editable);
+    add(command::toggleRollTransposeRow, "Show transposition row in piano roll", "Transpose",
+        "Show or hide the piano roll's Transpose row above the articulations: the offset and sounding key the open part plays at", {},
+        rollView([this] { roll.toggleTransposeRow(); }), editable);
     add(command::foldOff, "Fold off", "Chords", "Show every pitch row in the piano roll", {},
         rollView([this] { roll.setFold(chord::Fold::off); }), editable);
     add(command::foldToScale, "Fold to scale", "Chords", "Show only the rows of the scale in force (and any row holding a note)", {},

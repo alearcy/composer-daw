@@ -10,6 +10,7 @@ namespace composer
 {
 class AudioProcessView;
 class ChordLane;
+class TransposeLane;
 class ChordWriter;
 class Arrangement : public juce::Component
 {
@@ -154,6 +155,10 @@ public:
     bool chordHasSelection() const;
     bool chordCanPaste() const;
     ChordLane& chordLane() const;
+    // D78: the Transpose lane under the chord lane.
+    bool transposeKeysTarget() const;
+    bool transposeHasSelection() const;
+    TransposeLane& transposeLane() const;
     // D06.2: chords into a MIDI track. With `dialog` the Write chords to track dialog opens first
     // (the command, a drop on a track); without it the chords are written at once with the last
     // settings (a drop into the piano roll, Stamp chord), into `part` when given. Either way the
@@ -213,6 +218,7 @@ private:
     friend struct AutomationLaneChecks;
     friend struct TakesChecks;
     friend struct ChordChecks; // D06.2: the timeline as a drop target for chords
+    friend struct TranspositionChecks; // D78
     friend struct TrackKindChecks; // D100: empty-space gestures and the track menu
     friend struct AudioEditingUIChecks; // D05: drops, trims, pending import and snapshots
     friend struct StretchModeUIChecks; // D75: the Stretch Mode submenus

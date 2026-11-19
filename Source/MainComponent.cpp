@@ -889,6 +889,9 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::showChordTrack, true); add(command::addChordAtPlayhead); add(command::addScaleChangeAtPlayhead); add(command::toggleChordLaneArm);
         // D06.2: from chords to notes.
         add(command::writeChordsToTrack); add(command::stampChord);
+        // D78: the transposition track.
+        add(command::showTransposeTrack, true); add(command::addTranspositionAtPlayhead);
+        add(command::transpositionUp); add(command::transpositionDown); add(command::resetTransposition);
         // D53: the arrangement track.
         add(command::showArrangementTrack, true); add(command::addArrangementBlock); add(command::insertArrangementBlock);
         add(command::toggleArrangementWeld); add(command::togglePlaylistPlayback); add(command::flattenPlaylist);
@@ -1677,6 +1680,37 @@ void MainComponent::showStepVelocityMenu()
             safe->setStepSettings(settings);
         }), true);
     });
+}
+// D78: Reset asks first; it is one undo step.
+void MainComponent::resetTransposition()
+{
+    if (session.transpositions().empty()) { showStatus("There is no transposition to reset.", true); return; }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+        .withTitle("Reset transposition")
+        .withMessage("Every transposition event is removed and the project plays as written. Undo brings them back.")
+        .withAssociatedComponent(this).withButton("Reset", 1).withButton("Cancel", 0),
+        [safe](int choice)
+        {
+            if (!safe || choice == 0) return;
+            if (safe->showResult(safe->session.resetTransposition())) safe->showStatus("Transposition reset.");
+            safe->refresh();
+        });
+}
+// D78: the selected tracks (and the selected folder) follow the global transposition, or play as written. The new
+// state is the opposite of the first target's.
+void MainComponent::toggleFollowTransposition()
+{
+    const auto folder = session.selectedFolder();
+    std::vector<juce::ValueTree> tracks;
+    for (const auto& track : session.selectedTrackIdentities())
+        if (trackKind::isMidi(track) || trackKind::isAudio(track)) tracks.push_back(track);
+    if (tracks.empty() && folder.isEmpty()) { showStatus("Select a MIDI or audio track.", true); return; }
+    const bool follows = !(tracks.empty() ? session.ownFolderFollowsTransposition(folder) : session.ownFollowsTransposition(tracks.front()));
+    if (showResult(session.setFollowsTransposition(tracks, tracks.empty() ? std::vector<juce::String> { folder } : std::vector<juce::String> {}, follows)))
+        showStatus(follows ? "Follows the global transposition." : "Plays as written.");
+    refresh();
 }
 void MainComponent::stampChord()
 {
@@ -3063,7 +3097,14 @@ void MainComponent::timerCallback()
     if (++captureTicks >= 8) { captureTicks = 0; updateCaptureButton(); }
     session.updateTapState(juce::Time::getMillisecondCounterHiRes() * 0.001);
     updateAudioImport(); // D05
-    if (wasRecording && !session.isRecording()) { wasRecording = false; refresh(); }
+    if (wasRecording && !session.isRecording())
+    {
+        wasRecording = false;
+        refresh();
+        // D78 rule 9: a take under a transposition is written at played − offset; what fell outside 0–127 is reported.
+        if (const int dropped = session.droppedTransposedNotes(); dropped > 0)
+            showStatus(juce::String(dropped) + (dropped == 1 ? " note" : " notes") + juce::String::fromUTF8(" outside 0–127 after the transposition were not recorded."), true);
+    }
     if (session.stopAtProjectEnd()) { refresh(); showStatus("Stopped at the project end"); }
     // 4 ticks at 30 Hz: the 120 ms tap flash.
     if (tapFlashTicks > 0 && --tapFlashTicks == 0) tapButton.setToggleState(false, juce::dontSendNotification);
@@ -3459,6 +3500,25 @@ juce::PopupMenu MainComponent::rulerRowsMenu() const
         item.shortcutKeyDescription = commands.shortcut(command::showChordTrack);
         item.isEnabled = commands.enabled(command::showChordTrack);
         item.isTicked = session.chordLaneShown();
+        menu.addItem(std::move(item));
+    }
+    // D78: and the Transpose lane under it.
+    if (const auto* entry = commands.find(command::showTransposeTrack))
+    {
+        juce::PopupMenu::Item item(entry->name);
+        item.itemID = command::showTransposeTrack;
+        item.shortcutKeyDescription = commands.shortcut(command::showTransposeTrack);
+        item.isEnabled = commands.enabled(command::showTransposeTrack);
+        item.isTicked = session.transposeLaneShown();
+        menu.addItem(std::move(item));
+    }
+    if (const auto* entry = commands.find(command::toggleRollTransposeRow))
+    {
+        juce::PopupMenu::Item item(entry->name);
+        item.itemID = command::toggleRollTransposeRow;
+        item.shortcutKeyDescription = commands.shortcut(command::toggleRollTransposeRow);
+        item.isEnabled = commands.enabled(command::toggleRollTransposeRow);
+        item.isTicked = session.chordRollView().transposeRow;
         menu.addItem(std::move(item));
     }
     // D53: the arrangement track is added from the same menu as a marker track.
