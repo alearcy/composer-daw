@@ -31,6 +31,7 @@ public:
     // D75: the selected audio parts' Stretch Mode rows (the part menu's submenu and the audio editor drawer's Mode).
     juce::PopupMenu stretchModeMenu() const;
     std::function<bool()> selectionIsGuide;   // D73: every selected audio part is a guide (ticks Guide Part)
+    void showRefusal(juce::Point<int> screen, const juce::String& message); // D81, D82: a call-out at the pointer
     std::function<void(int, const juce::ValueTree&)> onTrackCommand;
     // D59.2: a pinned macro moved in a header.
     std::function<void()> onMacrosChanged;
@@ -72,7 +73,8 @@ public:
     void showTrackMenu(const juce::ValueTree&, juce::Point<int>);
     // The four editing tools; the same set and order as the piano roll, with independent state.
     // D61.3: Shape edits automation lanes only; elsewhere it acts as Select.
-    enum class Tool { select, draw, paint, erase, cut, shape };
+    // D79: Glue drags through parts; each track's crossed parts become one on release (onGlue).
+    enum class Tool { select, draw, paint, erase, cut, shape, glue };
     // D92: cut the selected parts (the selected track's parts when none) at the playhead.
     void splitAtPlayhead();
     void setTool(Tool);
@@ -94,6 +96,8 @@ public:
     void showNoteLength(double beats);
     // D49: neutral readouts for the status bar, and numeric velocity entry on the inline selection.
     std::function<void(juce::String)> onReadout;
+    // D79: the owner glues (it asks first for a render of MIDI with audio, and shows the render).
+    std::function<void(std::vector<juce::ValueTree>)> onGlue;
     bool editVelocity();
     // The last press landed in an inline part's note area: note commands act on the shared selection.
     bool noteKeysTarget() const;
@@ -211,6 +215,7 @@ public:
     void restoreFitView();
 private:
     friend struct ArrangementChecks;
+    friend struct DisableUIChecks; // D83: the track and folder menus
     friend struct BrowserChecks;
     friend struct FitViewChecks;
     friend struct ArrangementStateChecks;
@@ -232,6 +237,7 @@ private:
     friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
     friend struct GainCurveUIChecks; // D77: the gain lines, the Part Gain call-out and snapshots
     friend struct UIPerformanceChecks; // scrolls the view to measure its paints
+    friend struct GlueUIChecks; // D79: the Glue stroke and snapshots
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;
     bool audioTrimBandAt(juce::Point<float>) const;
@@ -299,6 +305,7 @@ private:
     void showPartMenu(const juce::ValueTree&, const juce::ValueTree& track, double start, juce::Point<int>);
     void performPartAction(int action, const juce::ValueTree&, const juce::ValueTree& track, double start);
     void apply(const juce::Result&);
+    void showFrozenCallout(juce::Point<int> screen); // D81
     // Asks Split / Keep whole when notes cross a cut, then cuts in one transaction.
     void cutParts(std::vector<juce::ValueTree> parts, std::vector<double> beats);
     using Fit = ProjectSession::ArrangementFit;
@@ -340,6 +347,7 @@ private:
         paintButton { style::Icon::paint, "Paint tool" },
         eraseButton { style::Icon::erase, "Erase tool" },
         cutButton { style::Icon::scissors, "Scissors tool" },
+        glueButton { style::Icon::glue, "Glue tool" },
         shapeButton { style::Icon::shape, "Shape tool" },
         fitWidthButton { style::Icon::fitWidth, "Fit arrangement width" },
         fitHeightButton { style::Icon::fitHeight, "Fit arrangement height" };

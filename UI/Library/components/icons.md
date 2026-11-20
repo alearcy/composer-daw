@@ -24,8 +24,9 @@ a 3, and a note with its dot — the feel toggles of the MIDI functions drawer a
 transpose (D78: an arrow up beside an arrow down, the Transpose lane and, crossed in `danger`, a track that plays as written), gainLine (D77: a line dipping between two ringed points, the Show Gain Lines toggle) and trackAudio (D100: a keyboard with two black keys and a waveform stroke, the track kind leading the
 name in a track header, drawn in `secondary`; never a lamp), and reverse (D72: an arrow running back to a start
 bar, the reversed audio part's name-row badge in the part's ink at 75 %, 11 px), muted (D106: a speaker
-crossed out, after a muted part's name) and layers (D106: two stacked parts, the "N muted below" badge of a
-part that covers muted pieces).
+crossed out, after a muted part's name), layers (D106: two stacked parts, the "N muted below" badge of a
+part that covers muted pieces) and glue (D79: a glue tube tilted 45°, nozzle down-left, one solid drop at its tip; the
+arrangement's Glue tool, its cursor hotspot on the drop).
 `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
 
 ## Metrics
@@ -49,3 +50,5 @@ the platform's resize cursors, 24 points drawn at 2× (`stretchCursorImage`, 48 
   and `TrackStateButton` still do; UI10.3 moves them into the set).
 - Don't use emoji or text characters as glyphs, except the documented ▾ ▸ ✕ ~ ◆ marks in chips and
   menus.
+
+`freeze` (D81): a snowflake, three crossing arms with a tick at the top and the bottom; in the freeze button and the freeze point row.

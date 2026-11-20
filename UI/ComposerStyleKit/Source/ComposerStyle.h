@@ -73,7 +73,7 @@ juce::Colour foregroundFor(juce::Colour opaqueBackground);
 enum class Icon { select, draw, erase, paint, folder, chevronRight, chevronDown, plus, close, play, stop, record,
     rewind, loop, settings, metronome, punch, minus, fitWidth, fitHeight, marker, arrangement, chain, chainBroken,
     sendPre, sendPost, panelLeft, scissors, conductor, shape, capture, search, warning, chord, hidden, triplet, dotted,
-    trackMidi, trackAudio, reverse, muted, layers, gainLine, transpose };
+    trackMidi, trackAudio, reverse, muted, layers, gainLine, transpose, glue, freeze };
 void drawIcon(juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 // The indeterminate progress bar (D97 loading screen, D87 ARA render): a `field` track with 2-px corners and a 30 %
 // `accent` highlight crossing it, eased at both ends. `phase` is 0…1 through one sweep (1.6 s).
@@ -262,6 +262,33 @@ private:
     bool solo;
 };
 
+// D81: the freeze button of headers and strips, a raised button like mute and solo holding the snowflake. Frozen
+// fills it `accent` with a dark glyph; a freeze that is out of date adds a `danger` "!" in its lower right corner.
+class FreezeButton : public juce::Button
+{
+public:
+    FreezeButton();
+    void setStale(bool);
+    bool isStale() const { return stale; }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    bool stale = false;
+};
+
+// D83: the disable button of headers and strips, a raised button like mute and solo holding the power glyph.
+// Enabled is quiet (`text` glyph); disabled (toggled on) fills it `secondary` with a dark glyph, the fourth lamp.
+// Disabled by a folder: unavailable (flat), `secondary` glyph and a folder mark in the lower right corner.
+class DisableButton : public juce::Button
+{
+public:
+    DisableButton();
+    void setByFolder(bool);
+    bool isByFolder() const { return byFolder; }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    bool byFolder = false;
+};
+
 // Board 9: the "~" chip on a modulated control: solid accent with a dark glyph, so it reads as a button.
 class ModChip : public juce::Button
 {
@@ -337,6 +364,9 @@ private:
 struct NoticeContent
 {
     juce::String title, heading, body, secondary, primary;
+    // D80: a three-way question (Replace all / Keep both / Cancel) adds a button left of the secondary one that only
+    // dismisses, as Escape does.
+    juce::String cancel;
     // D87: a question (Render ARA edits first?) has no warning glyph, no columns and no rows.
     bool question = false;
     std::array<juce::String, 3> captions;
@@ -350,6 +380,7 @@ public:
     juce::Rectangle<int> box() const;
     juce::TextButton& secondaryButton() { return secondary; }
     juce::TextButton& primaryButton() { return primary; }
+    juce::TextButton& cancelButton() { return cancelling; }
     const NoticeContent& content() const { return notice; }
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -357,7 +388,7 @@ public:
     bool keyPressed(const juce::KeyPress&) override;
 private:
     NoticeContent notice;
-    juce::TextButton secondary, primary;
+    juce::TextButton secondary, primary, cancelling;
     std::function<void()> runPrimary, dismiss;
 };
 
@@ -469,9 +500,9 @@ TrackHeaderRects layoutTrackHeader(juce::Rectangle<int>, int folderDepth);
 
 // UI10.5: the arrangement header's controls on the name line, in fixed right-aligned columns shared
 // by the whole track list, so M, S, arm and the chips line up from the first track to the master.
-// Right to left: solo, mute, monitor, arm, automation mode, A n, T n, macros, inline notes. There is no
+// Right to left: solo, mute, freeze (D81), disable (D83), monitor, arm, automation mode, A n, T n, macros, inline notes. There is no
 // overflow button: the row's context menu holds every track action (UI10 Fix 6).
-enum class HeaderSlot { solo, mute, monitor, arm, mode, automation, takes, macros, notes, count };
+enum class HeaderSlot { solo, mute, freeze, power, monitor, arm, mode, automation, takes, macros, notes, count };
 enum class HeaderRowKind { track, routing, folder, master };
 // Which optional columns any visible row of the list uses; a column exists for every row once one
 // row needs it, so a row without that control keeps the column empty instead of shifting the rest.

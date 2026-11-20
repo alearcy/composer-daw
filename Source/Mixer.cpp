@@ -138,6 +138,16 @@ public:
                 mixer.changed();
             };
         }
+        // D81: the freeze button beside M and S, on strips of tracks that hold parts.
+        freeze.setTitle("Freeze");
+        freeze.setWantsKeyboardFocus(false);
+        freeze.onClick = [this] { if (mixer.onTrackCommand) mixer.onTrackCommand(command::toggleFreeze, track); mixer.changed(); };
+        addChildComponent(freeze);
+        // D83: the disable button leads the row on every strip but the master's.
+        disable.setTitle("Disable");
+        disable.setWantsKeyboardFocus(false);
+        disable.onClick = [this] { if (mixer.onTrackCommand) mixer.onTrackCommand(command::toggleTrackEnabled, track); mixer.changed(); };
+        addChildComponent(disable);
         arm.setTitle("Arm"); monitor.setTitle("Monitor");
         arm.setClickingTogglesState(false);
         monitor.setClickingTogglesState(false);
@@ -408,8 +418,34 @@ public:
             arm.setTooltip(recording ? "Recording" : session.recordArmed(track) ? juce::String::fromUTF8("Armed — disarm recording") : "Arm recording");
         }
         else monitor.setTooltip(showMonitorState(monitor, session, track));
-        arm.setEnabled(!session.isRecording());
-        monitor.setEnabled(!session.isRecording());
+        const bool frozen = hybrid && session.trackFrozen(track);
+        const bool disabled = session.trackDisabled(track);
+        arm.setEnabled(!session.isRecording() && !frozen && !disabled); // D81, D83: neither arms nor monitors
+        monitor.setEnabled(!session.isRecording() && !frozen && !disabled);
+        if (disable.isVisible() == master) { disable.setVisible(!master); resized(); }
+        if (!master)
+        {
+            const auto by = session.disablingFolder(track);
+            const auto refusal = session.disableRefusal(track);
+            disable.setToggleState(disabled && by.isEmpty(), juce::dontSendNotification);
+            disable.setByFolder(by.isNotEmpty());
+            disable.setEnabled(refusal.isEmpty());
+            disable.setTooltip(by.isNotEmpty() ? "Disabled by folder " + session.folder(by).name
+                             : refusal.isNotEmpty() ? refusal.trimCharactersAtEnd(".") : disabled ? "Enable track" : "Disable track");
+        }
+        // A disabled strip is dimmed; its controls stay editable.
+        for (auto* c : std::initializer_list<juce::Component*> { &fader, &pan, &trim, &width, &faderValue, &panValue, &trimValue, &widthValue, &output, &modeChip, &name })
+            c->setAlpha(disabled ? 0.45f : 1.0f);
+        if (freeze.isVisible() != hybrid) { freeze.setVisible(hybrid); resized(); }
+        if (hybrid)
+        {
+            const bool stale = frozen && session.freezeStale(track);
+            const auto refusal = frozen ? juce::String() : session.freezeRefusal(track);
+            freeze.setToggleState(frozen, juce::dontSendNotification);
+            freeze.setStale(stale);
+            freeze.setEnabled(frozen || refusal.isEmpty());
+            freeze.setTooltip(stale ? "Freeze is out of date" : frozen ? "Unfreeze track" : refusal.isEmpty() ? "Freeze track" : refusal);
+        }
         output.setButtonText(session.audioOutputName(track));
         output.setTooltip("Output: " + session.audioOutputName(track));
         syncMode();
@@ -563,7 +599,21 @@ public:
             states.removeFromRight(4);
         }
         if (role == ProjectSession::TrackRole::master) mute.setBounds(states);
-        else { mute.setBounds(states.removeFromLeft((states.getWidth() - 4) / 2)); solo.setBounds(states.withTrimmedLeft(4)); }
+        else
+        {
+            // D83, D81: disable, freeze, M, S in quarters on a part track; disable, M, S in thirds elsewhere.
+            const bool clips = trackRole::acceptsClips(role);
+            const int count = clips ? 4 : 3;
+            const int each = (states.getWidth() - 2 * (count - 1)) / count;
+            disable.setBounds(states.removeFromLeft(each));
+            states.removeFromLeft(2);
+            if (clips)
+            {
+                freeze.setBounds(states.removeFromLeft(each));
+                states.removeFromLeft(2);
+            }
+            mute.setBounds(states.removeFromLeft((states.getWidth() - 2) / 2)); solo.setBounds(states.withTrimmedLeft(2));
+        }
         faderValue.setBounds(bottom.removeFromBottom(valueHeight));
         bottom.removeFromBottom(2);
         fader.setBounds(bottom.removeFromLeft(faderWidth));
@@ -874,6 +924,8 @@ private:
     }
     juce::Label faderValue, panValue, trimValue, widthValue;
     SweepButton mute { *this, false }, solo { *this, true };
+    style::FreezeButton freeze; // D81
+    style::DisableButton disable; // D83
     style::TrackStateButton arm { style::TrackStateButton::Kind::record }, monitor { style::TrackStateButton::Kind::monitor };
     juce::TextButton output, macros;
     AutomationModeChip modeChip;

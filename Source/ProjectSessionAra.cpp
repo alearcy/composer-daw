@@ -1,4 +1,5 @@
 #include "ProjectSession.h"
+#include "RenderSupport.h"
 #include "ProjectPackage.h"
 #include "PluginQuarantine.h"
 #include "AudioFades.h"
@@ -38,17 +39,7 @@ juce::String pluginId(te::WaveAudioClip& wave) { return wave.araPluginDescriptio
 // The stretch mode a part plays with outside ARA.
 int plainMode() { return static_cast<int>(te::TimeStretcher::defaultMode); }
 
-// Runs the message loop until `done`, for work that needs it (the plugin's analysis, the render thread's result).
-bool pumpUntil(const std::function<bool()>& done, double timeoutSeconds)
-{
-    const auto start = juce::Time::getMillisecondCounterHiRes();
-    while (!done())
-    {
-        if (juce::Time::getMillisecondCounterHiRes() - start > timeoutSeconds * 1000.0) return false;
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
-    }
-    return true;
-}
+using renderSupport::pumpUntil;
 }
 
 ProjectSession::AraGraphRelease::AraGraphRelease(ProjectSession& owner) : session(owner)

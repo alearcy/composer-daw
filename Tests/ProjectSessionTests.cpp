@@ -99,6 +99,11 @@ void require(bool condition, const char* message)
 #include "AudioProcessUIChecks.h"
 #include "GainCurveUIChecks.h"
 #include "AraUIChecks.h"
+#include "GlueUIChecks.h"
+#include "RenderUIChecks.h"
+#include "FreezeUIChecks.h"
+#include "DisableUIChecks.h"
+#include "BounceUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
 
@@ -156,6 +161,36 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--stretch")
         {
             composer::StretchChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--render-ui")
+        {
+            composer::RenderUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--bounce-ui")
+        {
+            composer::BounceUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--disable-ui")
+        {
+            composer::DisableUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--freeze-ui")
+        {
+            composer::FreezeUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--glue-ui")
+        {
+            composer::GlueUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }
@@ -425,7 +460,7 @@ int main(int argc, char** argv)
                     if (b->getTitle() == "Draw tool") draw = b;
                 }
             }
-            require(viewport && draw && tools == 6, "Arrangement carries the six independent tools (D61.3 Shape)");
+            require(viewport && draw && tools == 7, "Arrangement carries the seven independent tools (D61.3 Shape, D79 Glue)");
             int opens = 0;
             arrangement.onOpenEditor = [&] { ++opens; };
             arrangement.onChanged = [&] { arrangement.refresh(); };
@@ -469,13 +504,14 @@ int main(int argc, char** argv)
                 if (!it.getItem().isSeparator)
                 {
                     labels.add(it.getItem().text);
-                    // D68's split, D69's quantise, D102's four functions and D106's Mute Part have no default key: they
+                    // D68's split, D69's quantise, D102's four functions, D106's Mute Part and D82's Bounce in Place Again have
+                    // no default key: they
                     // show their live binding once one is assigned.
                     require(it.getItem().shortcutKeyDescription.isNotEmpty() || (it.getItem().itemID >= 7 && it.getItem().itemID <= 13)
-                                || it.getItem().itemID == command::mutePart,
+                                || it.getItem().itemID == command::mutePart || it.getItem().itemID == command::bounceAgain,
                             "Every part menu action displays its shortcut");
                 }
-            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", "Mute Part", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
+            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", "Mute Part", "Split at Playhead", "Glue Parts", juce::String::fromUTF8("Bounce in Place\xe2\x80\xa6"), "Bounce in Place Again", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
                 "Part menu exposes the requested actions and Paste");
             require(!session.canPastePart() && session.pastePart(0, 0).failed(), "Empty clipboard cannot paste");
             ArrangementChecks::act(arrangement, 1, source);

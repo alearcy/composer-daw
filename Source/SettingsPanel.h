@@ -26,6 +26,15 @@ public:
         resized();
         return *row.control;
     }
+    // D80: a caption that reports a live state (the LAME encoder in use) changes after its control commits.
+    void setCaption(int index, const juce::String& text)
+    {
+        if (!juce::isPositiveAndBelow(index, static_cast<int>(rows.size()))) return;
+        auto& row = *std::next(rows.begin(), index);
+        row.caption.setText(text, juce::dontSendNotification);
+        if (text.isNotEmpty()) addAndMakeVisible(row.caption);
+        resized();
+    }
     void resized() override
     {
         int y = 0;

@@ -52,6 +52,7 @@ public:
     explicit ChannelStrip(ProjectSession&);
     ~ChannelStrip() override;
     void paint(juce::Graphics&) override;
+    void paintOverChildren(juce::Graphics&) override; // D81: where a dragged freeze point would land
     void resized() override;
     // Rebuilds the strip for the current selection. Cheap and idempotent; a drag keeps its control.
     void refresh();
@@ -140,6 +141,10 @@ private:
     juce::TextButton& addButton(const juce::String& text, const juce::String& description, std::function<void()> action);
     // Active slots carry the content colour; inactive or bypassed slots stay on the field colour.
     void styleSlot(juce::TextButton&, bool active, bool muted = false);
+    // D81: the insert slots in order (the freeze point is dragged between them) and the drag's landing place.
+    std::vector<juce::Component*> freezeSlots;
+    int freezePreview = -1;
+    void pushFreezePoint(bool frozen);
     automationMenu::WithMenu<juce::Slider>& addKnob(const juce::String& name, const juce::String& description, double minimum, double maximum,
                           double value, std::function<void(double)> action);
     void pushHeading(const juce::String&);

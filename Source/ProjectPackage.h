@@ -5,6 +5,7 @@
 // D05: a Composer document is a package, a folder that Finder shows as one file:
 //   Name.composer/Project.xml   the Tracktion Edit
 //   Name.composer/Audio/        imported media, referenced as "Audio/<file>"
+//   Name.composer/Frozen/       frozen tracks' files (D81), referenced as "Frozen/<file>"
 // A legacy document is a flat Project.xml-style file with the same extension; it opens as before and
 // becomes a package on its first save, the flat file kept beside it as Name.composer-legacy.
 namespace composer::projectPackage
@@ -12,6 +13,7 @@ namespace composer::projectPackage
 // Plain literals: a juce::String at namespace scope would be built before JUCE is initialised.
 inline constexpr const char* documentName = "Project.xml";
 inline constexpr const char* audioFolder = "Audio";
+inline constexpr const char* frozenFolder = "Frozen"; // D81: frozen tracks' files, referenced as "Frozen/<file>"
 inline constexpr const char* legacySuffix = "-legacy";
 
 inline bool isPackage(const juce::File& document) { return document.isDirectory(); }
@@ -90,6 +92,14 @@ inline juce::Result save(const juce::File& target, const juce::File& currentRoot
     if (currentRoot != juce::File() && sourceAudio.isDirectory())
         for (const auto& entry : juce::RangedDirectoryIterator(sourceAudio, false, "*", juce::File::findFiles))
             if (!entry.getFile().copyFileTo(audio.getChildFile(entry.getFile().getFileName()))) return rollBack();
+    // D81: frozen tracks' files travel with the document.
+    if (const auto sourceFrozen = currentRoot.getChildFile(frozenFolder); currentRoot != juce::File() && sourceFrozen.isDirectory())
+    {
+        const auto frozen = target.getChildFile(frozenFolder);
+        if (!frozen.createDirectory()) return rollBack();
+        for (const auto& entry : juce::RangedDirectoryIterator(sourceFrozen, false, "*", juce::File::findFiles))
+            if (!entry.getFile().copyFileTo(frozen.getChildFile(entry.getFile().getFileName()))) return rollBack();
+    }
     if (!writeAtomically(target.getChildFile(documentName))) return rollBack();
     if (aside != juce::File() && !asideIsBackup && !aside.moveToTrash()) aside.deleteRecursively();
     return juce::Result::ok();

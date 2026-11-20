@@ -198,14 +198,17 @@ void ProjectSession::adoptCrossfades(te::Edit& target)
 {
     // Overlaps saved before D70 summed: remembered as they are, with no fade, so they keep sounding that way
     // until an edit changes them. Not an edit: no undo step, the document is not modified.
-    for (auto* track : channelTracks(target))
-        for (auto* item : track->getClips())
-            if (auto* part = dynamic_cast<te::WaveAudioClip*>(item); part && !part->state.hasProperty(audioTakes::segmentOfID))
-            {
-                const auto overlap = overlapOf(*part);
-                if (overlap.in > epsilon && !part->state.hasProperty(crossfadeInID)) part->state.setProperty(crossfadeInID, overlap.in, nullptr);
-                if (overlap.out > epsilon && !part->state.hasProperty(crossfadeOutID)) part->state.setProperty(crossfadeOutID, overlap.out, nullptr);
-            }
+    for (auto* track : channelTracks(target)) sumOverlaps(*track, nullptr);
+}
+void ProjectSession::sumOverlaps(te::AudioTrack& track, juce::UndoManager* history)
+{
+    for (auto* item : track.getClips())
+        if (auto* part = dynamic_cast<te::WaveAudioClip*>(item); part && !part->state.hasProperty(audioTakes::segmentOfID))
+        {
+            const auto overlap = overlapOf(*part);
+            if (overlap.in > epsilon && !part->state.hasProperty(crossfadeInID)) part->state.setProperty(crossfadeInID, overlap.in, history);
+            if (overlap.out > epsilon && !part->state.hasProperty(crossfadeOutID)) part->state.setProperty(crossfadeOutID, overlap.out, history);
+        }
 }
 
 //==============================================================================

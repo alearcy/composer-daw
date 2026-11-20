@@ -1,6 +1,7 @@
 #include "ChannelStrip.h"
 #include "MenuAnchor.h"
 #include "MonitorButtonState.h"
+#include "TrackDisable.h"
 #include <cmath>
 
 namespace composer
@@ -470,6 +471,90 @@ void ChannelStrip::layoutContent()
     emptyLabel.setBounds(gutter, 24, juce::jmax(60, getWidth() - gutter * 2), 200);
 }
 
+namespace
+{
+// D81: the freeze point, a separator in the insert list: everything above it is in the frozen file. Dragged like a
+// slot while the track is live (dashed line); fixed while it is frozen (solid line).
+struct FreezePointRow final : juce::Component, juce::SettableTooltipClient
+{
+    bool frozen = false;
+    std::function<int(int)> slotsAbove;     // the inserts above a y of the strip
+    std::function<void(int)> onPreview, onMoved;
+    void paint(juce::Graphics& g) override
+    {
+        auto area = getLocalBounds();
+        g.setColour(palette::accent);
+        style::drawIcon(g, style::Icon::freeze, area.removeFromLeft(11).toFloat().withSizeKeepingCentre(11.0f, 11.0f), palette::accent);
+        area.removeFromLeft(5);
+        g.setFont(style::font(10.0f).boldened());
+        const auto text = juce::String("FREEZE POINT");
+        const auto width = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), text) + 6;
+        g.drawText(text, area.removeFromLeft(width), juce::Justification::centredLeft, false);
+        const auto y = static_cast<float>(getHeight() / 2);
+        juce::Path line;
+        line.startNewSubPath(static_cast<float>(area.getX()), y);
+        line.lineTo(static_cast<float>(area.getRight()), y);
+        if (frozen) g.strokePath(line, juce::PathStrokeType(1.0f));
+        else
+        {
+            juce::Path dashed;
+            const float dashes[] { 3.0f, 3.0f };
+            juce::PathStrokeType(1.0f).createDashedStroke(dashed, line, dashes, 2);
+            g.fillPath(dashed);
+        }
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (frozen || !e.mouseWasDraggedSinceMouseDown()) return;
+        dragged = true;
+        if (onPreview) onPreview(target(e));
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (onPreview) onPreview(-1);
+        if (std::exchange(dragged, false) && onMoved) onMoved(target(e));
+    }
+    int target(const juce::MouseEvent& e) const
+    { return slotsAbove ? slotsAbove(e.getEventRelativeTo(getParentComponent()).y) : 0; }
+    bool dragged = false;
+};
+}
+void ChannelStrip::pushFreezePoint(bool frozen)
+{
+    auto row = std::make_unique<FreezePointRow>();
+    auto& point = *row;
+    point.frozen = frozen;
+    point.setTitle("Freeze point");
+    point.setTooltip(frozen ? juce::String(ProjectSession::frozenMessage)
+                            : juce::String("Freeze point: the plugins above it are in the frozen file. Drag it between the inserts."));
+    point.setMouseCursor(frozen ? juce::MouseCursor::NormalCursor : juce::MouseCursor::DraggingHandCursor);
+    point.slotsAbove = [this](int y)
+    {
+        int above = 0;
+        for (auto* slot : freezeSlots) if (slot->getBounds().getCentreY() < y) ++above;
+        return above;
+    };
+    point.onPreview = [this](int place) { if (freezePreview != place) { freezePreview = place; repaint(); } };
+    point.onMoved = [this](int place)
+    {
+        const auto result = session.setFreezePoint(target, place);
+        if (onResult) onResult(result);
+        if (onChanged) onChanged();
+        triggerAsyncUpdate();
+    };
+    addAndMakeVisible(point);
+    owned.push_back(std::move(row));
+    pushControl(point, 16, 4);
+}
+void ChannelStrip::paintOverChildren(juce::Graphics& g)
+{
+    if (freezePreview < 0 || freezeSlots.empty()) return;
+    const auto count = static_cast<int>(freezeSlots.size());
+    const auto* slot = freezeSlots[static_cast<size_t>(std::min(freezePreview, count - 1))];
+    const int y = freezePreview < count ? slot->getY() - 3 : slot->getBottom() + 1;
+    g.setColour(palette::accent);
+    g.fillRect(slot->getX(), y, getWidth() - slot->getX() * 2, 2);
+}
 void ChannelStrip::rebuild()
 {
     if (gestureActive()) return;
@@ -713,11 +798,25 @@ void ChannelStrip::rebuild()
         const bool instrumentHeld = instrumentQuarantine.isNotEmpty();
         styleSlot(instrument, loaded && !bypassed && !instrumentHeld, bypassed && !instrumentHeld);
         style::setQuarantineMark(instrument, instrumentHeld);
+        // D81: a frozen slot is unloaded and locked: flat, with its reason as the tooltip.
+        const bool instrumentFrozen = session.insertFrozen(target, -1);
+        if (instrumentFrozen)
+        {
+            instrument.setButtonText(instrument.getButtonText() + juce::String::fromUTF8(" \xc2\xb7 frozen"));
+            instrument.setEnabled(false);
+            instrument.setTooltip(ProjectSession::frozenMessage);
+        }
+        // D83: a disabled track's plugins are unloaded; opening one says why (the click still reaches the session).
+        if (loaded && !instrumentFrozen && session.trackDisabled(target))
+        {
+            instrument.setButtonText(instrument.getButtonText() + juce::String::fromUTF8(" \xc2\xb7 off"));
+            instrument.setTooltip(trackDisable::message);
+        }
         if (instrumentHeld) instrument.setTooltip(ProjectSession::quarantineMessage(instrumentName, instrumentQuarantine));
         auto power = std::make_unique<style::PowerButton>("FX 1 instrument power");
         auto& toggle = *power;
-        toggle.setToggleState(loaded && !bypassed && !instrumentHeld, juce::dontSendNotification);
-        toggle.setEnabled(loaded && !instrumentHeld);
+        toggle.setToggleState(loaded && !bypassed && !instrumentHeld && !instrumentFrozen, juce::dontSendNotification);
+        toggle.setEnabled(loaded && !instrumentHeld && !instrumentFrozen);
         toggle.onClick = [this]
         {
             const juce::ScopedValueSetter<bool> guard(inControlCallback, true);
@@ -728,13 +827,20 @@ void ChannelStrip::rebuild()
         owned.push_back(std::move(power));
         // UI10: insert rows keep the same 4 px of air as the send rows below.
         pushRow({ { &instrument, 0 }, { &toggle, powerColumn } }, 26, 4);
-        if (loaded) pushPluginLatency(-1);
+        if (loaded && !instrumentFrozen) pushPluginLatency(-1);
     }
     const auto effectNames = session.effectNames(target);
     const int firstEffectSlot = pluginSlot ? 2 : 1;
+    // D81: the freeze point sits among the inserts of a track that holds parts.
+    const bool freezable = trackRole::acceptsClips(role);
+    const bool trackFrozen = freezable && session.trackFrozen(target);
+    const int freezePoint = freezable ? session.freezePoint(target) : -1;
+    freezeSlots.clear();
+    freezePreview = -1;
     for (int i = 0; i < effectNames.size(); ++i)
     {
         const int slot = i;
+        if (i == freezePoint) pushFreezePoint(trackFrozen);
         const bool bypassed = session.effectBypassed(slot, target);
         auto openButton = std::make_unique<style::SlotButton>("FX " + juce::String(firstEffectSlot + i) + ": " + effectNames[i]);
         auto& open = *openButton;
@@ -752,10 +858,23 @@ void ChannelStrip::rebuild()
         styleSlot(open, !bypassed && !held, bypassed && !held);
         style::setQuarantineMark(open, held);
         if (held) open.setTooltip(ProjectSession::quarantineMessage(effectNames[i], quarantine));
+        const bool slotFrozen = session.insertFrozen(target, slot); // D81
+        if (slotFrozen)
+        {
+            open.setButtonText(open.getButtonText() + juce::String::fromUTF8(" \xc2\xb7 frozen"));
+            open.setEnabled(false);
+            open.setTooltip(ProjectSession::frozenMessage);
+        }
+        else if (session.trackDisabled(target)) // D83
+        {
+            open.setButtonText(open.getButtonText() + juce::String::fromUTF8(" \xc2\xb7 off"));
+            open.setTooltip(trackDisable::message);
+        }
+        freezeSlots.push_back(&open);
         auto power = std::make_unique<style::PowerButton>("Insert " + juce::String(firstEffectSlot + i) + " power");
         auto& toggle = *power;
-        toggle.setToggleState(!bypassed && !held, juce::dontSendNotification);
-        toggle.setEnabled(!held);
+        toggle.setToggleState(!bypassed && !held && !slotFrozen, juce::dontSendNotification);
+        toggle.setEnabled(!held && !slotFrozen);
         toggle.onClick = [this, slot]
         {
             const juce::ScopedValueSetter<bool> guard(inControlCallback, true);
@@ -765,8 +884,9 @@ void ChannelStrip::rebuild()
         addAndMakeVisible(toggle);
         owned.push_back(std::move(power));
         pushRow({ { &open, 0 }, { &toggle, powerColumn } }, 26, 4);
-        pushPluginLatency(slot);
+        if (!slotFrozen) pushPluginLatency(slot);
     }
+    if (freezable && freezePoint >= effectNames.size()) pushFreezePoint(trackFrozen);
     auto& addEffect = addButton("Add audio effect...", "Load a VST3 or Audio Unit effect after the instrument",
                                 [this] { if (onEffectMenu) onEffectMenu(-1); });
     menuAnchor::mark(addEffect, "effect:-1");
@@ -972,7 +1092,10 @@ juce::String ChannelStrip::modelSignature() const
         + (session.audioMonitoring(identity) ? "a" : "")
         + "|rec" + juce::String(session.recordingOn(identity) ? "1" : "0")
         + "|busy" + juce::String(session.isRecording() ? "1" : "0")
-        + "|tf" + juce::String(session.ownFollowsTransposition(identity) ? "1" : "0");
+        + "|tf" + juce::String(session.ownFollowsTransposition(identity) ? "1" : "0")
+        // D81: the freeze point's place and the frozen state rebuild the insert rows.
+        + "|fz" + juce::String(session.trackFrozen(identity) ? "1" : "0") + juce::String(session.freezePoint(identity))
+        + "|off" + juce::String(session.trackDisabled(identity) ? "1" : "0"); // D83
     const auto effects = session.effectNames(identity);
     for (const auto& name : effects) signature += "|fx:" + name;
     for (int slot = 0; slot < effects.size(); ++slot)

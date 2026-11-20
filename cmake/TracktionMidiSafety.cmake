@@ -127,9 +127,19 @@ composer_replace_unique(builder "    for (auto p : list)\n    {\n        if (! p
     "    auto* composerBypassSlot = composerAudioPartBypassSlot (list);\n    Node* composerAudioParts = nullptr;\n\n    for (auto p : list)\n    {\n        if (! params.forRendering && p->isFrozen())\n            continue;\n\n        if (p == composerBypassSlot && node != nullptr)\n        {\n            composerAudioParts = node.get();\n            node = makeNode<ComposerSlotMidiOnlyNode> (std::move (node));\n        }\n")
 composer_replace_unique(builder "            node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);\n        }\n    }\n\n    return node;\n}"
     "            node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);\n        }\n\n        if (composerAudioParts != nullptr)\n        {\n            auto composerSum = std::make_unique<SummingNode>();\n            composerSum->addInput (std::move (node));\n            composerSum->addInput (makeNode<ComposerAudioPartTapNode> (*composerAudioParts));\n            node = std::move (composerSum);\n            composerAudioParts = nullptr;\n        }\n    }\n\n    return node;\n}")
+# D81: a frozen track's file replaces its parts and the plugins before its freeze point, in playback and in
+# renders (Source/FreezeNode.h). Anchored on the D100 text above.
+composer_replace_unique(builder "    auto* composerBypassSlot = composerAudioPartBypassSlot (list);\n"
+    "    const auto composerFrozen = composerFrozenList (list);\n    int composerFrozenIndex = 0;\n\n    if (composerFrozen.track != nullptr)\n    {\n        const AudioFile composerFrozenAudio (list.getEdit().engine, composerFrozen.file);\n        node = makeNode<WaveNode> (composerFrozenAudio,\n                                   TimeRange (TimePosition(), TimePosition::fromSeconds (composerFrozenAudio.getLength())),\n                                   TimeDuration(), TimeRange(), LiveClipLevel(), 1.0,\n                                   composerFrozen.track->getChannelConfiguration(), composerFrozen.track->getChannelConfiguration(),\n                                   params.processState, composerFrozen.track->itemID, params.forRendering);\n    }\n\n    auto* composerBypassSlot = composerFrozen.track != nullptr ? nullptr : composerAudioPartBypassSlot (list);\n")
+composer_replace_unique(builder "        if (! params.forRendering && p->isFrozen())\n            continue;\n"
+    "        if (composerFrozenIndex++ < composerFrozen.plugins || (! params.forRendering && p->isFrozen()))\n            continue;\n")
 # D70: the anti-click fade of Settings › Editing on every audio part edge without a fade (Source/AudioFades.h).
 composer_replace_unique(builder "    auto fIn = clip.getFadeIn();\n    auto fOut = clip.getFadeOut();"
     "    auto fIn = composer::audioFades::played (clip.getFadeIn());\n    auto fOut = composer::audioFades::played (clip.getFadeOut());")
+# D83: a disabled track (its own flag or a folder's, Source/TrackDisable.h) leaves the playback and render graphs, so
+# its parts, plugins, sends and output produce nothing and what is routed into it is silent there.
+composer_replace_unique(builder "        if (! t->isProcessing (true))\n            return {};\n\n        if (! t->createsOutput())"
+    "        if (! t->isProcessing (true) || composer::trackDisable::effective (t->edit.state, t->state))\n            return {};\n\n        if (! t->createsOutput())")
 file(WRITE "${_te_generated}/ComposerEditNodeBuilder.cpp" "${builder}")
 file(READ "${_te_module}/playback/graph/tracktion_PluginNode.cpp" pluginNode)
 composer_replace_unique(pluginNode "            // Process the plugin"
@@ -197,7 +207,7 @@ composer_replace_unique(playback "#include \"playback/graph/tracktion_MidiNode.c
 composer_replace_unique(playback "#include \"playback/graph/tracktion_LoopingMidiNode.cpp\""
     "#include \"${_te_generated}/ComposerLoopingMidiNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_EditNodeBuilder.cpp\""
-    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TranspositionNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackKindNodes.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioFades.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
+    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TranspositionNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackKindNodes.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/FreezeNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackDisable.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioFades.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_PluginNode.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/RackPerformanceNodes.h\"\n#include \"${_te_generated}/ComposerPluginNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_RackNode.cpp\""
@@ -251,6 +261,10 @@ composer_replace_unique(external "            sourceAndChannel[chan] = sourceAnd
     "            sourceAndChannel[chan] = sourceAndChannelID;\n            composerOwnership.clear (chan);\n            composerOwnership.observe (chan, m);\n            lastUsed[chan] = counter;")
 composer_replace_unique(external "            if (m.isNoteOff() || m.isAllNotesOff() || m.isResetAllControllers())"
     "            composerOwnership.observe (channel, m);\n            if (composerOwnership.mayRelease (channel, m))")
+# D82: a `layout` property taken away again (the undo of a plugin's first state flush) is not a layout to apply:
+# Tracktion would hand the instance an empty one.
+composer_replace_unique(external "        if (isFlushingLayoutToState)\n            return;\n\n        if (auto ap = getAudioPluginInstance())\n        {\n            auto stateLayout"
+    "        if (isFlushingLayoutToState || ! v.hasProperty (IDs::layout))\n            return;\n\n        if (auto ap = getAudioPluginInstance())\n        {\n            auto stateLayout")
 file(WRITE "${_te_generated}/ComposerExternalPlugin.cpp" "${external}")
 file(READ "${_te_module}/tracktion_engine_plugins.cpp" plugins)
 composer_replace_unique(plugins "#include \"plugins/external/tracktion_ExternalPlugin.cpp\""

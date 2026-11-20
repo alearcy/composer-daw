@@ -12,8 +12,7 @@ namespace
 {
 const juce::Identifier listId ("COMPOSERTRANSPOSE"), eventItem ("T"), idProperty ("id"), startProperty ("start"),
     semitonesProperty ("semitones");
-// On a track state, or a folder definition: present (true) when it plays as written.
-const juce::Identifier excludedProperty ("composerTransposeExcluded");
+const juce::Identifier& excludedProperty = transpose::excludedID;
 
 int firstFreeId(const std::vector<transpose::Event>& events)
 {

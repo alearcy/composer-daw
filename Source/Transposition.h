@@ -12,6 +12,9 @@
 
 namespace composer::transpose
 {
+// On a track state, or a folder definition: present (true) when it plays as written.
+inline const juce::Identifier excludedID { "composerTransposeExcluded" };
+
 inline constexpr int minimum = -12, maximum = 12;
 inline constexpr int defaultHeight = 34, minimumHeight = 26, maximumHeight = 80, collapsedHeight = 20;
 

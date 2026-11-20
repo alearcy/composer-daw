@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::NoticeBox, composer::style::NoticeContent
 status: kit
 tokens: [panel, divider, text, secondary, danger, peacock]
-used-in: [quarantine-notice, arrangement, ara-editor]
+used-in: [quarantine-notice, arrangement, ara-editor, render]
 snapshot: snapshots/audio-missing-notice.png
 ---
 
@@ -25,7 +25,12 @@ twelve, then "… and N more"; bottom right a secondary text button and the prim
 `NoticeContent::question = true`: no warning glyph, no columns and no rows; the heading, two lines of `secondary`
 text and the two buttons. Used only for a question that stands between a command and its effect ("Render ARA
 edits first?", snapshot `snapshots/ara-render-question.png`); the primary button names what will happen
-("Render and Reverse ↩").
+("Render and Reverse ↩"; D79 "Glue to Audio ↩" before MIDI with audio is rendered).
+
+## Three-way question (D80)
+`NoticeContent::cancel` non-empty adds a third text button left of the secondary one that only closes the box, as
+Escape does: "12 files already exist in Renders." with **Cancel**, **Keep both** and the primary **Replace all ↩**
+(D80 board 2).
 
 ## Stopped form (D106)
 A take the disk stopped (it could not keep up, filled or failed) is already committed, so the box has nothing to choose:
@@ -46,3 +51,10 @@ content.rows.push_back({ "Room take 2.wav", "Room mics · 1 part", "Audio/ in th
 content.secondary = "Later"; content.primary = juce::String::fromUTF8("Relink… ↩");
 auto box = std::make_unique<style::NoticeBox>(content, nullptr, relink, close);
 ```
+
+## Freeze (D81)
+The out-of-date question is the three-way question: "2 frozen tracks no longer match the project" (or "<Track> no
+longer matches the project"), the cause and the track names as body, **Later** (closes; the tracks stay frozen and
+marked), **Unfreeze** and the primary **Refreeze now ↩** (`snapshots/freeze-stale-question.png`). A frozen file
+missing on open uses the stopped form: "1 frozen track was unfrozen", columns Track · File · Last location, **OK ↩**
+(`snapshots/freeze-missing-notice.png`).

@@ -31,7 +31,7 @@ bool MainComponent::dispatchCommandKey(const juce::KeyPress& key, CommandContext
 void MainComponent::initialiseCommands()
 {
     const int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier,
-              alt = juce::ModifierKeys::altModifier;
+              alt = juce::ModifierKeys::altModifier, ctrl = juce::ModifierKeys::ctrlModifier;
     const auto key = [](int code, int modifiers = 0) { return juce::KeyPress(code, modifiers, 0); };
     const auto editable = [this] { return commandContext() != CommandContext::text; };
     const auto hasPart = [this, editable] { return editable() && session.selectedPart().isValid(); };
@@ -659,6 +659,59 @@ void MainComponent::initialiseCommands()
     add(command::cancelAudioImport, "Cancel audio import", "File", "Stop the running audio import or relink and remove what it wrote", {},
         [this] { session.cancelAudioImport(); arrangement.updatePendingImport(); refresh(); showStatus("Audio import cancelled."); },
         [this] { return session.importing(); });
+    add(command::renderDialog, juce::String::fromUTF8("Render\xe2\x80\xa6"), "File", "Render the master mix and stems to audio files", {key('R', cmd | alt)},
+        [this] { openRenderDialog(); }, [this] { return !session.isRecording() && !rendering; });
+    add(command::renderAgain, "Render Again", "File", "Render again with the last settings, without the dialog", {},
+        [this] { renderAgain(); }, [this] { return !session.isRecording() && !rendering && session.lastRenderSettings().has_value(); });
+    add(command::cancelRender, "Cancel Render", "File", "Stop the running render: finished files stay, the partial one is deleted", {},
+        [this] { if (renderStatus) renderStatus->cancelled = true; }, [this] { return rendering; });
+    // D81: freeze. The commands act on the selected tracks; the toggle is what the header and mixer button run.
+    const auto anyTarget = [this](bool wantFrozen)
+    {
+        for (const auto& track : freezeTargets())
+            if (session.trackFrozen(track) == wantFrozen && (wantFrozen || session.freezeRefusal(track).isEmpty())) return true;
+        return false;
+    };
+    add(command::freezeTrack, "Freeze Track", "Track", "Freeze the selected tracks: each plays one audio file and its plugins before the freeze point are unloaded", {},
+        [this] { std::vector<juce::ValueTree> live; for (const auto& t : freezeTargets()) if (!session.trackFrozen(t)) live.push_back(t); freezeTracks(live); },
+        [this, anyTarget] { return !rendering && !session.isRecording() && anyTarget(false); });
+    add(command::unfreezeTrack, "Unfreeze Track", "Track", "Unfreeze the selected tracks: their plugins load again and their parts can be edited", {},
+        [this] { unfreezeTracks(freezeTargets()); }, [this, anyTarget] { return !rendering && !session.isRecording() && anyTarget(true); });
+    add(command::toggleFreeze, "Toggle Freeze", "Track", "Freeze the selected tracks, or unfreeze them when they are frozen", {},
+        [this] { toggleFreeze(); }, [this, anyTarget] { return !rendering && !session.isRecording() && (anyTarget(false) || anyTarget(true)); });
+    add(command::refreezeStale, "Refreeze Stale Tracks", "Track", "Freeze again every frozen track whose freeze is out of date", {},
+        [this] { freezeTracks(session.frozenTracks(true)); }, [this] { return !rendering && !session.isRecording() && !session.frozenTracks(true).empty(); });
+    // D83: disable and enable. The toggle is what the header and mixer button run.
+    add(command::disableTrack, "Disable Track", "Track", "Disable the selected tracks (or folder): they are silent and their plugins are unloaded, their parts stay editable", {},
+        [this] { setTracksDisabled(true); }, [this] { return canSetDisabled(true); });
+    add(command::enableTrack, "Enable Track", "Track", "Enable the selected tracks (or folder): their plugins load again and they play", {},
+        [this] { setTracksDisabled(false); }, [this] { return canSetDisabled(false); });
+    add(command::toggleTrackEnabled, "Toggle Track Enabled", "Track", "Disable the selected tracks, or enable them when they are disabled", {},
+        [this] { setTracksDisabled(std::nullopt); }, [this] { return canSetDisabled(true) || canSetDisabled(false); });
+    const auto movePoint = [this](int delta)
+    {
+        const auto track = session.selectedTrackIdentity();
+        showResult(session.setFreezePoint(track, session.freezePoint(track) + delta));
+        refresh();
+    };
+    const auto canMovePoint = [this](int delta)
+    {
+        const auto track = session.selectedTrackIdentity();
+        if (!track.isValid() || session.role(track) != ProjectSession::TrackRole::hybrid || session.trackFrozen(track)) return false;
+        const auto place = session.freezePoint(track) + delta;
+        return place >= 0 && place <= session.effectNames(track).size();
+    };
+    // D82: bounce in place. Available with something to bounce; a target that cannot be bounced says why when run.
+    const auto canBounce = [this, editable] { return editable() && !rendering && !session.isRecording() && bounceHasSource(); };
+    add(command::bounceInPlace, juce::String::fromUTF8("Bounce in Place\xe2\x80\xa6"), "Arrangement",
+        "Render the selected parts, or the selected tracks' parts, to audio: in place of each part or on a new track", {key('B', ctrl)},
+        [this] { openBounceDialog(); }, canBounce);
+    add(command::bounceAgain, "Bounce in Place Again", "Arrangement", "Bounce again with the last choices, without the dialog", {},
+        [this] { bounceAgain(); }, [this, canBounce] { return canBounce() && session.lastBounceSettings().has_value(); });
+    add(command::freezePointEarlier, "Move Freeze Point Earlier", "Track", "The selected track's freeze point moves one insert up: one insert fewer is frozen", {},
+        [movePoint] { movePoint(-1); }, [canMovePoint] { return canMovePoint(-1); });
+    add(command::freezePointLater, "Move Freeze Point Later", "Track", "The selected track's freeze point moves one insert down: one insert more is frozen", {},
+        [movePoint] { movePoint(1); }, [canMovePoint] { return canMovePoint(1); });
     add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); });
     add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
     add(command::addTrack, "New MIDI Track", "Track", "Create a MIDI track: an instrument slot, a MIDI input, MIDI parts and audio parts beside the instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
@@ -1196,6 +1249,7 @@ void MainComponent::initialiseCommands()
     { roll.setTool(PianoRoll::Tool::paint); updateToolStates(); }, rollTools);
     add(command::noteErase, "Piano Roll: Erase tool", "Piano Roll", "Erase notes under the pointer in one undoable stroke", {key('4')}, [this]
     { roll.setTool(PianoRoll::Tool::erase); updateToolStates(); }, rollTools);
+    add(command::arrangementGlue, "Arrangement: Glue tool", "Arrangement", "Drag through parts; each track's crossed parts become one", {key('J')}, arrange(command::arrangementGlue), arrangementTools);
     add(command::arrangementCut, "Arrangement: Scissors tool", "Arrangement", "Cut parts at the pointer; drag to cut at every grid line (Alt: no snap)", {key('C')}, arrange(command::arrangementCut), arrangementTools);
     add(command::noteCut, "Piano Roll: Scissors tool", "Piano Roll", "Cut notes at the pointer; drag to cut at every grid line (Alt: no snap)", {key('C')}, [this]
     { roll.setTool(PianoRoll::Tool::cut); updateToolStates(); }, rollTools);
@@ -1233,6 +1287,11 @@ void MainComponent::initialiseCommands()
     add(command::shapePeriodTriplet, "Shape period: triplet", "Edit", "Switch the Shape tool's own period between straight and triplet", {},
         [setPeriod] { setPeriod([](auto& p) { p.triplet = !p.triplet; }); },
         [] { return automationLane::currentShapePeriod().value > 0; });
+    // D79: the selected parts of each track become one (audio, and MIDI with audio, are rendered).
+    add(command::glueParts, "Glue Parts", "Arrangement", "Glue the selected parts of each track into one part (audio and hybrid are rendered)", {key('J', cmd)},
+        [this] { glueParts(session.selectedArrangementParts()); },
+        [this, editable] { return editable() && commandContext() != CommandContext::notes && !session.isRecording()
+                                  && !session.glueGroups(session.selectedArrangementParts()).empty(); });
     add(command::splitAtPlayhead, "Split at playhead", "Edit", "Cut the selected parts or notes at the playhead; with no selection, everything it crosses", {key('T', cmd)}, [this]
     { if (commandContext() == CommandContext::notes) roll.splitAtPlayhead(); else arrangement.splitAtPlayhead(); }, [this, editable]
     { return editable() && (commandContext() == CommandContext::notes ? editorOpen && session.selectedPart().isValid() : true); });
@@ -1533,7 +1592,8 @@ void MainComponent::initialiseCommands()
     add(command::addNote, "Add MIDI note", "Piano Roll", "Insert a note at the visible grid start", {key('N')}, [this] { roll.addNote(); }, notes);
 
     commands.onError = [this](auto message) { showStatus(message, true); };
-    commands.suspended = [this] { return loadingView != nullptr || araRendering; }; // D87: or an ARA render is running
+    commands.suspended = [this] { return loadingView != nullptr || araRendering || glueRendering || rendering; }; // D87, D79, D80: or a render is running
+    commands.runsWhileSuspended = [this](int id) { return rendering && id == command::cancelRender; };
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
     commands.initialise(std::move(entries));
     installMacMenu();

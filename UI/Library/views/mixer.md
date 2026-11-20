@@ -32,9 +32,13 @@ Scrolling part, by the **Sections** toggles (saved view state, default Inserts +
 tall; one input of the track's kind, D100), Inserts start with the Plugin slot on a MIDI track only, Trim (34 knob + value), Inserts (slot + power, 20-pixel rows), Sends
 (two rows each: tap glyph, level knob and dB above; slot and power below; the empty "+" keeps the
 upper row disabled). Fixed bottom, never scrolled: automation mode chip, Pan and Width (master: pan
-only), the fader 38 wide with its dB scale and a 14-pixel meter on its law, the dB readout, M/S (MONO
+only), the fader 38 wide with its dB scale and a 14-pixel meter on its law, the dB readout, the D83 [disable button](../components/disable-button.md) then D81 freeze before M/S (MONO
 on master) and ◆, output, and the name box tinted by the track or role colour (UI10.4). A macro column (72 wide, 3-pixel cap,
 ◂ to close) can open right of a strip.
+
+## Disabled strip (D83)
+A disabled channel's strip dims its fader, knobs, readouts, mode chip, output and name box to 45 %; they stay
+editable. Its meter is blank (the channel is out of the graph). Snapshot `snapshots/disable-mixer.png`.
 
 ## Rules
 - Spacing (approved 2026-11-11): the strip has 8 px top, 5 px side and 6 px bottom padding; its
@@ -45,3 +49,7 @@ on master) and ◆, output, and the name box tinted by the track or role colour 
 - Fader caps of routing channels take their role colour.
 - The Sections menu stays open while toggling (`ToggleMenuItem` rows, UI10.6): click, Return or
   Space toggles a section and the strips relayout at once; each toggle is a registry command.
+
+## Freeze (D81)
+Strips of tracks that hold parts show the [freeze button](../components/freeze-button.md) in the M / S row, the three
+in thirds (freeze, M, S); other strips keep M and S in halves. A frozen strip's arm and monitor are disabled.

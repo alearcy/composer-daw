@@ -28,3 +28,18 @@ between them, so stacked slots never touch.
 - Neutral surface: no stripe, no colour wash; the [selection edge](../components/selection-edge.md)
   only. MIDI tracks label the first slot **Plugin**. M/S appear once.
 - Every section stays reachable by scrolling; a hidden drawer gives its width back.
+
+## Freeze point (D81)
+On a track that holds parts the INSERTS list carries one **freeze point** row (16 high): the `freeze` icon (11 px),
+"FREEZE POINT" in 10-px bold `accent` and a 1-px `accent` line to the right edge, dashed while the track is live and
+solid while it is frozen. It sits after the last insert by default and is dragged between the inserts like a slot (a
+2-pixel `accent` bar shows where it lands; right under the Plugin slot freezes the instrument only); `Move Freeze
+Point Earlier / Later` do the same from the keyboard. One undo step; it does not move while the track is frozen.
+Slots above the point of a frozen track are unloaded and locked: disabled (flat `panel`, `divider` edge, `disabled`
+label ending in "· frozen"), power off and disabled, no latency row, tooltip "Track is frozen. Unfreeze to edit."
+Slots below it stay live. Snapshots `snapshots/freeze-point-live.png`, `snapshots/freeze-point-frozen.png`.
+
+## Disabled track (D83)
+A disabled track's Plugin slot and inserts end their label with "· off" and carry the tooltip "Track is disabled.
+Enable to open plugins."; a click on one shows that sentence as a call-out at the pointer instead of opening the
+plugin. Bypass, order and removal stay available. Snapshot `snapshots/disable-strip.png`.

@@ -5,13 +5,13 @@ kit: ToolButton, Icon
 status: mixed
 source: [Source/MainComponent.cpp]
 components: [tool-button, menu-button, scroll-zoom-bars, glyph-toggle]
-snapshot: snapshots/tool-row.png, snapshots/step-input.png
+snapshot: snapshots/tool-row.png, snapshots/step-input.png, snapshots/glue-tool-row.png
 ---
 
 # Tool row
 
 The 28-pixel row above the arrangement and above the piano roll. Left: Select, Draw, Paint, Erase,
-Shape (sine glyph, `peacock` while armed) and the "Shape: Sine · Grid ▾" menu button. Then the snap
+Scissors (D92), in the arrangement only Glue (D79, the `glue` glyph, `J`), Shape (sine glyph, `peacock` while armed) and the "Shape: Sine · Grid ▾" menu button. Then the snap
 controls: the arrangement shows the project grid after a `secondary` "Snap" label; the roll its value
 and feel boxes. Right end: `fitWidth` and `fitHeight` glyphs (lit `accent` while pressing again
 returns to the previous view); in the lower panel also the close glyph. The arrangement's row adds, after the snap
