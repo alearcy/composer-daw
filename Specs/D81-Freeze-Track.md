@@ -1,6 +1,6 @@
 # D81 — Freeze and unfreeze a track
 
-Status: IMPLEMENTED 2026-11-20, automated checks pass; GUI gestures in the app and the composer's check on a real orchestral project pending (acceptance 2 and 3). Spec approved 2026-11-20 ("Approvo la spec"). Mockup (Claude Design, approved 2026-11-20, "Approvo tutto"): https://claude.ai/artifact/CbXZB1zBiXYCMbFjWc4yMP — board 1 the arrangement with the freeze button's four states and frozen parts (composer's comment, 2026-11-20: "il freeze deve essere un tasto simile a quello di S e M" and "andava bene il fiocco di neve, ma doveva essere dentro un pulsante come S e M" — the snowflake glyph inside a raised button beside M and S, lit `accent` with a dark glyph, replacing the first draft's bare glyph), board 2 the freeze point in the insert list (default, dragging, frozen) and the mixer strip, board 3 the progress card, the stale question, the missing-file notice and Commands search.
+Status: DONE 2026-11-20. Automated checks pass; GUI gestures and the real-project check confirmed by the composer (acceptance 2 and 3, "ora funziona", "Sì, chiudi D81"); reported by the composer, not observed here. Spec approved 2026-11-20 ("Approvo la spec"). Mockup (Claude Design, approved 2026-11-20, "Approvo tutto"): https://claude.ai/artifact/CbXZB1zBiXYCMbFjWc4yMP — board 1 the arrangement with the freeze button's four states and frozen parts (composer's comment, 2026-11-20: "il freeze deve essere un tasto simile a quello di S e M" and "andava bene il fiocco di neve, ma doveva essere dentro un pulsante come S e M" — the snowflake glyph inside a raised button beside M and S, lit `accent` with a dark glyph, replacing the first draft's bare glyph), board 2 the freeze point in the insert list (default, dragging, frozen) and the mixer strip, board 3 the progress card, the stale question, the missing-file notice and Commands search.
 Builds on [D80](D80-Render-Mixdown-Stems.md) (the offline render path, `settleTrackOutputs`, tail),
 [D08](D08-Hybrid-Instruments.md) (hybrid tracks, instruments), [D26](D26-FX-And-Bus-Tracks.md) (inserts, sends),
 [D71](D71-Part-Edge-Time-Stretch.md) (prepared stretch audio), [D77](D77-Gain-Trim-Automation.md) (gain stages),
@@ -167,7 +167,7 @@ status card).
   but the channel strip rebuilds only when its model signature changes and the freeze point was not in it; it is
   now (`ChannelStrip::modelSignature`). `FreezeUI` checks that the row moves after the command and after a drag
   (synthetic mouse events on the row). 54/54 again.
-- Not verified: GUI gestures in the app (the button click, the freeze point drag with a real pointer, the call-out, the card's Cancel);
+- Not observed here (closed on the composer's confirmation): GUI gestures in the app (the button click, the freeze point drag with a real pointer, the call-out, the card's Cancel);
   hosted third-party instruments and sample libraries (memory released, reload time, state after unfreeze: the
   tests use in-process test plugins); racks and ARA parts on a frozen track; listening; the transposition and chord
   causes of the out-of-date question (the tempo cause is tested); the mixer strip snapshot.

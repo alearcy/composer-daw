@@ -27,7 +27,6 @@ A spec in `Specs/` that this list does not link is done.
 **8 Audio** — needs its own `UI/` pass before implementation
 
 **9 Render and resources**
-- [D81 — Freeze and unfreeze a MIDI track](Specs/D81-Freeze-Track.md)
 - D82 — Bounce in place: overwrite the part or a new track
 - D83 — Disable a track so its instruments unload and load on enable
 - E04 — Probe: shared plugin instances across documents
