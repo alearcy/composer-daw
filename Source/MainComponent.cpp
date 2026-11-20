@@ -883,6 +883,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::copy, true); add(command::paste);
         add(command::duplicate); add(command::deleteSelection);
         add(command::splitAtPlayhead, true); add(command::glueParts); // D79
+        add(command::bounceInPlace, true); add(command::bounceAgain); // D82
         add(command::legato, true);
         // D87: ARA on the selected audio parts.
         add(command::araEdit, true); add(command::araRender); add(command::araRemove);
@@ -2723,6 +2724,91 @@ void MainComponent::toggleFreeze(const juce::ValueTree& clicked)
     if (!live.empty()) freezeTracks(live);
     else if (anyFrozen) unfreezeTracks(targets);
     else freezeTracks(targets); // says why not
+}
+ProjectSession::BounceSource MainComponent::bounceSource() const
+{
+    // From a track's menu the tracks are meant, whatever part is selected.
+    if (commandContext() != CommandContext::tracks)
+        if (auto parts = session.selectedArrangementParts(); !parts.empty()) return { std::move(parts), {} };
+    return { {}, freezeTargets() };
+}
+bool MainComponent::bounceHasSource() const
+{
+    const auto source = bounceSource();
+    if (!source.parts.empty()) return true;
+    for (const auto& track : source.tracks) if (session.canHoldParts(track) && session.trackHasParts(track)) return true;
+    return false;
+}
+BounceDialog* MainComponent::bounceDialogContent() const
+{
+    return bounceWindow ? dynamic_cast<BounceDialog*>(bounceWindow->getContentComponent()) : nullptr;
+}
+void MainComponent::openBounceDialog()
+{
+    if (rendering) return;
+    if (bounceWindow) { bounceWindow->toFront(true); return; }
+    const auto source = bounceSource();
+    // Nothing that any choice could bounce: say why, with no dialog.
+    ProjectSession::BounceSettings widest;
+    widest.signal = ProjectSession::BounceSignal::instrument;
+    if (const auto plan = session.bouncePlan(widest, source); plan.targets.empty()) { arrangement.showRefusal(juce::Desktop::getMousePosition(), plan.refusal); return; }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->bounceWindow.reset(); safe->focusEditor(); } }); };
+    auto dialog = std::make_unique<BounceDialog>(session.lastBounceSettings().value_or(ProjectSession::BounceSettings()),
+                                                 [safe, source](const ProjectSession::BounceSettings& settings)
+                                                 { return safe ? safe->session.bouncePlan(settings, source) : ProjectSession::BouncePlan(); });
+    dialog->setSize(BounceDialog::width, dialog->preferredHeight());
+    dialog->onCancel = close;
+    dialog->onBounce = [safe, close, source](const ProjectSession::BounceSettings& settings) {
+        close();
+        juce::MessageManager::callAsync([safe, settings, source] { if (safe) safe->runBounce(settings, source); });
+    };
+    dialog->onHeightChanged = [safe] {
+        if (auto* content = safe ? safe->bounceDialogContent() : nullptr) safe->bounceWindow->setContentComponentSize(BounceDialog::width, content->preferredHeight());
+    };
+    bounceWindow = std::make_unique<RenderWindow>("Bounce in Place", close);
+    bounceWindow->setContentOwned(dialog.release(), true);
+    bounceWindow->centreAroundComponent(this, bounceWindow->getWidth(), bounceWindow->getHeight());
+    bounceWindow->setVisible(true);
+    bounceWindow->toFront(true);
+}
+void MainComponent::bounceAgain()
+{
+    if (const auto last = session.lastBounceSettings()) runBounce(*last, bounceSource());
+}
+void MainComponent::runBounce(const ProjectSession::BounceSettings& settings, const ProjectSession::BounceSource& source)
+{
+    if (rendering) return;
+    const auto plan = session.bouncePlan(settings, source);
+    if (plan.targets.empty()) { arrangement.showRefusal(juce::Desktop::getMousePosition(), plan.refusal); return; }
+    juce::StringArray names;
+    for (const auto& target : plan.targets) names.add(target.trackName + juce::String::fromUTF8(" \xc2\xb7 ") + target.name);
+    int parts = 0, tracks = 0;
+    juce::Result result = juce::Result::ok();
+    {
+        const juce::ScopedValueSetter<bool> busy(rendering, true);
+        renderStatus = std::make_unique<RenderStatusView>(names, "BOUNCE " + juce::String::fromUTF8("\xc2\xb7") + " RENDERING", "Bouncing",
+                                                          "Cancel leaves the project as it was; no file is kept.");
+        addAndMakeVisible(*renderStatus);
+        renderStatus->setBounds(getLocalBounds());
+        renderStatus->toFront(true);
+        if (renderStatus->isShowing()) renderStatus->grabKeyboardFocus(); // Escape cancels
+        result = session.bounceInPlace(settings, source, [this](const ProjectSession::BounceProgress& p)
+        {
+            ProjectSession::RenderProgress shown;
+            shown.file = p.part; shown.files = p.parts; shown.fileProgress = p.partProgress; shown.total = p.total; shown.name = p.name; shown.preparing = p.preparing;
+            renderStatus->setProgress(shown);
+            return !renderStatus->cancelled;
+        }, &parts, &tracks);
+    }
+    renderStatus.reset();
+    if (result.wasOk())
+        showStatus("Bounced " + juce::String(parts) + (parts == 1 ? " part" : " parts")
+                   + (settings.newTrack ? " to " + juce::String(tracks) + (tracks == 1 ? " new track." : " new tracks.") : juce::String(" in place.")));
+    else if (result.getErrorMessage() == "Bounce cancelled.") showStatus("Bounce cancelled.");
+    else showResult(result);
+    refresh();
+    focusEditor();
 }
 void MainComponent::pollFreezes()
 {

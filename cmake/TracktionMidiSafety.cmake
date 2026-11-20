@@ -257,6 +257,10 @@ composer_replace_unique(external "            sourceAndChannel[chan] = sourceAnd
     "            sourceAndChannel[chan] = sourceAndChannelID;\n            composerOwnership.clear (chan);\n            composerOwnership.observe (chan, m);\n            lastUsed[chan] = counter;")
 composer_replace_unique(external "            if (m.isNoteOff() || m.isAllNotesOff() || m.isResetAllControllers())"
     "            composerOwnership.observe (channel, m);\n            if (composerOwnership.mayRelease (channel, m))")
+# D82: a `layout` property taken away again (the undo of a plugin's first state flush) is not a layout to apply:
+# Tracktion would hand the instance an empty one.
+composer_replace_unique(external "        if (isFlushingLayoutToState)\n            return;\n\n        if (auto ap = getAudioPluginInstance())\n        {\n            auto stateLayout"
+    "        if (isFlushingLayoutToState || ! v.hasProperty (IDs::layout))\n            return;\n\n        if (auto ap = getAudioPluginInstance())\n        {\n            auto stateLayout")
 file(WRITE "${_te_generated}/ComposerExternalPlugin.cpp" "${external}")
 file(READ "${_te_module}/tracktion_engine_plugins.cpp" plugins)
 composer_replace_unique(plugins "#include \"plugins/external/tracktion_ExternalPlugin.cpp\""

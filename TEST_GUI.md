@@ -1,5 +1,17 @@
 # Provare la GUI
 
+## Bounce in place (D82)
+
+1. Selezionare una o più parti (MIDI con strumento, o audio) e premere **⌃B** (anche: menu della parte, Edit › Bounce in Place…, Commands). Si apre la finestra "Bounce in Place": a destra il conteggio ("3 parts on 2 tracks"), Destination, Signal con la didascalia, Tail, Cancel e Bounce ↩.
+2. **New track · Post-insert**, Bounce: compare il riquadro "Bouncing 1 of N" con una riga per parte (Esc annulla: nessun file, nessuna modifica). Alla fine sotto la traccia c'è "<nome> Bounce", traccia audio con una parte audio per ogni parte, selezionate; le parti sorgente sono mutate (tratteggiate, "· Muted"), la traccia no. La riga di stato dice "Bounced N parts to M new tracks." **Ascolto**: identico a prima; fader, pan e mandate sono copiati sulla nuova traccia, gli insert no (sono nel file).
+3. **Instrument** con New track: la nuova traccia ha anche le copie degli insert. **Post-fader**: compare "Sends are not copied.", la nuova traccia parte a 0 dB al centro, senza insert né mandate.
+4. Coda: con uno strumento con release o un riverbero in insert, Tail a 4 s. La parte audio è più lunga della sorgente quanto dura la coda udibile (una coda silenziosa non allunga la parte); le code che si sovrappongono alla parte seguente si sommano, senza crossfade.
+5. **Replace part**: Post-insert e Post-fader sono grigi (il tooltip dice perché), Instrument è acceso. Bounce: la parte MIDI diventa audio sulla stessa traccia, stesso nome e colore; insert, fader e mandate continuano ad agire. La coda si ferma dove inizia la parte successiva (trascinare il bordo destro la recupera). **Ascolto**: identico. Un solo Annulla riporta il MIDI.
+6. **Bounce in Place Again** (menu della parte, Edit, Commands; grigio prima del primo bounce del progetto): rifà il bounce con le ultime scelte, senza finestra. Riaprire la finestra: propone le ultime scelte, anche dopo salva e riapri.
+7. Menu contestuale di una traccia (anche con più tracce selezionate) › Bounce in Place…: il conteggio riguarda tutte le parti delle tracce selezionate, qualunque parte sia selezionata. Con una traccia congelata o una MIDI senza strumento nella selezione: riga rossa "Skipped: Harp (frozen) · Choir (no instrument)" e il resto viene fatto.
+8. Rifiuti senza finestra, con il call-out: solo tracce congelate ("Track is frozen. Unfreeze to edit."), solo MIDI senza strumento ("… has no instrument to bounce.").
+9. Sotto un transpose globale: dopo il bounce l'altezza è quella di prima (una volta sola) e la parte segue ancora il transpose.
+
 ## Colla (D79)
 
 1. Riga strumenti dell'arrangiamento: dopo le forbici c'è il tubetto di colla (tasto **J**; tooltip "Glue tool  (J)"). Il puntatore diventa il tubetto, con la punta sulla goccia.

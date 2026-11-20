@@ -200,7 +200,9 @@ enum ID
     renderDialog, renderAgain, cancelRender,
     // D81: freeze and unfreeze the selected tracks, the button's toggle, every out-of-date freeze again, and the
     // selected track's freeze point one insert earlier or later.
-    freezeTrack, unfreezeTrack, toggleFreeze, refreezeStale, freezePointEarlier, freezePointLater
+    freezeTrack, unfreezeTrack, toggleFreeze, refreezeStale, freezePointEarlier, freezePointLater,
+    // D82: the Bounce in Place dialog and the bounce again with the last choices.
+    bounceInPlace, bounceAgain
 };
 }
 

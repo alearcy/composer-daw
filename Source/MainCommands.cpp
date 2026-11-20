@@ -31,7 +31,7 @@ bool MainComponent::dispatchCommandKey(const juce::KeyPress& key, CommandContext
 void MainComponent::initialiseCommands()
 {
     const int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier,
-              alt = juce::ModifierKeys::altModifier;
+              alt = juce::ModifierKeys::altModifier, ctrl = juce::ModifierKeys::ctrlModifier;
     const auto key = [](int code, int modifiers = 0) { return juce::KeyPress(code, modifiers, 0); };
     const auto editable = [this] { return commandContext() != CommandContext::text; };
     const auto hasPart = [this, editable] { return editable() && session.selectedPart().isValid(); };
@@ -694,6 +694,13 @@ void MainComponent::initialiseCommands()
         const auto place = session.freezePoint(track) + delta;
         return place >= 0 && place <= session.effectNames(track).size();
     };
+    // D82: bounce in place. Available with something to bounce; a target that cannot be bounced says why when run.
+    const auto canBounce = [this, editable] { return editable() && !rendering && !session.isRecording() && bounceHasSource(); };
+    add(command::bounceInPlace, juce::String::fromUTF8("Bounce in Place\xe2\x80\xa6"), "Arrangement",
+        "Render the selected parts, or the selected tracks' parts, to audio: in place of each part or on a new track", {key('B', ctrl)},
+        [this] { openBounceDialog(); }, canBounce);
+    add(command::bounceAgain, "Bounce in Place Again", "Arrangement", "Bounce again with the last choices, without the dialog", {},
+        [this] { bounceAgain(); }, [this, canBounce] { return canBounce() && session.lastBounceSettings().has_value(); });
     add(command::freezePointEarlier, "Move Freeze Point Earlier", "Track", "The selected track's freeze point moves one insert up: one insert fewer is frozen", {},
         [movePoint] { movePoint(-1); }, [canMovePoint] { return canMovePoint(-1); });
     add(command::freezePointLater, "Move Freeze Point Later", "Track", "The selected track's freeze point moves one insert down: one insert more is frozen", {},

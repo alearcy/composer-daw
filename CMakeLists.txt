@@ -46,7 +46,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     endif()
     add_subdirectory(Research/TracktionProbe)
     include(cmake/TracktionMidiSafety.cmake)
-    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionAudioTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionTransposition.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionGainCurve.cpp Source/GainCurve.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp Source/AudioQuantise.cpp Source/ProjectSessionQuantise.cpp Source/ProjectSessionGlue.cpp Source/ProjectSessionRender.cpp Source/RenderExport.cpp Source/ProjectSessionFreeze.cpp)
+    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionAudioTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionTransposition.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionGainCurve.cpp Source/GainCurve.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp Source/AudioQuantise.cpp Source/ProjectSessionQuantise.cpp Source/ProjectSessionGlue.cpp Source/ProjectSessionRender.cpp Source/RenderExport.cpp Source/ProjectSessionFreeze.cpp Source/ProjectSessionBounce.cpp)
     if(APPLE)
         target_sources(ComposerSession PRIVATE Source/AudioInputPermission.mm)
         target_link_libraries(ComposerSession PUBLIC "-framework AVFoundation")
@@ -92,14 +92,14 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
                 </dict>
             </dict></array>
         </dict></plist>]])
-    target_sources(ComposerDAWApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp)
+    target_sources(ComposerDAWApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp)
     target_link_libraries(ComposerDAWApp PRIVATE ComposerSession Composer::Style)
     if(APPLE)
         target_sources(ComposerDAWApp PRIVATE Source/AraKeyMonitor.mm) # D87: transport keys from an embedded plugin editor
     endif()
     if(BUILD_TESTING)
         juce_add_console_app(ProjectSessionTests PRODUCT_NAME "Composer Session Tests")
-        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp)
+        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp)
         target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style)
         if(APPLE)
             target_sources(ProjectSessionTests PRIVATE Source/AraKeyMonitor.mm)
@@ -145,6 +145,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         add_test(NAME GlueUI COMMAND ProjectSessionTests --glue-ui) # D79
         add_test(NAME RenderUI COMMAND ProjectSessionTests --render-ui) # D80
         add_test(NAME FreezeUI COMMAND ProjectSessionTests --freeze-ui) # D81
+        add_test(NAME BounceUI COMMAND ProjectSessionTests --bounce-ui) # D82
         set_tests_properties(RenderUI PROPERTIES TIMEOUT 180)
         set_tests_properties(GlueUI PROPERTIES TIMEOUT 120)
         set_tests_properties(AudioProcessUI PROPERTIES TIMEOUT 120)
@@ -198,6 +199,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         # D81: freeze and unfreeze; fails on any assertion.
         add_test(NAME FreezePlayback COMMAND TransportTests --freeze)
         set_tests_properties(FreezePlayback PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
+        # D82: bounce in place; fails on any assertion.
+        add_test(NAME BouncePlayback COMMAND TransportTests --bounce)
+        set_tests_properties(BouncePlayback PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         # D106: audio recording to disk through the hosted software device; fails on any assertion.
         add_test(NAME AudioRecording COMMAND TransportTests --audio-recording)
         add_test(NAME AudioTakes COMMAND TransportTests --audio-takes)

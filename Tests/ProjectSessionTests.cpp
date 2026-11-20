@@ -102,6 +102,7 @@ void require(bool condition, const char* message)
 #include "GlueUIChecks.h"
 #include "RenderUIChecks.h"
 #include "FreezeUIChecks.h"
+#include "BounceUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
 
@@ -165,6 +166,12 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--render-ui")
         {
             composer::RenderUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--bounce-ui")
+        {
+            composer::BounceUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }
@@ -490,13 +497,14 @@ int main(int argc, char** argv)
                 if (!it.getItem().isSeparator)
                 {
                     labels.add(it.getItem().text);
-                    // D68's split, D69's quantise, D102's four functions and D106's Mute Part have no default key: they
+                    // D68's split, D69's quantise, D102's four functions, D106's Mute Part and D82's Bounce in Place Again have
+                    // no default key: they
                     // show their live binding once one is assigned.
                     require(it.getItem().shortcutKeyDescription.isNotEmpty() || (it.getItem().itemID >= 7 && it.getItem().itemID <= 13)
-                                || it.getItem().itemID == command::mutePart,
+                                || it.getItem().itemID == command::mutePart || it.getItem().itemID == command::bounceAgain,
                             "Every part menu action displays its shortcut");
                 }
-            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", "Mute Part", "Split at Playhead", "Glue Parts", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
+            require(labels == juce::StringArray{"Copy", "Open in Piano Roll", "Rename Part...", "Duplicate", "Mute Part", "Split at Playhead", "Glue Parts", juce::String::fromUTF8("Bounce in Place\xe2\x80\xa6"), "Bounce in Place Again", juce::String::fromUTF8("Split chord into tracks\xe2\x80\xa6"), "Quantise pitch to scale", "Quantize", "Humanize", "Transpose", "Note operator", "Strum", "Delete", "Paste"},
                 "Part menu exposes the requested actions and Paste");
             require(!session.canPastePart() && session.pastePart(0, 0).failed(), "Empty clipboard cannot paste");
             ArrangementChecks::act(arrangement, 1, source);

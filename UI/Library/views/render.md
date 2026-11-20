@@ -64,3 +64,7 @@ Commands search and take any keystroke.
 The same card shows a freeze's progress: tag "FREEZE · RENDERING", "Freezing N of M", one row per track, the caption
 "Cancel keeps the tracks already frozen; the current one stays live." It has no summary: the status row reports the
 count. See [freeze](freeze.md).
+
+## Bounce in Place (D82)
+The same card shows a bounce's progress: tag "BOUNCE · RENDERING", "Bouncing N of M", one row per part, the caption
+"Cancel leaves the project as it was; no file is kept." No summary. See [bounce](bounce.md).

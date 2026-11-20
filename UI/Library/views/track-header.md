@@ -92,3 +92,7 @@ The [freeze button](../components/freeze-button.md) has its own column between m
 a part track (`HeaderSlot::freeze`, kept with M and S as the header narrows); routing, folder and master rows leave
 it empty and the master's MONO spans it. A frozen track's arm and monitor are disabled. The context menu's Play and
 Record section carries Freeze Track / Unfreeze Track (ticked while frozen). Snapshot `snapshots/freeze-headers.png`.
+
+## Bounce in Place (D82)
+On part tracks the context menu's Play and Record section carries Bounce in Place… and Bounce in Place Again after
+the freeze row; they act on the selected tracks' parts, whole. See [bounce](../views/bounce.md).

@@ -31,6 +31,7 @@ public:
     // D75: the selected audio parts' Stretch Mode rows (the part menu's submenu and the audio editor drawer's Mode).
     juce::PopupMenu stretchModeMenu() const;
     std::function<bool()> selectionIsGuide;   // D73: every selected audio part is a guide (ticks Guide Part)
+    void showRefusal(juce::Point<int> screen, const juce::String& message); // D81, D82: a call-out at the pointer
     std::function<void(int, const juce::ValueTree&)> onTrackCommand;
     // D59.2: a pinned macro moved in a header.
     std::function<void()> onMacrosChanged;

@@ -996,6 +996,7 @@ struct ChromeChecks
         const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,
                                         command::duplicate, command::deleteSelection,
                                         command::splitAtPlayhead, command::glueParts, // D79
+                                        command::bounceInPlace, command::bounceAgain, // D82
                                         command::legato, // D47
                                         command::araEdit, command::araRender, command::araRemove, // D87
                                         command::addMarkerTrack, command::addMarkerAtPlayhead, command::showMarkerList, // D45

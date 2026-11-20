@@ -8254,15 +8254,17 @@ void Arrangement::editAutomationPoint(const juce::ValueTree& track, const juce::
 int Arrangement::selectedArrangementBlock() const { return timeline == nullptr ? 0 : timeline->blocks.selectedBlock(); }
 int Arrangement::rowAt(int y) const { return timeline == nullptr ? -1 : timeline->rowAt(static_cast<float>(y)); }
 // D81: the call-out a locked gesture shows, at the pointer.
-void Arrangement::showFrozenCallout(juce::Point<int> screen)
+void Arrangement::showFrozenCallout(juce::Point<int> screen) { showRefusal(screen, ProjectSession::frozenMessage); }
+// D81, D82: why a gesture or a command did nothing, at the pointer; the status row repeats it.
+void Arrangement::showRefusal(juce::Point<int> screen, const juce::String& message)
 {
-    auto label = std::make_unique<juce::Label>(juce::String(), ProjectSession::frozenMessage);
+    auto label = std::make_unique<juce::Label>(juce::String(), message);
     label->setFont(style::font());
     label->setColour(juce::Label::textColourId, palette::text);
     label->setJustificationType(juce::Justification::centred);
-    label->setSize(juce::GlyphArrangement::getStringWidthInt(style::font(), ProjectSession::frozenMessage) + 24, 28);
+    label->setSize(juce::GlyphArrangement::getStringWidthInt(style::font(), message) + 24, 28);
     juce::CallOutBox::launchAsynchronously(std::move(label), juce::Rectangle<int>(screen.x, screen.y, 1, 1), nullptr);
-    apply(juce::Result::fail(ProjectSession::frozenMessage));
+    apply(juce::Result::fail(message));
 }
 void Arrangement::apply(const juce::Result& result)
 {
@@ -8485,6 +8487,19 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
             menu.addItem(std::move(item));
         }
         menu.addSeparator();
+        // D82: Bounce in Place… and Bounce in Place Again, a group of their own.
+        for (const auto& [id, label] : { std::pair { int(command::bounceInPlace), juce::String::fromUTF8("Bounce in Place\xe2\x80\xa6") },
+                                         std::pair { int(command::bounceAgain), juce::String("Bounce in Place Again") } })
+        {
+            juce::PopupMenu::Item item(label);
+            item.itemID = id;
+            item.isEnabled = !commandEnabled || commandEnabled(id);
+            // Without the registry (a bare arrangement), the default key: Ctrl+B.
+            if (commandShortcut) item.shortcutKeyDescription = commandShortcut(id);
+            else if (id == command::bounceInPlace) item.shortcutKeyDescription = juce::KeyPress('B', juce::ModifierKeys::ctrlModifier, 0).getTextDescriptionWithIcons();
+            menu.addItem(std::move(item));
+        }
+        menu.addSeparator();
     };
     if (identity.isValid() && session.isAudioPart(identity))
     {
@@ -8676,6 +8691,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     if (action >= command::partGain && action <= command::resetGainCurve && onCommand) { onCommand(action); return; } // D77
     if ((action == command::pluginQuarantine || action == command::pluginReleaseQuarantined) && onCommand) { onCommand(action); return; }
     if ((action == command::splitAtPlayhead || action == command::glueParts) && onCommand) { onCommand(action); return; } // D79
+    if ((action == command::bounceInPlace || action == command::bounceAgain) && onCommand) { onCommand(action); return; } // D82
     if (action >= araPluginAction && action < araPluginAction + 256) // D87: the submenu's plugin rows
     {
         const auto plugins = session.araPlugins();
@@ -8767,6 +8783,10 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
         const bool frozen = session.trackFrozen(identity);
         add(command::toggleFreeze, frozen ? (several ? "Unfreeze Tracks" : "Unfreeze Track") : (several ? "Freeze Tracks" : "Freeze Track"),
             !recording && (frozen || session.freezeRefusal(identity).isEmpty()), frozen);
+        // D82: the selected tracks' parts, whole.
+        const bool bounceable = !recording && session.trackHasParts(identity);
+        add(command::bounceInPlace, juce::String::fromUTF8("Bounce in Place\xe2\x80\xa6"), bounceable);
+        add(command::bounceAgain, "Bounce in Place Again", bounceable && (!commandEnabled || commandEnabled(command::bounceAgain)));
     }
     if (master) add(command::masterMono, "MONO Listening", true, session.masterMono());
     else add(command::trackSolo, "Solo", true, session.trackSoloed(identity));

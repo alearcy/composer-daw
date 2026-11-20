@@ -1286,7 +1286,8 @@ public:
     // outputs reconnect to a channel of the same name and role, else go (outputs to the master) and
     // `missing` names them. One undo step; `created` receives the channels in order.
     juce::Result loadTrackPreset(const juce::ValueTree& preset, int beforeTrackIndex, const juce::String& folder = {},
-                                 juce::StringArray* missing = nullptr, std::vector<juce::ValueTree>* created = nullptr);
+                                 juce::StringArray* missing = nullptr, std::vector<juce::ValueTree>* created = nullptr,
+                                 bool ownStep = true); // false: inside the caller's undo step
     // "Track", "FX", "Bus", "Folder · 5" or "Bus · 2", from the root's attributes (a file's head is enough).
     static juce::String trackPresetCaption(const juce::String& kind, int count);
     juce::File trackLibraryRoot() const;
@@ -1984,6 +1985,33 @@ public:
     // The rate the project plays at (the device's, 48 kHz without one): a render's "project rate".
     double engineSampleRate() const;
     void setLamePath(const juce::String&);
+    // D82 bounce in place. Each target part is rendered by itself (32-bit float stereo, plus the tail) and becomes an
+    // audio part: in place of the source part (Replace: the instrument only is printed) or on a new audio track
+    // directly below, which takes over what is not printed, the source parts muted.
+    enum class BounceSignal { instrument, postInsert, postFader };
+    struct BounceSettings
+    {
+        bool newTrack = true;
+        BounceSignal signal = BounceSignal::postInsert;
+        double tailSeconds = 2.0; // 0–30
+        BounceSignal effectiveSignal() const { return newTrack ? signal : BounceSignal::instrument; }
+        bool operator==(const BounceSettings&) const = default;
+    };
+    struct BounceTarget { juce::ValueTree part, track; juce::String name, trackName; };
+    // What a bounce would do: the given parts, else (with none) every part of the given tracks. `skipped` names the
+    // tracks or parts left out with the reason ("Harp (frozen)"); `refusal` is the call-out when nothing is left.
+    struct BounceSource { std::vector<juce::ValueTree> parts, tracks; };
+    struct BouncePlan { std::vector<BounceTarget> targets; juce::StringArray skipped; juce::String refusal; int tracks = 0; };
+    BouncePlan bouncePlan(const BounceSettings&, const BounceSource&) const;
+    struct BounceProgress { int part = 0, parts = 0; float partProgress = 0, total = 0; juce::String name; bool preparing = false; };
+    // One undo step "Bounce in Place"; cancel or a failure leaves no file and no history. `progress` runs on the
+    // message thread; false cancels.
+    juce::Result bounceInPlace(const BounceSettings&, const BounceSource&, const std::function<bool(const BounceProgress&)>& progress = {},
+                               int* parts = nullptr, int* tracks = nullptr);
+    // The last choices, saved in the document outside the undo history (an optional element).
+    std::optional<BounceSettings> lastBounceSettings() const;
+    void setLastBounceSettings(const BounceSettings&);
+
     // D81 freeze. A frozen track plays one file in place of its parts and of every plugin before its freeze point;
     // those plugins are unloaded and the parts and frozen slots are locked until the track is unfrozen. Fader, pan,
     // sends, the inserts after the freeze point, mute, solo and routing stay live.
@@ -2133,6 +2161,27 @@ private:
     void mergeRegionAutomation(tracktion::Clip& source, tracktion::Clip& target, double delta, double from, double to, juce::UndoManager&);
     // D79: what a glue group plays, from its first start to its last end, rendered into `target`.
     juce::Result renderGlue(const GlueGroup&, const juce::File& target, const std::function<bool(float)>& progress);
+    // D79, D82: the parts of one track rendered by themselves in the live Edit (32-bit float WAV, written pitch,
+    // latency compensated). `plays` names the channel's plugins left on; every other one, mute and solo are out.
+    struct PartsRender
+    {
+        tracktion::AudioTrack* track = nullptr;
+        std::vector<tracktion::Clip*> parts;
+        double from = 0, to = 0;
+        std::function<bool(tracktion::Plugin&)> plays;
+        bool mono = false, liftOuterCrossfades = false;
+        juce::String verb;
+    };
+    juce::Result renderParts(const PartsRender&, const juce::File& target, const std::function<bool(float)>& progress);
+    // D70: a fade an outer edge of a range keeps as a crossfade with a part outside it.
+    struct OuterFade
+    {
+        tracktion::WaveAudioClip* part = nullptr;
+        double seconds = 0, remembered = 0;
+        tracktion::AudioFadeCurve::Type type = tracktion::AudioFadeCurve::linear;
+    };
+    struct OuterFades { OuterFade in, out; };
+    static OuterFades outerCrossfades(const std::vector<tracktion::Clip*>& parts, double from, double to);
     // D80: Tracktion stores a route into a channel as "track N" by position and writes it again only when it saves,
     // so after channels are inserted the stored name can point elsewhere than the route in force. A render that
     // rewrites a channel's output and puts it back would re-read that stale name; this writes every route as it
@@ -2611,6 +2660,8 @@ private:
     // step). adoptCrossfades marks the overlaps a document opens with as summed, as they played before D70.
     void reconcileCrossfades();
     void adoptCrossfades(tracktion::Edit&);
+    // The overlaps of a track's audio parts that have no crossfade yet are remembered as summed (D82 tails).
+    void sumOverlaps(tracktion::AudioTrack&, juce::UndoManager*);
     void describeFades(AudioPartView&, const tracktion::WaveAudioClip&) const;
     // D87.
     void describeAra(AudioPartView&, tracktion::WaveAudioClip&) const;

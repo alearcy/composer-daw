@@ -8289,7 +8289,7 @@ juce::ValueTree ProjectSession::trackPreset(const juce::ValueTree& identity, con
 }
 
 juce::Result ProjectSession::loadTrackPreset(const juce::ValueTree& preset, int beforeTrackIndex, const juce::String& folderID,
-                                             juce::StringArray* missing, std::vector<juce::ValueTree>* created)
+                                             juce::StringArray* missing, std::vector<juce::ValueTree>* created, bool ownStep)
 {
     if (edit == nullptr) return juce::Result::fail("No document is open.");
     if (!preset.hasType(trackPresetType) || !preset.getChildWithName(te::IDs::TRACK).isValid())
@@ -8299,7 +8299,7 @@ juce::Result ProjectSession::loadTrackPreset(const juce::ValueTree& preset, int 
     if (auto result = directions::validateImport(preset, edit->tempoSequence); result.failed()) return result;
     stop();
     auto& history = edit->getUndoManager();
-    history.beginNewTransaction("Load track preset");
+    if (ownStep) history.beginNewTransaction("Load track preset");
     // Channels and racks are remapped together, so a rack instance keeps its rack and an internal route
     // its channel. Folder IDs are Composer's own ("F3"), so folders are renumbered separately below.
     juce::ValueTree work("PRESET");
@@ -8442,7 +8442,7 @@ juce::Result ProjectSession::loadTrackPreset(const juce::ValueTree& preset, int 
     updateMidiInputs();
     updateAudioInputs();
     setActiveTrack(inserted.front()->state);
-    history.beginNewTransaction();
+    if (ownStep) history.beginNewTransaction();
     modified = true;
     if (missing) *missing = lost;
     if (created) for (auto* track : inserted) created->push_back(track->state);

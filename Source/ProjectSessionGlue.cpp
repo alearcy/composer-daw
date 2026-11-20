@@ -28,18 +28,11 @@ double endOf(const te::Clip& clip) { return clip.getPosition().getEnd().inSecond
 using renderSupport::pumpUntil;
 using renderSupport::StateRestore;
 
-// A fade an outer edge of the glued range keeps as a D70 crossfade with a part that is not glued: it stays a fade
-// on the new part instead of going into the file.
-struct EdgeFade
+}
+
+ProjectSession::OuterFades ProjectSession::outerCrossfades(const std::vector<te::Clip*>& parts, double from, double to)
 {
-    te::WaveAudioClip* part = nullptr;
-    double seconds = 0, remembered = 0;
-    te::AudioFadeCurve::Type type = te::AudioFadeCurve::linear;
-};
-struct Edges { EdgeFade in, out; };
-Edges outerCrossfades(const std::vector<te::Clip*>& parts, double from, double to)
-{
-    Edges edges;
+    OuterFades edges;
     for (auto* clip : parts)
         if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip))
         {
@@ -49,7 +42,6 @@ Edges outerCrossfades(const std::vector<te::Clip*>& parts, double from, double t
                 edges.out = { wave, wave->getFadeOut().inSeconds(), static_cast<double>(wave->state[crossfadeOutID]), wave->getFadeOutType() };
         }
     return edges;
-}
 }
 
 std::vector<ProjectSession::GlueGroup> ProjectSession::glueGroups(const std::vector<juce::ValueTree>& identities) const
@@ -109,27 +101,44 @@ juce::Result ProjectSession::renderGlue(const GlueGroup& group, const juce::File
 {
     auto* track = dynamic_cast<te::AudioTrack*>(te::findTrackForState(*edit, group.track));
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
-    juce::Array<te::Clip*> clips;
-    std::vector<te::Clip*> parts;
-    bool allMono = group.kind == GlueKind::audio;
-    double from = std::numeric_limits<double>::max(), to = std::numeric_limits<double>::lowest();
+    PartsRender request;
+    request.track = track;
+    request.verb = "Glue";
+    request.mono = group.kind == GlueKind::audio;
+    request.from = std::numeric_limits<double>::max();
+    request.to = std::numeric_limits<double>::lowest();
     for (const auto& identity : group.parts)
     {
         auto* part = findAnyPart(identity);
         if (part == nullptr) return juce::Result::fail("Part no longer exists.");
-        parts.push_back(part);
+        request.parts.push_back(part);
+        request.from = std::min(request.from, startOf(*part));
+        request.to = std::max(request.to, endOf(*part));
+        if (auto* wave = dynamic_cast<te::WaveAudioClip*>(part); wave != nullptr && request.mono)
+            request.mono = te::AudioFile(*engine, projectPackage::resolve(mediaRoot(), wave->state[te::IDs::source].toString())).getInfo().numChannels == 1;
+    }
+    // Only the Plugin slot plays, and only when MIDI is rendered: inserts, trim, fader, mute stage and sends are off.
+    auto* slot = group.kind == GlueKind::hybrid ? instrumentSlot(track) : nullptr;
+    request.plays = [slot](te::Plugin& plugin) { return &plugin == slot; };
+    request.liftOuterCrossfades = true; // D70: a crossfade with a part outside the glue stays a fade on the new part
+    return renderParts(request, target, progress);
+}
+
+// What the given parts of one track play from `from` to `to`, by themselves, through the plugins `plays` keeps on.
+juce::Result ProjectSession::renderParts(const PartsRender& request, const juce::File& target, const std::function<bool(float)>& progress)
+{
+    auto* track = request.track;
+    const auto& parts = request.parts;
+    const auto from = request.from, to = request.to;
+    const auto trackName = track->getName();
+    juce::Array<te::Clip*> clips;
+    for (auto* part : parts)
+    {
         clips.add(part);
-        from = std::min(from, startOf(*part));
-        to = std::max(to, endOf(*part));
         // D76: a take host never plays; its comp's segments do.
         if (audioTakes::isHost(part->state))
             for (auto* other : track->getClips())
                 if (other->state[audioTakes::segmentOfID].toString() == part->itemID.toString()) clips.add(other);
-        if (auto* wave = dynamic_cast<te::WaveAudioClip*>(part); wave != nullptr && allMono)
-        {
-            const auto info = te::AudioFile(*engine, projectPackage::resolve(mediaRoot(), wave->state[te::IDs::source].toString())).getInfo();
-            allMono = info.numChannels == 1;
-        }
     }
     if (!(to > from)) return juce::Result::fail("Nothing to render.");
 
@@ -168,7 +177,7 @@ juce::Result ProjectSession::renderGlue(const GlueGroup& group, const juce::File
         {
             written.reset();
             settleTransposition();
-            return juce::Result::fail(stopped ? juce::String("Glue cancelled.") : "Could not prepare " + group.trackName + " at its written pitch.");
+            return juce::Result::fail(stopped ? request.verb + " cancelled." : "Could not prepare " + trackName + " at its written pitch.");
         }
     }
 
@@ -177,11 +186,9 @@ juce::Result ProjectSession::renderGlue(const GlueGroup& group, const juce::File
         const AraGraphRelease release(*this); // no playback graph while the channel is changed for the render
         settleTrackOutputs(); // the output is rewritten and put back below
         StateRestore restore;
-        // Only the Plugin slot plays, and only when MIDI is rendered: inserts, trim, fader, mute stage and sends are
-        // off. Tracktion leaves a plugin that is off out of a render.
-        auto* slot = group.kind == GlueKind::hybrid ? instrumentSlot(track) : nullptr;
+        // Tracktion leaves a plugin that is off out of a render.
         for (auto* plugin : track->pluginList)
-            if (plugin != slot && plugin->isEnabled()) restore.set(plugin->state, te::IDs::enabled, false);
+            if (plugin->isEnabled() && !(request.plays && request.plays(*plugin))) restore.set(plugin->state, te::IDs::enabled, false);
         // The channel as heard by itself: not muted, not silenced by a solo elsewhere, straight to the device (a
         // bus or folder output would leave it out of a one-track render).
         restore.set(track->state, te::IDs::mute, false);
@@ -190,9 +197,12 @@ juce::Result ProjectSession::renderGlue(const GlueGroup& group, const juce::File
         restore.set(track->state.getChildWithName(te::IDs::OUTPUTDEVICES).getChildWithName(te::IDs::DEVICE), te::IDs::name,
                     te::DeviceManager::getDefaultAudioOutDeviceName(false));
         // D70: a crossfade with a part outside the glue stays a fade on the new part, so the file starts at full level.
-        const auto edges = outerCrossfades(parts, from, to);
-        if (edges.in.part) restore.set(edges.in.part->state, te::IDs::fadeIn, 0.0);
-        if (edges.out.part) restore.set(edges.out.part->state, te::IDs::fadeOut, 0.0);
+        if (request.liftOuterCrossfades)
+        {
+            const auto edges = outerCrossfades(parts, from, to);
+            if (edges.in.part) restore.set(edges.in.part->state, te::IDs::fadeIn, 0.0);
+            if (edges.out.part) restore.set(edges.out.part->state, te::IDs::fadeOut, 0.0);
+        }
         edit->dispatchPendingUpdatesSynchronously();
 
         te::Renderer::Parameters parameters(*edit);
@@ -204,8 +214,8 @@ juce::Result ProjectSession::renderGlue(const GlueGroup& group, const juce::File
         const auto rate = engine->getDeviceManager().getSampleRate();
         parameters.sampleRateForAudio = rate > 0 ? rate : 48000.0;
         parameters.bitDepth = 32; // float: a sum of parts may pass full scale
-        parameters.mustRenderInMono = allMono;
-        parameters.canRenderInMono = allMono;
+        parameters.mustRenderInMono = request.mono;
+        parameters.canRenderInMono = request.mono;
         parameters.usePlugins = true;
         parameters.useMasterPlugins = false;
         parameters.checkNodesForAudio = false; // silent parts glue to a silent file
@@ -224,9 +234,9 @@ juce::Result ProjectSession::renderGlue(const GlueGroup& group, const juce::File
             return finished.load();
         }, 1800.0);
         render.reset();
-        if (cancelled) result = juce::Result::fail("Glue cancelled.");
+        if (cancelled) result = juce::Result::fail(request.verb + " cancelled.");
         else if (!inTime || !succeeded || !target.existsAsFile())
-            result = juce::Result::fail("Could not render " + group.trackName + (error.isNotEmpty() ? ": " + error : juce::String(".")));
+            result = juce::Result::fail("Could not render " + trackName + (error.isNotEmpty() ? ": " + error : juce::String(".")));
     }
     edit->dispatchPendingUpdatesSynchronously();
     if (written)

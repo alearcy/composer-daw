@@ -27,7 +27,7 @@ A spec in `Specs/` that this list does not link is done.
 **8 Audio** — needs its own `UI/` pass before implementation
 
 **9 Render and resources**
-- D82 — Bounce in place: overwrite the part or a new track
+- [D82 — Bounce in place: overwrite the part or a new track](Specs/D82-Bounce-In-Place.md)
 - D83 — Disable a track so its instruments unload and load on enable
 - E04 — Probe: shared plugin instances across documents
 - D84 — Virtual rack shared across projects

@@ -3,6 +3,7 @@
 #include "AraEditorPanel.h"
 #include "GlueRenderBar.h"
 #include "RenderDialog.h"
+#include "BounceDialog.h"
 #include "RenderStatusView.h"
 #include "AudioEditorPanel.h"
 #include "AraKeyMonitor.h"
@@ -80,6 +81,7 @@ private:
     friend struct GlueUIChecks; // D79
     friend struct RenderUIChecks; // D80
     friend struct FreezeUIChecks; // D81
+    friend struct BounceUIChecks; // D82
     // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
     enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, chords, text, racks };
     CommandContext commandContext() const;
@@ -123,6 +125,14 @@ private:
     void toggleFreeze(const juce::ValueTree& clicked = {});
     std::vector<juce::ValueTree> freezeTargets(const juce::ValueTree& clicked = {}) const;
     void pollFreezes();
+    // D82: what a bounce acts on (the selected parts; from a track's menu, or with no part selected, the selected
+    // tracks whole), the dialog, the bounce again with the last choices, and the bounce behind the render card.
+    ProjectSession::BounceSource bounceSource() const;
+    bool bounceHasSource() const;
+    void openBounceDialog();
+    void bounceAgain();
+    void runBounce(const ProjectSession::BounceSettings&, const ProjectSession::BounceSource&);
+    BounceDialog* bounceDialogContent() const;
     void afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then);
     juce::PopupMenu mixerSectionsMenu() const;
     void updateTransport();
@@ -372,6 +382,7 @@ private:
     std::unique_ptr<style::NoticeBox> glueQuestion; // D79: MIDI with audio becomes audio
     // D80: the Render window, the overwrite question and the card shown while a render runs and after it.
     std::unique_ptr<juce::DocumentWindow> renderWindow;
+    std::unique_ptr<juce::DocumentWindow> bounceWindow; // D82
     std::unique_ptr<style::NoticeBox> renderQuestion;
     std::unique_ptr<style::NoticeBox> freezeNotice; // D81: the out-of-date question or the missing-file notice
     std::unique_ptr<RenderStatusView> renderStatus;

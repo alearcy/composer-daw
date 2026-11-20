@@ -298,6 +298,7 @@ Mockup (approved 2026-11-19): https://claude.ai/artifact/RsZTGfnWfnPs2H6nKv9uKE.
   proportion (never the sweep bar), the percentage in `secondary`, a "Cancel  Esc" text button and, right-aligned in
   `secondary`, "Cancel deletes the file; nothing in the project changed."
 - Part menu (both kinds) and Edit menu: Split at Playhead and Glue Parts, with live bindings, greyed when unavailable.
+- Part menu (both kinds) and Edit menu: Bounce in Place… and Bounce in Place Again (D82), a group after them. See [bounce](bounce.md).
 - Real-component snapshots: `snapshots/glue-stroke.png` (board 1), `snapshots/glue-question.png` (board 2), `snapshots/glue-tool-row.png`.
 
 ## Rules
