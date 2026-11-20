@@ -100,6 +100,8 @@ void require(bool condition, const char* message)
 #include "GainCurveUIChecks.h"
 #include "AraUIChecks.h"
 #include "GlueUIChecks.h"
+#include "RenderUIChecks.h"
+#include "FreezeUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
 
@@ -157,6 +159,18 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--stretch")
         {
             composer::StretchChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--render-ui")
+        {
+            composer::RenderUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--freeze-ui")
+        {
+            composer::FreezeUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }

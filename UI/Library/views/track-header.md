@@ -86,3 +86,9 @@ opens the creation menu at the pointer (New MIDI Track, New Audio Track, separat
 New Bus Track, New Folder (groups the selection), separator, Add Multiple Tracks…), each a registry
 command with its live binding. The mixer bank's empty space takes the same three gestures; the
 FX/bus dock takes none.
+
+## Freeze (D81)
+The [freeze button](../components/freeze-button.md) has its own column between monitor and M on every list that holds
+a part track (`HeaderSlot::freeze`, kept with M and S as the header narrows); routing, folder and master rows leave
+it empty and the master's MONO spans it. A frozen track's arm and monitor are disabled. The context menu's Play and
+Record section carries Freeze Track / Unfreeze Track (ticked while frozen). Snapshot `snapshots/freeze-headers.png`.

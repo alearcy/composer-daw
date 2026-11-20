@@ -129,6 +129,12 @@ void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colo
             // D65 Capture MIDI: a back chevron and a record dot; neither the full Record dot nor the Loop cycle.
             p.startNewSubPath(7.5f, 4); p.lineTo(2.5f, 10); p.lineTo(7.5f, 16);
             solid.addEllipse(8.5f, 5, 10, 10); break;
+        // D81: a snowflake, three crossing arms with a tick at the top and the bottom: a frozen track.
+        case Icon::freeze:
+            p.startNewSubPath(10, 2); p.lineTo(10, 18);
+            p.startNewSubPath(3.1f, 6); p.lineTo(16.9f, 14); p.startNewSubPath(16.9f, 6); p.lineTo(3.1f, 14);
+            p.startNewSubPath(7.8f, 3.4f); p.lineTo(10, 5.4f); p.lineTo(12.2f, 3.4f);
+            p.startNewSubPath(7.8f, 16.6f); p.lineTo(10, 14.6f); p.lineTo(12.2f, 16.6f); break;
         case Icon::warning:
             // D88: a triangle with its mark: a quarantined plugin.
             p.addTriangle(10, 2.5f, 18.5f, 17.5f, 1.5f, 17.5f);
@@ -783,6 +789,37 @@ void MuteSoloButton::paintButton(juce::Graphics& g, bool over, bool down)
     if (showsFocusRing(*this, true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
 }
 
+FreezeButton::FreezeButton() : juce::Button("Freeze")
+{
+    setColour(juce::TextButton::buttonOnColourId, colours::accent);
+    setTooltip("Freeze track");
+}
+void FreezeButton::setStale(bool value)
+{
+    if (stale == value) return;
+    stale = value;
+    repaint();
+}
+void FreezeButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    getLookAndFeel().drawButtonBackground(g, *this, colours::field, over, down);
+    const auto body = controlBody(getLocalBounds(), ControlDepth::raised);
+    const auto side = static_cast<float>(juce::jmin(13, body.getHeight() - 2, body.getWidth() - 2));
+    drawIcon(g, Icon::freeze, body.toFloat().withSizeKeepingCentre(side, side),
+             getToggleState() ? foregroundFor(colours::accent) : (isEnabled() ? colours::text : colours::disabled));
+    if (stale)
+    {
+        // As the track state button's badge: an 8-px bold mark on a panel knock-out, lower right.
+        const auto mark = getLocalBounds().removeFromBottom(9).removeFromRight(7);
+        g.setColour(colours::panel);
+        g.fillRect(mark);
+        g.setColour(colours::danger);
+        g.setFont(font(8.0f).boldened());
+        g.drawText("!", mark, juce::Justification::centred, false);
+    }
+    if (showsFocusRing(*this, true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
+}
+
 juce::Label* LookAndFeel::createSliderTextBox(juce::Slider& slider)
 {
     auto* label = juce::LookAndFeel_V4::createSliderTextBox(slider);
@@ -932,8 +969,11 @@ NoticeBox::NoticeBox(NoticeContent content, std::function<void()> onSecondary, s
     primary.setButtonText(notice.primary);
     primary.setColour(juce::TextButton::buttonColourId, colours::peacock);
     primary.onClick = [this] { const auto run = runPrimary; const auto done = dismiss; if (run) run(); if (done) done(); };
-    for (auto* button : { &secondary, &primary }) { button->setWantsKeyboardFocus(false); addAndMakeVisible(*button); }
+    cancelling.setButtonText(notice.cancel);
+    cancelling.onClick = [this] { const auto done = dismiss; if (done) done(); };
+    for (auto* button : { &cancelling, &secondary, &primary }) { button->setWantsKeyboardFocus(false); addAndMakeVisible(*button); }
     secondary.setVisible(notice.secondary.isNotEmpty()); // D106: a notice with nothing to choose has one button
+    cancelling.setVisible(notice.cancel.isNotEmpty());
 }
 juce::Rectangle<int> NoticeBox::box() const
 {
@@ -950,6 +990,8 @@ void NoticeBox::resized()
     primary.setBounds(buttons.removeFromRight(widthOf(primary)));
     buttons.removeFromRight(8);
     secondary.setBounds(buttons.removeFromRight(widthOf(secondary)));
+    buttons.removeFromRight(8);
+    cancelling.setBounds(buttons.removeFromRight(widthOf(cancelling)));
 }
 void NoticeBox::paint(juce::Graphics& g)
 {
@@ -1706,6 +1748,7 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
     struct Column { HeaderSlot slot; int width; bool present; int needs; };
     const std::array<Column, static_cast<size_t>(HeaderSlot::count)> order {{
         { HeaderSlot::solo, pitch, true, 0 }, { HeaderSlot::mute, pitch, true, 0 },
+        { HeaderSlot::freeze, pitch, columns.arm, 0 }, // D81: beside M and S, on lists that hold a part track
         { HeaderSlot::monitor, pitch, columns.arm, 0 }, { HeaderSlot::arm, pitch, columns.arm, 0 },
         { HeaderSlot::mode, 58, columns.mode, 300 }, { HeaderSlot::automation, 32, columns.automation, 300 },
         { HeaderSlot::takes, 30, columns.takes, 360 }, { HeaderSlot::macros, 30, columns.macros, 400 },
@@ -1740,7 +1783,8 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
         switch (kind)
         {
             case HeaderRowKind::track:   return true;
-            case HeaderRowKind::routing: return s != HeaderSlot::arm && s != HeaderSlot::monitor && s != HeaderSlot::notes && s != HeaderSlot::takes;
+            case HeaderRowKind::routing: return s != HeaderSlot::arm && s != HeaderSlot::monitor && s != HeaderSlot::notes && s != HeaderSlot::takes
+                                                && s != HeaderSlot::freeze;
             case HeaderRowKind::folder:  return s == HeaderSlot::mute || s == HeaderSlot::solo || s == HeaderSlot::automation;
             case HeaderRowKind::master:  return s == HeaderSlot::mute || s == HeaderSlot::mode || s == HeaderSlot::automation;
         }
@@ -1754,10 +1798,12 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
     }
     if (kind == HeaderRowKind::master)
     {
-        // MONO spans the arm and monitor columns (or sits beside M when the list has no arm column).
+        // MONO spans the arm, monitor and freeze columns (or sits beside M when the list has no arm column).
         const auto mute = r.slot(HeaderSlot::mute);
         const auto monitorX = x[static_cast<size_t>(HeaderSlot::monitor)], armX = x[static_cast<size_t>(HeaderSlot::arm)];
-        const int right = (columns.arm && monitorX >= 0) ? monitorX + pitch : mute.getX() - gap;
+        // D81: the freeze column sits between monitor and M and is empty on the master, so MONO reaches M.
+        const int right = mute.getX() - gap;
+        juce::ignoreUnused(monitorX);
         const int left = (columns.arm && armX >= 0) ? armX : right - 44;
         r.mono = juce::Rectangle<int>(left, y, right - left, targetHeight).getIntersection(row);
         r.nameRight = juce::jmin(r.nameRight, r.mono.getX() - 4);

@@ -989,6 +989,7 @@ struct ChromeChecks
                                          0, // D98: the Open Recent submenu
                                          command::save, command::saveAs, command::closeDocument, // D99
                                          command::importAudio, command::relinkMissingAudio, // D05
+                                         command::renderDialog, command::renderAgain, command::cancelRender, // D80
                                          command::importMidi, command::exportMidi,
                                          0 }; // D75: the Project Stretch Mode submenu
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.
@@ -1089,7 +1090,7 @@ struct ChromeChecks
             auto* panel = main.settingsWindow ? dynamic_cast<SettingsPanel*>(main.settingsWindow->getContentComponent()) : nullptr;
             require(panel != nullptr && panel->category() == MainComponent::settingsEditing && panel->page() != nullptr,
                     "D96: Settings opens on the requested category with its page");
-            require(panel->visibleCategories() == juce::StringArray { "Audio", "MIDI", "Plugins", "Editing", "Automation", "Keyboard shortcuts", "Startup", "General" },
+            require(panel->visibleCategories() == juce::StringArray { "Audio", "MIDI", "Plugins", "Editing", "Automation", "Keyboard shortcuts", "Startup", "General", "Render" },
                     "D96: every category is listed without a query");
             panel->setSearch("follow playhead");
             require(panel->matches() == juce::StringArray { "General/Follow playhead" }, "D99: Follow playhead is found in General");

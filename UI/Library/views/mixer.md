@@ -45,3 +45,7 @@ on master) and ◆, output, and the name box tinted by the track or role colour 
 - Fader caps of routing channels take their role colour.
 - The Sections menu stays open while toggling (`ToggleMenuItem` rows, UI10.6): click, Return or
   Space toggles a section and the strips relayout at once; each toggle is a registry command.
+
+## Freeze (D81)
+Strips of tracks that hold parts show the [freeze button](../components/freeze-button.md) in the M / S row, the three
+in thirds (freeze, M, S); other strips keep M and S in halves. A frozen strip's arm and monitor are disabled.

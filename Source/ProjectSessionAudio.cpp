@@ -78,6 +78,7 @@ void ProjectSession::adoptMediaRoot(const juce::File& previousRoot)
     for (auto* track : channelTracks(*edit))
         for (auto* item : track->getClips())
             if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item)) wave->sourceMediaChanged();
+    if (!frozenTracks().empty()) edit->restartPlayback(); // D81: frozen files are read from the new root
     if (previousRoot == untitledMedia) forgetUntitledMedia();
 }
 void ProjectSession::forgetUntitledMedia()
@@ -250,6 +251,7 @@ juce::Result ProjectSession::importAudio(const juce::Array<juce::File>& files, c
     {
         auto* target = resolveTrack(track);
         if (!target) return juce::Result::fail("Track no longer exists.");
+        if (trackFrozen(track)) return juce::Result::fail(frozenMessage); // D81
         if (!trackRole::acceptsClips(trackRole::read(target->state)))
             return juce::Result::fail(refusalFor(trackRole::read(target->state)));
     }

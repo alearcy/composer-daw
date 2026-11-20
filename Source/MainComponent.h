@@ -2,6 +2,8 @@
 #include "Arrangement.h"
 #include "AraEditorPanel.h"
 #include "GlueRenderBar.h"
+#include "RenderDialog.h"
+#include "RenderStatusView.h"
 #include "AudioEditorPanel.h"
 #include "AraKeyMonitor.h"
 #include "MidiFunctionsDrawer.h"
@@ -76,6 +78,8 @@ private:
     friend struct TrackKindChecks;
     friend struct SidechainChecks;
     friend struct GlueUIChecks; // D79
+    friend struct RenderUIChecks; // D80
+    friend struct FreezeUIChecks; // D81
     // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
     enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, chords, text, racks };
     CommandContext commandContext() const;
@@ -106,6 +110,19 @@ private:
     bool renderAraParts(const std::vector<juce::ValueTree>& parts);
     // D79: glue per track; MIDI with audio asks first; a render shows its status row and can be cancelled.
     void glueParts(const std::vector<juce::ValueTree>& parts);
+    // D80: the Render dialog (File > Render…), Render Again and the render itself.
+    void openRenderDialog();
+    void renderAgain();
+    void runRender(const renderExport::Settings&, std::optional<bool> keepBoth = std::nullopt);
+    RenderDialog* renderDialogContent() const;
+    // D81: freeze (a frozen track is frozen again) with the progress card, unfreeze, the header and mixer button's
+    // toggle (the clicked track, or every selected track when it is one of them), and the polled notices: a frozen
+    // track that went out of date asks once; a frozen file missing on open is reported once.
+    void freezeTracks(const std::vector<juce::ValueTree>&);
+    void unfreezeTracks(const std::vector<juce::ValueTree>&);
+    void toggleFreeze(const juce::ValueTree& clicked = {});
+    std::vector<juce::ValueTree> freezeTargets(const juce::ValueTree& clicked = {}) const;
+    void pollFreezes();
     void afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then);
     juce::PopupMenu mixerSectionsMenu() const;
     void updateTransport();
@@ -173,7 +190,7 @@ private:
     void midiDocument(bool exporting);
     void showAudioSettings();
     // D96: the one Settings window, on a category; the legacy settings commands open their page.
-    enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup, settingsGeneral };
+    enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup, settingsGeneral, settingsRender };
     void showSettings(int category = -1);
     std::unique_ptr<AudioSettingsPanel> makeAudioSettingsPanel();
     AudioSettingsPanel* audioSettingsPanel() const;
@@ -353,6 +370,12 @@ private:
     std::unique_ptr<style::NoticeBox> araQuestion;
     std::unique_ptr<juce::Component> araRenderView; // shown while Render ARA to Audio runs
     std::unique_ptr<style::NoticeBox> glueQuestion; // D79: MIDI with audio becomes audio
+    // D80: the Render window, the overwrite question and the card shown while a render runs and after it.
+    std::unique_ptr<juce::DocumentWindow> renderWindow;
+    std::unique_ptr<style::NoticeBox> renderQuestion;
+    std::unique_ptr<style::NoticeBox> freezeNotice; // D81: the out-of-date question or the missing-file notice
+    std::unique_ptr<RenderStatusView> renderStatus;
+    bool rendering = false;
     bool glueRendering = false;
     void runGlue(const std::vector<juce::ValueTree>& parts);
     // The plugin's native view takes the keyboard: the transport keys are picked up before it (macOS).

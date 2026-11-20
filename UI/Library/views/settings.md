@@ -32,3 +32,13 @@ segmented control wins because the library gives up to four exclusive choices to
 Below Chord gestures, **Anti-click fades** is a [checkbox](../components/checkbox.md) labelled "On" with its
 11-px caption; it runs the Anti-click Fades command (its tooltip shows the live binding). Snapshot:
 `snapshots/settings-anti-click.png`.
+
+## Render page (D80)
+A **Render** category with one row, **MP3 encoder (LAME)**: a native text field for the executable's path (empty
+looks in /opt/homebrew/bin, /usr/local/bin and /usr/bin), committed on Return or focus loss, and an 11-px caption
+that reports the encoder in use or "No LAME encoder found: MP3 is unavailable." An application setting, never in
+the document.
+
+## Freeze tail (D81)
+The Render category's second row, **Freeze tail**: a [value slider](../components/fader.md#value-slider), 0–30 s in
+0.1 s steps, default 2.0 s, with its caption. An application setting; it applies to the next freeze.

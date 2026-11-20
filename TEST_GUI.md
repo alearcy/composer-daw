@@ -13,6 +13,36 @@
 9. **Sotto un transpose** (es. +3 dalla battuta 1): incollare parti audio, e una parte MIDI con una audio. **Ascolto**: dopo la colla suonano alla stessa altezza di prima (+3 una volta sola, non +6). Poi spostare o togliere il transpose: la parte incollata lo segue.
 10. Rifiuti nella riga di stato, senza cambiare nulla: durante la registrazione, file mancante, parte in ARA, traccia ibrida senza strumento o con strumento in quarantena.
 
+## Freeze (D81)
+
+1. Su una traccia con parti (MIDI con strumento, audio o ibrida) il pulsante con il fiocco sta tra monitor e M, uguale a M e S. Bus, FX, cartelle e master non lo hanno. Su una traccia vuota è grigio e il tooltip dice perché.
+2. Click sul fiocco: compare il riquadro "Freezing 1 of 1" (Esc o File › Cancel Render annulla). Alla fine il fiocco è acceso (verde, glifo scuro), le parti sono attenuate, arm e monitor sono grigi. La traccia suona come prima: fader, pan, mandate, mute e solo funzionano.
+3. Con più tracce selezionate il click su una di esse le congela tutte, una riga per traccia nel riquadro; un solo Annulla le scongela tutte.
+4. Click su una parte congelata: non si seleziona e compare "Track is frozen. Unfreeze to edit.". Doppio click, trascinamento, forbici e gomma non fanno nulla.
+5. Channel strip, INSERTS: la riga "FREEZE POINT" sta dopo l'ultimo insert; trascinarla tra gli insert (la barra verde mostra dove cade), anche subito sotto Plugin. Con la traccia congelata gli slot sopra il punto sono piatti con "· frozen" e non si aprono; quelli sotto restano attivi; la linea diventa continua e non si sposta.
+6. Mixer: lo stesso pulsante nella riga di M e S.
+7. Monitor attività: dopo il freeze di una traccia con una libreria campionata la memoria dell'app scende; dopo Unfreeze risale e lo strumento ha lo stesso suono e le stesse impostazioni.
+8. Cambiare il tempo (o la trasposizione globale, o gli accordi seguiti dalla traccia): al rilascio compare "… no longer matches the project" con Later, Unfreeze, Refreeze now. Later lascia un "!" rosso sul pulsante; Commands › Refreeze Stale Tracks lo rifà. Annullare la modifica toglie il "!".
+9. Salvare, chiudere, riaprire: la traccia è ancora congelata e i suoi plugin non vengono caricati (apertura più rapida). File › Render con una traccia congelata non ricarica nulla.
+10. Chiudere il progetto, cancellare il file in `<progetto>.composer/Frozen/`, riaprire: avviso "1 frozen track was unfrozen" e la traccia suona di nuovo dal vivo.
+11. Settings › Render › Freeze tail: slider 0–30 s; vale dal prossimo freeze (code di riverbero non tagliate).
+
+## Render (D80)
+
+1. **File › Render…** (⌥⌘R) apre la finestra "Render — <progetto>" con le impostazioni dell'ultimo render (o il primo preset). A sinistra le sorgenti: Master mix, tracce, bus, FX e cartelle con il triangolo; una traccia muta è grigia con la M rossa e parte senza spunta. **Selected tracks** spunta le tracce selezionate nell'arrangiamento, **None** toglie le stem.
+2. Range: Project, Loop, Selection (con parti selezionate), Markers (con marker di range; i marker a punto non contano). Il pulsante non disponibile è grigio e il tooltip spiega perché; la didascalia mostra i tempi o i nomi dei cue. Il bottone in basso dice "Render N files" e cambia con sorgenti e range.
+3. Formato: WAV, AIFF, FLAC, MP3 (grigio senza LAME; il percorso si imposta in Settings › Render). FLAC non permette 32-bit float. Dither attivo solo a 16 e 24 bit. Normalise: Peak con target e True peak, LUFS con target e ceiling, "One gain for all stems". Numeri sempre con slider (doppio click sul valore per scriverlo).
+4. Nome: il campo accetta token; i pulsanti `$project`… li inseriscono al cursore; sotto l'anteprima dei primi file. **Choose…** cambia cartella (di default `Renders/` accanto al progetto).
+5. **Save** salva un preset con nome (stesso nome = sostituisce); il menu Preset lo riapplica. Salvare e riaprire il progetto: preset e ultime impostazioni restano.
+6. **Render**: la finestra si chiude, compare il riquadro "Rendering N of M" con barra totale, file fatti (✓), quello in corso con la sua barra e quelli in attesa. **Esc** o Cancel: i file finiti restano, quello parziale sparisce, la riga di stato dice "Render cancelled · N files finished.". Durante il render l'unico comando attivo è **File › Cancel Render**.
+7. Fine: riepilogo con numero di file, durata, dimensione, formato e avvisi (picchi sopra 0 dBFS). **Reveal in Finder** apre la cartella (anche da solo se l'opzione è attiva). Con "Import as new tracks" (un solo range) i file arrivano come nuove tracce audio all'inizio del range; un Annulla le toglie.
+8. **File › Render Again** rifà l'ultimo render senza finestra. Se i file esistono chiede una volta: Cancel, Keep both (aggiunge " 2"), Replace all.
+9. **Ascolto**: il Master mix suona come la riproduzione, senza Monitor FX anche se attivo. Le stem di traccia sono il solo canale (insert, fader, pan, automazione), senza mandate e senza master; la stem di un bus contiene le tracce che ci arrivano; la stem di una cartella somma i suoi canali. Una traccia muta spuntata a mano esce lo stesso; il solo non cambia nulla.
+10. **Import in un'altra DAW o NLE**: le stem di un range hanno tutte la stessa lunghezza (range più coda) e partono allo stesso istante; allineate a zero devono coincidere con il mix (con master neutro e senza insert sul master).
+11. Real time: stessa durata del brano, non si sente; i file sono uguali a quelli offline.
+12. MP3: al posto della profondità compaiono 128 · 192 · 256 · 320 kb/s. Dopo l'ultimo file il riquadro mostra "Finishing N of M" invece di restare fermo al 100 %.
+13. Cliccare il pulsante S di una traccia (e toglierlo), poi Render; durante il render e sul riepilogo premere Return o Spazio: nessuna traccia va in solo, Return chiude il riepilogo.
+
 ## ARA con Melodyne (D87)
 
 Prima volta soltanto: Settings › Plugins, togliere Melodyne dall'elenco e rifare la scansione VST3 (la scansione fatta prima di D87 non registra l'estensione ARA; finché non si rifà, "Edit with ARA Plugin" resta grigio).

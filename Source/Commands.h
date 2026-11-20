@@ -195,7 +195,12 @@ enum ID
     // D78 revision: the piano roll's Transpose row.
     toggleRollTransposeRow,
     // D79: the arrangement's Glue tool and Glue Parts on the selection.
-    arrangementGlue, glueParts
+    arrangementGlue, glueParts,
+    // D80: the Render dialog, Render Again with the last settings, and Cancel Render while one runs.
+    renderDialog, renderAgain, cancelRender,
+    // D81: freeze and unfreeze the selected tracks, the button's toggle, every out-of-date freeze again, and the
+    // selected track's freeze point one insert earlier or later.
+    freezeTrack, unfreezeTrack, toggleFreeze, refreezeStale, freezePointEarlier, freezePointLater
 };
 }
 
@@ -229,6 +234,8 @@ public:
     // D97 revision: while it returns true every command is unavailable (a session is loading behind the
     // loading screen); menus grey out and keys do nothing.
     std::function<bool()> suspended;
+    // D80: a command that stays available while the others are suspended (Cancel Render during a render).
+    std::function<bool(int)> runsWhileSuspended;
     std::function<void(juce::String)> onError;
     // D102: runs before every command (a pending MIDI function preview ends unless the command keeps it).
     std::function<void(int)> onBeforePerform;

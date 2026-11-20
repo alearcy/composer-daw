@@ -18,6 +18,7 @@
 #include "TrackHeight.h"
 #include "TrackRouting.h"
 #include "TrackFolders.h"
+#include "RenderExport.h"
 #include "MonitorFx.h"
 #include "ArticulationDirections.h"
 #include "RetrospectiveCapture.h"
@@ -34,6 +35,7 @@
 #include <set>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <array>
 #include <atomic>
 
@@ -1936,6 +1938,82 @@ public:
     // One undo step "Glue". While a group renders, `progress` (0…1 over all renders) runs on the message thread;
     // returning false cancels: the files go and nothing in the project changes.
     juce::Result glueParts(const std::vector<juce::ValueTree>& parts, const std::function<bool(float)>& progress = {});
+    // D80 render: the master mix and stems (tracks, buses, FX returns, visual folders) of one or more ranges, as
+    // the edit plays minus Monitor FX, which never reaches an offline graph. Stems are pre-master: each is its
+    // channel's output on its own, sends and the master excluded. Mute is respected and solo ignored; a muted
+    // source chosen explicitly renders as if unmuted.
+    struct RenderSource
+    {
+        enum class Kind { track, bus, fx, folder };
+        juce::String id, name, parent; // parent: the enclosing visual folder's id, if any
+        Kind kind = Kind::track;
+        int depth = 0, index = 0;      // index: the channel's number (1-based), 0 for a folder
+        bool muted = false;
+        juce::Colour colour;
+        int members = 0;               // a folder's or bus's channels
+    };
+    // In arrangement order, each folder before its members; the master is the mix and is not listed.
+    std::vector<RenderSource> renderSources() const;
+    struct RenderRange { juce::String name; double start = 0, end = 0; }; // seconds
+    // Empty when the kind has nothing to render (no selection, no range markers, an empty project).
+    std::vector<RenderRange> renderRanges(renderExport::RangeKind) const;
+    struct RenderFile
+    {
+        juce::String range, source, sourceId; // sourceId empty: the mix
+        int index = 0;
+        double start = 0, end = 0; // the range, seconds; the file also holds the tail
+        juce::File file;
+    };
+    juce::File renderFolder(const renderExport::Settings&) const;
+    // Every file the settings make, range by range, mix first. keepBoth gives a name that exists a " 2" suffix.
+    std::vector<RenderFile> renderPlan(const renderExport::Settings&, bool keepBoth = false) const;
+    // finishing: the file is being measured or encoded (after every file of its range rendered).
+    struct RenderProgress { int file = 0, files = 0; float fileProgress = 0, total = 0; juce::String name; bool preparing = false, finishing = false; };
+    struct RenderOutcome { std::vector<RenderFile> files; juce::StringArray warnings; double seconds = 0; juce::int64 bytes = 0; };
+    // Renders the plan. `progress` runs on the message thread; false cancels: finished files stay, the partial
+    // one is deleted. No undo step, and the document's modified state is kept.
+    juce::Result render(const renderExport::Settings&, const std::vector<RenderFile>& plan, const juce::File& lame,
+                        const std::function<bool(const RenderProgress&)>& progress, RenderOutcome& outcome);
+    // Named presets and the last settings, saved in the document (an optional element older files lack).
+    std::vector<std::pair<juce::String, renderExport::Settings>> renderPresets() const;
+    juce::Result saveRenderPreset(const juce::String& name, const renderExport::Settings&);
+    std::optional<renderExport::Settings> lastRenderSettings() const;
+    void setLastRenderSettings(const renderExport::Settings&);
+    // Settings › Audio: the LAME executable MP3 renders use; empty looks in the usual places.
+    juce::String lamePath() const;
+    // The rate the project plays at (the device's, 48 kHz without one): a render's "project rate".
+    double engineSampleRate() const;
+    void setLamePath(const juce::String&);
+    // D81 freeze. A frozen track plays one file in place of its parts and of every plugin before its freeze point;
+    // those plugins are unloaded and the parts and frozen slots are locked until the track is unfrozen. Fader, pan,
+    // sends, the inserts after the freeze point, mute, solo and routing stay live.
+    static constexpr const char* frozenMessage = "Track is frozen. Unfreeze to edit.";
+    struct FreezeProgress { int track = 0, tracks = 0; float trackProgress = 0, total = 0; juce::String name; bool preparing = false; };
+    struct MissingFreeze { juce::String track, file; };
+    bool trackFrozen(const juce::ValueTree& track) const;
+    bool partFrozen(const juce::ValueTree& part) const;
+    // Why the track cannot be frozen (no parts, a routing channel, a plugin feeding other channels…), or empty.
+    juce::String freezeRefusal(const juce::ValueTree& track) const;
+    // The file no longer matches what the track would play (tempo, the transposition or chords it follows, parts).
+    bool freezeStale(const juce::ValueTree& track) const;
+    juce::String freezeStaleCause(const std::vector<juce::ValueTree>& tracks) const;
+    std::vector<juce::ValueTree> frozenTracks(bool staleOnly = false) const;
+    // Polled: the frozen tracks that went out of date since they were last reported, each change reported once.
+    std::vector<juce::ValueTree> takeNewlyStaleFreezes();
+    // The number of inserts before the freeze point (0: only the Plugin slot freezes; all of them by default).
+    int freezePoint(const juce::ValueTree& track) const;
+    juce::Result setFreezePoint(const juce::ValueTree& track, int insertsFrozen);
+    // A slot of a frozen track that the file replaces (-1: the Plugin slot).
+    bool insertFrozen(const juce::ValueTree& track, int slot) const;
+    // Freezes every track that can be frozen (a frozen one is frozen again), one undo step for all. `progress`
+    // runs on the message thread; false cancels: the tracks already rendered are frozen, the current one is not.
+    juce::Result freezeTracks(const std::vector<juce::ValueTree>&, const std::function<bool(const FreezeProgress&)>& progress = {}, int* frozen = nullptr);
+    juce::Result unfreezeTracks(const std::vector<juce::ValueTree>&);
+    double freezeTailSeconds() const; // Settings › Render, 0–30 s
+    void setFreezeTailSeconds(double);
+    // Frozen tracks whose file was not found when the document opened (or an undo step came back): they were
+    // unfrozen. Reported once.
+    std::vector<MissingFreeze> takeMissingFreezes();
     bool undo();
     bool redo();
     bool canUndo() const;
@@ -2055,6 +2133,24 @@ private:
     void mergeRegionAutomation(tracktion::Clip& source, tracktion::Clip& target, double delta, double from, double to, juce::UndoManager&);
     // D79: what a glue group plays, from its first start to its last end, rendered into `target`.
     juce::Result renderGlue(const GlueGroup&, const juce::File& target, const std::function<bool(float)>& progress);
+    // D80: Tracktion stores a route into a channel as "track N" by position and writes it again only when it saves,
+    // so after channels are inserted the stored name can point elsewhere than the route in force. A render that
+    // rewrites a channel's output and puts it back would re-read that stale name; this writes every route as it
+    // resolves now (no undo; the route itself does not change).
+    void settleTrackOutputs();
+    // D81: `boundary` is the list index of the first live plugin.
+    juce::Result renderFreeze(tracktion::AudioTrack&, int boundary, const juce::File& target, const std::function<bool(float)>& progress);
+    void applyFreeze(tracktion::AudioTrack&, const juce::String& reference, int boundary, juce::UndoManager*);
+    void thawTrack(tracktion::AudioTrack&, juce::UndoManager*);
+    juce::String freezeStamp(tracktion::AudioTrack&) const;
+    // Frozen tracks without their file play live again; with removeOrphans, files no track names are deleted.
+    void reconcileFreezes(bool removeOrphans);
+    mutable std::unordered_map<std::uint64_t, std::pair<std::uint64_t, juce::String>> freezeStamps; // track id: generation, stamp
+    std::unordered_map<std::uint64_t, juce::String> freezeAsked;
+    std::vector<MissingFreeze> missingFreezes;
+    std::unordered_set<std::uint64_t> freezeUnloaded; // the hosted plugins a freeze unloaded
+    // D80: Tracktion's hidden master volume stage at 0 dB and centred; true when it had to change.
+    bool neutraliseEngineMaster();
     void reconnectRegionAutomation();
     // Inside setAutomationEdits: the curve setters join its transaction.
     bool automationBatch = false;

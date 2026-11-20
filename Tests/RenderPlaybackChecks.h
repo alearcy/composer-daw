@@ -1,0 +1,350 @@
+#pragma once
+// D80: render, mixdown and stems. Three tone tracks (one through a bus) are rendered as the mix and as stems; the
+// stems are pre-master, so with a neutral master the top-level stems sum to the mix. Mute is respected, solo is
+// ignored, a muted source chosen explicitly still renders. Ranges, the tail, formats, normalisation, dither,
+// presets, names and cancelling are checked on the files. Included after GluePlaybackChecks.h (residualDb) and the
+// tone, import and part helpers it reuses.
+#include "RenderExport.h"
+
+namespace
+{
+namespace rx = composer::renderExport;
+
+juce::AudioBuffer<float> readAudio(const juce::File& file, double* rate = nullptr, int* bits = nullptr)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    check(reader != nullptr, ("D80 a readable file: " + file.getFileName()).toRawUTF8());
+    juce::AudioBuffer<float> audio(static_cast<int>(reader->numChannels), static_cast<int>(reader->lengthInSamples));
+    reader->read(&audio, 0, audio.getNumSamples(), 0, true, true);
+    if (rate) *rate = reader->sampleRate;
+    if (bits) *bits = static_cast<int>(reader->bitsPerSample);
+    return audio;
+}
+
+juce::AudioBuffer<float> sumOf(const std::vector<juce::AudioBuffer<float>>& parts)
+{
+    juce::AudioBuffer<float> sum(2, parts.front().getNumSamples());
+    sum.clear();
+    for (const auto& p : parts)
+        for (int c = 0; c < 2; ++c) sum.addFrom(c, 0, p, c, 0, std::min(p.getNumSamples(), sum.getNumSamples()));
+    return sum;
+}
+
+const composer::ProjectSession::RenderFile* fileFor(const std::vector<composer::ProjectSession::RenderFile>& files, const juce::String& source,
+                                                    const juce::String& range = {})
+{
+    for (const auto& f : files) if (f.source == source && (range.isEmpty() || f.range == range)) return &f;
+    return nullptr;
+}
+
+void checkRenderModel()
+{
+    rx::Tokens tokens { "Night/Crossing", "1M1: Opening", "Violins I", 3, juce::Time(2026, 10, 19, 9, 5) };
+    check(rx::expand("$project - $range - $source #$index $date $time", tokens) == "Night_Crossing - 1M1_ Opening - Violins I _3 2026-11-19 09-05",
+          ("D80 pattern tokens and illegal characters: " + rx::expand("$project - $range - $source #$index $date $time", tokens)).toRawUTF8());
+    check(rx::expand("   ", tokens) == "Render", "D80 an empty name falls back");
+    rx::Settings s;
+    s.sources = { "1001", "folder:abc" };
+    s.range = rx::RangeKind::markers;
+    s.format = rx::Format::flac;
+    s.bitDepth = 16;
+    s.normalise = rx::Normalise::lufs;
+    s.lufsTarget = -16;
+    s.pattern = "$source";
+    check(rx::Settings::fromTree(s.toTree("P")) == s, "D80 settings round-trip");
+    s.mp3Kbps = 192;
+    check(rx::Settings::fromTree(s.toTree("P")).mp3Kbps == 192, "D80 an MP3 rate round-trips");
+    auto odd = s.toTree("P");
+    odd.setProperty("kbps", 200, nullptr);
+    check(rx::Settings::fromTree(odd).mp3Kbps == 256, "D80 a stored rate between the choices takes the next one up");
+    check(!rx::bitDepthAllowed(rx::Format::flac, 32) && rx::bitDepthAllowed(rx::Format::wav, 32), "D80 FLAC has no float");
+    check(rx::ditherApplies(rx::Format::wav, 16) && !rx::ditherApplies(rx::Format::wav, 32) && !rx::ditherApplies(rx::Format::mp3, 16), "D80 dither rules");
+
+    // Gains: per file each reaches the target; common keeps the balance, the mix the reference, under the ceiling.
+    rx::Settings peak;
+    peak.normalise = rx::Normalise::peak;
+    peak.peakTarget = -1;
+    peak.commonGain = false;
+    const std::vector<rx::Measure> set { { -6, -5.5f, -20 }, { -12, -11.5f, -26 } };
+    auto gains = rx::gainsFor(peak, set, -1);
+    check(std::abs(gains[0] - 5) < 1.0e-6 && std::abs(gains[1] - 11) < 1.0e-6, "D80 peak per file");
+    peak.commonGain = true;
+    gains = rx::gainsFor(peak, set, -1);
+    check(std::abs(gains[0] - 5) < 1.0e-6 && gains[1] == gains[0], "D80 peak common: the loudest reaches the target");
+    rx::Settings lufs;
+    lufs.normalise = rx::Normalise::lufs;
+    lufs.lufsTarget = -23;
+    lufs.ceiling = -1;
+    gains = rx::gainsFor(lufs, set, 1);
+    check(std::abs(gains[0] - 3) < 1.0e-6 && gains[1] == gains[0], "D80 LUFS common: the reference reaches the target");
+    lufs.lufsTarget = -10;
+    gains = rx::gainsFor(lufs, set, 1);
+    check(std::abs(gains[0] - 4.5) < 1.0e-6, "D80 LUFS common: the true-peak ceiling holds the gain back");
+    std::cout << "D80 render model PASS\n";
+}
+
+void checkDither(const juce::File& folder)
+{
+    // A silent float file: dither adds noise at 16 and 24 bits only, and only when asked.
+    const auto silent = folder.getChildFile("silent.wav");
+    {
+        juce::AudioBuffer<float> audio(2, 4800);
+        audio.clear();
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream(silent.createOutputStream().release());
+        auto writer = format.createWriterFor(stream, juce::AudioFormatWriterOptions().withSampleRate(48000).withNumChannels(2)
+            .withBitsPerSample(32).withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        check(writer != nullptr && writer->writeFromAudioSampleBuffer(audio, 0, audio.getNumSamples()), "D80 silent file");
+    }
+    const auto loudest = [](const juce::AudioBuffer<float>& a) { return a.getMagnitude(0, a.getNumSamples()); };
+    rx::Settings s;
+    s.bitDepth = 16;
+    s.dither = true;
+    const auto out = folder.getChildFile("dither.wav");
+    check(rx::finish(silent, out, s, 0, {}, 1).wasOk(), "D80 finish 16-bit with dither");
+    int bits = 0;
+    auto audio = readAudio(out, nullptr, &bits);
+    check(bits == 16 && loudest(audio) > 0 && loudest(audio) <= 2.0f / 32768.0f + 1.0e-6f, "D80 TPDF dither of at most one step either way");
+    s.dither = false;
+    check(rx::finish(silent, out, s, 0, {}, 1).wasOk() && loudest(readAudio(out)) == 0, "D80 no dither when off");
+    s.dither = true;
+    s.bitDepth = 32;
+    check(rx::finish(silent, out, s, 0, {}, 1).wasOk() && loudest(readAudio(out)) == 0, "D80 never dither float");
+    std::cout << "D80 dither PASS\n";
+}
+}
+
+void checkRenderPlayback()
+{
+    checkRenderModel();
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("D80Render-" + juce::Uuid().toString());
+    folder.createDirectory();
+    checkDither(folder);
+    const double rate = 48000;
+    composer::ProjectSession session(folder.getChildFile("Settings"));
+    const auto addTone = [&](const juce::String& name, double hertz, float level) {
+        check(session.addAudioTrack().wasOk(), "D80 an audio track");
+        const auto track = session.selectedTrackIdentity();
+        check(session.importAudio({ writeToneWave(folder.getChildFile(name + ".wav"), rate, 3.0, hertz, level) }, track, 0).wasOk(), "D80 import a tone");
+        finishImport(session);
+        return track;
+    };
+    const auto a = addTone("A", 440, 0.2f), b = addTone("B", 660, 0.15f), c = addTone("C", 880, 0.1f);
+    check(session.routeToNewBus({ c }).wasOk(), "D80 C feeds a bus");
+    juce::String bus;
+    for (const auto& s : session.renderSources()) if (s.kind == composer::ProjectSession::RenderSource::Kind::bus) bus = s.id;
+    check(bus.isNotEmpty(), "D80 the bus is a source");
+    const auto idOf = [&](const juce::ValueTree& t) { for (const auto& s : session.renderSources()) if (s.name == session.trackName(t)) return s.id; return juce::String(); };
+    const auto idA = idOf(a), idB = idOf(b), idC = idOf(c);
+    check(idA.isNotEmpty() && idB.isNotEmpty() && idC.isNotEmpty(), "D80 every track is a source");
+    for (const auto& s : session.renderSources()) check(s.name != composer::ProjectSession::masterTrackName, "D80 the master is the mix, not a source");
+
+    const auto out = folder.getChildFile("Renders");
+    rx::Settings settings;
+    settings.mix = true;
+    settings.sources = { idA, idB, idC, bus };
+    settings.range = rx::RangeKind::project;
+    settings.tailSeconds = 0.5;
+    settings.sampleRate = rate;
+    settings.bitDepth = 32;
+    settings.folder = out.getFullPathName();
+    settings.pattern = "$range - $source";
+    const auto run = [&](const rx::Settings& s, composer::ProjectSession::RenderOutcome& outcome) {
+        return session.render(s, session.renderPlan(s), rx::lameExecutable({}), {}, outcome);
+    };
+    // Tracktion's own master volume stage (not a composer control) is held at 0 dB: the stems sum to the mix as it plays.
+    check(std::abs(te::Engine::getEngines()[0]->getActiveEdits().getEdits()[0]->getMasterVolumePlugin()->getVolumeDb()) < 1.0e-4f,
+          "D80 Tracktion's master volume stage is at 0 dB");
+    // The routes are stored by position: channels inserted before the render (the bus) must not move them.
+    const auto routes = [] {
+        juce::StringArray list;
+        for (auto* t : te::getAudioTracks(*te::Engine::getEngines()[0]->getActiveEdits().getEdits()[0]))
+            list.add(t->getName() + ">" + (t->getOutput().getDestinationTrack() ? t->getOutput().getDestinationTrack()->getName() : t->getOutput().getOutputName()));
+        return list;
+    };
+    const auto routesBefore = routes();
+    const bool cleanBefore = !session.isModified();
+    composer::ProjectSession::RenderOutcome outcome;
+    auto result = run(settings, outcome);
+    check(result.wasOk(), ("D80 render the mix and four stems: " + result.getErrorMessage()).toRawUTF8());
+    check(routes() == routesBefore, ("D80 every route is as before the render: " + routes().joinIntoString(", ")).toRawUTF8());
+    check(outcome.files.size() == 5, "D80 five files");
+    check(session.isModified() == !cleanBefore, "D80 a render leaves the document's modified state");
+    const auto project = session.renderRanges(rx::RangeKind::project);
+    check(project.size() == 1, "D80 the project range");
+    const auto expected = static_cast<int>(std::llround((project[0].end - project[0].start + 0.5) * rate));
+    std::map<juce::String, juce::AudioBuffer<float>> audio;
+    for (const auto& f : outcome.files)
+    {
+        double fileRate = 0;
+        audio[f.source] = readAudio(f.file, &fileRate);
+        check(fileRate == rate && audio[f.source].getNumChannels() == 2, "D80 stereo at the chosen rate");
+        check(std::abs(audio[f.source].getNumSamples() - expected) <= 1,
+              ("D80 every file is the range plus the tail: " + juce::String(audio[f.source].getNumSamples()) + " vs " + juce::String(expected)).toRawUTF8());
+    }
+    const auto& mix = audio["Mix"];
+    const auto nameA = session.trackName(a), nameB = session.trackName(b), nameC = session.trackName(c);
+    const auto busName = fileFor(outcome.files, "Mix") ? [&] { for (const auto& s : session.renderSources()) if (s.id == bus) return s.name; return juce::String(); }() : juce::String();
+    const auto total = mix.getNumSamples();
+    const auto tone = [&](const juce::AudioBuffer<float>& x, double hz) {
+        double re = 0, im = 0; const int n = std::min(x.getNumSamples(), static_cast<int>(rate * 2));
+        for (int i = 0; i < n; ++i) { const auto ph = juce::MathConstants<double>::twoPi * hz * i / rate; re += x.getSample(0, i) * std::cos(ph); im += x.getSample(0, i) * std::sin(ph); }
+        return juce::String(2.0 * std::sqrt(re * re + im * im) / n, 3);
+    };
+    const auto mag = [&](const juce::String& n) { return "[" + tone(audio[n], 440) + "/" + tone(audio[n], 660) + "/" + tone(audio[n], 880) + "]"; };
+    check(residualDb(mix, sumOf({ audio[nameA], audio[nameB], audio[busName] }), 0, total) < -90,
+          ("D80 the top-level stems sum to the mix (tones at 440/660/880 Hz): mix " + mag("Mix") + " A " + mag(nameA) + " B " + mag(nameB)
+           + " bus " + mag(busName) + " C " + mag(nameC)).toRawUTF8());
+    check(residualDb(audio[busName], audio[nameC], 0, total) < -90, "D80 the track stem through a bus is its channel alone");
+    check(audio[nameA].getMagnitude(0, 0, total) > 0.19f && audio[nameA].getMagnitude(0, 0, total) < 0.21f, "D80 a stem at its level");
+
+    // Mute is respected in the mix, solo is ignored; a muted source chosen explicitly still renders.
+    check(session.setTrackState({ b }, false, true).wasOk() && session.trackMuted(b), "D80 mute B");
+    check(session.setTrackState({ a }, true, true).wasOk() && session.trackSoloed(a), "D80 solo A");
+    auto muted = settings;
+    muted.sources = { idB };
+    result = run(muted, outcome);
+    check(result.wasOk() && outcome.files.size() == 2, "D80 render with a mute and a solo");
+    const auto mixMuted = readAudio(fileFor(outcome.files, "Mix")->file), stemB = readAudio(fileFor(outcome.files, nameB)->file);
+    check(residualDb(mixMuted, sumOf({ audio[nameA], audio[busName] }), 0, total) < -90, "D80 the mix leaves the muted track out and ignores solo");
+    check(residualDb(stemB, audio[nameB], 0, total) < -90, "D80 a muted track chosen explicitly renders as if unmuted");
+    check(session.trackMuted(b) && session.trackSoloed(a), "D80 mute and solo are back after the render");
+    check(session.setTrackState({ b }, false, false).wasOk() && session.setTrackState({ a }, true, false).wasOk(), "D80 unmute and unsolo");
+
+    // Real time renders the same files as offline.
+    auto realTime = settings;
+    realTime.sources = { idA };
+    realTime.realTime = true;
+    realTime.pattern = "rt $source";
+    result = run(realTime, outcome);
+    check(result.wasOk() && outcome.files.size() == 2, "D80 real-time render");
+    check(residualDb(readAudio(fileFor(outcome.files, "Mix")->file), mix, 0, total) < -90, "D80 real time equals offline");
+
+    // Ranges: the loop locators, the selection and one set per range marker.
+    check(session.setLocators(composer::locator::Kind::loop, composer::locator::Range { 1.0, 3.0 }).wasOk(), "D80 loop locators");
+    auto loop = settings;
+    loop.range = rx::RangeKind::loop;
+    loop.sources = {};
+    loop.tailSeconds = 0;
+    result = run(loop, outcome);
+    const auto loopRange = session.renderRanges(rx::RangeKind::loop);
+    check(result.wasOk() && outcome.files.size() == 1 && loopRange.size() == 1, ("D80 loop render: " + result.getErrorMessage() + " files " + juce::String(static_cast<int>(outcome.files.size())) + " ranges " + juce::String(static_cast<int>(loopRange.size()))).toRawUTF8());
+    const auto loopAudio = readAudio(outcome.files[0].file);
+    check(std::abs(loopAudio.getNumSamples() - std::llround((loopRange[0].end - loopRange[0].start) * rate)) <= 1, "D80 the loop's length, no tail");
+    const auto offset = static_cast<int>(std::llround(loopRange[0].start * rate));
+    double worst = 0;
+    for (int i = 0; i < loopAudio.getNumSamples() - 1; ++i) worst = std::max(worst, static_cast<double>(std::abs(loopAudio.getSample(0, i) - mix.getSample(0, offset + i))));
+    check(worst < 1.0e-5, "D80 the loop file starts at the loop start");
+    check(session.selectParts({ onlyAudioPart(session, 0), onlyAudioPart(session, 1) }), "D80 select two parts");
+    const auto selection = session.renderRanges(rx::RangeKind::selection);
+    check(selection.size() == 1 && std::abs(selection[0].start) < 1.0e-6 && std::abs(selection[0].end - 3.0) < 1.0e-3,
+          ("D80 the selection range spans the selected parts: " + juce::String(selection.size() ? selection[0].start : -1) + " " + juce::String(selection.size() ? selection[0].end : -1) + " vs " + juce::String(project[0].end)).toRawUTF8());
+    check(session.renderRanges(rx::RangeKind::markers).empty(), "D80 no range markers yet");
+    juce::String lane;
+    check(session.addMarkerLane("Cues", &lane).wasOk() && session.addMarker(lane, 0, 2, true).wasOk() && session.addMarker(lane, 2, 4, true).wasOk()
+          && session.addMarker(lane, 1, 1, false).wasOk(), "D80 two range markers and a point marker");
+    auto cues = settings;
+    cues.range = rx::RangeKind::markers;
+    cues.sources = { idA };
+    cues.pattern = "$range - $source";
+    const auto cuePlan = session.renderPlan(cues);
+    check(cuePlan.size() == 4 && cuePlan[0].range != cuePlan[2].range, "D80 one file set per range marker, point markers ignored");
+    result = run(cues, outcome);
+    check(result.wasOk() && outcome.files.size() == 4, "D80 marker render");
+
+    // Formats, bit depths and rates (headers and lengths).
+    auto format = settings;
+    format.sources = {};
+    format.tailSeconds = 0;
+    format.range = rx::RangeKind::loop;
+    for (const auto& [kind, bits, fileRate] : std::vector<std::tuple<rx::Format, int, double>> {
+             { rx::Format::wav, 16, 44100 }, { rx::Format::wav, 24, 48000 }, { rx::Format::aiff, 24, 96000 }, { rx::Format::flac, 16, 48000 } })
+    {
+        format.format = kind;
+        format.bitDepth = bits;
+        format.sampleRate = fileRate;
+        format.pattern = rx::formatName(kind) + " " + juce::String(bits) + " " + juce::String(fileRate);
+        result = run(format, outcome);
+        check(result.wasOk() && outcome.files.size() == 1, ("D80 render " + format.pattern).toRawUTF8());
+        double readRate = 0;
+        int readBits = 0;
+        const auto file = readAudio(outcome.files[0].file, &readRate, &readBits);
+        check(outcome.files[0].file.hasFileExtension(rx::extension(kind)) && readRate == fileRate && readBits == bits
+              && std::abs(file.getNumSamples() - std::llround((loopRange[0].end - loopRange[0].start) * fileRate)) <= 2,
+              ("D80 header and length of " + format.pattern).toRawUTF8());
+    }
+    if (rx::lameExecutable({}).existsAsFile())
+    {
+        format.format = rx::Format::mp3;
+        format.pattern = "mp3";
+        result = run(format, outcome);
+        check(result.wasOk() && outcome.files.size() == 1 && outcome.files[0].file.getSize() > 1000, "D80 MP3 through LAME");
+        const auto at320 = outcome.files[0].file.getSize();
+        format.mp3Kbps = 128;
+        format.pattern = "mp3 128";
+        result = run(format, outcome);
+        check(result.wasOk() && outcome.files.size() == 1 && outcome.files[0].file.getSize() < at320 * 0.6, "D80 MP3 at 128 kb/s is smaller than at 320");
+        std::cout << "D80 MP3 PASS\n";
+    }
+    else std::cout << "D80 MP3 skipped: no LAME executable\n";
+
+    // Normalisation: peak per file, LUFS with a common gain (the mix the reference), true peak.
+    const auto measured = [](const juce::File& f) { return rx::measure(f); };
+    auto norm = settings;
+    norm.sources = { idA, idB };
+    norm.normalise = rx::Normalise::peak;
+    norm.peakTarget = -3;
+    norm.commonGain = false;
+    norm.pattern = "peak $source";
+    result = run(norm, outcome);
+    check(result.wasOk() && outcome.files.size() == 3, "D80 peak render");
+    for (const auto& f : outcome.files)
+        check(std::abs(measured(f.file).samplePeakDb + 3) < 0.1, ("D80 peak per file at -3 dBFS: " + f.source).toRawUTF8());
+    norm.normalise = rx::Normalise::lufs;
+    norm.lufsTarget = -23;
+    norm.ceiling = -1;
+    norm.commonGain = true;
+    norm.pattern = "lufs $source";
+    result = run(norm, outcome);
+    check(result.wasOk(), "D80 LUFS render");
+    const auto mixLufs = measured(fileFor(outcome.files, "Mix")->file);
+    check(std::abs(mixLufs.integratedLufs + 23) < 0.1, ("D80 the mix at -23 LUFS: " + juce::String(mixLufs.integratedLufs)).toRawUTF8());
+    const auto aLufs = measured(fileFor(outcome.files, nameA)->file), bLufs = measured(fileFor(outcome.files, nameB)->file);
+    check(std::abs((aLufs.integratedLufs - bLufs.integratedLufs) - 20.0f * std::log10(0.2f / 0.15f)) < 0.3, "D80 a common gain keeps the stems in balance");
+    norm.commonGain = false;
+    norm.pattern = "lufs each $source";
+    result = run(norm, outcome);
+    for (const auto& f : outcome.files)
+        check(std::abs(measured(f.file).integratedLufs + 23) < 0.1, ("D80 LUFS per file: " + f.source).toRawUTF8());
+
+    // Keep both and names that exist.
+    const auto again = session.renderPlan(settings, true);
+    check(again[0].file.getFileNameWithoutExtension().endsWith(" 2"), "D80 keep both adds a number");
+
+    // Cancel: the partial file goes and nothing is finished.
+    auto cancelled = settings;
+    cancelled.pattern = "cancelled $source";
+    int calls = 0;
+    result = session.render(cancelled, session.renderPlan(cancelled), {}, [&](const auto& p) { return p.preparing || ++calls < 2; }, outcome);
+    check(result.failed() && outcome.files.empty(), "D80 a cancelled render fails with nothing finished");
+    for (const auto& f : session.renderPlan(cancelled)) check(!f.file.exists(), "D80 a cancelled render leaves no file");
+
+    // Presets and the last settings round-trip through save and reopen.
+    check(session.saveRenderPreset("Film stems", settings).wasOk() && session.saveRenderPreset("Film stems", norm).wasOk()
+          && session.saveRenderPreset("Mix only", loop).wasOk(), "D80 save presets (the same name replaces)");
+    session.setLastRenderSettings(cues);
+    const auto document = folder.getChildFile("Render.composer");
+    check(session.save(document).wasOk() && session.open(document).wasOk(), "D80 save and reopen");
+    const auto presets = session.renderPresets();
+    check(presets.size() == 2 && presets[0].first == "Film stems" && presets[0].second == norm && presets[1].second == loop, "D80 presets reopen");
+    check(session.lastRenderSettings() && *session.lastRenderSettings() == cues, "D80 the last settings reopen");
+    // A document saved with Tracktion's master stage at -3 dB (every one before D80) opens at 0 dB and clean.
+    te::Engine::getEngines()[0]->getActiveEdits().getEdits()[0]->getMasterVolumePlugin()->setVolumeDb(-3.0f);
+    check(session.save(document).wasOk() && session.open(document).wasOk(), "D80 reopen a -3 dB document");
+    check(std::abs(te::Engine::getEngines()[0]->getActiveEdits().getEdits()[0]->getMasterVolumePlugin()->getVolumeDb()) < 1.0e-4f && !session.isModified(),
+          "D80 an older document's master stage opens at 0 dB, the document clean");
+    folder.deleteRecursively();
+    std::cout << "D80 render PASS\n";
+}

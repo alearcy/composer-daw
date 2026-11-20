@@ -303,6 +303,7 @@ private:
     void showPartMenu(const juce::ValueTree&, const juce::ValueTree& track, double start, juce::Point<int>);
     void performPartAction(int action, const juce::ValueTree&, const juce::ValueTree& track, double start);
     void apply(const juce::Result&);
+    void showFrozenCallout(juce::Point<int> screen); // D81
     // Asks Split / Keep whole when notes cross a cut, then cuts in one transaction.
     void cutParts(std::vector<juce::ValueTree> parts, std::vector<double> beats);
     using Fit = ProjectSession::ArrangementFit;

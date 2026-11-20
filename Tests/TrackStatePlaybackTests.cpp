@@ -699,3 +699,5 @@ void checkTrackStatePlayback()
 #include "AudioProcessPlaybackChecks.h"
 #include "GainCurvePlaybackChecks.h"
 #include "GluePlaybackChecks.h"
+#include "RenderPlaybackChecks.h"
+#include "FreezePlaybackChecks.h"

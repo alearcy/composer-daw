@@ -50,3 +50,5 @@ the platform's resize cursors, 24 points drawn at 2× (`stretchCursorImage`, 48 
   and `TrackStateButton` still do; UI10.3 moves them into the set).
 - Don't use emoji or text characters as glyphs, except the documented ▾ ▸ ✕ ~ ◆ marks in chips and
   menus.
+
+`freeze` (D81): a snowflake, three crossing arms with a tick at the top and the bottom; in the freeze button and the freeze point row.

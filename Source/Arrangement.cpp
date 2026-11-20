@@ -219,7 +219,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             modeChip.onClick = [this] { if (timeline.owner.onAutomationModeMenu) timeline.owner.onAutomationModeMenu(target, modeChip); };
             meter.setTitle("Track level");
             meter.setTooltip("Post-fader level. Click to clear the clip indicator.");
-            for (auto* button : std::initializer_list<juce::Button*> {&mute, &solo, &arm, &monitor, &notes, &input, &output, &fx, &mono})
+            for (auto* button : std::initializer_list<juce::Button*> {&mute, &solo, &freeze, &arm, &monitor, &notes, &input, &output, &fx, &mono})
             {
                 addAndMakeVisible(button);
                 button->setWantsKeyboardFocus(true);
@@ -227,6 +227,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
             // Hybrid tracks keep input/output/instrument slots. FX returns and buses
             // expose their sends, audio-effect inserts and bus destination instead.
+            // D81: the clicked track, or every selected track when it is one of them.
+            freeze.onClick = [this] { run(command::toggleFreeze); };
             arm.onClick = [this] { run(command::trackArm); };
             // D100: one monitor button per track: MIDI monitoring on a MIDI track, audio monitoring on an audio track.
             monitor.onClick = [this] { run(audio() ? command::trackAudioMonitor : command::monitor); };
@@ -273,6 +275,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             place(solo, style::HeaderSlot::solo, !masterRow);
             mono.setVisible(masterRow && !layout.mono.isEmpty());
             mono.setBounds(layout.mono);
+            place(freeze, style::HeaderSlot::freeze, hybrid());
             place(arm, style::HeaderSlot::arm, hybrid());
             place(monitor, style::HeaderSlot::monitor, hybrid());
             place(notes, style::HeaderSlot::notes, midi());
@@ -324,7 +327,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             else monitorState = showMonitorState(monitor, s, target);
             // A routing row (bus, FX return) never arms or monitors; set once, so an unchanged row repaints nothing.
             const bool clips = masterRow || midi() || audio();
-            arm.setEnabled(clips && !s.isRecording()); monitor.setEnabled(clips && !s.isRecording()); input.setEnabled(!s.isRecording());
+            // D81: a frozen track neither arms nor monitors.
+            const bool frozen = s.trackFrozen(target);
+            arm.setEnabled(clips && !s.isRecording() && !frozen); monitor.setEnabled(clips && !s.isRecording() && !frozen); input.setEnabled(!s.isRecording());
             const auto hint = [&](juce::Button& b, int id, juce::String text)
             {
                 b.setTitle(name + ": " + text);
@@ -367,6 +372,16 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             hint(solo, command::trackSolo, s.trackSoloed(target) ? "Solo on" : "Solo off");
             mute.setDescription("Toggle Track Mute. Hold and sweep the M column to apply the same state.");
             solo.setDescription("Toggle Track Solo. Solo is additive. Hold and sweep the S column to apply the same state.");
+            if (hybrid())
+            {
+                const bool stale = frozen && s.freezeStale(target);
+                const auto refusal = frozen ? juce::String() : s.freezeRefusal(target);
+                freeze.setToggleState(frozen, juce::dontSendNotification);
+                freeze.setStale(stale);
+                freeze.setEnabled(frozen || refusal.isEmpty());
+                hint(freeze, command::toggleFreeze, stale ? "Freeze is out of date" : frozen ? "Unfreeze track" : refusal.isEmpty() ? "Freeze track" : refusal);
+                freeze.setDescription("Freeze or unfreeze the track. A frozen track plays one audio file and its plugins before the freeze point are unloaded.");
+            }
             hint(arm, command::trackArm, recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
             hint(monitor, audio() ? command::trackAudioMonitor : command::monitor, monitorState);
             notes.setToggleState(s.inlineEditing(target), juce::dontSendNotification);
@@ -432,6 +447,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         juce::TextButton macrosToggle, automationToggle, takesToggle;
         AutomationModeChip modeChip;
         StateButton mute {*this, false}, solo {*this, true};
+        style::FreezeButton freeze; // D81
         style::TrackStateButton arm { style::TrackStateButton::Kind::record }, monitor { style::TrackStateButton::Kind::monitor },
             notes { style::TrackStateButton::Kind::notes };
         RouteButton input {"In"}, output {"Out"}, fx {"FX 1"};
@@ -2875,7 +2891,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             if (!bounds(part).intersects(area.toFloat()) && !(trimmingPart.isValid() && part.identity == trimmingPart)) continue;
             // Parts inherit their track's colour, including parts created, recorded, imported,
             // duplicated, pasted or moved onto the track; the default is the palette's first colour.
-            const auto colour = trackColourAt(part.track);
+            // D81: a frozen track's parts are attenuated towards the canvas: locked, their audio is the frozen file.
+            const auto colour = owner.session.partFrozen(part.identity) ? trackColourAt(part.track).interpolatedWith(palette::canvas, 0.58f)
+                                                                        : trackColourAt(part.track);
             if (trimmingPart.isValid() && part.identity == trimmingPart)
             {
                 // D05: the left trim's preview; the audio being cut away shows at 22 % on the canvas.
@@ -3521,6 +3539,15 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         laneKeyboardTarget = false;
         const bool inHeader = e.position.x < owner.viewport.getViewPositionX() + labelWidth;
         const int popupRow = rowAt(e.position.y);
+        // D81: a click on a frozen part selects its track and says why nothing else happens.
+        if (!inHeader && e.position.y >= bodyTop())
+            if (const auto locked = frozenPartAt(e.position))
+            {
+                owner.session.selectTrack(locked->track);
+                owner.showFrozenCallout(e.getScreenPosition());
+                if (owner.onChanged) owner.onChanged();
+                return;
+            }
         // D61: the lane's own menu, on its band.
         if (e.mods.isPopupMenu() && popupRow >= 0 && rows[static_cast<size_t>(popupRow)].automationLane() && !inHeader)
         {
@@ -5163,11 +5190,20 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         }
         return {};
     }
+    // D81: the part under the pointer for every gesture. A frozen track's parts are locked, so they are not found
+    // here; frozenPartAt finds them for the click that says so.
     std::optional<PartInfo> partAt(juce::Point<float> position) const
     {
         const auto parts = owner.session.parts();
         for (auto it = parts.rbegin(); it != parts.rend(); ++it)
-            if (bounds(*it).contains(position)) return *it;
+            if (bounds(*it).contains(position)) return owner.session.partFrozen(it->identity) ? std::nullopt : std::optional<PartInfo>(*it);
+        return {};
+    }
+    std::optional<PartInfo> frozenPartAt(juce::Point<float> position) const
+    {
+        const auto parts = owner.session.parts();
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+            if (bounds(*it).contains(position) && owner.session.partFrozen(it->identity)) return *it;
         return {};
     }
     bool isEraseTarget(const juce::ValueTree& identity) const
@@ -8217,6 +8253,17 @@ void Arrangement::editAutomationPoint(const juce::ValueTree& track, const juce::
 }
 int Arrangement::selectedArrangementBlock() const { return timeline == nullptr ? 0 : timeline->blocks.selectedBlock(); }
 int Arrangement::rowAt(int y) const { return timeline == nullptr ? -1 : timeline->rowAt(static_cast<float>(y)); }
+// D81: the call-out a locked gesture shows, at the pointer.
+void Arrangement::showFrozenCallout(juce::Point<int> screen)
+{
+    auto label = std::make_unique<juce::Label>(juce::String(), ProjectSession::frozenMessage);
+    label->setFont(style::font());
+    label->setColour(juce::Label::textColourId, palette::text);
+    label->setJustificationType(juce::Justification::centred);
+    label->setSize(juce::GlyphArrangement::getStringWidthInt(style::font(), ProjectSession::frozenMessage) + 24, 28);
+    juce::CallOutBox::launchAsynchronously(std::move(label), juce::Rectangle<int>(screen.x, screen.y, 1, 1), nullptr);
+    apply(juce::Result::fail(ProjectSession::frozenMessage));
+}
 void Arrangement::apply(const juce::Result& result)
 {
     if (result.failed()) { if (onError) onError(result.getErrorMessage()); }
@@ -8714,6 +8761,13 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
 
     menu.addSectionHeader("Play and Record");
     add(command::trackMute, "Mute", true, session.trackMuted(identity));
+    // D81: on tracks that hold parts.
+    if (hybrid)
+    {
+        const bool frozen = session.trackFrozen(identity);
+        add(command::toggleFreeze, frozen ? (several ? "Unfreeze Tracks" : "Unfreeze Track") : (several ? "Freeze Tracks" : "Freeze Track"),
+            !recording && (frozen || session.freezeRefusal(identity).isEmpty()), frozen);
+    }
     if (master) add(command::masterMono, "MONO Listening", true, session.masterMono());
     else add(command::trackSolo, "Solo", true, session.trackSoloed(identity));
     if (hybrid)

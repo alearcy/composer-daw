@@ -2,6 +2,7 @@
 #include "AudioMedia.h"
 #include "AudioTakes.h"
 #include "ProjectPackage.h"
+#include "RenderSupport.h"
 #include "Transposition.h"
 
 // D79 glue. MIDI parts of a track become one part through joinParts (D66), which keeps notes, takes, directions
@@ -21,43 +22,11 @@ namespace
 constexpr double epsilon = 1.0e-6;
 const juce::Identifier crossfadeInID { "composerCrossfadeIn" }, crossfadeOutID { "composerCrossfadeOut" }; // D70
 
-// Runs the message loop until `done`, as the ARA render does: the render thread reports through it.
-bool pumpUntil(const std::function<bool()>& done, double timeoutSeconds)
-{
-    const auto start = juce::Time::getMillisecondCounterHiRes();
-    while (!done())
-    {
-        if (juce::Time::getMillisecondCounterHiRes() - start > timeoutSeconds * 1000.0) return false;
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
-    }
-    return true;
-}
-
 double startOf(const te::Clip& clip) { return clip.getPosition().getStart().inSeconds(); }
 double endOf(const te::Clip& clip) { return clip.getPosition().getEnd().inSeconds(); }
 
-// Property writes with no undo, put back in reverse order when the scope ends.
-class StateRestore
-{
-public:
-    ~StateRestore()
-    {
-        for (auto it = saved.rbegin(); it != saved.rend(); ++it)
-        {
-            if (it->had) it->tree.setProperty(it->id, it->value, nullptr);
-            else it->tree.removeProperty(it->id, nullptr);
-        }
-    }
-    void set(juce::ValueTree tree, const juce::Identifier& id, const juce::var& value)
-    {
-        if (!tree.isValid()) return;
-        saved.push_back({ tree, id, tree.getProperty(id), tree.hasProperty(id) });
-        tree.setProperty(id, value, nullptr);
-    }
-private:
-    struct Saved { juce::ValueTree tree; juce::Identifier id; juce::var value; bool had; };
-    std::vector<Saved> saved;
-};
+using renderSupport::pumpUntil;
+using renderSupport::StateRestore;
 
 // A fade an outer edge of the glued range keeps as a D70 crossfade with a part that is not glued: it stays a fade
 // on the new part instead of going into the file.
@@ -206,6 +175,7 @@ juce::Result ProjectSession::renderGlue(const GlueGroup& group, const juce::File
     juce::Result result = juce::Result::ok();
     {
         const AraGraphRelease release(*this); // no playback graph while the channel is changed for the render
+        settleTrackOutputs(); // the output is rewritten and put back below
         StateRestore restore;
         // Only the Plugin slot plays, and only when MIDI is rendered: inserts, trim, fader, mute stage and sends are
         // off. Tracktion leaves a plugin that is off out of a render.

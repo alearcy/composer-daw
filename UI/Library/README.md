@@ -102,6 +102,7 @@ Code. Omit a section only when it would be empty.
 | [knob-cell](components/knob-cell.md) | Knob with caption and value on two lines | app-local |
 | [width-knob](components/width-knob.md) | Stereo width fan | kit |
 | [mute-solo](components/mute-solo.md) | The two lamps: mute oxblood, solo yellow | kit |
+| [freeze-button](components/freeze-button.md) | D81 freeze: the snowflake in a button like M and S, lit accent, "!" when out of date | kit |
 | [track-state-button](components/track-state-button.md) | Record arm, monitor, inline notes | kit |
 | [power-button](components/power-button.md) | Bypass / on-off glyph | kit |
 | [slot-button](components/slot-button.md) | Insert, instrument and send slot | kit |
@@ -152,6 +153,8 @@ Code. Omit a section only when it would be empty.
 | [audio-editor](views/audio-editor.md) | Audio editor for plain audio parts: transients, warp markers, Audio functions drawer (D73) |
 | [side-drawers](views/side-drawers.md) | Browser (Tracks, Racks, Plugins, Audio), Playlist, Monitor FX |
 | [settings](views/settings.md) | Settings window |
+| [render](views/render.md) | D80 Render dialog, progress and summary card, overwrite question |
+| [freeze](views/freeze.md) | D81 frozen tracks: locked parts and slots, the freeze point, progress, the out-of-date question, the missing-file notice |
 | [startup](views/startup.md) | Session chooser and loading screen |
 | [command-palette](views/command-palette.md) | Commands search |
 | [quarantine-notice](views/quarantine-notice.md) | Quarantined plugins on project open (D88) |

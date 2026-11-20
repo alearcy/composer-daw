@@ -1572,6 +1572,7 @@ juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
     if (!target.isValid()) return juce::Result::fail("Track no longer exists.");
     auto* targetTrack = resolveTrack(target);
     if (!targetTrack) return juce::Result::fail("Track no longer exists.");
+    if (static_cast<bool>(targetTrack->state["composerFrozen"])) return juce::Result::fail(frozenMessage); // D81
     if (!trackRole::acceptsClips(trackRole::read(targetTrack->state)))
         return juce::Result::fail("Routing channels and the master cannot be record targets.");
     if (isRecording()) return juce::Result::fail("Stop recording before changing the armed track.");
@@ -2255,7 +2256,7 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
     instrumentQueue.clear();
     for (const auto& identity : tracks)
-        if (auto* track = resolveTrack(identity); track != nullptr && trackKind::isMidi(track->state))
+        if (auto* track = resolveTrack(identity); track != nullptr && trackKind::isMidi(track->state) && !trackFrozen(identity)) // D81
             instrumentQueue.push_back(identity);
     if (instrumentQueue.empty()) return juce::Result::fail("Choose MIDI tracks for the instrument.");
     queuedInstrument = description;
@@ -2350,6 +2351,7 @@ void ProjectSession::timerCallback()
 }
 juce::Result ProjectSession::removeInstrument()
 {
+    if (trackFrozen(selectedTrackIdentity())) return juce::Result::fail(frozenMessage); // D81
     cancelInstrumentLoad();
     if (auto* rack = selectedTrack() != nullptr ? instrumentRackOf(*selectedTrack()) : nullptr)
     {
@@ -3160,6 +3162,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     clip = midi;
     // D29: every composition owns exactly one master channel; a brand-new document starts clean.
     ensureMasterTrack();
+    neutraliseEngineMaster();
     assignTrackKinds();
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
@@ -3304,6 +3307,7 @@ te::MidiClip* ProjectSession::findPart(const juce::ValueTree& identity) const
 juce::ValueTree ProjectSession::selectedPart() const { return clip ? clip->state : juce::ValueTree(); }
 bool ProjectSession::selectPart(const juce::ValueTree& identity)
 {
+    if (partFrozen(identity)) return false; // D81: a frozen part is not selected or edited
     takeInEditor.reset(); // D66: selecting a part returns the editor to the comp
     if (auto* found = findPart(identity))
     {
@@ -3342,7 +3346,7 @@ bool ProjectSession::selectParts(const std::vector<juce::ValueTree>& identities,
 {
     std::vector<juce::ValueTree> valid;
     for (const auto& identity : identities)
-        if (findAnyPart(identity) && std::find(valid.begin(), valid.end(), identity) == valid.end())
+        if (findAnyPart(identity) && !partFrozen(identity) && std::find(valid.begin(), valid.end(), identity) == valid.end())
             valid.push_back(identity);
     if (valid.empty()) return false;
     takeInEditor.reset();
@@ -3435,6 +3439,7 @@ juce::ValueTree ProjectSession::partOfNote(const juce::ValueTree& note) const
 }
 juce::Result ProjectSession::moveParts(const std::vector<juce::ValueTree>& identities, int trackOffset, double beatOffset)
 {
+    for (const auto& candidate : identities) if (partFrozen(candidate)) return juce::Result::fail(frozenMessage); // D81
     const auto tracks = channelTracks(*edit);
     struct Move { te::Clip* part; te::MidiClip* midi; int track; double start; };
     std::vector<Move> moves;
@@ -3447,6 +3452,7 @@ juce::Result ProjectSession::moveParts(const std::vector<juce::ValueTree>& ident
         const auto start = edit->tempoSequence.toBeats(part->getPosition().getStart()).inBeats() + beatOffset;
         if (track < 0 || track >= tracks.size() || !validPartRange(*edit, start, clipBeats(*part)))
             return juce::Result::fail("Invalid track or part start.");
+        if (static_cast<bool>(tracks[track]->state["composerFrozen"])) return juce::Result::fail(frozenMessage); // D81
         if (!trackRole::acceptsClips(trackRole::read(tracks[track]->state)))
             return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
         if (midi && trackKind::isAudio(tracks[track]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
@@ -3484,6 +3490,10 @@ juce::Result ProjectSession::moveParts(const std::vector<juce::ValueTree>& ident
 void ProjectSession::restoreSelection()
 {
     const auto track = activeTrack;
+    // D81: frozen parts are neither selected nor shown in the editor.
+    partSelection.erase(std::remove_if(partSelection.begin(), partSelection.end(), [this](const auto& id) { return partFrozen(id); }), partSelection.end());
+    if (clip && partFrozen(clip->state)) clip = nullptr;
+    if (partFrozen(activeAudioPart)) activeAudioPart = {};
     if (!clip || !findPart(clip->state))
     {
         clip = nullptr;
@@ -3496,7 +3506,7 @@ void ProjectSession::restoreSelection()
         const bool audioSelected = std::any_of(partSelection.begin(), partSelection.end(), [this](const auto& id) { return findAudioPart(id) != nullptr; });
         if (!clip && !audioSelected)
             for (const auto& part : parts())
-                if (!part.audio) { clip = findPart(part.identity); break; }
+                if (!part.audio && !partFrozen(part.identity)) { clip = findPart(part.identity); break; }
     }
     const auto tracks = channelTracks(*edit);
     for (auto* current : tracks)
@@ -3715,6 +3725,22 @@ juce::ValueTree ProjectSession::masterTrackIdentity() const
     return {};
 }
 bool ProjectSession::hasMasterTrack() const { return masterTrackIdentity().isValid(); }
+bool ProjectSession::neutraliseEngineMaster()
+{
+    // D80 (composer, 2026-11-20): Tracktion's own master volume stage starts at -3 dB and is no composer control, so
+    // everything played sat 3 dB under the faders and the stems did not sum to the mix. It is held at 0 dB and
+    // centred; the Master channel (D29) is the composer's master. An import-time conversion, like the master.
+    if (edit == nullptr) return false;
+    auto master = edit->getMasterVolumePlugin();
+    if (master == nullptr) return false;
+    const bool changed = std::abs(master->getVolumeDb()) > 1.0e-4f || std::abs(master->getPan()) > 1.0e-4f;
+    if (changed)
+    {
+        master->setVolumeDb(0.0f);
+        master->setPan(0.0f);
+    }
+    return changed;
+}
 bool ProjectSession::ensureMasterTrack()
 {
     if (edit == nullptr || hasMasterTrack()) return false;
@@ -3972,7 +3998,8 @@ std::vector<te::Plugin*> effectPlugins(te::AudioTrack& track)
 bool missingPlugin(te::Plugin& plugin)
 {
     auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin);
-    return external != nullptr && external->isMissing();
+    // D81: a frozen track's plugins are unloaded on purpose.
+    return external != nullptr && external->isProcessingEnabled() && external->isMissing();
 }
 }
 // Shared with ProjectSessionRacks.cpp, which reports each rack's insert slot.
@@ -3997,6 +4024,7 @@ juce::Result ProjectSession::loadEffect(const juce::PluginDescription& descripti
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
+    if (beforeSlot >= 0 && insertFrozen(identity, beforeSlot)) return juce::Result::fail(frozenMessage); // D81: live inserts only
     if (description.isInstrument || (description.pluginFormatName != "VST3" && description.pluginFormatName != "AudioUnit"))
         return juce::Result::fail("Choose a VST3 or Audio Unit audio effect.");
     const auto existing = effectPlugins(*track);
@@ -4176,6 +4204,7 @@ juce::Result ProjectSession::showEffectEditor(int slot, const juce::ValueTree& i
 juce::Result ProjectSession::removeEffect(int slot, const juce::ValueTree& identity){
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
+    if (insertFrozen(identity, slot)) return juce::Result::fail(frozenMessage); // D81
     auto plugins = effectPlugins(*track);
     if (slot < 0 || slot >= static_cast<int>(plugins.size())) return juce::Result::fail("Effect slot no longer exists.");
     stop();
@@ -4222,6 +4251,7 @@ juce::Result ProjectSession::setEffectBypassed(int slot, const juce::ValueTree& 
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
+    if (insertFrozen(identity, slot)) return juce::Result::fail(frozenMessage); // D81
     auto plugins = effectPlugins(*track);
     if (slot < 0 || slot >= static_cast<int>(plugins.size())) return juce::Result::fail("Effect slot no longer exists.");
     auto* plugin = plugins[static_cast<size_t>(slot)];
@@ -4239,6 +4269,7 @@ juce::Result ProjectSession::moveEffect(int slot, const juce::ValueTree& identit
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
+    if (insertFrozen(identity, slot) || insertFrozen(identity, slot + delta)) return juce::Result::fail(frozenMessage); // D81
     if (delta != -1 && delta != 1) return juce::Result::fail("Effects move one position at a time.");
     auto plugins = effectPlugins(*track);
     const int target = slot + delta;
@@ -4270,6 +4301,7 @@ juce::Result ProjectSession::setInputTrimDb(const juce::ValueTree& identity, dou
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
+    if (trackFrozen(identity)) return juce::Result::fail(frozenMessage); // D81: the trim is before every freeze point
     if (!std::isfinite(db) || db < trimMinimumDb || db > trimMaximumDb)
         return juce::Result::fail("Input trim must be between -24 and +24 dB.");
     auto* trim = findInputTrim(*track);
@@ -5194,6 +5226,7 @@ juce::Result ProjectSession::addPart(int trackIndex, double start, double length
     const auto tracks = channelTracks(*edit);
     if (trackIndex < 0 || trackIndex >= tracks.size() || !validPartRange(*edit, start, length))
         return juce::Result::fail("Invalid track, part start or length.");
+    if (static_cast<bool>(tracks[trackIndex]->state["composerFrozen"])) return juce::Result::fail(frozenMessage); // D81
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
     if (trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
@@ -5215,6 +5248,7 @@ juce::Result ProjectSession::addParts(const std::vector<PartSpec>& specs)
     {
         if (spec.track < 0 || spec.track >= tracks.size() || !validPartRange(*edit, spec.start, spec.length))
             return juce::Result::fail("Invalid track, part start or length.");
+        if (static_cast<bool>(tracks[spec.track]->state["composerFrozen"])) return juce::Result::fail(frozenMessage); // D81
         if (!trackRole::acceptsClips(trackRole::read(tracks[spec.track]->state)))
             return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
         if (trackKind::isAudio(tracks[spec.track]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
@@ -5236,6 +5270,7 @@ juce::Result ProjectSession::addParts(const std::vector<PartSpec>& specs)
 }
 juce::Result ProjectSession::movePart(const juce::ValueTree& identity, int trackIndex, double start)
 {
+    if (partFrozen(identity)) return juce::Result::fail(frozenMessage); // D81
     if (auto* audio = findAudioPart(identity))
     {
         // D05: an audio part moves like one member of a group move.
@@ -5248,6 +5283,7 @@ juce::Result ProjectSession::movePart(const juce::ValueTree& identity, int track
     const auto tracks = channelTracks(*edit);
     if (!target || trackIndex < 0 || trackIndex >= tracks.size() || !validPartRange(*edit, start, clipBeats(*target)))
         return juce::Result::fail("Invalid track or part start.");
+    if (static_cast<bool>(tracks[trackIndex]->state["composerFrozen"])) return juce::Result::fail(frozenMessage); // D81
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
     if (trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
@@ -5267,6 +5303,7 @@ juce::Result ProjectSession::movePart(const juce::ValueTree& identity, int track
 }
 juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double length)
 {
+    if (partFrozen(identity)) return juce::Result::fail(frozenMessage); // D81
     if (auto* audio = findAudioPart(identity))
     {
         // D05: the end moves in time; it never passes the end of the file (nor grows while it is missing). D71: the
@@ -5344,6 +5381,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
     if (!partClipboard || trackIndex < 0 || trackIndex >= tracks.size()
         || !validPartRange(*edit, start, clipboardLength))
         return juce::Result::fail("Copy a part and choose a valid track and position.");
+    if (static_cast<bool>(tracks[trackIndex]->state["composerFrozen"])) return juce::Result::fail(frozenMessage); // D81
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
     // D05: an audio part pastes with its length in seconds, onto audio and MIDI tracks alike.
@@ -5392,6 +5430,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
 }
 juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
 {
+    if (partFrozen(identity)) return juce::Result::fail(frozenMessage); // D81
     if (auto* audio = findAudioPart(identity))
     {
         // D05: the copy starts where the part ends, in time.
@@ -5437,6 +5476,7 @@ juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
 }
 juce::Result ProjectSession::deletePart(const juce::ValueTree& identity)
 {
+    if (partFrozen(identity)) return juce::Result::fail(frozenMessage); // D81
     auto* target = findAnyPart(identity);
     if (!target) return juce::Result::fail("Part no longer exists.");
     edit->getUndoManager().beginNewTransaction(dynamic_cast<te::WaveAudioClip*>(target) ? "Delete audio part" : "Delete MIDI part");
@@ -5450,6 +5490,7 @@ juce::Result ProjectSession::deletePart(const juce::ValueTree& identity)
 
 juce::Result ProjectSession::deleteParts(const std::vector<juce::ValueTree>& identities)
 {
+    for (const auto& candidate : identities) if (partFrozen(candidate)) return juce::Result::fail(frozenMessage); // D81
     std::vector<te::Clip*> targets;
     targets.reserve(identities.size());
     for (const auto& identity : identities)
@@ -5473,6 +5514,7 @@ juce::Result ProjectSession::deleteParts(const std::vector<juce::ValueTree>& ide
 }
 juce::Result ProjectSession::renamePart(const juce::ValueTree& identity, const juce::String& name)
 {
+    if (partFrozen(identity)) return juce::Result::fail(frozenMessage); // D81
     auto* target = findAnyPart(identity);
     if (!target) return juce::Result::fail("Part no longer exists.");
     const auto trimmed = name.trim();
@@ -5896,6 +5938,7 @@ juce::Result ProjectSession::validate(const NoteValue& value, double clipLength)
 
 juce::Result ProjectSession::addNotes(const std::vector<NoteValue>& values, std::vector<juce::ValueTree>& added, const juce::String& undoName)
 {
+    if (clip && partFrozen(clip->state)) return juce::Result::fail(frozenMessage); // D81
     if (!clip) return juce::Result::fail("Select a MIDI part before editing notes.");
     if (values.empty())
         return juce::Result::ok();
@@ -5939,6 +5982,7 @@ juce::Result ProjectSession::addNotes(const std::vector<NoteValue>& values, std:
 
 juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes, const juce::String& undoName)
 {
+    if (clip && partFrozen(clip->state)) return juce::Result::fail(frozenMessage); // D81
     if (!clip) return juce::Result::fail("Select a MIDI part before editing notes.");
     // D46: a change may touch notes of several selected parts; each stays in its own part and grows
     // on its own, all in one transaction. Values arrive in the editor frame.
@@ -6018,6 +6062,7 @@ juce::Result ProjectSession::editNotes(const std::vector<NoteEdit>& changes, con
 
 juce::Result ProjectSession::deleteNotes(const std::vector<juce::ValueTree>& identities, const juce::String& undoName)
 {
+    if (clip && partFrozen(clip->state)) return juce::Result::fail(frozenMessage); // D81
     if (!clip) return juce::Result::fail("Select a MIDI part before editing notes.");
     auto& history = edit->getUndoManager();
     TakeFocus focus(*this, history, clip.get());
@@ -6064,6 +6109,7 @@ std::vector<double> cutsInside(std::vector<double> beats, double start, double e
 
 juce::Result ProjectSession::splitNotes(const std::vector<juce::ValueTree>& identities, const std::vector<double>& beats)
 {
+    if (clip && partFrozen(clip->state)) return juce::Result::fail(frozenMessage); // D81
     if (!clip) return juce::Result::fail("Select a MIDI part before editing notes.");
     auto& history = edit->getUndoManager();
     TakeFocus focus(*this, history, clip.get());
@@ -6122,6 +6168,7 @@ bool ProjectSession::splitCrossesNotes(const std::vector<juce::ValueTree>& ident
 
 juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& identities, const std::vector<double>& beats, bool cutNotes)
 {
+    for (const auto& candidate : identities) if (partFrozen(candidate)) return juce::Result::fail(frozenMessage); // D81
     struct Job { te::MidiClip* part; std::vector<double> cuts; };
     std::vector<Job> jobs;
     struct AudioJob { te::WaveAudioClip* part; std::vector<double> cuts; };
@@ -6252,6 +6299,7 @@ bool ProjectSession::undo()
     // D90: restored loop locators reach the transport now, not only at the next play.
     if (loopEnabled) applyLoopRange();
     updateAudioInputs();
+    reconcileFreezes(false); // D81: a restored freeze without its file plays live
     edit->restartPlayback();
     updateLowLatency();
     syncMacrosFromState();
@@ -6280,6 +6328,7 @@ bool ProjectSession::redo()
     // D90: restored loop locators reach the transport now, not only at the next play.
     if (loopEnabled) applyLoopRange();
     updateAudioInputs();
+    reconcileFreezes(false); // D81: a restored freeze without its file plays live
     edit->restartPlayback();
     updateLowLatency();
     syncMacrosFromState();
@@ -6520,6 +6569,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     // the hardware directly is routed into it. This happens before the history is cleared: it is an
     // import-time conversion, so the master cannot be undone away while routes point at it.
     masterCreated = ensureMasterTrack();
+    const bool masterNeutralised = neutraliseEngineMaster();
     ensureBusReturns();
     assignTrackKinds();
     dropMacroModulations();
@@ -6535,7 +6585,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
         if (auto* found = markerClip(m.id)) found->state.setProperty(markerLane, target, nullptr);
         markersAdopted = true;
     }
-    if (masterCreated || markersAdopted)
+    if (masterCreated || markersAdopted || masterNeutralised)
     {
         edit->getUndoManager().clearUndoHistory();
         edit->resetChangedStatus();
@@ -6546,6 +6596,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     restoreDocumentViewState();
     documentFile = file;
     reconcileAra(); // D87: ARA parts whose plugin is not here play their original file (after the media root is known)
+    reconcileFreezes(true); // D81: a frozen track without its file is unfrozen; files no track names go
     rememberDocument(file);
     reconcileRouting();
     updateAudioInputs();

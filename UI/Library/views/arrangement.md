@@ -303,3 +303,8 @@ Mockup (approved 2026-11-19): https://claude.ai/artifact/RsZTGfnWfnPs2H6nKv9uKE.
 ## Rules
 Visual folders and summing-bus folders are distinct roles; never convert implicitly. Folder collapse
 is view state.
+
+## Frozen tracks (D81)
+A frozen track's parts are drawn in their track colour mixed 58 % towards `canvas` and take no gesture: they are not
+selected, moved, resized, split, erased or opened. A click on one selects its track and shows a call-out at the
+pointer, "Track is frozen. Unfreeze to edit." (the status row repeats it). See [freeze](freeze.md).
