@@ -64,6 +64,7 @@ std::vector<ProjectSession::RenderSource> ProjectSession::renderSources() const
         ++index;
         const auto kindOfRole = role(track->state);
         if (kindOfRole == TrackRole::master) continue;
+        if (trackDisabled(track->state)) continue; // D83: not offered as a stem (a disabled folder's rows go with it)
         // A bus folder's bus is that folder's row: its depth is the folder's.
         juce::String ownFolder;
         for (const auto& f : all) if (f.hasBus() && f.bus == track->state) ownFolder = f.id;
@@ -206,11 +207,8 @@ juce::Result ProjectSession::render(const renderExport::Settings& settings, cons
     const auto folder = renderFolder(settings);
     if (!folder.createDirectory()) { temp.deleteRecursively(); return juce::Result::fail("Could not create " + folder.getFullPathName() + "."); }
 
-    // Freeing and rebuilding the graph makes Tracktion write plugin state through the undo manager: those writes go
-    // into a transaction of their own, taken back once the renders are done (as glue does).
-    auto& history = edit->getUndoManager();
-    history.beginNewTransaction();
-    const auto dropRenderWrites = [&history] { if (history.getNumActionsInCurrentTransaction() > 0) history.undoCurrentTransactionOnly(); };
+    // The graph's plugin-state writes are taken back once the renders are done (RenderWrites).
+    renderSupport::RenderWrites renderWrites(*edit);
     const auto rate = settings.sampleRate > 0 ? settings.sampleRate : engineSampleRate();
     const auto sources = renderSources();
     const auto device = te::DeviceManager::getDefaultAudioOutDeviceName(false);
@@ -367,7 +365,7 @@ juce::Result ProjectSession::render(const renderExport::Settings& settings, cons
         report.finishing = false;
         first = last;
     }
-    dropRenderWrites();
+    renderWrites.drop();
     temp.deleteRecursively();
     if (wasClean) edit->resetChangedStatus();
     outcome.seconds = (juce::Time::getMillisecondCounterHiRes() - startedMs) / 1000.0;

@@ -789,6 +789,47 @@ void MuteSoloButton::paintButton(juce::Graphics& g, bool over, bool down)
     if (showsFocusRing(*this, true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
 }
 
+DisableButton::DisableButton() : juce::Button("Disable")
+{
+    setColour(juce::TextButton::buttonOnColourId, colours::secondary);
+    setTooltip("Disable track");
+}
+void DisableButton::setByFolder(bool value)
+{
+    if (byFolder == value) return;
+    byFolder = value;
+    repaint();
+}
+void DisableButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    getLookAndFeel().drawButtonBackground(g, *this, colours::field, over, down);
+    const auto body = controlBody(getLocalBounds(), ControlDepth::raised);
+    const auto side = static_cast<float>(juce::jmin(13, body.getHeight() - 2, body.getWidth() - 2));
+    const auto glyph = byFolder ? colours::secondary
+                     : !isEnabled() ? colours::disabled
+                     : getToggleState() ? foregroundFor(colours::secondary) : colours::text;
+    strokePowerGlyph(g, body.toFloat().withSizeKeepingCentre(side, side), glyph);
+    if (byFolder)
+    {
+        // As the freeze button's "!": a mark on a panel knock-out, lower right; here a folder outline.
+        const auto mark = getLocalBounds().removeFromBottom(8).removeFromRight(8).toFloat();
+        g.setColour(colours::panel);
+        g.fillRect(mark);
+        const auto f = mark.reduced(1.0f, 1.5f);
+        juce::Path folder;
+        folder.startNewSubPath(f.getX(), f.getY());
+        folder.lineTo(f.getX() + f.getWidth() * 0.4f, f.getY());
+        folder.lineTo(f.getX() + f.getWidth() * 0.5f, f.getY() + 1.0f);
+        folder.lineTo(f.getRight(), f.getY() + 1.0f);
+        folder.lineTo(f.getRight(), f.getBottom());
+        folder.lineTo(f.getX(), f.getBottom());
+        folder.closeSubPath();
+        g.setColour(colours::secondary);
+        g.fillPath(folder);
+    }
+    if (showsFocusRing(*this, true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
+}
+
 FreezeButton::FreezeButton() : juce::Button("Freeze")
 {
     setColour(juce::TextButton::buttonOnColourId, colours::accent);
@@ -1749,6 +1790,7 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
     const std::array<Column, static_cast<size_t>(HeaderSlot::count)> order {{
         { HeaderSlot::solo, pitch, true, 0 }, { HeaderSlot::mute, pitch, true, 0 },
         { HeaderSlot::freeze, pitch, columns.arm, 0 }, // D81: beside M and S, on lists that hold a part track
+        { HeaderSlot::power, pitch, true, 0 },         // D83: the disable button, on every row but the master
         { HeaderSlot::monitor, pitch, columns.arm, 0 }, { HeaderSlot::arm, pitch, columns.arm, 0 },
         { HeaderSlot::mode, 58, columns.mode, 300 }, { HeaderSlot::automation, 32, columns.automation, 300 },
         { HeaderSlot::takes, 30, columns.takes, 360 }, { HeaderSlot::macros, 30, columns.macros, 400 },
@@ -1785,7 +1827,7 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
             case HeaderRowKind::track:   return true;
             case HeaderRowKind::routing: return s != HeaderSlot::arm && s != HeaderSlot::monitor && s != HeaderSlot::notes && s != HeaderSlot::takes
                                                 && s != HeaderSlot::freeze;
-            case HeaderRowKind::folder:  return s == HeaderSlot::mute || s == HeaderSlot::solo || s == HeaderSlot::automation;
+            case HeaderRowKind::folder:  return s == HeaderSlot::mute || s == HeaderSlot::solo || s == HeaderSlot::automation || s == HeaderSlot::power;
             case HeaderRowKind::master:  return s == HeaderSlot::mute || s == HeaderSlot::mode || s == HeaderSlot::automation;
         }
         return false;
@@ -1798,7 +1840,7 @@ HeaderControls layoutHeaderControls(juce::Rectangle<int> row, int nameLeft, Head
     }
     if (kind == HeaderRowKind::master)
     {
-        // MONO spans the arm, monitor and freeze columns (or sits beside M when the list has no arm column).
+        // MONO spans the arm, monitor, disable and freeze columns (or sits beside M when the list has no arm column).
         const auto mute = r.slot(HeaderSlot::mute);
         const auto monitorX = x[static_cast<size_t>(HeaderSlot::monitor)], armX = x[static_cast<size_t>(HeaderSlot::arm)];
         // D81: the freeze column sits between monitor and M and is empty on the master, so MONO reaches M.

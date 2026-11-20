@@ -681,6 +681,13 @@ void MainComponent::initialiseCommands()
         [this] { toggleFreeze(); }, [this, anyTarget] { return !rendering && !session.isRecording() && (anyTarget(false) || anyTarget(true)); });
     add(command::refreezeStale, "Refreeze Stale Tracks", "Track", "Freeze again every frozen track whose freeze is out of date", {},
         [this] { freezeTracks(session.frozenTracks(true)); }, [this] { return !rendering && !session.isRecording() && !session.frozenTracks(true).empty(); });
+    // D83: disable and enable. The toggle is what the header and mixer button run.
+    add(command::disableTrack, "Disable Track", "Track", "Disable the selected tracks (or folder): they are silent and their plugins are unloaded, their parts stay editable", {},
+        [this] { setTracksDisabled(true); }, [this] { return canSetDisabled(true); });
+    add(command::enableTrack, "Enable Track", "Track", "Enable the selected tracks (or folder): their plugins load again and they play", {},
+        [this] { setTracksDisabled(false); }, [this] { return canSetDisabled(false); });
+    add(command::toggleTrackEnabled, "Toggle Track Enabled", "Track", "Disable the selected tracks, or enable them when they are disabled", {},
+        [this] { setTracksDisabled(std::nullopt); }, [this] { return canSetDisabled(true) || canSetDisabled(false); });
     const auto movePoint = [this](int delta)
     {
         const auto track = session.selectedTrackIdentity();

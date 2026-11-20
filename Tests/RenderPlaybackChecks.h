@@ -166,8 +166,12 @@ void checkRenderPlayback()
     };
     const auto routesBefore = routes();
     const bool cleanBefore = !session.isModified();
+    const auto undoBefore = session.undoDescription();
+    check(session.canUndo() && undoBefore.isNotEmpty(), "D80 the fixture has an undo step");
     composer::ProjectSession::RenderOutcome outcome;
     auto result = run(settings, outcome);
+    check(session.canUndo() && session.undoDescription() == undoBefore && !session.canRedo(),
+          ("D80 a render keeps the undo history: " + session.undoDescription()).toRawUTF8());
     check(result.wasOk(), ("D80 render the mix and four stems: " + result.getErrorMessage()).toRawUTF8());
     check(routes() == routesBefore, ("D80 every route is as before the render: " + routes().joinIntoString(", ")).toRawUTF8());
     check(outcome.files.size() == 5, "D80 five files");

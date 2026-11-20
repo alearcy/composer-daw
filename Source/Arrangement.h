@@ -215,6 +215,7 @@ public:
     void restoreFitView();
 private:
     friend struct ArrangementChecks;
+    friend struct DisableUIChecks; // D83: the track and folder menus
     friend struct BrowserChecks;
     friend struct FitViewChecks;
     friend struct ArrangementStateChecks;

@@ -81,6 +81,7 @@ private:
     friend struct GlueUIChecks; // D79
     friend struct RenderUIChecks; // D80
     friend struct FreezeUIChecks; // D81
+    friend struct DisableUIChecks; // D83
     friend struct BounceUIChecks; // D82
     // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
     enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, chords, text, racks };
@@ -125,6 +126,12 @@ private:
     void toggleFreeze(const juce::ValueTree& clicked = {});
     std::vector<juce::ValueTree> freezeTargets(const juce::ValueTree& clicked = {}) const;
     void pollFreezes();
+    // D83: disable or enable the targets (nullopt: toggle, as the header and mixer button do). The targets are the
+    // freeze targets, or the selected folder when no track but its bus is selected.
+    struct DisableTargets { std::vector<juce::ValueTree> tracks; std::vector<juce::String> folders; };
+    DisableTargets disableTargets() const;
+    bool canSetDisabled(bool disabled) const;
+    void setTracksDisabled(std::optional<bool> disabled);
     // D82: what a bounce acts on (the selected parts; from a track's menu, or with no part selected, the selected
     // tracks whole), the dialog, the bounce again with the last choices, and the bounce behind the render card.
     ProjectSession::BounceSource bounceSource() const;

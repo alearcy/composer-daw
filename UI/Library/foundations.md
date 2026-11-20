@@ -69,12 +69,13 @@ shows its nearest coloured folder's.
 
 ### Lamps and state colour
 
-- Mute, solo and freeze are the filled lamps of headers and strips: mute oxblood, solo yellow with a dark label,
-  freeze (D81, the composer's choice) `accent` with a dark snowflake.
+- Mute, solo, freeze and disable are the filled lamps of headers and strips: mute oxblood, solo yellow with a dark
+  label, freeze (D81, the composer's choice) `accent` with a dark snowflake, disable (D83) `secondary` grey with a
+  dark power glyph.
 - The transport owns the two global lamps: play accent green, record danger red, painted as the
   glyph's own colour while running or recording. A lit lamp stays lit while its button is disabled.
 - Every other active glyph is accent (tools, loop, punch, metronome, fit buttons). Never turn a lamp
-  into a filled tile, border or underline (the freeze button is the one exception above).
+  into a filled tile, border or underline (the freeze and disable buttons are the exceptions above).
 - Selected piano-roll notes keep their track colour with a white (`capLight`) outline (composer,
   2026-11-13); the arrangement's inline notes are filled white when selected; points and segments take the oxblood selection fill; arrangement parts keep their colour and
   add an outline/handles. The interface accent never follows the selected track's hue.

@@ -275,6 +275,20 @@ private:
     bool stale = false;
 };
 
+// D83: the disable button of headers and strips, a raised button like mute and solo holding the power glyph.
+// Enabled is quiet (`text` glyph); disabled (toggled on) fills it `secondary` with a dark glyph, the fourth lamp.
+// Disabled by a folder: unavailable (flat), `secondary` glyph and a folder mark in the lower right corner.
+class DisableButton : public juce::Button
+{
+public:
+    DisableButton();
+    void setByFolder(bool);
+    bool isByFolder() const { return byFolder; }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    bool byFolder = false;
+};
+
 // Board 9: the "~" chip on a modulated control: solid accent with a dark glyph, so it reads as a button.
 class ModChip : public juce::Button
 {
@@ -486,9 +500,9 @@ TrackHeaderRects layoutTrackHeader(juce::Rectangle<int>, int folderDepth);
 
 // UI10.5: the arrangement header's controls on the name line, in fixed right-aligned columns shared
 // by the whole track list, so M, S, arm and the chips line up from the first track to the master.
-// Right to left: solo, mute, freeze (D81), monitor, arm, automation mode, A n, T n, macros, inline notes. There is no
+// Right to left: solo, mute, freeze (D81), disable (D83), monitor, arm, automation mode, A n, T n, macros, inline notes. There is no
 // overflow button: the row's context menu holds every track action (UI10 Fix 6).
-enum class HeaderSlot { solo, mute, freeze, monitor, arm, mode, automation, takes, macros, notes, count };
+enum class HeaderSlot { solo, mute, freeze, power, monitor, arm, mode, automation, takes, macros, notes, count };
 enum class HeaderRowKind { track, routing, folder, master };
 // Which optional columns any visible row of the list uses; a column exists for every row once one
 // row needs it, so a row without that control keeps the column empty instead of shifting the rest.

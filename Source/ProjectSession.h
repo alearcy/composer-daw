@@ -2042,6 +2042,19 @@ public:
     // Frozen tracks whose file was not found when the document opened (or an undo step came back): they were
     // unfrozen. Reported once.
     std::vector<MissingFreeze> takeMissingFreezes();
+    // D83 disable. A disabled track (its own flag, or a folder around it) is left out of playback and renders and its
+    // hosted plugins are unloaded; its parts stay editable. A folder's bus row stands for its folder.
+    bool trackDisabled(const juce::ValueTree& track) const;   // in effect, by itself or by a folder
+    bool disabledOwn(const juce::ValueTree& track) const;     // its own flag (a bus row: its folder's)
+    juce::String disablingFolder(const juce::ValueTree& track) const; // the folder id that disables it, or empty
+    bool folderDisabled(const juce::String& folder) const;    // the folder's own flag
+    juce::String folderDisablingParent(const juce::String& folder) const; // a disabled folder around it, or empty
+    // Why the track's own state cannot change (the master, frozen, recording, disabled by a folder), or empty.
+    juce::String disableRefusal(const juce::ValueTree& track) const;
+    // One undo step for the tracks and folders that can take it.
+    juce::Result setTracksDisabled(const std::vector<juce::ValueTree>& tracks, const std::vector<juce::String>& folders, bool disabled);
+    // The plugins, arm and monitoring follow the flags; cheap when nothing changed (polled, and after Undo/Redo/open).
+    void reconcileDisabled();
     bool undo();
     bool redo();
     bool canUndo() const;
@@ -2197,7 +2210,9 @@ private:
     mutable std::unordered_map<std::uint64_t, std::pair<std::uint64_t, juce::String>> freezeStamps; // track id: generation, stamp
     std::unordered_map<std::uint64_t, juce::String> freezeAsked;
     std::vector<MissingFreeze> missingFreezes;
-    std::unordered_set<std::uint64_t> freezeUnloaded; // the hosted plugins a freeze unloaded
+    std::unordered_set<std::uint64_t> freezeUnloaded; // the hosted plugins a freeze (or a D83 disable) unloaded
+    std::unordered_set<std::uint64_t> disabledSeen;   // D83: the tracks disabled when the graph was last rebuilt
+    std::uint64_t disabledGeneration = ~std::uint64_t {};
     // D80: Tracktion's hidden master volume stage at 0 dB and centred; true when it had to change.
     bool neutraliseEngineMaster();
     void reconnectRegionAutomation();

@@ -81,9 +81,14 @@ int main(int argc, char** argv)
         check(!wide.slot(HeaderSlot::takes).isEmpty() && !wide.slot(HeaderSlot::macros).isEmpty() && !wide.slot(HeaderSlot::notes).isEmpty(),
               "A wide header shows every column");
         check(!master.mono.isEmpty() && master.mono.getX() == normal.slot(HeaderSlot::arm).getX()
-              && master.mono.getRight() == normal.slot(HeaderSlot::monitor).getRight() && master.slot(HeaderSlot::solo).isEmpty()
+              && master.mono.getRight() == normal.slot(HeaderSlot::mute).getX() - 2 && master.slot(HeaderSlot::solo).isEmpty()
               && master.slot(HeaderSlot::mute) == normal.slot(HeaderSlot::mute),
-              "The master's MONO spans the arm and monitor columns and M still lines up");
+              "The master's MONO spans the arm, monitor, disable and freeze columns and M still lines up");
+        // D83: the disable column sits between monitor and freeze on every row kind but the master.
+        check(normal.slot(HeaderSlot::power).getRight() + 2 == normal.slot(HeaderSlot::freeze).getX()
+              && normal.slot(HeaderSlot::monitor).getRight() + 2 == normal.slot(HeaderSlot::power).getX()
+              && !folder.slot(HeaderSlot::power).isEmpty() && !bus.slot(HeaderSlot::power).isEmpty() && master.slot(HeaderSlot::power).isEmpty(),
+              "The disable column sits between monitor and freeze, on track, folder and routing rows, never on the master");
     }
     check(row.contains(layoutTrackHeader(row, std::numeric_limits<int>::max()).name), "Extreme nesting stays in the header");
     for (int width : { 1, 20, 90, 159, 160, 600 })

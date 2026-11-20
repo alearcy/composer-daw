@@ -1,6 +1,7 @@
 #include "ChannelStrip.h"
 #include "MenuAnchor.h"
 #include "MonitorButtonState.h"
+#include "TrackDisable.h"
 #include <cmath>
 
 namespace composer
@@ -805,6 +806,12 @@ void ChannelStrip::rebuild()
             instrument.setEnabled(false);
             instrument.setTooltip(ProjectSession::frozenMessage);
         }
+        // D83: a disabled track's plugins are unloaded; opening one says why (the click still reaches the session).
+        if (loaded && !instrumentFrozen && session.trackDisabled(target))
+        {
+            instrument.setButtonText(instrument.getButtonText() + juce::String::fromUTF8(" \xc2\xb7 off"));
+            instrument.setTooltip(trackDisable::message);
+        }
         if (instrumentHeld) instrument.setTooltip(ProjectSession::quarantineMessage(instrumentName, instrumentQuarantine));
         auto power = std::make_unique<style::PowerButton>("FX 1 instrument power");
         auto& toggle = *power;
@@ -857,6 +864,11 @@ void ChannelStrip::rebuild()
             open.setButtonText(open.getButtonText() + juce::String::fromUTF8(" \xc2\xb7 frozen"));
             open.setEnabled(false);
             open.setTooltip(ProjectSession::frozenMessage);
+        }
+        else if (session.trackDisabled(target)) // D83
+        {
+            open.setButtonText(open.getButtonText() + juce::String::fromUTF8(" \xc2\xb7 off"));
+            open.setTooltip(trackDisable::message);
         }
         freezeSlots.push_back(&open);
         auto power = std::make_unique<style::PowerButton>("Insert " + juce::String(firstEffectSlot + i) + " power");
@@ -1082,7 +1094,8 @@ juce::String ChannelStrip::modelSignature() const
         + "|busy" + juce::String(session.isRecording() ? "1" : "0")
         + "|tf" + juce::String(session.ownFollowsTransposition(identity) ? "1" : "0")
         // D81: the freeze point's place and the frozen state rebuild the insert rows.
-        + "|fz" + juce::String(session.trackFrozen(identity) ? "1" : "0") + juce::String(session.freezePoint(identity));
+        + "|fz" + juce::String(session.trackFrozen(identity) ? "1" : "0") + juce::String(session.freezePoint(identity))
+        + "|off" + juce::String(session.trackDisabled(identity) ? "1" : "0"); // D83
     const auto effects = session.effectNames(identity);
     for (const auto& name : effects) signature += "|fx:" + name;
     for (int slot = 0; slot < effects.size(); ++slot)

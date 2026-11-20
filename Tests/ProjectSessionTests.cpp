@@ -102,6 +102,7 @@ void require(bool condition, const char* message)
 #include "GlueUIChecks.h"
 #include "RenderUIChecks.h"
 #include "FreezeUIChecks.h"
+#include "DisableUIChecks.h"
 #include "BounceUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
@@ -172,6 +173,12 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--bounce-ui")
         {
             composer::BounceUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--disable-ui")
+        {
+            composer::DisableUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }

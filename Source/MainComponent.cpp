@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "TrackDisable.h"
 #include "ProjectPackage.h"
 #include "AudioImportViews.h"
 #include "GridControls.h"
@@ -2710,6 +2711,39 @@ void MainComponent::unfreezeTracks(const std::vector<juce::ValueTree>& tracks)
     else showStatus(juce::String(static_cast<int>(frozen.size())) + (frozen.size() == 1 ? " track unfrozen." : " tracks unfrozen."));
     refresh();
 }
+MainComponent::DisableTargets MainComponent::disableTargets() const
+{
+    const auto folder = session.selectedFolder();
+    if (folder.isNotEmpty())
+    {
+        // A selected folder row: no track selected, or only the folder's own bus.
+        const auto& selection = session.selectedTrackIdentities();
+        const auto bus = session.folder(folder).bus;
+        if (selection.empty() || (selection.size() == 1 && bus.isValid() && selection.front() == bus)) return { {}, { folder } };
+    }
+    return { freezeTargets(), {} };
+}
+bool MainComponent::canSetDisabled(bool disabled) const
+{
+    if (rendering || session.isRecording()) return false;
+    const auto targets = disableTargets();
+    for (const auto& id : targets.folders)
+        if (session.folderDisabled(id) != disabled && session.folderDisablingParent(id).isEmpty()) return true;
+    for (const auto& track : targets.tracks)
+        if (session.disabledOwn(track) != disabled && session.disableRefusal(track).isEmpty()) return true;
+    return false;
+}
+void MainComponent::setTracksDisabled(std::optional<bool> wanted)
+{
+    if (rendering) return;
+    const auto targets = disableTargets();
+    // The toggle disables while any target can be disabled; when every one is, it enables them.
+    const bool disable = wanted.value_or(canSetDisabled(true));
+    if (const auto result = session.setTracksDisabled(targets.tracks, targets.folders, disable); result.failed())
+        arrangement.showRefusal(juce::Desktop::getMousePosition(), result.getErrorMessage());
+    else showStatus(juce::String(disable ? "Disabled" : "Enabled") + (targets.folders.empty() ? "" : " the folder") + ".");
+    refresh();
+}
 void MainComponent::toggleFreeze(const juce::ValueTree& clicked)
 {
     const auto targets = freezeTargets(clicked);
@@ -3017,6 +3051,8 @@ void MainComponent::openEffectEditor(int slot)
 {
     const auto target = session.selectedTrackIdentity();
     if (!target.isValid()) return;
+    // D83: a disabled track's plugins are not loaded; the call-out says so where the click was.
+    if (session.trackDisabled(target)) { arrangement.showRefusal(juce::Desktop::getMousePosition(), trackDisable::message); return; }
     // D59: a rack slot opens its box in the FX Racks tab instead of a plugin window; D59.3a: the
     // Plugin slot too when it holds an instrument rack.
     if (const auto rack = slot >= 0 ? session.rackAtSlot(slot, target) : session.instrumentRack(target); rack.isNotEmpty())
@@ -3563,6 +3599,7 @@ void MainComponent::timerCallback()
     session.updateTapState(juce::Time::getMillisecondCounterHiRes() * 0.001);
     updateAudioImport(); // D05
     pollFreezes(); // D81
+    if (!session.isRecording() && !rendering) session.reconcileDisabled(); // D83: a track moved into or out of a disabled folder
     if (wasRecording && !session.isRecording())
     {
         wasRecording = false;

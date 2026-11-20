@@ -202,7 +202,9 @@ enum ID
     // selected track's freeze point one insert earlier or later.
     freezeTrack, unfreezeTrack, toggleFreeze, refreezeStale, freezePointEarlier, freezePointLater,
     // D82: the Bounce in Place dialog and the bounce again with the last choices.
-    bounceInPlace, bounceAgain
+    bounceInPlace, bounceAgain,
+    // D83: disable and enable the selected tracks (or the selected folder), and the header and mixer button's toggle.
+    disableTrack, enableTrack, toggleTrackEnabled
 };
 }
 

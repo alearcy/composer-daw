@@ -136,6 +136,10 @@ composer_replace_unique(builder "        if (! params.forRendering && p->isFroze
 # D70: the anti-click fade of Settings › Editing on every audio part edge without a fade (Source/AudioFades.h).
 composer_replace_unique(builder "    auto fIn = clip.getFadeIn();\n    auto fOut = clip.getFadeOut();"
     "    auto fIn = composer::audioFades::played (clip.getFadeIn());\n    auto fOut = composer::audioFades::played (clip.getFadeOut());")
+# D83: a disabled track (its own flag or a folder's, Source/TrackDisable.h) leaves the playback and render graphs, so
+# its parts, plugins, sends and output produce nothing and what is routed into it is silent there.
+composer_replace_unique(builder "        if (! t->isProcessing (true))\n            return {};\n\n        if (! t->createsOutput())"
+    "        if (! t->isProcessing (true) || composer::trackDisable::effective (t->edit.state, t->state))\n            return {};\n\n        if (! t->createsOutput())")
 file(WRITE "${_te_generated}/ComposerEditNodeBuilder.cpp" "${builder}")
 file(READ "${_te_module}/playback/graph/tracktion_PluginNode.cpp" pluginNode)
 composer_replace_unique(pluginNode "            // Process the plugin"
@@ -203,7 +207,7 @@ composer_replace_unique(playback "#include \"playback/graph/tracktion_MidiNode.c
 composer_replace_unique(playback "#include \"playback/graph/tracktion_LoopingMidiNode.cpp\""
     "#include \"${_te_generated}/ComposerLoopingMidiNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_EditNodeBuilder.cpp\""
-    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TranspositionNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackKindNodes.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/FreezeNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioFades.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
+    "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TranspositionNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackKindNodes.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/FreezeNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackDisable.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioFades.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_PluginNode.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/RackPerformanceNodes.h\"\n#include \"${_te_generated}/ComposerPluginNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_RackNode.cpp\""

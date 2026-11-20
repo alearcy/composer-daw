@@ -93,6 +93,15 @@ a part track (`HeaderSlot::freeze`, kept with M and S as the header narrows); ro
 it empty and the master's MONO spans it. A frozen track's arm and monitor are disabled. The context menu's Play and
 Record section carries Freeze Track / Unfreeze Track (ticked while frozen). Snapshot `snapshots/freeze-headers.png`.
 
+## Disable (D83)
+The [disable button](../components/disable-button.md) has its own column between monitor and freeze
+(`HeaderSlot::power`) on track, routing and folder rows, visual folders included (a button the arrangement places on
+the painted row); the master leaves it empty and its MONO spans it. A disabled row draws its name (and a folder's
+disclosure) `disabled`, its parts attenuated like frozen ones (still editable); arm and monitor are unavailable. The
+context menu carries Disable Track / Enable Track (Disable Tracks / Enable Tracks for a selection) after the freeze
+row, unavailable while a folder disables the track; the folder menu carries Disable Folder / Enable Folder. Snapshot
+`snapshots/disable-headers.png`.
+
 ## Bounce in Place (D82)
 On part tracks the context menu's Play and Record section carries Bounce in Place… and Bounce in Place Again after
 the freeze row; they act on the selected tracks' parts, whole. See [bounce](../views/bounce.md).

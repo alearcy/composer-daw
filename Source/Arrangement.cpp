@@ -219,7 +219,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             modeChip.onClick = [this] { if (timeline.owner.onAutomationModeMenu) timeline.owner.onAutomationModeMenu(target, modeChip); };
             meter.setTitle("Track level");
             meter.setTooltip("Post-fader level. Click to clear the clip indicator.");
-            for (auto* button : std::initializer_list<juce::Button*> {&mute, &solo, &freeze, &arm, &monitor, &notes, &input, &output, &fx, &mono})
+            for (auto* button : std::initializer_list<juce::Button*> {&mute, &solo, &freeze, &power, &arm, &monitor, &notes, &input, &output, &fx, &mono})
             {
                 addAndMakeVisible(button);
                 button->setWantsKeyboardFocus(true);
@@ -229,6 +229,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             // expose their sends, audio-effect inserts and bus destination instead.
             // D81: the clicked track, or every selected track when it is one of them.
             freeze.onClick = [this] { run(command::toggleFreeze); };
+            power.onClick = [this] { run(command::toggleTrackEnabled); }; // D83: same targets as freeze
             arm.onClick = [this] { run(command::trackArm); };
             // D100: one monitor button per track: MIDI monitoring on a MIDI track, audio monitoring on an audio track.
             monitor.onClick = [this] { run(audio() ? command::trackAudioMonitor : command::monitor); };
@@ -276,6 +277,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             mono.setVisible(masterRow && !layout.mono.isEmpty());
             mono.setBounds(layout.mono);
             place(freeze, style::HeaderSlot::freeze, hybrid());
+            place(power, style::HeaderSlot::power, !masterRow);
             place(arm, style::HeaderSlot::arm, hybrid());
             place(monitor, style::HeaderSlot::monitor, hybrid());
             place(notes, style::HeaderSlot::notes, midi());
@@ -327,9 +329,13 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             else monitorState = showMonitorState(monitor, s, target);
             // A routing row (bus, FX return) never arms or monitors; set once, so an unchanged row repaints nothing.
             const bool clips = masterRow || midi() || audio();
-            // D81: a frozen track neither arms nor monitors.
-            const bool frozen = s.trackFrozen(target);
-            arm.setEnabled(clips && !s.isRecording() && !frozen); monitor.setEnabled(clips && !s.isRecording() && !frozen); input.setEnabled(!s.isRecording());
+            // D81: a frozen track neither arms nor monitors; D83: nor does a disabled one.
+            const bool frozen = s.trackFrozen(target), disabled = s.trackDisabled(target);
+            arm.setEnabled(clips && !s.isRecording() && !frozen && !disabled); monitor.setEnabled(clips && !s.isRecording() && !frozen && !disabled);
+            input.setEnabled(!s.isRecording());
+            // D83: a disabled row's chips are dimmed like its name; they stay usable.
+            for (auto* chip : std::initializer_list<juce::Component*> { &modeChip, &automationToggle, &takesToggle, &macrosToggle })
+                chip->setAlpha(disabled ? 0.45f : 1.0f);
             const auto hint = [&](juce::Button& b, int id, juce::String text)
             {
                 b.setTitle(name + ": " + text);
@@ -381,6 +387,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 freeze.setEnabled(frozen || refusal.isEmpty());
                 hint(freeze, command::toggleFreeze, stale ? "Freeze is out of date" : frozen ? "Unfreeze track" : refusal.isEmpty() ? "Freeze track" : refusal);
                 freeze.setDescription("Freeze or unfreeze the track. A frozen track plays one audio file and its plugins before the freeze point are unloaded.");
+            }
+            if (!masterRow)
+            {
+                // D83: lit while disabled by itself; a folder that disables it makes the button unavailable.
+                const auto by = s.disablingFolder(target);
+                const auto refusal = s.disableRefusal(target);
+                power.setToggleState(disabled && by.isEmpty(), juce::dontSendNotification);
+                power.setByFolder(by.isNotEmpty());
+                power.setEnabled(refusal.isEmpty());
+                hint(power, command::toggleTrackEnabled, by.isNotEmpty() ? "Disabled by folder " + s.folder(by).name
+                     : refusal.isNotEmpty() ? refusal.trimCharactersAtEnd(".") : disabled ? "Enable track" : "Disable track");
+                power.setDescription("Disable or enable the track. A disabled track is silent and its plugins are unloaded; its parts stay editable.");
             }
             hint(arm, command::trackArm, recording ? "Recording" : armed ? "Armed — disarm recording" : "Arm recording");
             hint(monitor, audio() ? command::trackAudioMonitor : command::monitor, monitorState);
@@ -448,6 +466,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         AutomationModeChip modeChip;
         StateButton mute {*this, false}, solo {*this, true};
         style::FreezeButton freeze; // D81
+        style::DisableButton power; // D83
         style::TrackStateButton arm { style::TrackStateButton::Kind::record }, monitor { style::TrackStateButton::Kind::monitor },
             notes { style::TrackStateButton::Kind::notes };
         RouteButton input {"In"}, output {"Out"}, fx {"FX 1"};
@@ -776,6 +795,45 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         return true;
     }
     std::vector<std::unique_ptr<Controls>> controls;
+    // D83: a visual folder row's disable button (a bus folder's row is its bus channel's controls).
+    std::map<juce::String, std::unique_ptr<style::DisableButton>> folderPowers;
+    void updateFolderPowers(bool contentChanged)
+    {
+        juce::StringArray shown;
+        auto& s = owner.session;
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            const auto& row = rows[static_cast<size_t>(r)];
+            if (!row.isFolder || row.track >= 0) continue;
+            const auto id = row.folderID;
+            shown.add(id);
+            auto& button = folderPowers[id];
+            const bool created = button == nullptr;
+            if (created)
+            {
+                button = std::make_unique<style::DisableButton>();
+                button->setWantsKeyboardFocus(true);
+                button->onClick = [this, id] { owner.apply(owner.session.setTracksDisabled({}, { id }, !owner.session.folderDisabled(id))); };
+                addAndMakeVisible(*button);
+            }
+            const int indent = row.depth * indentStep;
+            // On the folder's name line (its top 22 pixels), as a track row's controls.
+            const auto slot = headerLayout(labelWidth - indent, std::min(height(r), 22), style::HeaderRowKind::folder).slot(style::HeaderSlot::power);
+            button->setVisible(!slot.isEmpty() && !underTopBlock(r));
+            button->setBounds(slot.translated(owner.viewport.getViewPositionX() + indent, top(r)));
+            if (!contentChanged && !created) continue;
+            const auto by = s.folderDisablingParent(id);
+            const bool off = s.folderDisabled(id);
+            button->setToggleState(off && by.isEmpty(), juce::dontSendNotification);
+            button->setByFolder(by.isNotEmpty());
+            button->setEnabled(by.isEmpty() && !s.isRecording());
+            const auto text = by.isNotEmpty() ? "Disabled by folder " + s.folder(by).name : off ? juce::String("Enable folder") : juce::String("Disable folder");
+            button->setTitle(s.folder(id).name + ": " + text);
+            button->setTooltip(withShortcut(button->getTitle(), owner.commandShortcut ? owner.commandShortcut(command::toggleTrackEnabled) : juce::String()));
+        }
+        for (auto it = folderPowers.begin(); it != folderPowers.end();)
+            it = shown.contains(it->first) ? std::next(it) : folderPowers.erase(it);
+    }
     // D55: header meters read their own client per track; hidden rows do not poll.
     void timerCallback() override
     {
@@ -859,6 +917,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             }
             if (contentChanged || changed) controls[i]->refresh();
         }
+        updateFolderPowers(contentChanged || changed);
         // D59.2: one grid of pinned macros in each open macro lane's header.
         juce::StringArray lanesShown;
         for (int r = 0; r < static_cast<int>(rows.size()); ++r)
@@ -2892,8 +2951,9 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
             // Parts inherit their track's colour, including parts created, recorded, imported,
             // duplicated, pasted or moved onto the track; the default is the palette's first colour.
             // D81: a frozen track's parts are attenuated towards the canvas: locked, their audio is the frozen file.
-            const auto colour = owner.session.partFrozen(part.identity) ? trackColourAt(part.track).interpolatedWith(palette::canvas, 0.58f)
-                                                                        : trackColourAt(part.track);
+            // D83: a disabled track's parts are attenuated the same way, and stay editable.
+            const auto colour = owner.session.partFrozen(part.identity) || owner.session.trackDisabled(owner.session.trackIdentity(part.track))
+                                    ? trackColourAt(part.track).interpolatedWith(palette::canvas, 0.58f) : trackColourAt(part.track);
             if (trimmingPart.isValid() && part.identity == trimmingPart)
             {
                 // D05: the left trim's preview; the audio being cut away shows at 22 % on the canvas.
@@ -3094,10 +3154,12 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 const float cx = static_cast<float>(left + 10 + indent), cy = y + nameLine * 0.5f;
                 if (collapsed) { triangle.addTriangle(cx - 3, cy - 4, cx + 4, cy, cx - 3, cy + 4); }
                 else { triangle.addTriangle(cx - 4, cy - 3, cx + 4, cy - 3, cx, cy + 4); }
-                g.setColour(palette::text);
+                // D83: a disabled folder's disclosure and name are drawn `disabled`.
+                const bool folderOff = owner.session.folderDisabled(row.folderID) || owner.session.folderDisablingParent(row.folderID).isNotEmpty();
+                g.setColour(folderOff ? palette::disabled : palette::text);
                 g.fillPath(triangle);
                 g.setFont(13.0f);
-                g.drawText(info.name, left + 20 + indent, y, std::max(20, labelWidth - 50 - indent),
+                g.drawText(info.name, left + 20 + indent, y, std::max(20, std::min(labelWidth - 50 - indent, headerLayout(labelWidth - indent, rowHeight, style::HeaderRowKind::folder).nameRight - 20)),
                            nameLine, juce::Justification::centredLeft);
                 if (row.track < 0 && rowHeight >= 34)
                 {
@@ -3227,7 +3289,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
                 const juce::Rectangle<int> nameArea(nameX, y, nameWidth, nameLine);
                 style::paintMatchHighlight(g, g.getCurrentFont(), name, trackFilter::find(name, filter), filter.length(),
                                            nameArea.toFloat(), juce::Justification::centredLeft);
-                g.setColour(hiddenMatch ? palette::secondary : palette::text);
+                // D83: a disabled track's name is drawn `disabled`.
+                g.setColour(owner.session.trackDisabled(identity) ? palette::disabled : hiddenMatch ? palette::secondary : palette::text);
                 g.drawText(name, nameArea, juce::Justification::centredLeft);
                 // D78 board 1: a track that plays as written while the project is transposed shows the crossed glyph
                 // after its name.
@@ -8788,6 +8851,13 @@ juce::PopupMenu Arrangement::trackMenu(const juce::ValueTree& identity) const
         add(command::bounceInPlace, juce::String::fromUTF8("Bounce in Place\xe2\x80\xa6"), bounceable);
         add(command::bounceAgain, "Bounce in Place Again", bounceable && (!commandEnabled || commandEnabled(command::bounceAgain)));
     }
+    // D83: on every channel but the master; the clicked track, or every selected one when it is among them.
+    if (!master)
+    {
+        const bool off = session.disabledOwn(identity);
+        add(command::toggleTrackEnabled, off ? (several ? "Enable Tracks" : "Enable Track") : (several ? "Disable Tracks" : "Disable Track"),
+            session.disableRefusal(identity).isEmpty(), false);
+    }
     if (master) add(command::masterMono, "MONO Listening", true, session.masterMono());
     else add(command::trackSolo, "Solo", true, session.trackSoloed(identity));
     if (hybrid)
@@ -9027,6 +9097,15 @@ juce::PopupMenu Arrangement::folderMenu(const juce::String& id) const
         if (commandShortcut) item.shortcutKeyDescription = commandShortcut(command::toggleFollowTransposition);
         menu.addItem(std::move(item));
     }
+    // D83: the folder and every track in it.
+    {
+        const bool off = session.folderDisabled(id);
+        juce::PopupMenu::Item item(off ? "Enable Folder" : "Disable Folder");
+        item.itemID = 6;
+        item.isEnabled = !session.isRecording() && session.folderDisablingParent(id).isEmpty();
+        if (commandShortcut) item.shortcutKeyDescription = commandShortcut(command::toggleTrackEnabled);
+        menu.addItem(std::move(item));
+    }
     menu.addSeparator();
     add(command::unfoldFolder, "Remove Folder (Keep Tracks)");
     add(command::deleteFolder, "Delete Folder and Tracks...");
@@ -9064,6 +9143,7 @@ void Arrangement::showFolderMenu(const juce::String& id, juce::Point<int> positi
             }
             if (result == 4) { safe->apply(safe->session.setFolderColour(id, juce::Colours::transparentBlack)); return; }
             if (result == 5) { safe->apply(safe->session.setFollowsTransposition({}, { id }, !safe->session.ownFolderFollowsTransposition(id))); return; }
+            if (result == 6) { safe->apply(safe->session.setTracksDisabled({}, { id }, !safe->session.folderDisabled(id))); return; }
             safe->performFolderCommand(result);
         });
 }

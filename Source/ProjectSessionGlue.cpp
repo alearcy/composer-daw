@@ -78,6 +78,8 @@ juce::String ProjectSession::glueRefusal(const std::vector<GlueGroup>& groups) c
     for (const auto& group : groups)
     {
         if (group.kind == GlueKind::midi) continue;
+        // D83: audio is glued by rendering the track, which a disabled track does not play.
+        if (trackDisabled(group.track)) return "Glue: " + group.trackName + " is disabled. Enable it to glue audio parts.";
         for (const auto& identity : group.parts)
         {
             auto* wave = findAudioPart(identity);
@@ -258,11 +260,10 @@ juce::Result ProjectSession::glueParts(const std::vector<juce::ValueTree>& ident
 
     // Every file first: a failed or cancelled render leaves the project as it was. Freeing and rebuilding the graph
     // makes Tracktion write the plugins' own state through the Edit's undo manager; left there, those writes would
-    // be an unnamed undo step. They go into a transaction of their own, taken back once the renders are done (as
-    // setUpAra does).
+    // be an unnamed undo step. They go into a transaction of their own, taken back once the renders are done
+    // (RenderWrites).
     auto& history = edit->getUndoManager();
-    history.beginNewTransaction();
-    const auto dropRenderWrites = [&history] { if (history.getNumActionsInCurrentTransaction() > 0) history.undoCurrentTransactionOnly(); };
+    renderSupport::RenderWrites renderWrites(*edit);
     const auto folder = mediaRoot().getChildFile(projectPackage::audioFolder);
     std::vector<std::pair<size_t, juce::String>> files; // group index, reference
     const auto renders = static_cast<int>(std::count_if(groups.begin(), groups.end(), [](const auto& g) { return g.kind != GlueKind::midi; }));
@@ -271,7 +272,7 @@ juce::Result ProjectSession::glueParts(const std::vector<juce::ValueTree>& ident
     for (size_t i = 0; i < groups.size(); ++i)
     {
         if (groups[i].kind == GlueKind::midi) continue;
-        if (!folder.createDirectory()) { dropRenderWrites(); return juce::Result::fail("Could not create the project's Audio folder."); }
+        if (!folder.createDirectory()) { renderWrites.drop(); return juce::Result::fail("Could not create the project's Audio folder."); }
         auto* first = findAnyPart(groups[i].parts.front());
         const auto legal = juce::File::createLegalFileName(first != nullptr ? first->getName() : juce::String("Part"));
         const auto stem = legal.containsChar('.') ? legal.upToLastOccurrenceOf(".", false, false) : legal;
@@ -281,13 +282,13 @@ juce::Result ProjectSession::glueParts(const std::vector<juce::ValueTree>& ident
         const auto step = [&progress, done, renders](float p) { return !progress || progress((static_cast<float>(done) + p) / static_cast<float>(renders)); };
         if (auto result = renderGlue(groups[i], folder.getChildFile(name), step); result.failed())
         {
-            dropRenderWrites();
+            renderWrites.drop();
             removeFiles();
             return result;
         }
         files.push_back({ i, projectPackage::reference(name) });
     }
-    dropRenderWrites();
+    renderWrites.drop();
     mediaPresence.clear();
 
     history.beginNewTransaction("Glue");

@@ -702,3 +702,5 @@ void checkTrackStatePlayback()
 #include "RenderPlaybackChecks.h"
 #include "FreezePlaybackChecks.h"
 #include "BouncePlaybackChecks.h"
+#include "TrackDisable.h"
+#include "DisablePlaybackChecks.h"

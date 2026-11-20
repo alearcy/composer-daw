@@ -74,6 +74,9 @@ int frozenBoundary(te::AudioTrack& track)
     return -1;
 }
 
+}
+
+// Shared with D83 disable (ProjectSessionDisable.cpp).
 // Every hosted plugin a chain entry stands for: itself, or the plugins of its rack when no other channel uses
 // that rack.
 std::vector<te::ExternalPlugin*> hostedIn(te::Plugin& plugin)
@@ -101,6 +104,8 @@ void settleProcessing(te::ExternalPlugin& plugin)
         plugin.initialise({ te::TimePosition(), 44100.0, 512 });
 }
 
+namespace
+{
 double endOfParts(te::AudioTrack& track)
 {
     double end = 0;
@@ -126,6 +131,7 @@ juce::String ProjectSession::freezeRefusal(const juce::ValueTree& identity) cons
     const auto name = track->getName();
     if (trackRole::read(track->state) != TrackRole::hybrid) return "Only tracks that hold parts can be frozen.";
     if (isRecording()) return "Stop recording before freezing.";
+    if (trackDisabled(identity)) return name + " is disabled. Enable it to freeze."; // D83
     if (track->getClips().isEmpty()) return name + " has no parts to freeze.";
     if (!track->getInputTracks().isEmpty()) return name + " takes other tracks' output and cannot be frozen.";
     if (slotQuarantine(-1, track->state).isNotEmpty()) return name + ": its plugin is quarantined.";
@@ -411,9 +417,8 @@ juce::Result ProjectSession::freezeTracks(const std::vector<juce::ValueTree>& id
     const bool wasModified = modified;
     auto& history = edit->getUndoManager();
     // The renders free and rebuild the graph, which makes Tracktion write plugin state through the history: those
-    // writes go into a transaction of their own, taken back before the freeze is written (as glue and render do).
-    history.beginNewTransaction();
-    const auto dropRenderWrites = [&history] { if (history.getNumActionsInCurrentTransaction() > 0) history.undoCurrentTransactionOnly(); };
+    // writes go into a transaction of their own, taken back before the freeze is written (RenderWrites).
+    renderSupport::RenderWrites renderWrites(*edit);
 
     struct Made { te::AudioTrack* track; juce::String reference; int boundary; };
     std::vector<Made> made;
@@ -458,7 +463,7 @@ juce::Result ProjectSession::freezeTracks(const std::vector<juce::ValueTree>& id
             track.state.setProperty(stampID, earlier.stamp, nullptr);
         }
     }
-    dropRenderWrites();
+    renderWrites.drop();
     if (!made.empty())
     {
         history.beginNewTransaction(made.size() == 1 ? "Freeze track" : "Freeze tracks");
@@ -487,6 +492,7 @@ juce::Result ProjectSession::unfreezeTracks(const std::vector<juce::ValueTree>& 
     auto& history = edit->getUndoManager();
     history.beginNewTransaction(tracks.size() == 1 ? "Unfreeze track" : "Unfreeze tracks");
     for (auto* track : tracks) thawTrack(*track, &history);
+    reconcileDisabled(); // D83: a track in a disabled folder keeps its plugins unloaded
     edit->restartPlayback();
     modified = true;
     return juce::Result::ok();

@@ -103,6 +103,7 @@ Code. Omit a section only when it would be empty.
 | [width-knob](components/width-knob.md) | Stereo width fan | kit |
 | [mute-solo](components/mute-solo.md) | The two lamps: mute oxblood, solo yellow | kit |
 | [freeze-button](components/freeze-button.md) | D81 freeze: the snowflake in a button like M and S, lit accent, "!" when out of date | kit |
+| [disable-button](components/disable-button.md) | D83 disable: the power glyph in a button like M and S, lit grey, a folder mark when a folder disables it | kit |
 | [track-state-button](components/track-state-button.md) | Record arm, monitor, inline notes | kit |
 | [power-button](components/power-button.md) | Bypass / on-off glyph | kit |
 | [slot-button](components/slot-button.md) | Insert, instrument and send slot | kit |

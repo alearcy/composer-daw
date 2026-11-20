@@ -147,6 +147,7 @@ ProjectSession::BouncePlan ProjectSession::bouncePlan(const BounceSettings& sett
         if (parts.empty()) continue;
         const auto name = track->getName();
         if (static_cast<bool>(track->state["composerFrozen"])) { skip(name, "frozen", frozenMessage); continue; }
+        if (trackDisabled(track->state)) { skip(name, "disabled", name + " is disabled. Enable it to bounce."); continue; } // D83
         auto* slot = instrumentSlot(track);
         if (signal != BounceSignal::instrument)
         {
@@ -218,12 +219,8 @@ juce::Result ProjectSession::bounceInPlace(const BounceSettings& requested, cons
     const bool wasModified = modified;
     auto& history = edit->getUndoManager();
     // The renders free and rebuild the graph, which makes Tracktion write plugin state through the history: those
-    // writes go into a transaction of their own, taken back before the bounce is written (as the glue does).
-    // Tracktion's own timer would otherwise start a transaction between two renders and leave the first one's writes
-    // behind as an unnamed undo step.
-    const te::Edit::UndoTransactionInhibitor oneStep(*edit);
-    history.beginNewTransaction();
-    const auto dropRenderWrites = [&history] { if (history.getNumActionsInCurrentTransaction() > 0) history.undoCurrentTransactionOnly(); };
+    // writes go into a transaction of their own, taken back before the bounce is written (RenderWrites).
+    renderSupport::RenderWrites renderWrites(*edit);
 
     struct Made
     {
@@ -277,7 +274,7 @@ juce::Result ProjectSession::bounceInPlace(const BounceSettings& requested, cons
         item.audible = audibleSeconds(folder.getChildFile(name));
         made.push_back(std::move(item));
     }
-    dropRenderWrites();
+    renderWrites.drop();
     if (result.failed())
     {
         removeFiles();

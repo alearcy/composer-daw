@@ -38,3 +38,8 @@ Point Earlier / Later` do the same from the keyboard. One undo step; it does not
 Slots above the point of a frozen track are unloaded and locked: disabled (flat `panel`, `divider` edge, `disabled`
 label ending in "· frozen"), power off and disabled, no latency row, tooltip "Track is frozen. Unfreeze to edit."
 Slots below it stay live. Snapshots `snapshots/freeze-point-live.png`, `snapshots/freeze-point-frozen.png`.
+
+## Disabled track (D83)
+A disabled track's Plugin slot and inserts end their label with "· off" and carry the tooltip "Track is disabled.
+Enable to open plugins."; a click on one shows that sentence as a call-out at the pointer instead of opening the
+plugin. Bypass, order and removal stay available. Snapshot `snapshots/disable-strip.png`.

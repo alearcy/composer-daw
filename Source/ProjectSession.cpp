@@ -1,4 +1,5 @@
 #include "ProjectSession.h"
+#include "TrackDisable.h"
 #include "AudioRecordQueue.h"
 #include "TrackFilter.h"
 #include "ChordPlayback.h"
@@ -1088,6 +1089,7 @@ juce::Result ProjectSession::setAudioMonitoring(bool enabled, const juce::ValueT
         return juce::Result::fail(trackKind::isMidi(track->state) ? trackKind::audioInputRefusal
                                                                  : "Routing channels and the master do not take a physical audio input.");
     if (isRecording()) return juce::Result::fail("Stop MIDI recording before changing audio monitoring.");
+    if (enabled && trackDisabled(track->state)) return juce::Result::fail("Track is disabled. Enable it to monitor."); // D83
     if (enabled)
     {
         const auto inputs = audioInputs();
@@ -1355,6 +1357,7 @@ void ProjectSession::setMonitorMode(MonitorMode mode, const juce::ValueTree& tar
     auto* track = resolveTrack(target);
     if (!track || !trackKind::isMidi(track->state)
         || isRecording() || monitorMode(target) == mode) return;
+    if (mode != MonitorMode::off && trackDisabled(track->state)) return; // D83
     if (mode == MonitorMode::on && !exclusiveMidiRoute(*track, channelTracks(*edit))) return;
     // Monitoring is a live route change: recording is already excluded above, so playback
     // must keep running while the selected input is forwarded or released.
@@ -1573,6 +1576,7 @@ juce::Result ProjectSession::toggleRecordArm(const juce::ValueTree& target)
     auto* targetTrack = resolveTrack(target);
     if (!targetTrack) return juce::Result::fail("Track no longer exists.");
     if (static_cast<bool>(targetTrack->state["composerFrozen"])) return juce::Result::fail(frozenMessage); // D81
+    if (trackDisabled(targetTrack->state)) return juce::Result::fail("Track is disabled. Enable it to record."); // D83
     if (!trackRole::acceptsClips(trackRole::read(targetTrack->state)))
         return juce::Result::fail("Routing channels and the master cannot be record targets.");
     if (isRecording()) return juce::Result::fail("Stop recording before changing the armed track.");
@@ -2256,7 +2260,7 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
     instrumentQueue.clear();
     for (const auto& identity : tracks)
-        if (auto* track = resolveTrack(identity); track != nullptr && trackKind::isMidi(track->state) && !trackFrozen(identity)) // D81
+        if (auto* track = resolveTrack(identity); track != nullptr && trackKind::isMidi(track->state) && !trackFrozen(identity) && !trackDisabled(identity)) // D81, D83
             instrumentQueue.push_back(identity);
     if (instrumentQueue.empty()) return juce::Result::fail("Choose MIDI tracks for the instrument.");
     queuedInstrument = description;
@@ -2277,6 +2281,7 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
                                                                             : "Routing channels and the master host audio effects, not instruments.");
     if (!description.isInstrument || (description.pluginFormatName != "VST3" && description.pluginFormatName != "AudioUnit"))
         return juce::Result::fail("Choose a VST3 or Audio Unit instrument.");
+    if (trackDisabled(selectedTrack()->state)) return juce::Result::fail(trackDisable::message); // D83
     if (pendingInstrument) return juce::Result::fail("An instrument is still loading.");
     // Loading keeps the transport running: Tracktion rebuilds the graph and D31 chases held notes.
     engine->getPluginManager().knownPluginList.addType(description);
@@ -2379,6 +2384,7 @@ juce::Result ProjectSession::showInstrumentEditor()
 {
     if (selectedTrack() != nullptr && instrumentRackOf(*selectedTrack()) != nullptr)
         return juce::Result::fail("An instrument rack is edited in the FX Racks tab.");
+    if (selectedTrack() != nullptr && trackDisabled(selectedTrack()->state)) return juce::Result::fail(trackDisable::message); // D83
     auto* p = instrument(selectedTrack());
     if (p && p->isDisabled()) return juce::Result::fail(quarantineMessage(p->getName(), quarantine->reason(p->getIdentifierString())));
     if (!p || !p->getAudioPluginInstance()) return juce::Result::fail("Instrument unavailable. Scan plugins and load or replace the instrument.");
@@ -4025,6 +4031,7 @@ juce::Result ProjectSession::loadEffect(const juce::PluginDescription& descripti
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
     if (beforeSlot >= 0 && insertFrozen(identity, beforeSlot)) return juce::Result::fail(frozenMessage); // D81: live inserts only
+    if (trackDisabled(track->state)) return juce::Result::fail(trackDisable::message); // D83
     if (description.isInstrument || (description.pluginFormatName != "VST3" && description.pluginFormatName != "AudioUnit"))
         return juce::Result::fail("Choose a VST3 or Audio Unit audio effect.");
     const auto existing = effectPlugins(*track);
@@ -4051,6 +4058,7 @@ juce::Result ProjectSession::addRack(const juce::ValueTree& identity)
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
+    if (trackDisabled(track->state)) return juce::Result::fail(trackDisable::message); // D83
     stop();
     auto& history = edit->getUndoManager();
     history.beginNewTransaction("New rack");
@@ -4068,6 +4076,7 @@ juce::Result ProjectSession::addInstrumentRack(const juce::ValueTree& identity)
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
+    if (trackDisabled(track->state)) return juce::Result::fail(trackDisable::message); // D83
     if (!trackKind::isMidi(track->state))
         return juce::Result::fail(trackKind::isAudio(track->state) ? trackKind::instrumentRefusal
                                                                   : "Routing channels and the master host audio effects, not instruments.");
@@ -4092,6 +4101,7 @@ juce::Result ProjectSession::loadRackPreset(const juce::ValueTree& identity, con
 {
     auto* track = resolveTrack(identity);
     if (track == nullptr) return juce::Result::fail("Track no longer exists.");
+    if (trackDisabled(track->state)) return juce::Result::fail(trackDisable::message); // D83
     const auto source = preset.getChildWithName(te::IDs::RACK);
     if (!preset.hasType(rackPresetType) || !source.isValid()) return juce::Result::fail("This file is not a rack preset.");
     const bool instrumentPreset = presetIsInstrument(preset);
@@ -4194,6 +4204,7 @@ juce::Result ProjectSession::showEffectEditor(int slot, const juce::ValueTree& i
     if (slot < 0 || slot >= static_cast<int>(plugins.size())) return juce::Result::fail("Effect slot no longer exists.");
     auto* plugin = plugins[static_cast<size_t>(slot)];
     if (dynamic_cast<te::RackInstance*>(plugin) != nullptr) return juce::Result::fail("A rack is edited in the FX Racks tab.");
+    if (trackDisabled(track->state)) return juce::Result::fail(trackDisable::message); // D83
     auto* external = dynamic_cast<te::ExternalPlugin*>(plugin);
     if (external != nullptr && external->isDisabled())
         return juce::Result::fail(quarantineMessage(external->getName(), quarantine->reason(external->getIdentifierString())));
@@ -6300,6 +6311,7 @@ bool ProjectSession::undo()
     if (loopEnabled) applyLoopRange();
     updateAudioInputs();
     reconcileFreezes(false); // D81: a restored freeze without its file plays live
+    reconcileDisabled(); // D83: the plugins follow the restored flags
     edit->restartPlayback();
     updateLowLatency();
     syncMacrosFromState();
@@ -6329,6 +6341,7 @@ bool ProjectSession::redo()
     if (loopEnabled) applyLoopRange();
     updateAudioInputs();
     reconcileFreezes(false); // D81: a restored freeze without its file plays live
+    reconcileDisabled(); // D83: the plugins follow the restored flags
     edit->restartPlayback();
     updateLowLatency();
     syncMacrosFromState();
@@ -6597,6 +6610,8 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     documentFile = file;
     reconcileAra(); // D87: ARA parts whose plugin is not here play their original file (after the media root is known)
     reconcileFreezes(true); // D81: a frozen track without its file is unfrozen; files no track names go
+    disabledGeneration = ~std::uint64_t {};
+    reconcileDisabled(); // D83
     rememberDocument(file);
     reconcileRouting();
     updateAudioInputs();
