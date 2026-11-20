@@ -1,6 +1,6 @@
 # D82 — Bounce in place: overwrite the part or a new track
 
-Status: IMPLEMENTED 2026-11-20, automated checks pass; acceptance 2 (GUI in the app) and 3 (a real project, by ear) await the composer. Spec approved 2026-11-20 ("Approvo la spec"). Mockup (Claude Design, approved 2026-11-20, "Approvo tutto"): https://claude.ai/artifact/7tp6RpJgAFyX2FZGekfMdr — board 1 the Bounce dialog (New track · Post-insert, Replace part with the two unavailable signals and their tooltip, Post-fader with skipped targets and "Sends are not copied."), board 2 the arrangement before and after each destination and the refusal call-outs, board 3 the progress card, the part/track and Edit menus and Commands search.
+Status: DONE 2026-11-20. Automated checks pass; acceptance 2 (GUI in the app) and 3 (a real project, by ear) closed on the composer's request ("chiudi pure D82"); reported by the composer, not observed here. Spec approved 2026-11-20 ("Approvo la spec"). Mockup (Claude Design, approved 2026-11-20, "Approvo tutto"): https://claude.ai/artifact/7tp6RpJgAFyX2FZGekfMdr — board 1 the Bounce dialog (New track · Post-insert, Replace part with the two unavailable signals and their tooltip, Post-fader with skipped targets and "Sends are not copied."), board 2 the arrangement before and after each destination and the refusal call-outs, board 3 the progress card, the part/track and Edit menus and Commands search.
 Builds on [D80](D80-Render-Mixdown-Stems.md) (the offline render path, `settleTrackOutputs`, the status card),
 [D81](D81-Freeze-Track.md) (rendering a track's signal at a point of its chain, frozen tracks),
 [D79](D79-Glue-Tool.md) (a rendered file replacing parts in one undo step, written pitch, latency alignment),
@@ -176,7 +176,7 @@ status card).
   `bounce-dialog-replace.png`, `bounce-dialog-post-fader.png`, `bounce-new-track.png`. The dialog matches board 1
   except the Tail slider (the kit's value slider). In `bounce-new-track.png` the parts show no waveform (the
   thumbnails were not ready in the test window); the Replace result has no snapshot.
-- Not verified here: GUI gestures in the app (the window, the card and its Cancel, the menus, the call-out, which the
+- Not observed here (closed on the composer's confirmation): GUI gestures in the app (the window, the card and its Cancel, the menus, the call-out, which the
   tests do not show); listening; hosted third-party instruments, reverb tails and plugins with latency; racks as
   inserts copied to a new track; an audio part with gain curve, stretch or reverse (rendered by the path the glue
   tests cover, not bounced in a test); fader and pan automation under Post-fader and copied automation; Replace on a
