@@ -1,6 +1,6 @@
 # D83 — Disable and enable a track
 
-Status: IMPLEMENTED 2026-11-20, automated checks pass; acceptance 2 (GUI) and 3 (real project) await the composer. Spec approved 2026-11-20 ("Approvo la spec"). Mockup (Claude Design, approved 2026-11-20, "Approvo tutto"): https://claude.ai/artifact/FBjkMPtdGhC5oNmqmEYnon — board 1 the header button states and disabled rows, board 2 mixer strips, context menu, callout, Commands search.
+Status: DONE 2026-11-20. Automated checks pass; acceptance 2 (GUI) and 3 (real project) confirmed by the composer ("ok tutto testato, chiudi e fai commit"); reported by the composer, not observed here. Spec approved 2026-11-20 ("Approvo la spec"). Mockup (Claude Design, approved 2026-11-20, "Approvo tutto"): https://claude.ai/artifact/FBjkMPtdGhC5oNmqmEYnon — board 1 the header button states and disabled rows, board 2 mixer strips, context menu, callout, Commands search.
 Builds on [D81](D81-Freeze-Track.md) (plugin unload/reload through Tracktion's `process` flag,
 `settleProcessing`, `reconcileFreezes`), [D21](D21-Track-Mute-And-Solo.md) (track state buttons),
 [D26](D26-FX-And-Bus-Tracks.md) (buses, FX tracks, sends), [D27](D27-Track-Folders.md) (folders),
@@ -116,6 +116,6 @@ strip and lane; the context-menu item; the callout. Components come from `UI/Lib
   `disable-strip.png`, compared with the approved boards.
 - `ComposerStyleTests`: the disable column and the master's MONO span (the MONO check had not followed D81's freeze
   column; corrected).
-- Not done here: GUI gestures by the composer (acceptance 2) and the real-project memory check (acceptance 3).
+- Not observed here (closed on the composer's confirmation): GUI gestures (acceptance 2) and the real-project memory check (acceptance 3).
 - Observed, not D83, since fixed: a render left unnamed undo steps above the last real one (Tracktion's undo timer
   split the render's plugin-state writes; `renderSupport::RenderWrites` now holds one transaction for them).

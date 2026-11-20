@@ -27,7 +27,6 @@ A spec in `Specs/` that this list does not link is done.
 **8 Audio** — needs its own `UI/` pass before implementation
 
 **9 Render and resources**
-- [D83 — Disable a track so its instruments unload and load on enable](Specs/D83-Disable-Track.md)
 - E04 — Probe: shared plugin instances across documents
 - D84 — Virtual rack shared across projects
 
