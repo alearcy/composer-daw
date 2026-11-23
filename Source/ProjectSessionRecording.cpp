@@ -75,7 +75,7 @@ juce::Result ProjectSession::writeRecoveryCheckpoint(const std::vector<juce::Val
     const auto previous = old.empty() ? juce::File() : old.front().checkpoint;
     const auto previousNumber = previous.getFileNameWithoutExtension().fromFirstOccurrenceOf("Checkpoint-", false, false).getLargeIntValue();
     const auto stage = recoverySlot.getChildFile("Writing-" + juce::Uuid().toString());
-    const auto published = recoverySlot.getChildFile("Checkpoint-" + juce::String(previousNumber + 1).paddedLeft('0', 12) + ".composer");
+    const auto published = recoverySlot.getChildFile("Checkpoint-" + juce::String(previousNumber + 1).paddedLeft('0', 12) + projectPackage::extension);
     if (stage.createDirectory().failed()) return failed;
     const auto rollback = [&] { stage.deleteRecursively(); return failed; };
 

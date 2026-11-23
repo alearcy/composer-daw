@@ -24,7 +24,7 @@ public:
     {
         setTitle("Choose a session");
         setInterceptsMouseClicks(true, true); // nothing underneath takes a click while it shows
-        title.setText("Composer DAW", juce::dontSendNotification);
+        title.setText("Clef", juce::dontSendNotification);
         title.setFont(style::font(20.0f).boldened());
         listCaption.setText("Recent sessions", juce::dontSendNotification);
         listCaption.setFont(style::font(13.0f));

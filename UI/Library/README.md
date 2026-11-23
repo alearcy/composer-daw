@@ -1,13 +1,13 @@
 ---
-name: Composer DAW UI Library
+name: Clef UI Library
 kind: index
 version: 1.0.0
 updated: 2026-11-11
 ---
 
-# Composer DAW UI Library
+# Clef UI Library
 
-The single UI authority for Composer DAW: a native macOS (Windows later) DAW for film, neo-classical
+The single UI authority for Clef: a native macOS (Windows later) DAW for film, neo-classical
 and orchestral composers, written in C++ with JUCE and Tracktion Engine. This library replaced
 `UI/DESIGN.md` and `PRODUCT.md` on 2026-11-11 ([UI10](../../Specs/UI10-Component-Library.md)).
 
@@ -163,7 +163,7 @@ Code. Omit a section only when it would be empty.
 
 ## Product context
 
-Composer DAW serves composers of film, neo-classical and orchestral music: MIDI writing, arrangement,
+Clef serves composers of film, neo-classical and orchestral music: MIDI writing, arrangement,
 chords and a convenient piano roll come first, audio after. External instruments and effects
 (VST3, AU, later CLAP); no built-in plugins for now. Not aimed at trap, hip-hop, DJ or lo-fi work.
 The tone is a calm, dense, professional workstation, not a consumer app.

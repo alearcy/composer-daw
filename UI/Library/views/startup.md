@@ -17,7 +17,7 @@ snapshot: snapshots/startup-chooser.png
   `paintStartupPanel`, `panel` with a 1-pixel `divider` edge and 4-pixel corners, no shadow, padded 22 × 20.
   This panel is the app's one bounded container, an explicit exception to "no decorative cards"; never
   reuse either on the workspace.
-- **Chooser**: a 760-pixel centred column, "Composer DAW" 20 bold; "Recent sessions"
+- **Chooser**: a 760-pixel centred column, "Clef" 20 bold; "Recent sessions"
   (440 wide, caption 13) of 44-pixel rows (name 14, path 12 `secondary`, date 12 `secondary`; the
   selected row `field` with the selection edge, its date replaced by a `peacock` **Open ↩** and a
   close glyph; missing files `disabled` "(Not found)"); right of it the selected session's details

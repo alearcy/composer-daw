@@ -41,9 +41,10 @@ struct LibrarySnapshotChecks
         MainComponent main(directory.getChildFile("RecoveryUI"));
         main.setSize(1040, 740);
         auto& session = main.session;
-        const auto makeCopy = [&](const juce::String& id, const juce::File& original)
+        const auto makeCopy = [&](const juce::String& id, const juce::File& original, const char* extension)
         {
-            const auto copy = session.recoveryDirectory().getChildFile("Session-" + id).getChildFile("Checkpoint-000000000001.composer");
+            const auto copy = session.recoveryDirectory().getChildFile("Session-" + id)
+                .getChildFile(juce::String("Checkpoint-000000000001") + extension);
             if (copy.getParentDirectory().createDirectory().failed() || session.save(copy).failed())
                 throw std::runtime_error("Could not seed a recovery copy");
             juce::XmlElement metadata("RECOVERY");
@@ -51,11 +52,11 @@ struct LibrarySnapshotChecks
             if (!metadata.writeTo(copy.getChildFile("Recovery.xml"))) throw std::runtime_error("Could not write recovery details");
             return copy;
         };
-        const auto saved = makeCopy("saved", juce::File("/Users/Composer/Documents/String quartet.composer"));
+        const auto saved = makeCopy("saved", juce::File("/Users/Composer/Documents/String quartet.composer"), ".composer");
         juce::XmlElement missing("INPUT");
         missing.setAttribute("name", "Room microphones");
         require(missing.writeTo(saved.getChildFile("Capture-unknown.xml")), "Seed the interrupted recording details");
-        const auto untitled = makeCopy("untitled", {});
+        const auto untitled = makeCopy("untitled", {}, ".clefproject");
         session.setStartupMode(ProjectSession::StartupMode::empty);
         session.markStartupLoad(untitled);
         if (session.newComposition(false).failed()) throw std::runtime_error("Reset the active session");
@@ -101,6 +102,14 @@ struct LibrarySnapshotChecks
     {
         MainComponent main(directory.getChildFile("LibrarySnapshots"));
         auto& session = main.session;
+        {
+            const auto song = directory.getChildFile("String quartet.clefproject");
+            if (session.save(song).failed()) throw std::runtime_error("Could not seed the startup chooser");
+            main.setSize(1240, 864);
+            main.showStartupChooser({});
+            write(main.chooserView->createComponentSnapshot(main.chooserView->getLocalBounds()), folder, "startup-chooser.png");
+            main.chooserView.reset();
+        }
         {
             // D67: the monitor's states, left to right: Auto live, Auto idle, On, Off, recording, disabled. x4.
             using Button = style::TrackStateButton;

@@ -1,4 +1,4 @@
-# Applying the kit to Composer DAW
+# Applying the kit to Clef
 
 ## Ownership and lifetime
 

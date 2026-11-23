@@ -6512,7 +6512,7 @@ juce::Result ProjectSession::readDocument(const juce::File& file, juce::ValueTre
     if (const auto result = documentXml::read(projectPackage::editFile(file), xml); result.failed()) return result;
     if (!xml || !xml->hasTagName("EDIT")
         || !juce::isPositiveAndNotGreaterThan(xml->getIntAttribute("composerSchemaVersion"), 3))
-        return juce::Result::fail("Unrecognised format. Open a Composer document, version 1, 2 or 3.");
+        return juce::Result::fail("Unrecognised format. Open a Clef project or a legacy .composer document.");
     state = juce::ValueTree::fromXml(*xml);
     if (auto result = articulation::validate(state, state); result.failed()) return result;
     if (auto result = directions::validateTree(state); result.failed()) return result;

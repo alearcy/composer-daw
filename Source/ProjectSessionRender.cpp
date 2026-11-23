@@ -137,7 +137,7 @@ juce::File ProjectSession::renderFolder(const renderExport::Settings& settings) 
 {
     if (settings.folder.isNotEmpty() && juce::File::isAbsolutePath(settings.folder)) return juce::File(settings.folder);
     if (documentFile != juce::File()) return documentFile.getParentDirectory().getChildFile("Renders");
-    return juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("Composer Renders");
+    return juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("Clef Renders");
 }
 
 std::vector<ProjectSession::RenderFile> ProjectSession::renderPlan(const renderExport::Settings& settings, bool keepBoth) const

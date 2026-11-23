@@ -1788,7 +1788,7 @@ void MainComponent::selectAllAudioChannels(bool inputs)
             if (granted) safe->selectAllAudioChannels(true);
             else
             {
-                const juce::String message = "Input permission denied. Enable Composer DAW in System Settings > Privacy & Security > Microphone.";
+                const juce::String message = "Input permission denied. Enable Clef in System Settings > Privacy & Security > Microphone.";
                 safe->showStatus(message, true);
                 if (auto* panel = safe->audioSettingsPanel()) panel->setFeedback(message);
             }
@@ -3103,7 +3103,7 @@ void MainComponent::showAudioInputMenu(bool groups, juce::Component* clicked)
         {
             if (!safe) return;
             if (granted) safe->showAudioInputMenu(groups);
-            else safe->showStatus("Audio input permission denied. Enable Composer DAW in System Settings > Privacy & Security > Microphone.", true);
+            else safe->showStatus("Audio input permission denied. Enable Clef in System Settings > Privacy & Security > Microphone.", true);
         });
         return;
     }
@@ -3630,7 +3630,7 @@ void MainComponent::timerCallback()
     // Poll document dirtiness without cancelling in-progress piano-roll or arrangement gestures.
     const auto name = session.file() == juce::File() ? "Senza titolo" : session.file().getFileName();
     subtitle.setText(name + (session.isModified() ? " *" : ""), juce::dontSendNotification);
-    if (onTitleChanged) onTitleChanged(name + (session.isModified() ? " *" : "") + " - Composer DAW");
+    if (onTitleChanged) onTitleChanged(name + (session.isModified() ? " *" : "") + " - Clef");
     updateTransport();
 }
 void MainComponent::RecordModeChip::paintButton(juce::Graphics& g, bool over, bool down)
@@ -4330,7 +4330,7 @@ void MainComponent::refresh()
     const auto name = session.file() == juce::File() ? "Senza titolo" : session.file().getFileName();
     subtitle.setText(name + (session.isModified() ? " *" : ""), juce::dontSendNotification);
     subtitle.setTooltip(session.file() == juce::File() ? "Untitled composition" : session.file().getFullPathName());
-    if (onTitleChanged) onTitleChanged(name + (session.isModified() ? " *" : "") + " - Composer DAW");
+    if (onTitleChanged) onTitleChanged(name + (session.isModified() ? " *" : "") + " - Clef");
     updateInspector();
     updateTransport();
 }
@@ -4507,7 +4507,7 @@ void MainComponent::closeDocument()
 void MainComponent::openDocument()
 {
     juce::Component::SafePointer<MainComponent> safe(this);
-    chooser = std::make_unique<juce::FileChooser>("Open composition", session.file(), "*.composer", true, false, this);
+    chooser = std::make_unique<juce::FileChooser>("Open composition", session.file(), projectPackage::openWildcard, true, false, this);
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe](const juce::FileChooser& chosen)
         {
@@ -4852,17 +4852,16 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
         return;
     }
     juce::Component::SafePointer<MainComponent> safe(this);
-    auto initial = session.file() == juce::File()
-        ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Senza titolo.composer") : session.file();
-    chooser = std::make_unique<juce::FileChooser>("Save composition", initial, "*.composer", true, false, this);
+    const auto initial = projectPackage::saveAsPath(session.file() == juce::File()
+        ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Senza titolo") : session.file());
+    chooser = std::make_unique<juce::FileChooser>("Save composition", initial, projectPackage::saveWildcard, true, false, this);
     chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                         | juce::FileBrowserComponent::warnAboutOverwriting,
         [safe, completion](const juce::FileChooser& chosen)
         {
-            auto file = chosen.getResult();
-            if (!safe || file == juce::File()) { if (completion) completion(false); return; }
-            const auto original = file;
-            if (file.getFileExtension().isEmpty()) file = file.withFileExtension("composer");
+            const auto original = chosen.getResult();
+            if (!safe || original == juce::File()) { if (completion) completion(false); return; }
+            const auto file = projectPackage::saveAsPath(original);
             auto save = [safe, file, completion]
             {
                 if (!safe) return;
@@ -4906,7 +4905,7 @@ void MainComponent::midiDocument(bool exporting)
             {
                 if (!exporting) { safe->roll.resetProposedNoteLength(); safe->clearTrackSearches(); }
                 safe->refresh();
-                safe->showStatus(exporting ? "MIDI arrangement exported." : "MIDI imported as a new project. Save it as a .composer document.");
+                safe->showStatus(exporting ? "MIDI arrangement exported." : "MIDI imported as a new project. Save it as a .clefproject document.");
             }
         };
         if (!exporting) safe->confirmDiscard(perform);

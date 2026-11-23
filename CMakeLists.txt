@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ComposerDAW VERSION 0.1.0 LANGUAGES C CXX)
+project(Clef VERSION 0.1.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJCXX)
 endif()
@@ -70,32 +70,46 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     target_link_libraries(ComposerSession PUBLIC
         tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph)
     target_link_libraries(ComposerSession PUBLIC Composer::Style)
-    juce_add_gui_app(ComposerDAWApp PRODUCT_NAME "Composer DAW"
-        BUNDLE_ID "com.arcidiaco.composerdaw" COMPANY_NAME "Alessandro Arcidiaco"
+    juce_add_gui_app(ClefApp PRODUCT_NAME "Clef"
+        BUNDLE_ID "com.arcidiaco.clef.juce" COMPANY_NAME "Alessandro Arcidiaco"
         MICROPHONE_PERMISSION_ENABLED TRUE
         MICROPHONE_PERMISSION_TEXT "Monitor explicitly selected audio-interface inputs on your tracks."
-        # D05: a .composer document is a package (a folder Finder shows as one file).
+        # D05: a project package appears in Finder as one file.
         PLIST_TO_MERGE [[<plist><dict>
             <key>CFBundleDocumentTypes</key><array><dict>
-                <key>CFBundleTypeName</key><string>Composer Project</string>
+                <key>CFBundleTypeName</key><string>Clef Project</string>
                 <key>CFBundleTypeRole</key><string>Editor</string>
                 <key>LSHandlerRank</key><string>Owner</string>
+                <key>LSTypeIsPackage</key><true/>
+                <key>LSItemContentTypes</key><array><string>com.arcidiaco.clef.juce.project</string></array>
+            </dict><dict>
+                <key>CFBundleTypeName</key><string>Legacy Composer Project</string>
+                <key>CFBundleTypeRole</key><string>Editor</string>
+                <key>LSHandlerRank</key><string>Alternate</string>
                 <key>LSTypeIsPackage</key><true/>
                 <key>LSItemContentTypes</key><array><string>com.arcidiaco.composerdaw.project</string></array>
             </dict></array>
             <key>UTExportedTypeDeclarations</key><array><dict>
+                <key>UTTypeIdentifier</key><string>com.arcidiaco.clef.juce.project</string>
+                <key>UTTypeDescription</key><string>Clef Project</string>
+                <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.composite-content</string></array>
+                <key>UTTypeTagSpecification</key><dict>
+                    <key>public.filename-extension</key><array><string>clefproject</string></array>
+                </dict>
+            </dict><dict>
                 <key>UTTypeIdentifier</key><string>com.arcidiaco.composerdaw.project</string>
-                <key>UTTypeDescription</key><string>Composer Project</string>
+                <key>UTTypeDescription</key><string>Legacy Composer Project</string>
                 <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.composite-content</string></array>
                 <key>UTTypeTagSpecification</key><dict>
                     <key>public.filename-extension</key><array><string>composer</string></array>
                 </dict>
             </dict></array>
         </dict></plist>]])
-    target_sources(ComposerDAWApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp)
-    target_link_libraries(ComposerDAWApp PRIVATE ComposerSession Composer::Style)
+    target_sources(ClefApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp)
+    set_source_files_properties(Source/App.cpp PROPERTIES COMPILE_DEFINITIONS "CLEF_VERSION=\"${PROJECT_VERSION}\"")
+    target_link_libraries(ClefApp PRIVATE ComposerSession Composer::Style)
     if(APPLE)
-        target_sources(ComposerDAWApp PRIVATE Source/AraKeyMonitor.mm) # D87: transport keys from an embedded plugin editor
+        target_sources(ClefApp PRIVATE Source/AraKeyMonitor.mm) # D87: transport keys from an embedded plugin editor
     endif()
     if(BUILD_TESTING)
         juce_add_console_app(ProjectSessionTests PRODUCT_NAME "Composer Session Tests")

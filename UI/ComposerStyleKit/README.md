@@ -1,6 +1,6 @@
 # Composer Style Kit
 
-Importable C++/JUCE rendering kit for the Composer DAW dark direction developed on 2026-10-26. Version 1.5.0 (portable tokens 1.5.0). Tracktion Engine remains the musical model; there is no separate Tracktion theme file to import. Link this kit to the JUCE components that display that model. The Composer DAW app imports it as the single rendering authority; its own sources only name palette roles.
+Importable C++/JUCE rendering kit for the Clef dark direction developed on 2026-10-26. Version 1.5.0 (portable tokens 1.5.0). Tracktion Engine remains the musical model. Link this kit to the JUCE components that display that model. The Clef app imports it as the single rendering authority and names palette roles in its sources.
 
 ## Contents
 
@@ -23,7 +23,7 @@ if(APPLE)
     enable_language(OBJCXX) # In the parent directory; required by JUCE on macOS.
 endif()
 add_subdirectory(UI/ComposerStyleKit)
-target_link_libraries(ComposerDAWApp PRIVATE Composer::Style)
+target_link_libraries(ClefApp PRIVATE Composer::Style)
 ```
 
 The preview/tests default to off when imported as a subdirectory. The kit downloads nothing and does not modify JUCE or Tracktion. For Projucer/manual projects add `Source/ComposerStyle.cpp`, its header include path, and the standard `juce_gui_basics` module. C++20 is required.

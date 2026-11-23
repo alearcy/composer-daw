@@ -1,6 +1,6 @@
 # UI
 
-Everything about how Composer DAW looks and how its controls behave lives in this folder.
+Everything about how Clef looks and how its controls behave lives in this folder.
 
 - [`Library/`](Library/README.md) — **the UI authority**: foundations, one file per component and per
   view, written for any AI model or human. Start there.

@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "ProjectPackage.h"
 #include <algorithm>
 
 namespace composer
@@ -15,11 +16,11 @@ juce::Rectangle<int> launchArea()
     return display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int>(0, 0, 1240, 864);
 }
 }
-class ComposerApplication : public juce::JUCEApplication
+class ClefApplication : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override { return "Composer DAW"; }
-    const juce::String getApplicationVersion() override { return "0.1.0"; }
+    const juce::String getApplicationName() override { return "Clef"; }
+    const juce::String getApplicationVersion() override { return CLEF_VERSION; }
     bool moreThanOneInstanceAllowed() override { return getCommandLineParameters().startsWith("--PluginScan:"); }
     void initialise(const juce::String& commandLine) override
     {
@@ -39,19 +40,24 @@ public:
         window->toFront(true);
         // D05: Finder hands over the documents it opens (a package is one document) as quoted paths.
         for (const auto& path : juce::StringArray::fromTokens(commandLine, true))
-            if (const auto unquoted = path.unquoted(); juce::File::isAbsolutePath(unquoted) && unquoted.endsWithIgnoreCase(".composer"))
+            if (const auto unquoted = path.unquoted(); juce::File::isAbsolutePath(unquoted))
             {
-                window->editor->openFromFinder(juce::File(unquoted));
-                break;
+                const juce::File file(unquoted);
+                if (projectPackage::hasProjectExtension(file))
+                {
+                    window->editor->openFromFinder(file);
+                    break;
+                }
             }
     }
 
 private:
     struct Window : juce::DocumentWindow
     {
-        Window() : DocumentWindow("Composer DAW", palette::background, allButtons)
+        Window() : DocumentWindow("Clef", palette::background, allButtons)
         {
             setUsingNativeTitleBar(true);
+            // Retain the existing preferences, recent documents and recovery copies across the rename.
             juce::PropertiesFile::Options options;
             options.applicationName = "ComposerDAW";
             options.filenameSuffix = "settings";
@@ -79,4 +85,4 @@ private:
     std::unique_ptr<Window> window;
 };
 }
-START_JUCE_APPLICATION(composer::ComposerApplication)
+START_JUCE_APPLICATION(composer::ClefApplication)

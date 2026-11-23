@@ -1,4 +1,4 @@
-# Composer DAW
+# Clef
 
 Build a macOS DAW for film, neo-classical and orchestral composers using JUCE + Tracktion Engine. Prioritize MIDI, arrangement, chords and a convenient piano roll, then audio. No built-in plugins for now; this is not a trap, hip-hop, DJ or bedroom/lo-fi DAW.
 

@@ -47,7 +47,7 @@ A spec in `Specs/` that this list does not link is done.
 
 Working rules for this list:
 
-- One `.composer` schema bump for the time axis (D42/D44/D45/D53/D90) and one for automation and
+- One project schema bump for the time axis (D42/D44/D45/D53/D90) and one for automation and
   performance (D61–D66, D76, D54). Never one per task.
 - Every new user action goes through the command registry, the Actions list, Commands search and an
   assignable keystroke (D17).

@@ -2,19 +2,35 @@
 #include <juce_core/juce_core.h>
 #include <functional>
 
-// D05: a Composer document is a package, a folder that Finder shows as one file:
-//   Name.composer/Project.xml   the Tracktion Edit
-//   Name.composer/Audio/        imported media, referenced as "Audio/<file>"
-//   Name.composer/Frozen/       frozen tracks' files (D81), referenced as "Frozen/<file>"
-// A legacy document is a flat Project.xml-style file with the same extension; it opens as before and
-// becomes a package on its first save, the flat file kept beside it as Name.composer-legacy.
+// D05: a Clef project is a package, a folder that Finder shows as one file:
+//   Name.clefproject/Project.xml   the Tracktion Edit
+//   Name.clefproject/Audio/        imported media, referenced as "Audio/<file>"
+//   Name.clefproject/Frozen/       frozen tracks' files (D81), referenced as "Frozen/<file>"
+// Older .composer documents can be packages or flat XML files. Saving a flat file in place
+// upgrades it to a package and keeps the flat file alongside it with the -legacy suffix.
 namespace composer::projectPackage
 {
 // Plain literals: a juce::String at namespace scope would be built before JUCE is initialised.
+inline constexpr const char* extension = ".clefproject";
+inline constexpr const char* legacyExtension = ".composer";
+inline constexpr const char* openWildcard = "*.clefproject;*.composer";
+inline constexpr const char* saveWildcard = "*.clefproject";
 inline constexpr const char* documentName = "Project.xml";
 inline constexpr const char* audioFolder = "Audio";
 inline constexpr const char* frozenFolder = "Frozen"; // D81: frozen tracks' files, referenced as "Frozen/<file>"
 inline constexpr const char* legacySuffix = "-legacy";
+
+inline bool hasProjectExtension(const juce::File& document)
+{
+    return document.hasFileExtension(extension) || document.hasFileExtension(legacyExtension);
+}
+
+inline juce::File saveAsPath(const juce::File& document)
+{
+    if (document.hasFileExtension(extension)) return document;
+    if (document.hasFileExtension(legacyExtension)) return document.withFileExtension(extension);
+    return document.getSiblingFile(document.getFileName() + extension);
+}
 
 inline bool isPackage(const juce::File& document) { return document.isDirectory(); }
 // The XML file that holds the Edit: inside a package, or the legacy flat file itself.

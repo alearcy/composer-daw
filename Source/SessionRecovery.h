@@ -38,7 +38,7 @@ inline juce::File originalFile(const juce::File& checkpoint)
 inline std::vector<Entry> checkpoints(const juce::File& slot)
 {
     std::vector<Entry> entries;
-    for (const auto& item : juce::RangedDirectoryIterator(slot, false, "*.composer", juce::File::findDirectories))
+    for (const auto& item : juce::RangedDirectoryIterator(slot, false, projectPackage::openWildcard, juce::File::findDirectories))
     {
         const auto file = item.getFile();
         const auto xml = projectPackage::editFile(file);

@@ -36,7 +36,7 @@
 7. Monitor attività: dopo il freeze di una traccia con una libreria campionata la memoria dell'app scende; dopo Unfreeze risale e lo strumento ha lo stesso suono e le stesse impostazioni.
 8. Cambiare il tempo (o la trasposizione globale, o gli accordi seguiti dalla traccia): al rilascio compare "… no longer matches the project" con Later, Unfreeze, Refreeze now. Later lascia un "!" rosso sul pulsante; Commands › Refreeze Stale Tracks lo rifà. Annullare la modifica toglie il "!".
 9. Salvare, chiudere, riaprire: la traccia è ancora congelata e i suoi plugin non vengono caricati (apertura più rapida). File › Render con una traccia congelata non ricarica nulla.
-10. Chiudere il progetto, cancellare il file in `<progetto>.composer/Frozen/`, riaprire: avviso "1 frozen track was unfrozen" e la traccia suona di nuovo dal vivo.
+10. Chiudere il progetto, cancellare il file in `<progetto>.clefproject/Frozen/`, riaprire: avviso "1 frozen track was unfrozen" e la traccia suona di nuovo dal vivo.
 11. Settings › Render › Freeze tail: slider 0–30 s; vale dal prossimo freeze (code di riverbero non tagliate).
 
 ## Render (D80)
@@ -123,14 +123,14 @@ Prima volta soltanto: Settings › Plugins, togliere Melodyne dall'elenco e rifa
 
 ## Piano roll
 
-1. Aprire `Composer DAW.app` e poi `Examples/PianoRoll.composer` con **File > Apri**.
+1. Aprire `Clef.app` e poi `Examples/PianoRoll.composer` con **File > Apri**.
 2. I quattro strumenti sono le prime icone della riga dell'editor: **Select**, **Draw**, **Paint**, **Erase**, nella stessa sequenza del sequencer. Scegliendo Draw/Paint/Erase il puntatore del mouse diventa matita/pennello/gomma (con la punta come punto di clic); **Select** riporta la freccia, il bordo destro di una nota mostra ancora il cursore di ridimensionamento e il righello la mano. Con **Draw**, fare clic nella griglia per inserire una nota; trascinare il corpo per cambiare tempo/altezza, il bordo destro per la durata.
 3. Con **Paint**, trascinare orizzontalmente: deve comparire una nota per cella di snap. Un solo Annulla deve togliere l'intera striscia dipinta.
 4. Con **Erase**, cliccare o trascinare sulle note: vengono segnate e cancellate al rilascio; un solo Annulla le riporta.
 5. Con **Select**, provare il riquadro di selezione. Maiusc+clic aggiunge o toglie una nota; Cmd+A seleziona tutte le note quando il piano roll ha il focus. Il riquadro resta da confermare nell'uso manuale: la simulazione CUA non ha dato una prova conclusiva di questo gesto nella build finale.
 6. Provare **Snap**, **Durata**, zoom +/-, **Duplica**, **Elimina**. Cmd+Z annulla, Cmd+Maiusc+Z ripete, Cmd+D duplica. Fare prima clic nel piano roll per dare il focus all'editor.
 7. Tab scorre le note; F6 passa ai campi numerici. Nell'ispettore, **Invio applica** il valore a tutte le note selezionate. Escape ripristina il campo e riporta il focus al piano roll. Inizio è espresso in quarti a partire da 1, durata in quarti, pitch MIDI 0-127 e velocity 1-127.
-8. **File > Salva come** per una propria copia `.composer`, poi chiudere e riaprire con **Apri**. Provare **File > Nuovo** o la chiusura dopo una modifica: **Annulla** deve lasciare la composizione aperta, **Salva** deve salvare prima di proseguire.
+8. **File > Salva come** per una propria copia `.clefproject`, poi chiudere e riaprire con **Apri**. Provare **File > Nuovo** o la chiusura dopo una modifica: **Annulla** deve lasciare la composizione aperta, **Salva** deve salvare prima di proseguire.
 
 ## Progetto e arrangiamento D03
 
@@ -139,15 +139,15 @@ Prima volta soltanto: Settings › Plugins, togliere Melodyne dall'elenco e rifa
 3. **Paint** nel sequencer: trascinare sulla timeline vuota e verificare che le parti vengano create contigue e allineate alla battuta, con un solo Annulla per l'intera striscia. **Erase**: trascinare sulle parti e verificare che vengano segnate e cancellate al rilascio, con un solo Annulla.
 4. Con **Select** trascinare la parte nella timeline: verificare spostamento sulla stessa traccia, su un'altra traccia e undo/redo. Il trascinamento nella timeline usa snap al quarto e una sola transazione al rilascio: questo gesto va ancora confermato manualmente, la simulazione CUA e rimasta inconclusiva.
 5. **Duplica** ed **Elimina** sono nel menu contestuale della parte, in **Edit** e nei comandi; la duplicazione crea una copia indipendente subito dopo l'originale e l'eliminazione è annullabile. Modificare le note della copia e controllare che l'originale resti invariato.
-6. Salvare una propria copia `.composer`, riaprirla e controllare tracce, parti, note e posizioni. I documenti versione 1 sono leggibili; il salvataggio produce versione 2.
-7. **File > Esporta MIDI** salva l'intero arrangiamento. **File > Importa MIDI** apre un nuovo progetto, con richiesta di salvataggio se quello corrente e modificato. Provare anche `Examples/Arrangement-D03.mid`. I confini delle clip restano nel progetto `.composer`; il MIDI conserva eventi e posizioni musicali. Importare puo suddividere una traccia in piu tracce per canale.
+6. Salvare una propria copia `.clefproject`, riaprirla e controllare tracce, parti, note e posizioni.
+7. **File > Esporta MIDI** salva l'intero arrangiamento. **File > Importa MIDI** apre un nuovo progetto, con richiesta di salvataggio se quello corrente e modificato. Provare anche `Examples/Arrangement-D03.mid`. I confini delle clip restano nel progetto `.clefproject`; il MIDI conserva eventi e posizioni musicali. Importare puo suddividere una traccia in piu tracce per canale.
 8. Provare errori senza perdere il lavoro: file MIDI malformato, note senza note-off, metro diverso da 4/4, note sovrapposte dello stesso pitch/canale nella stessa traccia, destinazione non scrivibile. Formati supportati: 0/1 PPQ, tempo 20–300 BPM; export formato 1, risoluzione 9600 tick per quarto. I metadati testuali oltre al nome traccia non sono importati.
 
 Prova CUA del 24 ottobre 2026: nuova traccia/parte e note, cambio parte, movimento numerico sulla stessa traccia, undo/redo, duplicazione, eliminazione, salvataggio e riapertura, esportazione MIDI e reimportazione come progetto non salvato osservati. Errore di sovrapposizione osservato senza scrittura del MIDI. Revisione visiva della finestra standard; dimensione minima, trascinamento delle clip e selezione a riquadro restano prove manuali.
 
 La riproduzione non è ancora disponibile. Trasporto, editing audio, progressioni di accordi e routing restano task successivi. VoiceOver completo e usabilità musicale richiedono ancora prove manuali. Il segnalatore di modifiche è conservativo e può restare acceso dopo undo fino al prossimo salvataggio.
 
-Per segnalare un problema sono utili: gesto o scorciatoia, valori prima/dopo, risultato atteso, risultato osservato e l'eventuale file `.composer` di prova.
+Per segnalare un problema sono utili: gesto o scorciatoia, valori prima/dopo, risultato atteso, risultato osservato e l'eventuale file di progetto di prova.
 
 
 ## D04 — Transport and MIDI output

@@ -149,6 +149,19 @@ struct AudioEditingChecks
             require(reopened.open(song).wasOk(), "D05 reopen the package");
             const auto parts = audioParts(reopened);
             require(parts.size() == 1 && !parts[0].missing && std::abs(parts[0].start - 4.0) < 1.0e-6, "D05 the arrangement reopens intact");
+            const auto clef = projectPackage::saveAsPath(song);
+            const auto originalXml = song.getChildFile("Project.xml").loadFileAsString();
+            require(projectPackage::hasProjectExtension(song) && projectPackage::hasProjectExtension(clef)
+                    && clef == directory.getChildFile("Song.clefproject"), "Open both extensions and suggest the new extension on Save As");
+            require(projectPackage::saveAsPath(directory.getChildFile("Song v0.1")) == directory.getChildFile("Song v0.1.clefproject")
+                    && !projectPackage::hasProjectExtension(directory.getChildFile("Song.clef")), "Keep dots in the name and distinguish the other project format");
+            require(reopened.save(clef).wasOk() && reopened.open(clef).wasOk(), "Save and reopen a Clef copy of the legacy package");
+            const auto copiedParts = audioParts(reopened);
+            require(copiedParts.size() == 1 && !copiedParts[0].missing
+                    && clef.getChildFile("Audio/Temp mix.wav").existsAsFile()
+                    && song.getChildFile("Audio/Temp mix.wav").existsAsFile()
+                    && song.getChildFile("Project.xml").loadFileAsString() == originalXml,
+                    "Save As includes project media and preserves the source package");
         }
         const auto moved = directory.getChildFile("Moved.composer");
         require(song.moveFileTo(moved), "D05 move the package in Finder");
