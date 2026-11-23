@@ -1,5 +1,6 @@
 #pragma once
 #include "ProjectPackage.h"
+#include "SessionRecovery.h"
 #include "ComposerTheme.h"
 #include "ProjectSession.h"
 #include <functional>
@@ -16,7 +17,7 @@ public:
     struct Actions
     {
         std::function<void(const juce::File&)> open, remove;
-        std::function<void()> newSession, openOther, audioSettings;
+        std::function<void()> newSession, openOther, audioSettings, openRecovery, discardRecovery;
     };
     StartupChooser(std::vector<ProjectSession::RecentDocument> entries, juce::File crashedDocument, Actions handlers)
         : crashed(std::move(crashedDocument)), actions(std::move(handlers))
@@ -44,6 +45,62 @@ public:
         openOtherButton.onClick = [this] { if (actions.openOther) actions.openOther(); };
         newButton.onClick = [this] { if (actions.newSession) actions.newSession(); };
         setRecents(std::move(entries));
+    }
+    StartupChooser(std::vector<recovery::Entry> entries, juce::File crashedDocument, Actions handlers)
+        : StartupChooser(std::vector<ProjectSession::RecentDocument>{}, std::move(crashedDocument), std::move(handlers))
+    {
+        recoveryEntries = std::move(entries);
+        setTitle("Session recovery");
+        title.setText("Session recovery", juce::dontSendNotification);
+        listCaption.setText("Recovery copies", juce::dontSendNotification);
+        list.setTitle("Recovery copies");
+        list.setExplicitFocusOrder(1);
+        audioButton.setExplicitFocusOrder(2);
+        newButton.setExplicitFocusOrder(3);
+        openOtherButton.setExplicitFocusOrder(4);
+        audioButton.onClick = [this] { if (actions.discardRecovery) actions.discardRecovery(); };
+        openOtherButton.onClick = [this] { if (actions.openRecovery) actions.openRecovery(); };
+        openOtherButton.setColour(juce::TextButton::buttonColourId, palette::content);
+        std::vector<ProjectSession::RecentDocument> rows;
+        for (const auto& entry : recoveryEntries)
+            rows.push_back({ entry.checkpoint, entry.time });
+        setRecents(std::move(rows));
+    }
+    bool isRecovery() const { return !recoveryEntries.empty(); }
+    bool hasDiscardQuestion() const { return discardQuestion != nullptr; }
+    void confirmDiscard(std::function<void()> confirmed)
+    {
+        if (discardQuestion) return;
+        style::NoticeContent content;
+        content.question = true;
+        content.title = content.heading = "Discard recovery copy?";
+        content.body = "This recovery copy and its unsaved changes will be removed.";
+        content.secondary = "Cancel";
+        content.primary = juce::String::fromUTF8("Discard ↩");
+        juce::Component::SafePointer<StartupChooser> safe(this);
+        const auto close = [safe]
+        {
+            juce::MessageManager::callAsync([safe]
+            {
+                if (!safe) return;
+                safe->discardQuestion.reset();
+                safe->focusInitial();
+            });
+        };
+        discardQuestion = std::make_unique<style::NoticeBox>(std::move(content), nullptr,
+            [action = std::move(confirmed)] { juce::MessageManager::callAsync(action); }, close);
+        addAndMakeVisible(*discardQuestion);
+        discardQuestion->setBounds(getLocalBounds());
+        discardQuestion->toFront(isShowing());
+    }
+    void setRecoveryKeys(const juce::String& open, const juce::String& discard, const juce::String& proceed)
+    {
+        const auto label = [](juce::String text, const juce::String& key) { return key.isEmpty() ? text : text + "  " + key; };
+        openOtherButton.setButtonText(label("Open recovery copy", open));
+        audioButton.setButtonText(label(juce::String::fromUTF8("Discard recovery copy…"), discard));
+        newButton.setButtonText(label("Continue", proceed));
+        for (auto* button : { &openOtherButton, &audioButton, &newButton }) button->setTooltip(button->getButtonText());
+        resized();
     }
     ~StartupChooser() override { list.setModel(nullptr); }
 
@@ -82,8 +139,18 @@ public:
         return juce::isPositiveAndBelow(row, static_cast<int>(recents.size())) ? recents[(size_t) row].file : juce::File();
     }
     bool canOpenSelected() const { return projectPackage::exists(selectedFile()); }
-    void openSelected() { if (canOpenSelected() && actions.open) actions.open(selectedFile()); }
-    void removeSelected() { if (const auto file = selectedFile(); file != juce::File() && actions.remove) actions.remove(file); }
+    void openSelected()
+    {
+        if (!canOpenSelected()) return;
+        if (isRecovery()) { if (actions.openRecovery) actions.openRecovery(); }
+        else if (actions.open) actions.open(selectedFile());
+    }
+    void removeSelected()
+    {
+        if (selectedFile() == juce::File()) return;
+        if (isRecovery()) { if (actions.discardRecovery) actions.discardRecovery(); }
+        else if (actions.remove) actions.remove(selectedFile());
+    }
 
     void paint(juce::Graphics& g) override
     {
@@ -106,6 +173,17 @@ public:
             return;
         }
         const auto& recent = recents[(size_t) list.getSelectedRow()];
+        if (isRecovery())
+        {
+            const auto& entry = recoveryEntries[(size_t) list.getSelectedRow()];
+            line(26, entry.name(), 20.0f, palette::text, true);
+            if (entry.original != juce::File()) line(36, entry.original.getFullPathName(), 13.0f, palette::secondary, false, 2);
+            line(18, "Checkpoint " + when(entry.time, true), 13.0f, palette::secondary);
+            if (file == crashed) line(36, "The app closed while loading this copy.", 13.0f, palette::danger, false, 2);
+            if (interruptedAudio) line(36, "Includes interrupted audio recording.", 13.0f, palette::secondary, false, 2);
+            if (!missingInputs.isEmpty()) line(52, "Audio unavailable: " + missingInputs.joinIntoString(", "), 13.0f, palette::danger, false, 3);
+            return;
+        }
         line(26, file.getFileNameWithoutExtension(), 20.0f, palette::text, true);
         line(36, file.getFullPathName(), 13.0f, palette::secondary, false, 2);
         line(18, "Opened " + when(recent.opened, true), 13.0f, palette::secondary);
@@ -133,6 +211,7 @@ public:
     }
     void resized() override
     {
+        if (discardQuestion) discardQuestion->setBounds(getLocalBounds());
         auto area = content();
         title.setBounds(area.removeFromTop(28));
         area.removeFromTop(16);
@@ -141,7 +220,8 @@ public:
         auto left = area.removeFromLeft(listWidth);
         listCaption.setBounds(left.removeFromTop(22).withTrimmedLeft(8));
         list.setBounds(left);
-        for (auto* button : { &newButton, &openOtherButton, &audioButton })
+        for (auto* button : { isRecovery() ? &openOtherButton : &newButton,
+                              isRecovery() ? &newButton : &openOtherButton, &audioButton })
         {
             const int width = juce::roundToInt(juce::TextLayout::getStringWidth(style::font(), button->getButtonText())) + 24;
             button->setBounds(footer.removeFromRight(width));
@@ -196,9 +276,9 @@ private:
             isSelected = selected;
             const bool valid = juce::isPositiveAndBelow(row, static_cast<int>(owner.recents.size()));
             exists = valid && projectPackage::exists(owner.recents[(size_t) row].file);
-            open.setVisible(valid && selected && exists);
-            remove.setVisible(valid && (selected || !exists));
-            setTitle(valid ? owner.recents[(size_t) row].file.getFileNameWithoutExtension() : juce::String());
+            open.setVisible(!owner.isRecovery() && valid && selected && exists);
+            remove.setVisible(!owner.isRecovery() && valid && (selected || !exists));
+            setTitle(valid ? owner.rowName(row) : juce::String());
             repaint();
         }
         void paint(juce::Graphics& g) override
@@ -215,7 +295,7 @@ private:
                 g.drawRoundedRectangle(area.toFloat().reduced(0.75f), 2.0f, 1.5f);
             }
             auto text = area.reduced(8, 2).withTrimmedRight(18 + 6 + (open.isVisible() ? open.getWidth() + 6 : 0));
-            if (!isSelected)
+            if (!isSelected || owner.isRecovery())
             {
                 const auto date = when(recent.opened, false);
                 g.setFont(style::font(12.0f));
@@ -223,13 +303,13 @@ private:
                 const int width = juce::roundToInt(juce::TextLayout::getStringWidth(style::font(12.0f), date)) + 6;
                 g.drawText(date, text.removeFromRight(width), juce::Justification::centredRight, false);
             }
-            const auto name = recent.file.getFileNameWithoutExtension() + (exists ? juce::String() : " (Not found)");
+            const auto name = owner.rowName(row) + (exists ? juce::String() : " (Not found)");
             g.setFont(style::font(14.0f));
             g.setColour(exists ? palette::text : palette::disabled);
             g.drawText(name, text.removeFromTop(text.getHeight() / 2 + 1), juce::Justification::bottomLeft, true);
             g.setFont(style::font(12.0f));
             g.setColour(palette::secondary);
-            g.drawText(recent.file.getFullPathName(), text, juce::Justification::topLeft, true);
+            g.drawText(owner.rowPath(row), text, juce::Justification::topLeft, true);
         }
         void resized() override
         {
@@ -247,6 +327,16 @@ private:
         style::ToolButton remove { style::Icon::close, "Remove from list" };
     };
 
+    juce::String rowName(int row) const
+    {
+        return isRecovery() ? recoveryEntries[(size_t) row].name() : recents[(size_t) row].file.getFileNameWithoutExtension();
+    }
+    juce::String rowPath(int row) const
+    {
+        const auto file = isRecovery() ? recoveryEntries[(size_t) row].original : recents[(size_t) row].file;
+        return file == juce::File() ? juce::String() : file.getFullPathName();
+    }
+
     int getNumRows() override { return static_cast<int>(recents.size()); }
     void paintListBoxItem(int, juce::Graphics&, int, int, bool) override {}
     juce::Component* refreshComponentForRow(int row, bool selected, juce::Component* existing) override
@@ -259,6 +349,26 @@ private:
     void selectedRowsChanged(int) override
     {
         const auto file = selectedFile();
+        if (isRecovery())
+        {
+            interruptedAudio = false;
+            missingInputs.clear();
+            for (const auto& item : juce::RangedDirectoryIterator(file, false, "Capture-*.xml", juce::File::findFiles))
+            {
+                interruptedAudio = true;
+                if (const auto input = juce::XmlDocument::parse(item.getFile()))
+                {
+                    const auto path = input->getStringAttribute("source");
+                    if (!juce::File::isAbsolutePath(path) || !juce::File(path).existsAsFile())
+                        missingInputs.add(input->getStringAttribute("name", "Unknown input"));
+                }
+                else missingInputs.add("Unknown input");
+            }
+            openOtherButton.setEnabled(canOpenSelected());
+            audioButton.setEnabled(file != juce::File());
+            repaint();
+            return;
+        }
         plugins = projectPackage::exists(file) ? ProjectSession::activePlugins(file) : std::vector<ProjectSession::PluginPlace> {};
         repaint();
     }
@@ -273,6 +383,10 @@ private:
         g.drawText("No recent sessions", list.getBounds().removeFromTop(rowHeight).withTrimmedLeft(8), juce::Justification::centredLeft, false);
     }
 
+    std::unique_ptr<style::NoticeBox> discardQuestion;
+    std::vector<recovery::Entry> recoveryEntries;
+    juce::StringArray missingInputs;
+    bool interruptedAudio = false;
     std::vector<ProjectSession::RecentDocument> recents;
     std::vector<ProjectSession::PluginPlace> plugins;
     juce::File crashed;

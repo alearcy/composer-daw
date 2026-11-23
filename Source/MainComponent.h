@@ -199,7 +199,12 @@ private:
     void newDocument();
     // D98: the chooser, opening a document through the D97 loading screen, and the recent list's menu.
     void showStartupChooser(const juce::File& crashed);
-    void openWithLoadingScreen(const juce::File&, bool fromChooser);
+    void openWithLoadingScreen(const juce::File&, bool fromChooser, const juce::File& recoveredFrom = {});
+    bool showRecoveryChooser(const juce::File& crashed);
+    void continueStartup(const juce::File& crashed);
+    void openRecoveryCopy();
+    void discardRecoveryCopy();
+    juce::File recoveryInterrupted;
     void openRecent(const juce::File&);
     void removeRecent(const juce::File&);
     void clearRecentSessions();

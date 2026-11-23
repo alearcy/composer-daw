@@ -85,10 +85,18 @@ void MainComponent::initialiseCommands()
     add(command::saveAs, "Save as", "File", "Save project to another file", {key('S', cmd | shift)}, [this] { saveDocument(true); });
     add(command::closeDocument, "Close", "File", "Close the document and return to the startup chooser", {key('W', cmd)},
         [this] { this->closeDocument(); }, [this] { return chooserView == nullptr && loadingView == nullptr; });
+    const auto recoveryShown = [this]
+    { return chooserView && chooserView->isRecovery() && !chooserView->hasDiscardQuestion(); };
+    add(command::openRecoveryCopy, "Open recovery copy", "File", "Open the selected recovery as an unsaved session", {},
+        [this] { openRecoveryCopy(); }, [this, recoveryShown] { return recoveryShown() && chooserView->canOpenSelected(); });
+    add(command::discardRecoveryCopy, "Discard recovery copy", "File", "Remove the selected recovery copy after confirmation", {},
+        [this] { discardRecoveryCopy(); }, [this, recoveryShown] { return recoveryShown() && chooserView->selectedFile() != juce::File(); });
+    add(command::continueStartup, "Continue", "File", "Continue through normal startup and keep the recovery copies", {},
+        [this] { continueStartup(recoveryInterrupted); }, recoveryShown);
     add(command::openRecentSession, "Open selected recent session", "File", "Open the session selected in the startup chooser", {},
-        [this] { if (chooserView) chooserView->openSelected(); }, [this] { return chooserView != nullptr && chooserView->canOpenSelected(); });
+        [this] { if (chooserView) chooserView->openSelected(); }, [this] { return chooserView != nullptr && !chooserView->isRecovery() && chooserView->canOpenSelected(); });
     add(command::removeRecentSession, "Remove recent session from list", "File", "Remove the session selected in the startup chooser from the recent list; the file is kept", {},
-        [this] { if (chooserView) chooserView->removeSelected(); }, [this] { return chooserView != nullptr && chooserView->selectedFile() != juce::File(); });
+        [this] { if (chooserView) chooserView->removeSelected(); }, [this] { return chooserView != nullptr && !chooserView->isRecovery() && chooserView->selectedFile() != juce::File(); });
     add(command::clearRecentSessions, "Clear recent sessions", "File", "Empty the recent sessions list after a confirmation", {},
         [this] { clearRecentSessions(); }, [this] { return !session.recentDocuments().empty(); });
     add(command::undo, "Undo", "Edit", "Undo last project action", {key('Z', cmd)}, [this] { this->undo(); }, [this] { return session.canUndo(); });
@@ -1592,8 +1600,15 @@ void MainComponent::initialiseCommands()
     add(command::addNote, "Add MIDI note", "Piano Roll", "Insert a note at the visible grid start", {key('N')}, [this] { roll.addNote(); }, notes);
 
     commands.onError = [this](auto message) { showStatus(message, true); };
-    commands.suspended = [this] { return loadingView != nullptr || araRendering || glueRendering || rendering; }; // D87, D79, D80: or a render is running
-    commands.runsWhileSuspended = [this](int id) { return rendering && id == command::cancelRender; };
+    commands.suspended = [this] { return loadingView != nullptr || (chooserView && chooserView->isRecovery()) || araRendering || glueRendering || rendering; }; // D87, D79, D80: or a render is running
+    commands.runsWhileSuspended = [this](int id)
+    {
+        if (rendering) return id == command::cancelRender;
+        if (chooserView && chooserView->isRecovery() && !chooserView->hasDiscardQuestion())
+            return id == command::openRecoveryCopy || id == command::discardRecoveryCopy
+                || id == command::continueStartup || id == command::palette || id == command::keybindings;
+        return false;
+    };
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
     commands.initialise(std::move(entries));
     installMacMenu();
@@ -1716,6 +1731,10 @@ void MainComponent::dismissCommandPalette()
 void MainComponent::showKeybindings() { showSettings(settingsKeys); }
 void MainComponent::updateCommandHints()
 {
+    if (chooserView && chooserView->isRecovery())
+        chooserView->setRecoveryKeys(commands.shortcut(command::openRecoveryCopy),
+                                     commands.shortcut(command::discardRecoveryCopy),
+                                     commands.shortcut(command::continueStartup));
     const auto hint = [this](juce::Button& button, int id)
     { button.setTooltip(withShortcut(commands.find(id)->name, commands.shortcut(id), "  (")); };
     hint(commandsButton, command::palette);

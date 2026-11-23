@@ -1,6 +1,7 @@
 #pragma once
 #include "ProjectSession.h"
 #include "AudioRecordQueue.h"
+#include "SessionRecovery.h"
 #include <atomic>
 #include <cstdlib>
 #include <new>
@@ -31,7 +32,7 @@ void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 namespace composer
 {
-inline void checkAudioRecording(const juce::File& directory)
+inline void checkAudioRecording(const juce::File& directory, bool crashFixture = false, bool savedFixture = false)
 {
     namespace te = tracktion;
     const auto check = [](bool ok, const juce::String& message) { if (!ok) throw std::runtime_error(message.toStdString()); };
@@ -127,6 +128,24 @@ inline void checkAudioRecording(const juce::File& directory)
         return result;
     };
 
+    if (crashFixture)
+    {
+        if (savedFixture) check(session.save(directory.getChildFile("Original.composer")).wasOk(), "Save the original");
+        check(session.renameTrack(midi, "Unsaved MIDI track").wasOk(), "Make an unsaved edit");
+        for (const auto& part : session.parts()) if (!part.audio) session.selectPart(part.identity);
+        std::vector<juce::ValueTree> notes;
+        check(session.addNotes({ { 1, 0.5, 64, 91 } }, notes).wasOk(), "Add an unsaved MIDI note");
+        check(session.setAutomationPoints(midi, "channel/volume", { { 0, 0.3, 0 }, { 4, 0.6, 0 } }).wasOk(),
+              "Add an unsaved automation curve");
+        check(session.setLocators(locator::Kind::loop, locator::Range { 8, 13 }).wasOk() && session.setLooping(true).wasOk(),
+              "Set a 2.5 second recording loop");
+        check(session.seek(8).wasOk() && session.record().wasOk(), "Start the interrupted take");
+        for (int i = 0; i < 7; ++i) { render(1.0); recording::Queue::instance().drain(); }
+        check(session.isRecording() && recording::Queue::instance().stopReason() == recording::Stop::none, "Capture still running");
+        check(directory.getChildFile("Ready").replaceWithText("Recording"), "Tell the parent to terminate this process");
+        for (;;) juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+    }
+
     // Playback alone first: the allocations the graph makes on the device thread without a take.
     check(session.play().wasOk(), "Play");
     render(0.3);
@@ -160,6 +179,14 @@ inline void checkAudioRecording(const juce::File& directory)
     std::cout << "D106 device-thread allocations: playback " << playingAllocations << ", recording " << recordingAllocations << std::endl;
     check(recordingAllocations <= playingAllocations, "A take adds no allocation on the device thread");
     session.stop();
+    check(session.pollRecovery().isEmpty(), "Checkpoint the committed take");
+    {
+        const auto copies = recovery::available(session.recoveryDirectory());
+        check(copies.size() == 1, "Stop leaves one complete checkpoint");
+        const auto files = copies[0].checkpoint.findChildFiles(juce::File::findFiles, false, "Capture-*.xml");
+        check(files.isEmpty(), "Stop retires the interrupted recording manifest");
+        check(copies[0].checkpoint.getChildFile("Audio/Violin I 1.wav").existsAsFile(), "Finalized audio is in the checkpoint");
+    }
     auto violinParts = partsOn(violin), roomParts = partsOn(room);
     check(violinParts.size() == 1 && roomParts.size() == 1 && violinParts[0].audio && !violinParts[0].muted, "One audio part per recorded track");
     check(violinParts[0].name == "Violin I 1" && roomParts[0].name == "Room L-R 1", "Parts named after their files: " + violinParts[0].name + ", " + roomParts[0].name);

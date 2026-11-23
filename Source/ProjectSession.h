@@ -204,6 +204,12 @@ public:
     std::vector<juce::ValueTree> armedAudioTracks() const;
     // The tracks Record would record now: an armed MIDI track, armed audio tracks, or the selected track.
     bool canRecord() const;
+    std::function<void(const juce::String&)> onRecoveryWarning;
+    juce::File recoveryDirectory() const;
+    juce::String pollRecovery();
+    void retireRecovery();
+    juce::String takeRecoveryNotice() { return std::exchange(recoveryNotice, {}); }
+
     struct AudioRecordingPreview
     {
         PartInfo part;
@@ -813,7 +819,7 @@ public:
     // message thread with the result of the open, unless the session is gone by then. A document that
     // fails to read calls `done` before this returns and gives no handle. Keep the handle for the whole
     // load: releasing it cancels the load and waits for the loader thread.
-    std::shared_ptr<tracktion::EditLoader::Handle> openAsync(const juce::File&, std::function<void(juce::Result)> done);
+    std::shared_ptr<tracktion::EditLoader::Handle> openAsync(const juce::File&, std::function<void(juce::Result)> done, juce::File recoveredFrom = {});
     juce::Result save(const juce::File&);
     std::vector<PartInfo> parts() const;
     juce::StringArray trackNames() const;
@@ -2070,7 +2076,7 @@ private:
     // D97 revision: open's halves around Tracktion's Edit construction. The first reads and validates the
     // file, the second validates the built Edit and makes it the session's document.
     juce::Result readDocument(const juce::File&, juce::ValueTree& state);
-    juce::Result adoptOpened(std::unique_ptr<tracktion::Edit>, const juce::File&);
+    juce::Result adoptOpened(std::unique_ptr<tracktion::Edit>, const juce::File&, const juce::File& recoveredFrom = {});
     // Expires with the session, so a load that completes after it is dropped.
     std::shared_ptr<int> lifetime = std::make_shared<int>(0);
     // The Edit an async open built, parked until the message thread adopts it. The session's destructor
@@ -2114,7 +2120,15 @@ private:
     tracktion::EditItemID chordPlayViaID;
     tracktion::AudioTrack* chordPlayViaTrack() const;
     void readChordWriteState();
-    void writeChordWriteState();
+    void writeChordWriteState(juce::ValueTree);
+    void writeDocumentViewState(juce::ValueTree);
+    juce::File recoverySlot, recoveryOriginal, captureCheckpoint;
+    juce::String recoveryNotice;
+    bool recoveryAfterStop = false, recoveryFailed = false;
+    double recoveryDue = 0;
+    juce::Result writeRecoveryCheckpoint(const std::vector<juce::ValueTree>& inputs = {});
+    void registerRecoveryInput(const juce::String&, const juce::File&, double, double, int);
+    juce::String restoreInterruptedAudio(const juce::File&);
     std::vector<int> chordAuditioned;
     juce::ValueTree chordAuditionTrack;
     struct ChordLaneView { int height = chord::defaultHeight; bool shown = false, collapsed = false, armed = false; } chordLaneView;
@@ -2221,6 +2235,7 @@ private:
     void watchParameterTouches();
     // Ends every hand hold at once (a channel gesture ended, or a save).
     void releaseHeldAutomation();
+    void clearHeldAutomationInSnapshot(juce::ValueTree);
     // D62: a write pass opens with playback and lands at stop.
     void startAutomationPass();
     void markAutomationStop();

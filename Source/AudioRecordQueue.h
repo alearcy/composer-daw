@@ -24,6 +24,9 @@ using WriteFunction = bool (*)(void* writer, void* thumbnail, juce::AudioBuffer<
 class Queue final : private juce::Thread
 {
 public:
+    // Tracktion prepares each writer on the message thread before the first audio block.
+    std::function<void(const juce::String&, const juce::File&, double, double, int)> recoveryInput;
+
     static constexpr int maxChannels = 2;
     static constexpr double defaultSeconds = 6.0;
 

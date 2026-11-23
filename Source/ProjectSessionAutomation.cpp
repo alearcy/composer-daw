@@ -1343,6 +1343,19 @@ void ProjectSession::releaseHeldAutomation()
     if (automationTouch) automationTouch->release();
 }
 
+void ProjectSession::clearHeldAutomationInSnapshot(juce::ValueTree snapshot)
+{
+    if (!automationTouch) return;
+    const auto clear = [&](auto&& self, const juce::ValueTree& live, juce::ValueTree copy) -> void
+    {
+        if (live.hasProperty(te::IDs::bypass) && automationTouch->isHeld(live))
+            copy.removeProperty(te::IDs::bypass, nullptr);
+        for (int i = 0; i < live.getNumChildren(); ++i)
+            self(self, live.getChild(i), copy.getChild(i));
+    };
+    clear(clear, edit->state, std::move(snapshot));
+}
+
 //==============================================================================
 // D62 record modes: Tracktion's own per-track AutomationMode, saved with the track; the writing is ours.
 te::AutomationMode ProjectSession::automationMode(const juce::ValueTree& identity) const

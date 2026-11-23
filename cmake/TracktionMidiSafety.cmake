@@ -243,6 +243,11 @@ composer_replace_unique(waveInput "            recContext->stopRecording();\n   
     "            recContext->stopRecording();\n        }\n\n        composerWriting.store (false, std::memory_order_release);\n    }\n\n    tl::expected<Clip::Array, juce::String> stopRecording (StopRecordingParameters params) override")
 composer_replace_unique(waveInput "    juce::AudioBuffer<float> inputBuffer;\n"
     "    juce::AudioBuffer<float> inputBuffer;\n    std::atomic<bool> composerWriting { false };\n")
+# D108: keep Tracktion's exact compensated recording origin and stream format with the checkpoint.
+composer_replace_unique(waveInput "                rc->punchTimes = punchRange;"
+    "                rc->punchTimes = punchRange;
+                if (auto& recovery = ::composer::recording::Queue::instance().recoveryInput)
+                    recovery (targetID.toString(), recordedFile, punchRange.getStart().inSeconds(), rc->sampleRate, rc->fileWriter->getNumChannels());")
 composer_write_if_changed("${_te_generated}/ComposerWaveInputDevice.cpp" "${waveInput}")
 composer_replace_unique(playback "#include \"playback/devices/tracktion_WaveInputDevice.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/AudioRecordQueue.h\"\n#include \"${_te_generated}/ComposerWaveInputDevice.cpp\"")

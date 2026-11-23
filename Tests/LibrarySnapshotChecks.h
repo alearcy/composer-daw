@@ -8,6 +8,7 @@
 #include "ChordEditor.h"
 #include "ChordWriteDialog.h"
 #include "TransposeLane.h"
+#include "StartupChooser.h"
 
 namespace composer
 {
@@ -33,6 +34,68 @@ struct LibrarySnapshotChecks
         if (edge) { g.setColour(palette::divider); g.drawRect(image.getBounds(), 1); }
         g.drawImageAt(view.createComponentSnapshot(view.getLocalBounds()), 1, 1);
         return image;
+    }
+    static void checkRecovery(const juce::File& directory, const juce::File& snapshots)
+    {
+        const auto require = [](bool condition, const char* message) { if (!condition) throw std::runtime_error(message); };
+        MainComponent main(directory.getChildFile("RecoveryUI"));
+        main.setSize(1040, 740);
+        auto& session = main.session;
+        const auto makeCopy = [&](const juce::String& id, const juce::File& original)
+        {
+            const auto copy = session.recoveryDirectory().getChildFile("Session-" + id).getChildFile("Checkpoint-000000000001.composer");
+            if (copy.getParentDirectory().createDirectory().failed() || session.save(copy).failed())
+                throw std::runtime_error("Could not seed a recovery copy");
+            juce::XmlElement metadata("RECOVERY");
+            if (original != juce::File()) metadata.setAttribute("original", original.getFullPathName());
+            if (!metadata.writeTo(copy.getChildFile("Recovery.xml"))) throw std::runtime_error("Could not write recovery details");
+            return copy;
+        };
+        const auto saved = makeCopy("saved", juce::File("/Users/Composer/Documents/String quartet.composer"));
+        juce::XmlElement missing("INPUT");
+        missing.setAttribute("name", "Room microphones");
+        require(missing.writeTo(saved.getChildFile("Capture-unknown.xml")), "Seed the interrupted recording details");
+        const auto untitled = makeCopy("untitled", {});
+        session.setStartupMode(ProjectSession::StartupMode::empty);
+        session.markStartupLoad(untitled);
+        if (session.newComposition(false).failed()) throw std::runtime_error("Reset the active session");
+        main.startup();
+        require(main.chooserView && main.chooserView->isRecovery(), "Recovery comes before the configured startup mode");
+        require(main.chooserView->selectedFile() == saved, "An interrupted recovery open is not preselected");
+        require(main.commands.enabled(command::openRecoveryCopy) && main.commands.enabled(command::discardRecoveryCopy)
+            && main.commands.enabled(command::continueStartup) && !main.commands.enabled(command::save), "Recovery commands are scoped to the chooser");
+        const auto matches = main.commands.search("recovery copy");
+        require(std::find(matches.begin(), matches.end(), command::openRecoveryCopy) != matches.end(), "Recovery action is discoverable");
+        if (snapshots != juce::File())
+            write(main.chooserView->createComponentSnapshot(main.chooserView->getLocalBounds()), snapshots, "session-recovery.png");
+
+        require(main.commands.invoke(command::continueStartup) && !main.chooserView, "Continue honors start empty");
+        require(recovery::available(session.recoveryDirectory()).size() == 2, "Continue keeps both copies");
+        main.startup();
+        require(main.commands.invoke(command::openRecoveryCopy), "Open the selected recovery through the registry");
+        for (int i = 0; i < 400 && main.loadingView; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(25);
+        require(!main.loadingView && !main.chooserView && session.isModified() && session.file() == juce::File(),
+                "Open recovery into an unsaved session");
+        require(recovery::available(session.recoveryDirectory()).size() == 2, "Opening keeps both copies");
+        session.retireRecovery();
+        require(recovery::available(session.recoveryDirectory()).size() == 1, "Only the active recovery was retired");
+        require(session.newComposition(false).wasOk(), "Close the working copy");
+        main.startup();
+        const auto respondToDiscard = [&](int response)
+        {
+            require(main.commands.invoke(command::discardRecoveryCopy), "Discard is available for the selected copy");
+            style::NoticeBox* alert = nullptr;
+            for (auto* child : main.chooserView->getChildren())
+                if (auto* box = dynamic_cast<style::NoticeBox*>(child)) alert = box;
+            require(alert != nullptr, "Discard asks for confirmation");
+            require(alert->keyPressed(juce::KeyPress(response == 1 ? juce::KeyPress::returnKey : juce::KeyPress::escapeKey)),
+                    "The recovery question handles the response");
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+        };
+        respondToDiscard(0);
+        require(recovery::available(session.recoveryDirectory()).size() == 1, "Cancel keeps the selected copy");
+        respondToDiscard(1);
+        require(recovery::available(session.recoveryDirectory()).empty() && !main.chooserView, "Discard removes the selected copy");
     }
     static void run(const juce::File& directory, const juce::File& folder)
     {

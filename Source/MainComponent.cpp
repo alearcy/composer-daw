@@ -348,6 +348,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     rackEditor.onInstrumentDropped = [this](const juce::ValueTree& track, const juce::PluginDescription& plugin) { dropInstrument(track, plugin); };
     rackEditor.invokeCommand = [this](int id) { return commands.invoke(id); };
     rackEditor.onPluginFocused = [this](const juce::String& plugin) { focusPlugin(plugin); };
+    session.onRecoveryWarning = [this](const juce::String& text) { showStatus(text, true); };
     session.onLowLatencyFailed = [this](const juce::String& text) { showStatus(text, true); refresh(); };
     // D88: a failed load quarantined a plugin while the project was open: the status row says so.
     session.onPluginQuarantined = [this](const juce::String& text)
@@ -3599,6 +3600,9 @@ void MainComponent::timerCallback()
     session.updateTapState(juce::Time::getMillisecondCounterHiRes() * 0.001);
     updateAudioImport(); // D05
     pollFreezes(); // D81
+    if (!chooserView && !loadingView && !rendering && !araRendering && !glueRendering
+        && !juce::ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown())
+        if (const auto warning = session.pollRecovery(); warning.isNotEmpty()) showStatus(warning, true);
     if (!session.isRecording() && !rendering) session.reconcileDisabled(); // D83: a track moved into or out of a disabled folder
     if (wasRecording && !session.isRecording())
     {
@@ -4466,7 +4470,14 @@ void MainComponent::confirmDiscard(std::function<void()> continuation)
             else if (result == 2) continuation();
         });
 }
-void MainComponent::requestClose(std::function<void()> continuation) { confirmDiscard(std::move(continuation)); }
+void MainComponent::requestClose(std::function<void()> continuation)
+{
+    confirmDiscard([this, continuation = std::move(continuation)]
+    {
+        session.retireRecovery();
+        continuation();
+    });
+}
 void MainComponent::newDocument()
 {
     juce::Component::SafePointer<MainComponent> safe(this);
@@ -4546,7 +4557,7 @@ struct StartupLoadingView final : juce::Component, private juce::Timer
     StartupLoadingView(const juce::File& file, juce::String heading, std::vector<ProjectSession::PluginPlace> list)
         : session(file), verb(std::move(heading)), plugins(std::move(list))
     {
-        setTitle(verb + " " + file.getFileNameWithoutExtension());
+        setTitle(verb + " " + (file == juce::File() ? "Untitled session" : file.getFileNameWithoutExtension()));
         setInterceptsMouseClicks(true, true); // nothing underneath takes a click while it loads
         startTimerHz(60);
     }
@@ -4573,7 +4584,7 @@ struct StartupLoadingView final : juce::Component, private juce::Timer
             g.drawText(text, area.removeFromTop(h), juce::Justification::centredLeft, true);
         };
         line(18, verb, 13.0f, palette::secondary);
-        line(26, session.getFileNameWithoutExtension(), 20.0f, palette::text, true);
+        line(26, (session == juce::File() ? juce::String("Untitled session") : session.getFileNameWithoutExtension()), 20.0f, palette::text, true);
         line(18, session.getFullPathName(), 13.0f, palette::secondary);
         area.removeFromTop(6);
         auto bar = area.removeFromTop(4).toFloat();
@@ -4607,10 +4618,18 @@ struct StartupLoadingView final : juce::Component, private juce::Timer
 }
 void MainComponent::startup()
 {
-    using Mode = ProjectSession::StartupMode;
-    const auto mode = session.startupMode();
+    recovery::clearInterruptedWork(session.recoveryDirectory());
     const auto crashed = session.interruptedStartupDocument();
     if (crashed != juce::File()) session.markStartupLoad({});
+    if (!showRecoveryChooser(crashed)) continueStartup(crashed);
+}
+void MainComponent::continueStartup(const juce::File& interrupted)
+{
+    using Mode = ProjectSession::StartupMode;
+    chooserView.reset();
+    menuModel->menuItemsChanged();
+    const auto crashed = interrupted.isAChildOf(session.recoveryDirectory()) ? juce::File() : interrupted;
+    const auto mode = session.startupMode();
     const auto last = session.lastDocument();
     if (mode == Mode::reopenLast && crashed == juce::File() && projectPackage::exists(last))
     {
@@ -4630,6 +4649,61 @@ void MainComponent::startup()
     if (crashed != juce::File()) showStatus("The last session was not reopened: the app closed while loading it last time.", true);
     else if (mode == Mode::reopenLast && last != juce::File())
         showStatus("The last session is no longer at " + last.getFullPathName() + ". A new session is open.", true);
+}
+bool MainComponent::showRecoveryChooser(const juce::File& crashed)
+{
+    auto entries = recovery::available(session.recoveryDirectory());
+    if (entries.empty()) return false;
+    recoveryInterrupted = crashed;
+    const auto later = [safe = juce::Component::SafePointer<MainComponent>(this)](int command)
+    {
+        juce::MessageManager::callAsync([safe, command] { if (safe) safe->commands.invoke(command); });
+    };
+    StartupChooser::Actions actions;
+    actions.openRecovery = [later] { later(command::openRecoveryCopy); };
+    actions.discardRecovery = [later] { later(command::discardRecoveryCopy); };
+    actions.newSession = [later] { later(command::continueStartup); };
+    chooserView = std::make_unique<StartupChooser>(std::move(entries), crashed, std::move(actions));
+    updateCommandHints();
+    addAndMakeVisible(*chooserView);
+    chooserView->setBounds(getLocalBounds());
+    chooserView->toFront(false);
+    chooserView->focusInitial();
+    menuModel->menuItemsChanged();
+    return true;
+}
+void MainComponent::openRecoveryCopy()
+{
+    if (!chooserView || !chooserView->isRecovery() || !chooserView->canOpenSelected()) return;
+    const auto checkpoint = chooserView->selectedFile();
+    const auto work = session.recoveryDirectory().getChildFile("Work-" + juce::Uuid().toString());
+    if (!recovery::stageOpen(checkpoint, work))
+    {
+        work.deleteRecursively();
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
+                                             "Could not prepare the recovery copy for opening.", "OK", this);
+        return;
+    }
+    openWithLoadingScreen(work, true, checkpoint);
+}
+void MainComponent::discardRecoveryCopy()
+{
+    if (!chooserView || !chooserView->isRecovery() || chooserView->hasDiscardQuestion()) return;
+    const auto selected = chooserView->selectedFile();
+    if (selected == juce::File()) return;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooserView->confirmDiscard([safe, selected]
+    {
+        if (!safe) return;
+        if (!recovery::retire(selected.getParentDirectory()))
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
+                                                 "Could not discard the recovery copy.", "OK", safe.getComponent());
+            return;
+        }
+        const auto crashed = safe->recoveryInterrupted;
+        if (!safe->showRecoveryChooser(crashed)) safe->continueStartup(crashed);
+    });
 }
 void MainComponent::showStartupChooser(const juce::File& crashed)
 {
@@ -4651,10 +4725,13 @@ void MainComponent::showStartupChooser(const juce::File& crashed)
     chooserView->toFront(false);
     chooserView->focusInitial();
 }
-void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChooser)
+void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChooser, const juce::File& recoveredFrom)
 {
-    const auto heading = fromChooser ? juce::String("Opening session") : juce::String("Opening last session");
-    loadingView = std::make_unique<StartupLoadingView>(file, heading, ProjectSession::activePlugins(file));
+    const bool recovering = recoveredFrom != juce::File();
+    const auto heading = recovering ? juce::String("Opening recovery copy")
+        : fromChooser ? juce::String("Opening session") : juce::String("Opening last session");
+    loadingView = std::make_unique<StartupLoadingView>(recovering ? recovery::originalFile(recoveredFrom) : file,
+                                                       heading, ProjectSession::activePlugins(file));
     addAndMakeVisible(*loadingView);
     loadingView->setBounds(getLocalBounds());
     loadingView->toFront(false);
@@ -4667,8 +4744,8 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
     juce::Component::SafePointer<MainComponent> safe(this);
     // The Edit builds on Tracktion's loader thread, so the screen keeps painting its sweeping bar;
     // plugins still instantiate on the message thread one at a time, where the bar pauses.
-    session.markStartupLoad(file);
-    loadHandle = session.openAsync(file, [safe, file, fromChooser](juce::Result result)
+    session.markStartupLoad(recovering ? recoveredFrom : file);
+    loadHandle = session.openAsync(file, [safe, file, fromChooser, recoveredFrom](juce::Result result)
     {
         if (!safe) return;
         safe->session.markStartupLoad({});
@@ -4676,16 +4753,33 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
         safe->menuModel->menuItemsChanged();
         // Release the finished loader later: this callback may run before openAsync has returned it.
         juce::MessageManager::callAsync([safe] { if (safe && safe->loadingView == nullptr) safe->loadHandle.reset(); });
-        if (result.wasOk()) { safe->documentOpened(); return; }
-        safe->showResult(safe->session.newComposition(false));
-        safe->roll.resetProposedNoteLength();
-        safe->clearTrackSearches();
+        if (result.wasOk())
+        {
+            safe->documentOpened();
+            if (recoveredFrom != juce::File())
+                safe->showStatus("Recovery copy opened. Use Save As to keep it." + safe->session.takeRecoveryNotice());
+            return;
+        }
+        if (recoveredFrom != juce::File())
+        {
+            file.deleteRecursively();
+            if (!safe->showRecoveryChooser(safe->recoveryInterrupted)) safe->continueStartup(safe->recoveryInterrupted);
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
+                                                 result.getErrorMessage(), "OK", safe.getComponent());
+            return;
+        }
+        if (!fromChooser)
+        {
+            safe->showResult(safe->session.newComposition(false));
+            safe->roll.resetProposedNoteLength();
+            safe->clearTrackSearches();
+        }
         safe->refresh();
         safe->showStatus((fromChooser ? "The session could not be opened: " : "The last session could not be opened: ")
                          + result.getErrorMessage(), true);
-        if (fromChooser) safe->showStartupChooser({});
+        if (fromChooser && safe->session.file() == juce::File() && !safe->session.isModified()) safe->showStartupChooser({});
         else safe->focusEditor();
-    });
+    }, recoveredFrom);
 }
 void MainComponent::openRecent(const juce::File& file)
 {

@@ -4,7 +4,7 @@ The single ordered plan: take the first line of the first incomplete wave, spec 
 A line becomes a link once its specification exists in `Specs/`; when the task is done its line is removed.
 A spec in `Specs/` that this list does not link is done.
 
-**0 Fixes.** Done.
+**0 Reliability.** Done.
 
 **1 Foundations.** PDC first: it gates the mixer, sidechain, freeze, bounce and render. Done.
 

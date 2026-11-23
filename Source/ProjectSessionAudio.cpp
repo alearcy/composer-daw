@@ -53,8 +53,7 @@ juce::File ProjectSession::mediaRoot() const
         packageSeen = juce::File();
     }
     if (untitledMedia == juce::File())
-        untitledMedia = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                            .getChildFile("Composer DAW media").getChildFile(juce::Uuid().toString());
+        untitledMedia = recoveryDirectory().getChildFile("Work-" + juce::Uuid().toString());
     return untitledMedia;
 }
 bool ProjectSession::mediaMissing(const juce::String& reference, double now) const

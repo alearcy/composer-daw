@@ -457,6 +457,71 @@ static void checkPlaylistPlayback(const juce::File& directory)
     }
     require(entries == std::vector<int> { 0, 1 } && !session.isPlaying(), "Adjacent entries play in order and stop after the last");
 }
+void checkSessionRecovery(const juce::String& executable, const juce::File& directory)
+{
+    for (const auto* scenario : { "Untitled", "Saved", "Missing input" })
+    {
+        const bool saved = juce::String(scenario) != "Untitled", missing = juce::String(scenario) == "Missing input";
+        const auto fixture = directory.getChildFile(scenario);
+        require(fixture.createDirectory().wasOk(), "Create recovery fixture directory");
+        juce::ChildProcess child;
+        require(child.start(juce::StringArray { executable, "--recovery-crash-fixture", fixture.getFullPathName(),
+                                                saved ? "saved" : "untitled" }, 0), "Start capture fixture");
+        const auto ready = fixture.getChildFile("Ready");
+        for (int i = 0; i < 300 && !ready.existsAsFile() && child.isRunning(); ++i) juce::Thread::sleep(50);
+        const bool capturing = ready.existsAsFile() && child.isRunning();
+        child.kill();
+        require(child.waitForProcessToFinish(5000) && capturing, "Kill the process during a running capture");
+
+        ProjectSession session(fixture.getChildFile("AudioRecording"));
+        const auto original = fixture.getChildFile("Original.composer");
+        const auto originalXml = projectPackage::editFile(original).loadFileAsString();
+        const auto entries = recovery::available(session.recoveryDirectory());
+        require(entries.size() == 1 && entries[0].original == (saved ? original : juce::File()), "Find the interrupted session");
+        const auto entry = entries[0].checkpoint;
+        if (missing)
+            for (const auto& manifest : entry.findChildFiles(juce::File::findFiles, false, "Capture-*.xml"))
+                if (const auto input = juce::XmlDocument::parse(manifest); input && input->getIntAttribute("channels") == 1)
+                    require(juce::File(input->getStringAttribute("source")).deleteFile(), "Simulate an unavailable input file");
+        const auto incomplete = entry.getSiblingFile("Writing-interrupted");
+        require(incomplete.createDirectory().wasOk(), "Leave an interrupted publication on disk");
+        require(recovery::available(session.recoveryDirectory()).size() == 1, "Ignore incomplete publications");
+        const auto work = fixture.getChildFile("Recovered-work");
+        require(recovery::stageOpen(entry, work), "Prepare a separate working copy");
+        bool finished = false;
+        auto result = juce::Result::fail("Recovery did not finish");
+        auto loader = session.openAsync(work, [&](juce::Result outcome) { result = outcome; finished = true; }, entry);
+        for (int i = 0; i < 400 && !finished; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(25);
+        require(result.wasOk() && session.isModified() && session.file() == juce::File(), "Open as an unsaved recovery copy");
+        require(session.trackIdentity(0).getProperty("name").toString() == "Unsaved MIDI track", "Keep unsaved track changes");
+        require(session.notes().size() == 1 && session.automationPoints(session.trackIdentity(0), "channel/volume").size() == 2,
+                "Keep unsaved MIDI notes and automation");
+        const auto notice = session.takeRecoveryNotice();
+        require(notice.contains("Partial audio takes: ") && notice.contains("Audio unavailable") == missing, "Identify partial passes and restore both inputs");
+        int mono = 0, stereo = 0, partial = 0;
+        juce::AudioFormatManager formats; formats.registerBasicFormats();
+        for (const auto& part : session.parts())
+            if (part.audio)
+            {
+                const auto view = session.audioPart(part.identity);
+                require(view.has_value() && view->file.existsAsFile(), "Recovered audio is owned by the working package");
+                const std::unique_ptr<juce::AudioFormatReader> audio(formats.createReaderFor(view->file));
+                require(audio && audio->sampleRate == 48000 && audio->lengthInSamples > 0, "Recovered audio is readable at the input rate");
+                require(std::abs(part.start - 8) < 0.01, "All passes keep their alignment at the loop start");
+                if (audio->numChannels == 1) ++mono;
+                if (audio->numChannels == 2) ++stereo;
+                if (part.name.contains("partial")) { require(part.length < 5.0, "Partial pass keeps its actual extent"); ++partial; }
+            }
+        require((missing ? mono == 0 : mono >= 2) && stereo >= 2 && partial == (missing ? 1 : 2),
+                "Keep complete and partial passes for every usable input");
+        const auto kept = fixture.getChildFile("Kept.composer");
+        require(session.save(kept).wasOk() && recovery::available(session.recoveryDirectory()).empty(), "Save As retires the recovery copy");
+        require(projectPackage::editFile(original).loadFileAsString() == originalXml, "Original save has not changed");
+    }
+    directory.deleteRecursively();
+    std::cout << "PASS: forced exit during mono and stereo loop capture, recovery and Save As" << std::endl;
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI initialise;
@@ -538,6 +603,16 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--track-kinds")
         {
             checkTrackKindPlayback();
+            return 0;
+        }
+        if (argc > 3 && juce::String(argv[1]) == "--recovery-crash-fixture")
+        {
+            checkAudioRecording(juce::File(argv[2]), true, juce::String(argv[3]) == "saved");
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--session-recovery")
+        {
+            checkSessionRecovery(juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName(), directory);
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--audio-recording")

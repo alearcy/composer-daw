@@ -10,7 +10,8 @@
 #include "HostedInstrumentChecks.h"
 #include "QuarantineChecks.h"
 #include "LibrarySnapshotChecks.h"
-namespace composer { struct StartupStorageChecks { static juce::PropertiesFile& properties(ProjectSession& s) { return s.engine->getPropertyStorage().getPropertiesFile(); } }; }
+namespace composer { struct StartupStorageChecks { static juce::PropertiesFile& properties(ProjectSession& s) { return s.engine->getPropertyStorage().getPropertiesFile(); }
+    static juce::Result checkpoint(ProjectSession& s) { return s.writeRecoveryCheckpoint(); } }; }
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -119,6 +120,87 @@ int main(int argc, char** argv)
             composer::checkFileImports(directory);
             directory.deleteRecursively();
             std::cout << "PASS: untrusted file imports\n";
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--recovery-storage")
+        {
+            HeldNoteInstrument* processor = nullptr;
+            ProjectSession session(directory.getChildFile("RecoveryStorage"));
+            auto& engine = *tracktion::Engine::getEngines()[0];
+            auto& device = engine.getDeviceManager().getHostedAudioDeviceInterface();
+            tracktion::HostedAudioDeviceInterface::Parameters parameters;
+            parameters.inputChannels = 2; parameters.outputChannels = 2;
+            parameters.sampleRate = 48000; parameters.blockSize = 128;
+            device.initialise(parameters);
+            device.prepareToPlay(parameters.sampleRate, parameters.blockSize);
+            require(session.initialisePlayback().wasOk(), "Start the software device");
+            engine.getPluginManager().createPluginInstance = [&](const juce::PluginDescription& description, double, int, juce::String&)
+                -> std::unique_ptr<juce::AudioPluginInstance>
+            {
+                if (description.name != "D08 test instrument") return {};
+                auto instance = std::make_unique<HeldNoteInstrument>();
+                processor = instance.get();
+                return instance;
+            };
+            juce::PluginDescription description;
+            HeldNoteInstrument().fillInPluginDescription(description);
+            require(session.setOpenPluginOnLoad(false).wasOk(), "Run the hosted fixture without opening an editor window");
+            require(session.loadInstrument(description).wasOk() && processor, "Host an instrument with serializable state");
+            processor->gain->setValueNotifyingHost(0.73f);
+            std::vector<juce::ValueTree> notes;
+            require(session.addNotes({ { 1, 0.5, 64, 91 } }, notes).wasOk(), "Change the document");
+            const auto midi = session.trackIdentity(0);
+            require(session.routeToNewBus({ midi }).wasOk(), "Set unsaved track routing");
+            const auto busName = session.trackName(session.trackOutputDestination(midi));
+            require(busName.isNotEmpty() && session.play().wasOk(), "Start playback through the group bus");
+            const auto selection = session.selectedPart();
+            const auto undo = session.undoDescription();
+            require(composer::StartupStorageChecks::checkpoint(session).wasOk(), "Publish a checkpoint");
+            const auto copies = recovery::available(session.recoveryDirectory());
+            require(copies.size() == 1 && session.isModified() && session.undoDescription() == undo
+                    && session.selectedPart() == selection && session.file() == juce::File() && session.isPlaying(),
+                    "Checkpoint preserves edit state and playback");
+            const auto blocks = processor->blocks.load();
+            juce::AudioBuffer<float> audio(2, parameters.blockSize);
+            audio.clear();
+            juce::MidiBuffer midiBuffer;
+            for (int i = 0; i < 20; ++i) device.processBlock(audio, midiBuffer);
+            require(processor->blocks.load() > blocks, "Hosted audio continues after the checkpoint");
+            const auto location = copies[0].checkpoint;
+            const auto slot = location.getParentDirectory();
+            const auto project = projectPackage::editFile(location).loadFileAsString();
+            require(slot.setReadOnly(true), "Make checkpoint storage fail on write");
+            const auto failed = composer::StartupStorageChecks::checkpoint(session);
+            slot.setReadOnly(false);
+            require(failed.failed() && recovery::available(session.recoveryDirectory()).size() == 1
+                    && projectPackage::editFile(location).loadFileAsString() == project, "Storage failure retains the last valid copy");
+            require(composer::StartupStorageChecks::checkpoint(session).wasOk()
+                    && recovery::available(session.recoveryDirectory()).size() == 1, "Checkpoint retries successfully after storage recovers");
+            const auto checkpoint = recovery::available(session.recoveryDirectory()).front().checkpoint;
+            const auto work = directory.getChildFile("Storage-work");
+            require(recovery::stageOpen(checkpoint, work), "Prepare a fresh working package");
+            // Use a second session so adopting the candidate cannot retire the original instance's slot.
+            ProjectSession reopened(directory.getChildFile("ReopenedStorage"));
+            auto& reopenEngine = *tracktion::Engine::getEngines().getLast();
+            reopenEngine.getPluginManager().createPluginInstance = engine.getPluginManager().createPluginInstance;
+            bool done = false;
+            auto result = juce::Result::fail("Recovery did not finish");
+            auto loader = reopened.openAsync(work, [&](juce::Result r) { result = r; done = true; }, checkpoint);
+            for (int i = 0; i < 400 && !done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(25);
+            require(result.wasOk() && processor && std::abs(processor->gain->get() - 0.73f) < 1.0e-6f,
+                    "Recovery restores the plug-in's unsaved state");
+            require(reopened.trackName(reopened.trackOutputDestination(reopened.trackIdentity(0))) == busName,
+                    "Recovery preserves the unsaved track route");
+            session.retireRecovery();
+            directory.deleteRecursively();
+            std::cout << "PASS: recovery publication, storage failure and retry\n";
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--recovery-ui")
+        {
+            composer::LibrarySnapshotChecks::checkRecovery(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            std::cout << "PASS: startup recovery commands and Continue\n";
             return 0;
         }
         if (argc > 2 && juce::String(argv[1]) == "--library-snapshots")

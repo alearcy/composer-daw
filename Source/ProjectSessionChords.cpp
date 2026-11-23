@@ -399,9 +399,8 @@ void ProjectSession::readChordWriteState()
     chordPlayViaID = te::EditItemID::fromVar(state[playViaProperty]);
 }
 
-void ProjectSession::writeChordWriteState()
+void ProjectSession::writeChordWriteState(juce::ValueTree state)
 {
-    auto& state = edit->state;
     const auto& s = chordWrite;
     const juce::var values[] { s.inversion, static_cast<int>(s.spread), s.topNote, s.voiceLeading, s.separateBass, s.bassOctave,
                                s.doubleRoot, static_cast<int>(s.rhythm), static_cast<int>(s.feel), s.gate, s.velocity, s.trackPerVoice };

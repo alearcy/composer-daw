@@ -1,6 +1,7 @@
 #include "ProjectSession.h"
 #include "AudioRecordQueue.h"
 #include "ProjectPackage.h"
+#include "SessionRecovery.h"
 #include "TrackRouting.h"
 
 // D106 audio recording to disk. Tracktion records each armed audio track's input through its wave input
@@ -26,6 +27,273 @@ juce::String clock(double seconds)
     const auto whole = static_cast<int>(seconds);
     return juce::String::formatted("%d:%02d:%06.3f", whole / 3600, (whole / 60) % 60, seconds - (whole / 60) * 60);
 }
+}
+
+juce::File ProjectSession::recoveryDirectory() const
+{
+    return engine->getPropertyStorage().getAppPrefsFolder().getChildFile("Session Recovery");
+}
+
+void ProjectSession::retireRecovery()
+{
+    if (recoverySlot != juce::File() && recoverySlot.isDirectory()
+        && !recovery::retire(recoverySlot) && onRecoveryWarning)
+        onRecoveryWarning("The recovery copy could not be retired.");
+    recoverySlot = recoveryOriginal = captureCheckpoint = juce::File();
+    recoveryDue = 0;
+    recoveryAfterStop = recoveryFailed = false;
+}
+
+juce::String ProjectSession::pollRecovery()
+{
+    if (!edit || pendingOpen || isRecording() || audioImportJob || midiPreviewState || warpRendersHeld)
+        return {};
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (recoveryDue == 0) recoveryDue = now + 60000;
+    if (!recoveryAfterStop && now < recoveryDue) return {};
+    recoveryDue = now + 60000;
+    recoveryAfterStop = false;
+    if (!isModified()) synchronisePluginState();
+    if (!isModified()) return {};
+    auto result = writeRecoveryCheckpoint();
+    if (result.wasOk()) recoveryFailed = false;
+    else if (!std::exchange(recoveryFailed, true)) return result.getErrorMessage();
+    return {};
+}
+
+juce::Result ProjectSession::writeRecoveryCheckpoint(const std::vector<juce::ValueTree>& inputs)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    const auto failed = juce::Result::fail("Could not write the session recovery copy. Any previous copy is still available.");
+    if (recoverySlot == juce::File())
+    {
+        recoverySlot = recoveryDirectory().getChildFile("Session-" + juce::Uuid().toString());
+        recoveryOriginal = documentFile;
+    }
+    if (recoverySlot.createDirectory().failed()) return failed;
+    const auto old = recovery::checkpoints(recoverySlot);
+    const auto previous = old.empty() ? juce::File() : old.front().checkpoint;
+    const auto previousNumber = previous.getFileNameWithoutExtension().fromFirstOccurrenceOf("Checkpoint-", false, false).getLargeIntValue();
+    const auto stage = recoverySlot.getChildFile("Writing-" + juce::Uuid().toString());
+    const auto published = recoverySlot.getChildFile("Checkpoint-" + juce::String(previousNumber + 1).paddedLeft('0', 12) + ".composer");
+    if (stage.createDirectory().failed()) return failed;
+    const auto rollback = [&] { stage.deleteRecursively(); return failed; };
+
+    edit->flushState();
+    auto state = edit->state.createCopy();
+    writeDocumentViewState(state);
+    clearHeldAutomationInSnapshot(state);
+    juce::XmlElement info("RECOVERY");
+    info.setAttribute("original", recoveryOriginal == juce::File() ? juce::String() : recoveryOriginal.getFullPathName());
+    for (const auto& target : inputs)
+        if (auto* track = resolveTrack(target))
+        {
+            juce::XmlElement input("INPUT");
+            input.setAttribute("name", track->getName());
+            if (!input.writeTo(stage.getChildFile("Capture-" + track->itemID.toString() + ".xml"))) return rollback();
+        }
+    const auto xml = state.createXml();
+    juce::ValueTree validated;
+    if (!xml || !xml->writeTo(projectPackage::editFile(stage))
+        || readDocument(stage, validated).failed()
+        || !recovery::carryMedia(mediaRoot(), stage, previous)
+        || !info.writeTo(stage.getChildFile("Recovery.xml"))
+        || !stage.moveFileTo(published))
+        return rollback();
+    for (const auto& entry : old) entry.checkpoint.deleteRecursively();
+    captureCheckpoint = inputs.empty() ? juce::File() : published;
+    return juce::Result::ok();
+}
+
+void ProjectSession::registerRecoveryInput(const juce::String& id, const juce::File& file,
+                                          double start, double rate, int channels)
+{
+    if (captureCheckpoint == juce::File()) return;
+    const auto manifest = captureCheckpoint.getChildFile("Capture-" + id + ".xml");
+    auto input = juce::XmlDocument::parse(manifest);
+    if (!input) return;
+    auto source = file;
+#if JUCE_MAC
+    const auto link = captureCheckpoint.getChildFile("Capture-" + id + ".wav");
+    // Tracktion replaces the source when splitting a loop at Stop. Keep the original inode alive.
+    if (::link(file.getFullPathName().toRawUTF8(), link.getFullPathName().toRawUTF8()) == 0) source = link;
+#endif
+    input->setAttribute("source", source.getFullPathName());
+    input->setAttribute("start", start);
+    input->setAttribute("rate", rate);
+    input->setAttribute("channels", channels);
+    const auto seconds = [this](double beat) { return edit->tempoSequence.toTime(te::BeatPosition::fromBeats(beat)).inSeconds(); };
+    if (takePunch)
+    {
+        input->setAttribute("punchStart", seconds(takePunch->start));
+        input->setAttribute("punchEnd", seconds(takePunch->end));
+    }
+    if (audioTakeLoop)
+    {
+        input->setAttribute("loopStart", seconds(audioTakeLoop->start));
+        input->setAttribute("loopEnd", seconds(audioTakeLoop->end));
+    }
+    if (!recovery::writeXml(*input, manifest) && !std::exchange(recoveryFailed, true) && onRecoveryWarning)
+        onRecoveryWarning("Could not checkpoint metadata for " + input->getStringAttribute("name") + ".");
+}
+
+namespace
+{
+// JUCE's reader uses the WAV header length. Also bound it by bytes actually present so a short
+// write can never turn into zero-filled frames. Tracktion flushes header lengths on its writer thread.
+juce::int64 recoverableFrames(const juce::File& file, int bytesPerFrame)
+{
+    juce::FileInputStream stream(file);
+    const auto four = [&] { char id[4] {}; return stream.read(id, 4) == 4 ? juce::String::fromUTF8(id, 4) : juce::String(); };
+    const auto riff = four();
+    if (riff != "RIFF" && riff != "RF64") return 0;
+    stream.readInt();
+    if (four() != "WAVE") return 0;
+    const auto size = stream.getTotalLength();
+    juce::int64 rf64Size = 0;
+    while (stream.getPosition() <= size - 8)
+    {
+        const auto name = four();
+        const juce::int64 length = static_cast<juce::uint32>(stream.readInt());
+        const auto pos = stream.getPosition();
+        if (name == "data")
+            return std::max<juce::int64>(0, std::min(size - pos, riff == "RF64" ? rf64Size : length)) / bytesPerFrame;
+        if (length > size - pos) break;
+        if (name == "ds64" && length >= 16) { stream.readInt64(); rf64Size = stream.readInt64(); }
+        if (!stream.setPosition(pos + length + (length & 1))) break;
+    }
+    return 0;
+}
+}
+
+juce::String ProjectSession::restoreInterruptedAudio(const juce::File& checkpoint)
+{
+    juce::StringArray missing;
+    int partialCount = 0;
+    std::vector<juce::ValueTree> recoveredTracks;
+    std::vector<std::vector<juce::ValueTree>> previousClips;
+    std::vector<std::pair<te::WaveAudioClip::Ptr, juce::String>> partialClips;
+    std::optional<locator::Range> recoveredLoop;
+    const auto audioFolder = mediaRoot().getChildFile(projectPackage::audioFolder);
+    for (const auto& item : juce::RangedDirectoryIterator(checkpoint, false, "Capture-*.xml", juce::File::findFiles))
+    {
+        const auto manifest = item.getFile();
+        const auto input = juce::XmlDocument::parse(manifest);
+        if (!input) { missing.add("Unknown input"); continue; }
+        const auto name = input->getStringAttribute("name", "Unknown input");
+        const auto id = manifest.getFileNameWithoutExtension().fromFirstOccurrenceOf("Capture-", false, false);
+        auto* track = dynamic_cast<te::AudioTrack*>(te::findTrackForID(*edit, te::EditItemID::fromString(id)));
+        const auto path = input->getStringAttribute("source");
+        if (!track || !juce::File::isAbsolutePath(path) || audioFolder.createDirectory().failed())
+        { missing.add(name); continue; }
+        const juce::File source(path);
+        const auto rate = input->getDoubleAttribute("rate"), start = input->getDoubleAttribute("start");
+        const int channels = input->getIntAttribute("channels");
+        juce::WavAudioFormat wav;
+        auto stream = source.createInputStream();
+        const std::unique_ptr<juce::AudioFormatReader> reader(stream ? wav.createReaderFor(stream.release(), true) : nullptr);
+        if (!reader || !std::isfinite(rate) || rate <= 0 || rate != reader->sampleRate || !std::isfinite(start) || start < 0
+            || channels < 1 || channels > 2 || channels != static_cast<int>(reader->numChannels) || reader->bitsPerSample != 24)
+        { missing.add(name); continue; }
+        const auto available = std::min(reader->lengthInSamples, recoverableFrames(source, 3 * channels));
+        const auto loopStart = input->getDoubleAttribute("loopStart", start);
+        const auto loopEnd = input->getDoubleAttribute("loopEnd", start);
+        const bool loop = std::isfinite(loopEnd) && loopEnd > start && std::isfinite(loopStart) && loopStart >= 0 && loopEnd > loopStart;
+        const auto punchStart = input->getDoubleAttribute("punchStart", 0);
+        const auto punchEnd = input->getDoubleAttribute("punchEnd", te::Edit::getMaximumEditEnd().inSeconds());
+        if (available <= 0 || !std::isfinite(punchStart) || !std::isfinite(punchEnd) || punchEnd <= punchStart
+            || start >= te::Edit::getMaximumEditEnd().inSeconds() || (loop && loopEnd > te::Edit::getMaximumEditEnd().inSeconds()))
+        { missing.add(name); continue; }
+
+        const auto seconds = [](double value) { return te::TimePosition::fromSeconds(value); };
+        const auto beats = [&](double value) { return edit->tempoSequence.toBeats(seconds(value)).inBeats(); };
+        const auto frames = [rate](double value) { return static_cast<juce::int64>(std::llround(value * rate)); };
+        const auto passLength = loop ? std::max<juce::int64>(1, frames(loopEnd - loopStart)) : available;
+        auto passFrames = loop ? std::max<juce::int64>(1, frames(loopEnd - start)) : available;
+        auto passStart = start;
+        juce::int64 frame = 0;
+        int pass = 0;
+        std::vector<juce::ValueTree> before;
+        for (auto* clip : track->getClips()) before.push_back(clip->state);
+        std::vector<std::pair<te::WaveAudioClip::Ptr, juce::File>> complete;
+        te::WaveAudioClip::Ptr partial;
+        const auto keepSeparate = [&](te::WaveAudioClip& clip)
+        {
+            clip.state.setProperty(te::IDs::source, projectPackage::reference(clip.getSourceFileReference().getFile().getFileName()), nullptr);
+            clip.sourceMediaChanged();
+            clip.setMuted(true);
+            before.push_back(clip.state);
+        };
+        while (frame < available)
+        {
+            const auto count = std::min(passFrames, available - frame);
+            const bool isPartial = loop ? count < passFrames : passStart + count / rate < punchEnd;
+            const auto from = std::max(passStart, punchStart);
+            const auto to = std::min({ passStart + count / rate, punchEnd, te::Edit::getMaximumEditEnd().inSeconds() });
+            if (to > from)
+            {
+                const auto label = name + " (recovered" + (loop ? " pass " + juce::String(pass + 1) : juce::String())
+                                        + (isPartial ? ", partial)" : ")");
+                const auto out = audioFolder.getChildFile(legalStem(label) + ".wav").getNonexistentSibling(false);
+                if (te::AudioFileUtils::copySectionToNewFile(*engine, source, out, te::SampleRange(frame, frame + count)) != count)
+                { out.deleteFile(); missing.addIfNotAlreadyThere(name); break; }
+
+                auto clip = track->insertWaveClip(label, out,
+                    { { seconds(from), seconds(to) }, te::TimeDuration::fromSeconds(from - passStart) }, false);
+                if (!clip) { out.deleteFile(); missing.addIfNotAlreadyThere(name); break; }
+                if (isPartial) { partial = clip; ++partialCount; }
+                else complete.emplace_back(clip, out);
+            }
+            frame += count;
+            passFrames = passLength;
+            passStart = loopStart;
+            ++pass;
+        }
+        if (complete.empty() && !partial) { missing.addIfNotAlreadyThere(name); continue; }
+        if (partial)
+        {
+            partialClips.emplace_back(partial, name + (loop ? " (recovered partial pass)" : " (recovered partial recording)"));
+            if (!complete.empty()) keepSeparate(*partial);
+        }
+        if (complete.size() > 1)
+        {
+            const auto position = complete.back().first->getPosition();
+            const bool newTake = effectiveRecordMode(track->state) == takes::Mode::newTake;
+            auto host = complete.end() - 1;
+            for (auto it = complete.begin(); it != complete.end() - 1; ++it)
+            {
+                if (newTake && it->first->getPosition().time == position.time
+                    && it->first->getPosition().getOffset() == position.getOffset())
+                {
+                    if (host == complete.end() - 1) host = it;
+                    else { host->first->addTake(it->second); it->first->removeFromParent(); }
+                }
+                else keepSeparate(*it->first);
+            }
+            if (host != complete.end() - 1)
+            {
+                host->first->addTake(complete.back().second);
+                complete.back().first->removeFromParent();
+            }
+        }
+        recoveredTracks.push_back(track->state);
+        previousClips.push_back(std::move(before));
+        if (loop) recoveredLoop = locator::Range { beats(loopStart), beats(loopEnd) };
+    }
+    if (!recoveredTracks.empty())
+    {
+        recordingAudioTracks = std::move(recoveredTracks);
+        audioClipsBeforeTake = std::move(previousClips);
+        audioTakeLoop = recoveredLoop;
+        finishAudioTake();
+        for (const auto& [clip, name] : partialClips)
+            if (clip->state.getParent().isValid()) clip->setName(name);
+    }
+    edit->getUndoManager().clearUndoHistory();
+    juce::String notice;
+    if (partialCount > 0) notice << " Partial audio takes: " << partialCount << ".";
+    if (!missing.isEmpty()) notice << " Audio unavailable: " << missing.joinIntoString(", ") << ".";
+    return notice;
 }
 
 bool ProjectSession::canRecord() const

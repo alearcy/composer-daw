@@ -23,6 +23,14 @@ snapshot: snapshots/startup-chooser.png
   close glyph; missing files `disabled` "(Not found)"); right of it the selected session's details
   and plugins; bottom right `field` buttons Audio/MIDI settings…, Open…, New session with live
   bindings.
+- **Session recovery** (D108, [approved proposal](../../../Specs/D108-Session-Recovery.md#ui-proposal)):
+  the same panel and list show recovery copies before the configured startup mode. Rows carry the session name,
+  original path when available and local checkpoint time. The details show interrupted recording, unavailable
+  inputs and a warning for a copy that failed to open at the previous launch. The footer has a peacock
+  **Open recovery copy**, plus field buttons **Continue** and **Discard recovery copy…**. The three buttons
+  invoke the shared registry and display their live shortcuts. Continue keeps all copies. Discard confirms
+  removal of the selected copy with the [notice box](../components/notice-box.md). Open uses the loading screen and returns to an unsaved session with a Save As
+  reminder and details of partial takes. See [the recovery snapshot](../snapshots/session-recovery.png).
 - **Loading**: a 440-pixel column, "Opening last session" 13, the name 20 bold, the path
   13, a `field` track 4 high with an indeterminate `accent` sweep (a 30 % highlight with soft ends crosses
   it every 1.6 s, eased at both ends, only the bar repainting at 60 Hz; it pauses while one plugin

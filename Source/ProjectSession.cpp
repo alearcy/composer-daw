@@ -1,6 +1,7 @@
 #include "ProjectSession.h"
 #include "TrackDisable.h"
 #include "AudioRecordQueue.h"
+#include "SessionRecovery.h"
 #include "TrackFilter.h"
 #include "ChordPlayback.h"
 #include "ChordInput.h"
@@ -853,7 +854,7 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
         = [this](te::Track& track, const juce::String& extension) { return newRecordingFile(track, extension); };
     quarantine->onFailure = [this](const PluginQuarantine::Entry& entry)
     { if (onPluginQuarantined) onPluginQuarantined(entry.name + " is quarantined: " + entry.reason.toLowerCase() + ". Its slots keep their settings."); };
-    if (quarantine->adoptedAtLaunch()) markStartupLoad({});
+    if (quarantine->adoptedAtLaunch() && !interruptedStartupDocument().isAChildOf(recoveryDirectory())) markStartupLoad({});
     morphFollower.startTimerHz(20);
     gainStageFollower.startTimerHz(20);
     // The click level is an application setting kept by the engine's property storage, so a new
@@ -1645,6 +1646,13 @@ juce::Result ProjectSession::record()
     if (auto result = preparePlayback(); result.failed()) { setTakeLowLatency(false); return result; }
     // D90: remember what the track holds, so Stop keeps only what the take punched in.
     takePunch = punchOn ? punchRange() : std::nullopt;
+    captureCheckpoint = juce::File();
+    if (!audioTargets.empty())
+    {
+        if (auto result = writeRecoveryCheckpoint(audioTargets); result.failed()
+            && !std::exchange(recoveryFailed, true) && onRecoveryWarning)
+            onRecoveryWarning(result.getErrorMessage());
+    }
     notesBeforeTake.clear();
     partsBeforeTake.clear();
     clipsBeforeTake.clear();
@@ -1713,7 +1721,11 @@ juce::Result ProjectSession::record()
         countIn::silenceUntilSeconds.store(edit->tempoSequence.toTime(te::BeatPosition::fromBeats(
             loopEnabled ? loopRangeInBeats().startBeats : recordingStartBeat)).inSeconds(), std::memory_order_relaxed);
     else countIn::open();
+    auto& recoveryInput = recording::Queue::instance().recoveryInput;
+    recoveryInput = [this](const juce::String& id, const juce::File& file, double start, double rate, int channels)
+    { registerRecoveryInput(id, file, start, rate, channels); };
     edit->getTransport().record(false);
+    recoveryInput = {};
     if (chordLaneArmed()) beginChordTake();
     if (edit->getNumCountInBeats() > 0)
         countIn::silenceUntilSeconds.store(edit->getTransport().getTimeWhenStarted().inSeconds(), std::memory_order_relaxed);
@@ -1838,6 +1850,8 @@ void ProjectSession::stop()
         updateMidiInputs();
     }
     endAutomationPass();
+    recoveryAfterStop |= wasRecording || chordOnly;
+    captureCheckpoint = juce::File();
     setTakeLowLatency(false); // D38: the normal buffer returns once the take is placed
     for (auto* p : te::getAllPlugins(*edit, false)) p->midiPanic();
     for (auto* track : channelTracks(*edit))
@@ -3157,6 +3171,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     cancelAudioImport(); // D05: an import belongs to the old document
     forgetUntitledMedia();
     edit = std::move(candidate);
+    documentFile = juce::File();
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
     adoptEarlierStretch(*edit); // D75: a stretch kept as Tracktion's speed becomes the part's ratio
@@ -3181,6 +3196,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     applyMetronome();
     edit->resetChangedStatus();
     modified = false;
+    retireRecovery();
     pluginsShownSinceSave.clear(); // plugin editors count again from here
     resetDocumentViewState();
     refreshMidiChase();
@@ -6354,6 +6370,70 @@ bool ProjectSession::canRedo() const { return edit->getUndoManager().canRedo(); 
 juce::String ProjectSession::undoDescription() const { return edit->getUndoManager().getUndoDescription(); }
 juce::String ProjectSession::redoDescription() const { return edit->getUndoManager().getRedoDescription(); }
 
+void ProjectSession::writeDocumentViewState(juce::ValueTree state)
+{
+    state.setProperty("composerSchemaVersion", 3, nullptr);
+    // F03 view state: on the document root, with no undo manager, so it reopens with the project
+    // without entering the history or the dirty flag.
+    state.setProperty("composerEditorOpen", documentEditorOpenState, nullptr);
+    state.setProperty("composerEditorHeight", documentEditorHeightState, nullptr);
+    state.setProperty("composerRacksHeight", documentRacksHeightState, nullptr);
+    state.setProperty("composerTempoTrackHeight", tempoTrackHeightState, nullptr);
+    state.setProperty("composerTempoTrackCollapsed", tempoTrackCollapsedState, nullptr);
+    state.setProperty("composerMixerShown", mixerShownState, nullptr);
+    state.setProperty("composerRacksShown", racksShownState, nullptr);
+    state.setProperty("composerMixerSections", mixerSectionsState, nullptr);
+    juce::StringArray mixerCollapsed;
+    for (const auto& id : mixerCollapsedState) if (findFolderTree(id).isValid()) mixerCollapsed.add(id);
+    state.setProperty("composerMixerCollapsed", mixerCollapsed.joinIntoString(" "), nullptr);
+    state.setProperty("composerArrangementZoom", viewZoomState.arrangementPixelsPerBeat, nullptr);
+    state.setProperty("composerRollZoom", viewZoomState.rollPixelsPerQuarter, nullptr);
+    state.setProperty("composerRollRowHeight", viewZoomState.rollRowHeight, nullptr);
+    state.setProperty("composerWaveformZoom", waveformZoomState, nullptr);
+    state.setProperty("composerShowGainLines", showGainLinesState, nullptr);
+    state.setProperty("composerShowEditorGainLines", showEditorGainLinesState, nullptr);
+    const auto& fits = arrangementFitsState;
+    const ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
+    for (int i = 0; i < 4; ++i) state.setProperty(fitProperties[i], fitText(*fitSlots[i]), nullptr);
+    state.setProperty("composerChordLaneHeight", chordLaneView.height, nullptr);
+    state.setProperty("composerChordLaneCollapsed", chordLaneView.collapsed, nullptr);
+    state.setProperty("composerChordLaneArmed", chordLaneView.armed, nullptr);
+    state.setProperty("composerChordLaneShown", chordLaneView.shown, nullptr);
+    state.setProperty("composerTransposeLaneHeight", transposeLaneView.height, nullptr);
+    state.setProperty("composerTransposeLaneCollapsed", transposeLaneView.collapsed, nullptr);
+    state.setProperty("composerTransposeLaneShown", transposeLaneView.shown, nullptr);
+    state.setProperty("composerRollFold", static_cast<int>(chordRollState.fold), nullptr);
+    state.setProperty("composerRollScaleRows", chordRollState.scaleRows, nullptr);
+    state.setProperty("composerRollTransposeRow", chordRollState.transposeRow, nullptr);
+    state.removeProperty("composerRollChordTones", nullptr); // CHORD TONES retired (2026-11-13).
+    writeChordWriteState(state);
+    for (auto lane : state.getChildWithName(markerLaneList))
+    {
+        const auto id = lane[markerLaneId].toString();
+        lane.setProperty(markerLaneHeightId, markerLaneHeight(id), nullptr);
+        lane.setProperty(markerLaneCollapsedId, markerLaneCollapsed(id), nullptr);
+    }
+    state.setProperty("composerPlayStartMode",
+        playStartModeState == PlayStartMode::previousStart ? "previousStart" : "resume", nullptr);
+    state.setProperty("composerGridMode", juce::StringArray { "free", "auto", "fixed" }[static_cast<int>(gridState.mode)], nullptr);
+    state.setProperty("composerGridValue", gridState.value, nullptr);
+    state.setProperty("composerGridFeel", juce::StringArray { "straight", "triplet", "dotted" }[static_cast<int>(gridState.feel)], nullptr);
+    state.setProperty("composerRulerRows", rulerRowsState, nullptr);
+    for (int field = 0; field < 2; ++field)
+        state.setProperty("composerTransportFormat" + juce::String(field), static_cast<int>(transportFormats[static_cast<size_t>(field)]), nullptr);
+    if (clip) state.setProperty("composerSelectedPart", te::EditItemID::fromID(clip->state).toString(), nullptr);
+    else state.removeProperty("composerSelectedPart", nullptr);
+    {
+        juce::StringArray ids;
+        for (const auto& part : selectedParts()) ids.add(te::EditItemID::fromID(part).toString());
+        if (ids.size() > 1) state.setProperty("composerSelectedParts", ids.joinIntoString(" "), nullptr);
+        else state.removeProperty("composerSelectedParts", nullptr);
+    }
+    if (activeTrack.isValid())
+        state.setProperty("composerSelectedTrack", te::EditItemID::fromID(activeTrack).toString(), nullptr);
+    else state.removeProperty("composerSelectedTrack", nullptr);
+}
+
 juce::Result ProjectSession::save(const juce::File& file)
 {
     if (audioImportJob) return juce::Result::fail("Wait for the audio import to finish, or cancel it, before saving.");
@@ -6362,66 +6442,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     stop();
     endTakeSolos(); // D76: the document keeps the comp
     for (auto* p : te::getAllPlugins(*edit, false)) p->flushPluginStateToValueTree();
-    edit->state.setProperty("composerSchemaVersion", 3, nullptr);
-    // F03 view state: on the document root, with no undo manager, so it reopens with the project
-    // without entering the history or the dirty flag.
-    edit->state.setProperty("composerEditorOpen", documentEditorOpenState, nullptr);
-    edit->state.setProperty("composerEditorHeight", documentEditorHeightState, nullptr);
-    edit->state.setProperty("composerRacksHeight", documentRacksHeightState, nullptr);
-    edit->state.setProperty("composerTempoTrackHeight", tempoTrackHeightState, nullptr);
-    edit->state.setProperty("composerTempoTrackCollapsed", tempoTrackCollapsedState, nullptr);
-    edit->state.setProperty("composerMixerShown", mixerShownState, nullptr);
-    edit->state.setProperty("composerRacksShown", racksShownState, nullptr);
-    edit->state.setProperty("composerMixerSections", mixerSectionsState, nullptr);
-    juce::StringArray mixerCollapsed;
-    for (const auto& id : mixerCollapsedState) if (findFolderTree(id).isValid()) mixerCollapsed.add(id);
-    edit->state.setProperty("composerMixerCollapsed", mixerCollapsed.joinIntoString(" "), nullptr);
-    edit->state.setProperty("composerArrangementZoom", viewZoomState.arrangementPixelsPerBeat, nullptr);
-    edit->state.setProperty("composerRollZoom", viewZoomState.rollPixelsPerQuarter, nullptr);
-    edit->state.setProperty("composerRollRowHeight", viewZoomState.rollRowHeight, nullptr);
-    edit->state.setProperty("composerWaveformZoom", waveformZoomState, nullptr);
-    edit->state.setProperty("composerShowGainLines", showGainLinesState, nullptr);
-    edit->state.setProperty("composerShowEditorGainLines", showEditorGainLinesState, nullptr);
-    const auto& fits = arrangementFitsState;
-    const ArrangementFit* fitSlots[] { &fits.beforeWidth, &fits.afterWidth, &fits.beforeHeight, &fits.afterHeight };
-    for (int i = 0; i < 4; ++i) edit->state.setProperty(fitProperties[i], fitText(*fitSlots[i]), nullptr);
-    edit->state.setProperty("composerChordLaneHeight", chordLaneView.height, nullptr);
-    edit->state.setProperty("composerChordLaneCollapsed", chordLaneView.collapsed, nullptr);
-    edit->state.setProperty("composerChordLaneArmed", chordLaneView.armed, nullptr);
-    edit->state.setProperty("composerChordLaneShown", chordLaneView.shown, nullptr);
-    edit->state.setProperty("composerTransposeLaneHeight", transposeLaneView.height, nullptr);
-    edit->state.setProperty("composerTransposeLaneCollapsed", transposeLaneView.collapsed, nullptr);
-    edit->state.setProperty("composerTransposeLaneShown", transposeLaneView.shown, nullptr);
-    edit->state.setProperty("composerRollFold", static_cast<int>(chordRollState.fold), nullptr);
-    edit->state.setProperty("composerRollScaleRows", chordRollState.scaleRows, nullptr);
-    edit->state.setProperty("composerRollTransposeRow", chordRollState.transposeRow, nullptr);
-    edit->state.removeProperty("composerRollChordTones", nullptr); // CHORD TONES retired (2026-11-13).
-    writeChordWriteState();
-    for (auto lane : edit->state.getChildWithName(markerLaneList))
-    {
-        const auto id = lane[markerLaneId].toString();
-        lane.setProperty(markerLaneHeightId, markerLaneHeight(id), nullptr);
-        lane.setProperty(markerLaneCollapsedId, markerLaneCollapsed(id), nullptr);
-    }
-    edit->state.setProperty("composerPlayStartMode",
-        playStartModeState == PlayStartMode::previousStart ? "previousStart" : "resume", nullptr);
-    edit->state.setProperty("composerGridMode", juce::StringArray { "free", "auto", "fixed" }[static_cast<int>(gridState.mode)], nullptr);
-    edit->state.setProperty("composerGridValue", gridState.value, nullptr);
-    edit->state.setProperty("composerGridFeel", juce::StringArray { "straight", "triplet", "dotted" }[static_cast<int>(gridState.feel)], nullptr);
-    edit->state.setProperty("composerRulerRows", rulerRowsState, nullptr);
-    for (int field = 0; field < 2; ++field)
-        edit->state.setProperty("composerTransportFormat" + juce::String(field), static_cast<int>(transportFormats[static_cast<size_t>(field)]), nullptr);
-    if (clip) edit->state.setProperty("composerSelectedPart", te::EditItemID::fromID(clip->state).toString(), nullptr);
-    else edit->state.removeProperty("composerSelectedPart", nullptr);
-    {
-        juce::StringArray ids;
-        for (const auto& part : selectedParts()) ids.add(te::EditItemID::fromID(part).toString());
-        if (ids.size() > 1) edit->state.setProperty("composerSelectedParts", ids.joinIntoString(" "), nullptr);
-        else edit->state.removeProperty("composerSelectedParts", nullptr);
-    }
-    if (activeTrack.isValid())
-        edit->state.setProperty("composerSelectedTrack", te::EditItemID::fromID(activeTrack).toString(), nullptr);
-    else edit->state.removeProperty("composerSelectedTrack", nullptr);
+    writeDocumentViewState(edit->state);
     // D05: the document is a package; a legacy flat file becomes one, its original kept as -legacy.
     const auto previousRoot = mediaRoot();
     if (auto result = projectPackage::save(file, previousRoot,
@@ -6435,6 +6456,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     rememberDocument(file);
     edit->resetChangedStatus();
     modified = false;
+    retireRecovery();
     pluginsShownSinceSave.clear(); // plugin editors count again from here; an editor still open keeps counting
     for (auto* p : te::getAllPlugins(*edit, false))
         if (p->windowState != nullptr && p->windowState->isWindowShowing()) pluginsShownSinceSave.add(p->itemID);
@@ -6454,7 +6476,7 @@ juce::Result ProjectSession::open(const juce::File& file)
     return adoptOpened(te::Edit::createEdit(std::move(options)), file);
 }
 
-std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::File& file, std::function<void(juce::Result)> done)
+std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::File& file, std::function<void(juce::Result)> done, juce::File recoveredFrom)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     endTrackStateGesture();
@@ -6468,18 +6490,18 @@ std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::Fi
     const std::weak_ptr<int> alive = lifetime;
     auto pending = std::make_shared<PendingOpen>();
     pendingOpen = pending;
-    return te::EditLoader::loadEdit(std::move(options), [this, alive, pending, file, done = std::move(done)](std::unique_ptr<te::Edit> loaded)
+    return te::EditLoader::loadEdit(std::move(options), [this, alive, pending, file, recoveredFrom, done = std::move(done)](std::unique_ptr<te::Edit> loaded)
     {
         // On the loader thread: only park the Edit. The message thread adopts it; if the session has gone
         // by then, its destructor already freed the parked Edit while the engine existed.
         { const std::scoped_lock hold(pending->lock); pending->edit = std::move(loaded); }
-        juce::MessageManager::callAsync([this, alive, pending, file, done]
+        juce::MessageManager::callAsync([this, alive, pending, file, recoveredFrom, done]
         {
             if (alive.expired()) return;
             std::unique_ptr<te::Edit> built;
             { const std::scoped_lock hold(pending->lock); built = std::move(pending->edit); }
             if (pendingOpen == pending) pendingOpen.reset();
-            done(adoptOpened(std::move(built), file));
+            done(adoptOpened(std::move(built), file, recoveredFrom));
         });
     });
 }
@@ -6509,7 +6531,7 @@ juce::Result ProjectSession::readDocument(const juce::File& file, juce::ValueTre
     return juce::Result::ok();
 }
 
-juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, const juce::File& file)
+juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, const juce::File& file, const juce::File& recoveredFrom)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     if (!candidate)
@@ -6567,8 +6589,11 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
     midiPreviewState.reset(); // D102: the preview's undo hold belongs to the old edit
     cancelAudioImport(); // D05: an import belongs to the old document
+    retireRecovery();
     forgetUntitledMedia();
     edit = std::move(candidate);
+    documentFile = recoveredFrom == juce::File() ? file : juce::File();
+    if (recoveredFrom != juce::File()) untitledMedia = file;
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
     adoptEarlierStretch(*edit); // D75: a stretch kept as Tracktion's speed becomes the part's ratio
@@ -6607,12 +6632,19 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     restoreSelection();
     // F03: the view state saved with the document comes back: selected part, editor panel, play mode.
     restoreDocumentViewState();
-    documentFile = file;
     reconcileAra(); // D87: ARA parts whose plugin is not here play their original file (after the media root is known)
     reconcileFreezes(true); // D81: a frozen track without its file is unfrozen; files no track names go
     disabledGeneration = ~std::uint64_t {};
     reconcileDisabled(); // D83
-    rememberDocument(file);
+    if (recoveredFrom == juce::File()) rememberDocument(file);
+    else
+    {
+        recoverySlot = recoveredFrom.getParentDirectory();
+        recoveryOriginal = recovery::originalFile(recoveredFrom);
+        takeSolos.clear();
+        reconcileAudioTakes(nullptr);
+        recoveryNotice = restoreInterruptedAudio(recoveredFrom);
+    }
     reconcileRouting();
     updateAudioInputs();
     edit->resetChangedStatus();
@@ -6620,7 +6652,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     edit->getTransport().looping = false;
     applyMetronome();
     // A migrated document stays modified until the added master, routes and marker lane are saved.
-    modified = masterCreated || markersAdopted;
+    modified = masterCreated || markersAdopted || recoveredFrom != juce::File();
     pluginsShownSinceSave.clear();
     refreshMidiChase();
     updateLowLatency();
@@ -6792,8 +6824,10 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     endTrackStateGesture(); tapSequence.reset(); tapInhibitor.reset(); // F06: no undo hold may outlive the old edit
     midiPreviewState.reset(); // D102: the preview's undo hold belongs to the old edit
     cancelAudioImport(); // D05: an import belongs to the old document
+    retireRecovery();
     forgetUntitledMedia();
     edit = std::move(candidate);
+    documentFile = juce::File();
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
     adoptEarlierStretch(*edit); // D75: a stretch kept as Tracktion's speed becomes the part's ratio
