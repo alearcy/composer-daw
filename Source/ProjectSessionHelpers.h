@@ -180,4 +180,6 @@ struct ProjectSession::TapLearn : juce::AsyncUpdater
     juce::SpinLock lock;
     std::optional<tap::Trigger> heard;
 };
+double clipBeats(const te::Clip& clip);
+bool validPartRange(te::Edit& edit, double start, double length);
 }
