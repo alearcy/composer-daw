@@ -41,3 +41,7 @@ including two in `TEST_GUI.md` that were already broken.
 Decisions were written back from every feedback, revision and follow-up section, and from the paragraphs of other
 moved sections that name the composer or the user; the remaining implementation and validation text was not read
 in full.
+
+## Closure (2026-11-29)
+
+CI green on pull request 9 (run 46305324848, job `macos`, 24 min 22 s). Closed by the composer ("Sì, chiudi P02").

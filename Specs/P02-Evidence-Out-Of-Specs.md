@@ -1,6 +1,6 @@
 # P02 — Evidence out of the specs
 
-Status: approved by the composer (2026-11-29, "Vai con p02"); implemented, awaiting green CI on its pull request.
+Status: approved by the composer (2026-11-29, "Vai con p02"); done (2026-11-29).
 
 ## Goal
 
