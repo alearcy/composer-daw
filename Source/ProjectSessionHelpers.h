@@ -48,4 +48,26 @@ int auxBusOf(te::AuxReturnPlugin& ret);
 // True when routing source into destination would close a feedback loop.
 // D93: buses take sends too, so the walk follows outputs and aux sends together.
 bool routingWouldCycle(te::AudioTrack& source, te::AudioTrack& destination);
+// One message-thread registration on the selected channel's own Tracktion meter. The meter sums
+// post-fader on the audio thread; this client only reads and clears the peaks for display.
+// The plugin reference keeps the measurer alive until the client is removed, even after its
+// track was deleted.
+struct ProjectSession::MeterClient
+{
+    te::LevelMeasurer::Client client;
+    te::Plugin::Ptr plugin;
+    te::LevelMeasurer* measurer = nullptr;
+    juce::ValueTree track;
+    int reader = 0;
+    ~MeterClient() { if (measurer != nullptr) measurer->removeClient(client); }
+};
+// D59.3a, defined in ProjectSessionRacks.cpp and below: the Plugin slot's instrument rack, and a
+// plugin added to a rack with the instrument cables (MIDI In -> it -> Out).
+te::RackInstance* instrumentRackOf(te::AudioTrack&);
+bool addToInstrumentRack(te::RackType&, te::Plugin&, juce::Point<float> at = { -1.0f, -1.0f });
+void removeRack(te::Edit&, te::RackInstance&);
+juce::String midiRoute(te::AudioTrack& track);
+// Lowest aux bus number that no FX return or hidden sidechain bus owns yet.
+int nextFreeAuxBus(te::Edit& edit);
+te::RackInstance* instrumentRackOf(te::AudioTrack& track);
 }
