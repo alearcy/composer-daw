@@ -34,6 +34,7 @@ longer has to check by hand that the project builds and that the automated tests
 | Label | Tests | Reason |
 | --- | --- | --- |
 | `needs-melodyne` | `AraUI`, `AraPlayback`, `TracktionAra` | Melodyne (third party) is not installed |
+| `needs-realtime` | `PlaylistTiming` | Needs a message-thread timer within 15 ms of wall time; the virtual runner failed it twice ("No block plays past its end"). The rest of the playlist checks stay in `Transport`. Approved by the composer. |
 
 Known from reading the code, to be confirmed by the first runs:
 
@@ -53,6 +54,9 @@ Known from reading the code, to be confirmed by the first runs:
 - The large rack window is clamped to the runner's screen: the grid is compared with the viewport's visible area.
 - `ProjectSession` read two projects from the ignored `Examples/`. Cleaned copies (no third-party plugins,
   device names or author) are in `Tests/Fixtures/`; the composer approved publishing them.
+- `BouncePlayback` did not deliver Tracktion's posted track-name tidy-up, which on a slow machine became an
+  undo step of its own; the test now delivers it, as the running app does (not tried in the GUI).
+- `Transport` also failed once on "Adjacent entries play in order", before `-O1`.
 - The `needs-melodyne` label drops all of `AraUI` from CI, including its checks that do not need Melodyne.
 
 ## Acceptance
