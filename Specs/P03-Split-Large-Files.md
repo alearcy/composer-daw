@@ -1,6 +1,6 @@
 # P03 — Split the large source files
 
-Status: approved. One pull request per original file, one commit per new file; build and `ctest` green locally per commit, CI per pull request.
+Status: implemented; closes when CI is green on its pull requests. History: [Evidence](../Evidence/P03-Split-Large-Files.md).
 
 ## Goal
 
@@ -8,53 +8,38 @@ Smaller source files, so an agent reads only the part a task touches.
 
 ## Behaviour
 
-- Graphify finds the boundaries (painting, mouse and gestures, commands, model sync, persistence). The existing
-  `ProjectSession*.cpp` split is the model.
-- One file per commit. Build and `ctest` green, locally and in CI, before and after each commit.
-- `CMakeLists.txt` is updated in every target that compiles the file (app, session library and both test
-  programs); `graphify update .` after each move.
+- Reorganisation only: no behaviour change, no public API renaming, no improvements made while moving.
+- Files follow existing boundaries (the `ProjectSession*.cpp` split is the model). `CMakeLists.txt` lists a new
+  file in every target that compiles the original.
 - Target: no file above about 2,500 lines where the boundaries allow it; otherwise the reason is written down.
-- `AGENTS.md` gains: a source file above about 2,500 lines is split along its existing boundaries, as a
-  reorganisation-only task, before more code is added to it.
+- `AGENTS.md` carries the rule that keeps it so.
 
-## Proposed file map
+## Files
 
-Line counts are estimates from the current boundaries. Order of work is top to bottom, one original file per
-pull request, one new file per commit. Headers marked private are included only by the files of their own group.
+Headers marked private are included only by the files of their own group.
 
-| Original | New files (new code from the original) | Left in the original |
-| --- | --- | --- |
-| `ProjectSession.h` | `ProjectSessionTypes.h`: the public nested types, in a base `ProjectSessionTypes`, so every `ProjectSession::X` name stays valid | ~2,200 |
-| `ProjectSessionRacks.cpp` | `ProjectSessionMacros.cpp`: macros, modulation, snapshots, templates (~1,400) | ~1,100 |
-| `ProjectSession.cpp` | `ProjectSessionDevices.cpp` (inputs, outputs, monitoring, step listeners), `ProjectSessionTransport.cpp` (record, play, tempo, position), `ProjectSessionMixer.cpp` (channels, effects, sends, sidechain, routing), `ProjectSessionEditing.cpp` (parts, notes, controllers, undo), `ProjectSessionDocument.cpp` (save, open, MIDI files, track presets), `ProjectSessionFolders.cpp`, `ProjectSessionMarkers.cpp` (markers, locators) | ~1,500 |
-| `MainComponent.cpp` | `MainComponentSettings.cpp`, `MainComponentMenus.cpp` (routing, instrument, effect menus), `MainComponentRender.cpp` (ARA, glue, render, freeze, bounce), `MainComponentDocument.cpp` (open, startup, save) | ~2,400 |
-| `PianoRoll.cpp` | `PianoRollViews.h` (private): canvas, keyboard, ruler, lanes and part column, moved whole (~1,800) | ~1,800 |
-| `RackEditor.cpp` | `RackEditorDisplays.h` (private, ~900), `RackEditorViews.h` (private: node view and graph), `RackEditorNodeView.cpp` (~1,900) | ~1,800 |
-| `Arrangement.cpp` | `ArrangementTimeline.h` (private: the `Timeline` declaration), `ArrangementTimeline{Headers,Lanes,Mouse,Paint,Inline,Audio}.cpp` (~1,000-2,000 each), `ArrangementMenus.cpp` | ~1,400 |
-
-Helpers in anonymous namespaces that two new files need move to a private header of the group.
-
-`Arrangement::Timeline` is a single class body of about 7,300 lines, so it is the one case that is not a pure
-move: its large member functions become out-of-line definitions (declaration in the header, same signature and
-body in a `.cpp`).
-
-## Out of scope
-
-Behaviour changes, renaming public APIs, improvements made while moving.
+| Original | Split into |
+| --- | --- |
+| `ProjectSession.h` | `ProjectSessionTypes.h` (the public nested types, in a base class, so `ProjectSession::X` stays valid) |
+| `ProjectSessionRacks.cpp` | `ProjectSessionMacros.cpp`; private `ProjectSessionRackHelpers.h` |
+| `ProjectSession.cpp` | `ProjectSession{Devices,Transport,Mixer,Editing,Document,Folders,Markers}.cpp`; private `ProjectSessionHelpers.h` |
+| `MainComponent.cpp` | `MainComponent{Settings,Menus,Render,Document,TimelineMenus}.cpp`; private `MainComponentHelpers.h` |
+| `PianoRoll.cpp` | private `PianoRollViews.h` |
+| `RackEditor.cpp` | `RackEditorNodeView.cpp`; private `RackEditorDisplays.h`, `RackEditorViews.h` |
+| `Arrangement.cpp` | private `ArrangementTimeline.h` with `ArrangementTimeline{Headers,Lanes,Mouse,Paint,Inline,Audio}.cpp`; `ArrangementMenus.cpp`, private `ArrangementHelpers.h` |
 
 ## Acceptance
 
-Same tests green, same behaviour, a table of lines per file before and after.
+Same tests green, same behaviour, no source file above about 2,500 lines.
 
 ## Metrics
 
-| File | Lines before | After |
-| --- | --- | --- |
-| `Source/Arrangement.cpp` | 9,719 | |
-| `Source/ProjectSession.cpp` | 8,557 | |
-| `Source/RackEditor.cpp` | 5,259 | |
-| `Source/MainComponent.cpp` | 4,939 | |
-| `Source/PianoRoll.cpp` | 3,606 | |
-| `Source/ProjectSession.h` | 2,758 | |
-
-`Source/ProjectSessionRacks.cpp` (2,530) is at the limit and is reviewed with the map.
+| File | Lines before | After | Largest file split from it |
+| --- | --- | --- | --- |
+| `Source/Arrangement.cpp` | 9,719 | 1,464 | `ArrangementTimeline.h` 1,970 |
+| `Source/ProjectSession.cpp` | 8,557 | 1,439 | `ProjectSessionMixer.cpp` 1,603 |
+| `Source/RackEditor.cpp` | 5,259 | 1,742 | `RackEditorNodeView.cpp` 1,942 |
+| `Source/MainComponent.cpp` | 4,939 | 2,418 | `MainComponentMenus.cpp` 775 |
+| `Source/PianoRoll.cpp` | 3,606 | 1,777 | `PianoRollViews.h` 1,845 |
+| `Source/ProjectSession.h` | 2,758 | 2,259 | `ProjectSessionTypes.h` 509 |
+| `Source/ProjectSessionRacks.cpp` | 2,530 | 1,099 | `ProjectSessionMacros.cpp` 1,447 |

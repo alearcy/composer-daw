@@ -3,7 +3,7 @@ name: Track header
 kind: view
 kit: composer::style::layoutHeaderControls, HeaderColumns, HeaderSlot, HeaderRowKind, paintGroupRail
 status: mixed
-source: [Source/Arrangement.cpp (Controls::resized, ~line 289)]
+source: [Source/ArrangementTimeline.h (Controls::resized, ~line 289)]
 components: [mute-solo, track-state-button, chip, automation-mode-chip, slot-button, level-meter, hierarchy-rail, text-field, selection-edge]
 snapshot: snapshots/track-header.png
 snapshots: [snapshots/track-kinds-headers.png]

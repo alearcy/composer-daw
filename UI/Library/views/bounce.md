@@ -2,7 +2,7 @@
 name: Bounce in Place
 kind: view
 status: app-local
-source: [Source/BounceDialog.h, Source/BounceDialog.cpp, Source/ProjectSessionBounce.cpp, Source/MainComponent.cpp (openBounceDialog, runBounce), Source/Arrangement.cpp]
+source: [Source/BounceDialog.h, Source/BounceDialog.cpp, Source/ProjectSessionBounce.cpp, Source/MainComponentRender.cpp (openBounceDialog, runBounce), Source/Arrangement*.cpp]
 components: [text-button, fader, callout, menus]
 snapshot: snapshots/bounce-dialog-new-track.png
 snapshots: [snapshots/bounce-dialog-replace.png, snapshots/bounce-dialog-post-fader.png, snapshots/bounce-new-track.png]

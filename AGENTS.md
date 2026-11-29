@@ -8,6 +8,7 @@ Build a macOS DAW for film, neo-classical and orchestral composers using JUCE + 
 - Work directly in the main agent. Do not delegate unless the user explicitly requests it. Prefer the smallest correct change, respect existing architecture and preserve user edits; inspect the working tree before writing.
 - Prefix shell commands with `rtk`; use `rtk proxy <command>` when needed. Follow `/Users/arcy/.codex/RTK.md` when available.
 - Use Graphify first for code reconnaissance: refresh with `rtk proxy graphify update .` from the repository root, never a subfolder. Preserve user-owned graph changes. If unavailable, report it before choosing a fallback. Graph evidence does not replace builds, tests or app runs.
+- A source file above about 2,500 lines is split along its existing boundaries, as a reorganisation-only task, before more code is added to it.
 - Use the Tracktion model and history. Never modify `/Users/arcy/dev/JUCE`; use the verified pairing in `.dependencies/tracktion_engine` and its JUCE submodule.
 
 ## Tasks and specifications

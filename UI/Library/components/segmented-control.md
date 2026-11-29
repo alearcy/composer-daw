@@ -3,7 +3,7 @@ name: Segmented control
 kind: component
 kit: composer::style::SegmentedControl
 status: mixed
-source: [Source/AutomationControls.cpp (Region | Track), Source/RackEditor.cpp (node modes)]
+source: [Source/AutomationControls.cpp (Region | Track), Source/RackEditor* (node modes)]
 tokens: [field, peacock, text, secondary, controlEdge]
 used-in: [side-drawers, settings, track-lanes, fx-rack]
 snapshot: snapshots/shared-controls.png

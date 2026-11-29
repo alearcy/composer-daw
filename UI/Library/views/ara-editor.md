@@ -2,7 +2,7 @@
 name: ARA editor
 kind: view
 status: app-local
-source: [Source/AraEditorPanel.h, Source/MainComponent.cpp (araShown, editWithAra, afterAraRender)]
+source: [Source/AraEditorPanel.h, Source/MainComponent.cpp (araShown), Source/MainComponentRender.cpp (editWithAra, afterAraRender)]
 components: [detach-button, text-button, notice-box, sweep-bar, icons]
 tokens: [panel, canvas, text, secondary, danger]
 used-in: [window]

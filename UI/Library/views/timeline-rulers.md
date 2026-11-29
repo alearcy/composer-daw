@@ -3,7 +3,7 @@ name: Timeline rulers
 kind: view
 kit: paintRollRuler, rollGridLevels
 status: mixed
-source: [Source/TimelineRows.h, Source/LocatorBand.h, Source/Arrangement.cpp, Source/PianoRoll.cpp]
+source: [Source/TimelineRows.h, Source/LocatorBand.h, Source/Arrangement*.cpp, Source/PianoRoll*]
 snapshot: snapshots/timeline-rulers.png
 ---
 

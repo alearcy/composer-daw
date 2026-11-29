@@ -3,7 +3,7 @@ name: Freeze button
 kind: component
 kit: composer::style::FreezeButton, composer::style::Icon::freeze
 status: kit
-source: [Source/Arrangement.cpp, Source/Mixer.cpp] (callers)
+source: [Source/Arrangement*.cpp, Source/Mixer.cpp] (callers)
 tokens: [field, accent, text, disabled, danger, panel, controlEdge]
 used-in: [track-header, mixer]
 snapshot: snapshots/freeze-headers.png

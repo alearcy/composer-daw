@@ -2,7 +2,7 @@
 name: Render
 kind: view
 status: app-local
-source: [Source/RenderDialog.h, Source/RenderDialog.cpp, Source/RenderStatusView.h, Source/MainComponent.cpp (runRender)]
+source: [Source/RenderDialog.h, Source/RenderDialog.cpp, Source/RenderStatusView.h, Source/MainComponentRender.cpp (runRender)]
 components: [text-button, checkbox, fader, text-field, notice-box, caption-and-heading, menus]
 snapshot: snapshots/render-dialog.png
 ---

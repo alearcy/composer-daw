@@ -3,7 +3,7 @@ name: Disable button
 kind: component
 kit: composer::style::DisableButton
 status: kit
-source: [Source/Arrangement.cpp, Source/Mixer.cpp] (callers)
+source: [Source/Arrangement*.cpp, Source/Mixer.cpp] (callers)
 tokens: [field, secondary, text, disabled, panel, divider]
 used-in: [track-header, mixer]
 snapshot: snapshots/disable-headers.png

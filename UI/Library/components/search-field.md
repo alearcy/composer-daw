@@ -3,7 +3,7 @@ name: Search field
 kind: component
 kit: SearchField, paintMatchHighlight, Icon::search, Icon::hidden
 status: kit
-source: [UI/ComposerStyleKit/Source/ComposerStyle.cpp, Source/Arrangement.cpp, Source/Mixer.cpp]
+source: [UI/ComposerStyleKit/Source/ComposerStyle.cpp, Source/Arrangement*.cpp, Source/Mixer.cpp]
 tokens: [field, text, secondary, accent, create]
 used-in: [arrangement, mixer]
 snapshot: none yet (D101 mockup: https://claude.ai/artifact/CbWF2PXKiXCPw3KUzAWTeN)

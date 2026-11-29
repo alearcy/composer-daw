@@ -3,7 +3,7 @@ name: Controller lanes
 kind: view
 kit: layoutLaneStack, layoutLaneHeader, paintLaneHeader, paintVelocityLane, paintControllerLane, controllerLanePosition, controllerName, isSwitchController
 status: mixed
-source: [Source/PianoRoll.cpp (Velocity, Controller, RegionLane, LaneHeaders)]
+source: [Source/PianoRollViews.h (Velocity, Controller, RegionLane, LaneHeaders)]
 snapshot: snapshots/kit-gallery.png
 ---
 

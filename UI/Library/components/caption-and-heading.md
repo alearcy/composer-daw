@@ -3,7 +3,7 @@ name: Caption and heading
 kind: component
 kit: composer::style::paintSectionHeading, composer::style::font
 status: mixed
-source: [Source/ChannelStrip.cpp (pushHeading, caption), Source/RackEditor.cpp, Source/SettingsPanel.h]
+source: [Source/ChannelStrip.cpp (pushHeading, caption), Source/RackEditor*, Source/SettingsPanel.h]
 tokens: [text, secondary]
 used-in: [channel-strip, fx-rack, settings, side-drawers, startup]
 snapshot: snapshots/channel-strip.png

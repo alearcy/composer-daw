@@ -3,7 +3,7 @@ name: Track lanes
 kind: view
 kit: colours::automationHeader/automationLane/automationOutside, roll::laneGutterHeight
 status: app-local
-source: [Source/AutomationLane.cpp, Source/AutomationControls.h, Source/Arrangement.cpp, Source/PinnedMacros.h, Source/AudioTakes.h]
+source: [Source/AutomationLane.cpp, Source/AutomationControls.h, Source/Arrangement*.cpp, Source/PinnedMacros.h, Source/AudioTakes.h]
 components: [segmented-control, chip, knob-cell, text-field, range-overlay, colour-picker, menus]
 snapshot: snapshots/track-lanes.png
 ---
