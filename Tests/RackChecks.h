@@ -963,11 +963,9 @@ static void run(const juce::File& directory)
         juce::Viewport* big = nullptr;
         for (auto* child : window->getContentComponent()->getChildren())
             if (auto* found = dynamic_cast<juce::Viewport*>(child)) big = found;
-        if (big != nullptr) // say what a failing machine saw
-            std::cout << "D59 large window: content " << window->getContentComponent()->getBounds().toString()
-                      << "; viewport " << big->getBounds().toString() << "; grid " << big->getViewedComponent()->getBounds().toString() << std::endl;
-        require(big != nullptr && big->getViewedComponent()->getWidth() >= big->getWidth()
-            && big->getViewedComponent()->getHeight() >= big->getHeight(), "D59 UI: a large window's grid is never cut off");
+        // The visible area, not the viewport's bounds: on a small screen the window is clamped and a scroll bar takes a strip.
+        require(big != nullptr && big->getViewedComponent()->getWidth() >= big->getViewWidth()
+            && big->getViewedComponent()->getHeight() >= big->getViewHeight(), "D59 UI: a large window's grid is never cut off");
     }
     main.rackEditor.closeWindows();
     require(!main.rackEditor.hasWindows(), "D59 UI: windows close");
