@@ -455,6 +455,13 @@ static void checkPlaylistPlayback(const juce::File& directory)
         pump(15);
         if (const auto entry = session.playlistCurrentEntry(); entry >= 0 && (entries.empty() || entries.back() != entry)) entries.push_back(entry);
     }
+    if (entries != std::vector<int> { 0, 1 } || session.isPlaying()) // say what a failing machine saw
+    {
+        std::cerr << "adjacent entries seen:";
+        for (const auto entry : entries) std::cerr << ' ' << entry;
+        std::cerr << "; playing " << session.isPlaying() << "; playlist " << session.playlistPlayback()
+                  << "; beat " << session.positionInBeats() << std::endl;
+    }
     require(entries == std::vector<int> { 0, 1 } && !session.isPlaying(), "Adjacent entries play in order and stop after the last");
 }
 void checkSessionRecovery(const juce::String& executable, const juce::File& directory)
