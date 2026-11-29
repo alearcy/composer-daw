@@ -38,6 +38,6 @@ if(ARA_SDK_DIR)
     if(BUILD_TESTING)
         add_test(NAME TracktionAra COMMAND TracktionAraProbe)
         # 77 = Melodyne not installed: reported as skipped, never as passed.
-        set_tests_properties(TracktionAra PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+        set_tests_properties(TracktionAra PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 LABELS needs-melodyne)
     endif()
 endif()

@@ -1,0 +1,63 @@
+# P01 — CI on macOS
+
+Status: awaiting approval.
+
+## Goal
+
+Every pull request and every push to `main` is built and tested on a macOS arm64 runner, so the composer no
+longer has to check by hand that the project builds and that the automated tests pass.
+
+## Design
+
+- `.github/workflows/ci.yml`, triggers `pull_request` and `push` to `main`, runner `macos-26` (arm64, as the
+  development Mac).
+- `cmake/fetch-dependencies.sh` is the one place that pins and fetches `.dependencies/`:
+  - Tracktion Engine `8032dfed601176ac3fbf25b4f08ca298c54835ce` with its JUCE submodule
+    `7ff644f65d7daa1428c34b9738ebb5c449dc9172`;
+  - ARA SDK `releases/2.3.0` (`0005c532bb03eb210e7bb490329fc6d7ba1792c7`) with `ARA_API` and `ARA_Library` only;
+  - melatonin_blur `fcc18578d9db3f9400c74ee1bb2eb1070ee959f9` (required by the style kit).
+  It fails if a checked-out commit differs from its pin.
+- `actions/cache` for `.dependencies/` (key: hash of the script) and for the compiler cache (`ccache`).
+- Configure as in `Research/TracktionProbe/README.md` (Debug, `JUCE_SOURCE_DIR` from the Tracktion submodule,
+  `TRACKTION_ENGINE_SOURCE_DIR`, `ARA_SDK_DIR`), build, then `ctest --output-on-failure -LE "needs-"`.
+- On failure the ctest log is uploaded as an artifact.
+
+## Constraints
+
+- Never use `/Users/arcy/dev/JUCE`. No patch to JUCE or Tracktion.
+- No test is deleted, weakened or made to pass without running. A test the runner cannot run gets an explicit
+  ctest label in `CMakeLists.txt`; local `ctest` still runs it.
+- No application source change.
+
+## Tests excluded from CI
+
+| Label | Tests | Reason |
+| --- | --- | --- |
+| `needs-melodyne` | `AraUI`, `AraPlayback`, `TracktionAra` | Melodyne (third party) is not installed |
+
+Known from reading the code, to be confirmed by the first runs:
+
+- No registered test opens audio hardware or a third-party VST3/AU instrument: playback tests use the hosted
+  software device. The native modes (`--hosted`, `--recording`, `--punch`, `--loopback`, `--native-instruments`,
+  `--ui-performance`) are not registered in ctest.
+- `ProjectSession` (menu anchoring) and `D63Lanes` put windows on the desktop; they need a window server, which
+  GitHub macOS runners are expected to provide. If one fails for that reason it gets `needs-display`.
+- `DocumentViewChecks.h` already skips its play-start checks, inside a passing test, when there is no audio
+  output or the clock does not advance. CI will report that "SKIPPED" line so it is not read as covered.
+- Any further exclusion is added here with the failing output that justifies it, and told to the composer.
+
+## Acceptance
+
+1. A trial pull request shows a green run.
+2. A deliberately broken test pushed to that pull request shows a red run; the break is then removed.
+3. `ctest -N -L needs-` lists exactly the excluded tests.
+4. `AGENTS.md` says a task is closed only with green CI, in addition to the manual checks already required.
+
+## Metrics
+
+| | Before | After |
+| --- | --- | --- |
+| Automated build and test per PR | none (run by the agent on the Mac) | to measure: cold and cached run time |
+| Tests run automatically | 0 | to measure |
+| Local build (incremental, `--parallel 8`) | 12 s (2026-11-29) | unchanged expected |
+| Local `ctest`, serial | 61/61 passed, 296 s, Melodyne installed (2026-11-29) | unchanged expected |

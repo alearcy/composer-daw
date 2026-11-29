@@ -24,4 +24,5 @@ Build a macOS DAW for film, neo-classical and orchestral composers using JUCE + 
 
 ## Verification
 
+- A task is closed only when CI (`.github/workflows/ci.yml`) is green on its pull request, in addition to the manual checks it requires. CI skips the tests labelled `needs-*`: run those locally when a change can affect them. Label a test `needs-*` only when the runner cannot run it, and record why in `Specs/P01-macOS-CI.md`; never delete or weaken a test to get green. Dependency revisions are pinned in `cmake/fetch-dependencies.sh`.
 - Discover and run the actual build/test commands appropriate to the change. Never invent results. Keep automated checks, GUI launch/gestures, listening and physical hardware evidence separate. Report commands, status, modified paths and material remaining risks concisely; never claim completion with required acceptance or critical checks unverified.
