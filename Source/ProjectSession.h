@@ -2507,6 +2507,7 @@ private:
     friend struct StretchChecks; // D71: adds a take to a part as a recording leaves it
     friend struct StretchModeChecks; // D75: writes a pre-D75 stretch into a part
     friend struct SlipChecks; // D104: adds a take to a part
+    friend struct AudioProcessChecks; // D72: waits for Tracktion's render jobs
     friend struct TranspositionChecks; // D78: drives a take recorded under an offset without a MIDI device
     friend struct AudioTakesUIChecks; // D76: builds a part with takes as a New take pass leaves it
     tracktion::MidiClip* findPart(const juce::ValueTree&) const;

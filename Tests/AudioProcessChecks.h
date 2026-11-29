@@ -56,9 +56,12 @@ struct AudioProcessChecks
     static void waitPrepared(ProjectSession& session, const juce::ValueTree& part)
     {
         const auto until = juce::Time::getMillisecondCounterHiRes() + 30000;
-        while (session.audioPart(part)->preparing && juce::Time::getMillisecondCounterHiRes() < until)
+        // The reversed file reads as ready before Tracktion's job has finished with it on this thread; an edit that
+        // drops the clip then cancels the job mid-call and asserts, so the job is waited for too.
+        const auto rendering = [&] { return session.audioPart(part)->preparing || session.engine->getRenderManager().getNumJobs() > 0; };
+        while (rendering() && juce::Time::getMillisecondCounterHiRes() < until)
             juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
-        require(!session.audioPart(part)->preparing, "D72 the reversed audio is prepared");
+        require(!rendering(), "D72 the reversed audio is prepared");
     }
 
     static void run(const juce::File& directory)
