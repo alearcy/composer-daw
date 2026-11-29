@@ -168,7 +168,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         set_tests_properties(AudioProcessUI PROPERTIES TIMEOUT 120)
         # D87: ARA in the window. 77 = Melodyne not installed: the live checks are skipped, never passed.
         add_test(NAME AraUI COMMAND ProjectSessionTests --ara-ui)
-        set_tests_properties(AraUI PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
+        set_tests_properties(AraUI PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77 LABELS needs-melodyne)
         add_test(NAME StretchUI COMMAND ProjectSessionTests --stretch-ui)
         set_tests_properties(StretchUI PROPERTIES TIMEOUT 90)
         # D104: slip editing; the session checks fail on any assertion.
@@ -194,6 +194,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         target_link_libraries(TransportTests PRIVATE ComposerSession Composer::Style)
         add_test(NAME Transport COMMAND TransportTests)
         add_test(NAME PlaybackStartup COMMAND TransportTests --play-startup)
+        add_test(NAME PlaylistTiming COMMAND TransportTests --playlist-timing)
+        set_tests_properties(PlaylistTiming PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure"
+            LABELS needs-realtime)
         add_test(NAME TrackKinds COMMAND TransportTests --track-kinds)
         add_test(NAME AudioEditingPlayback COMMAND TransportTests --audio-editing)
         add_test(NAME AudioFadesPlayback COMMAND TransportTests --audio-fades)
@@ -230,7 +233,8 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         set_tests_properties(AudioRecording PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         # D87: ARA parts through Melodyne. 77 = Melodyne not installed: reported as skipped, never as passed.
         add_test(NAME AraPlayback COMMAND TransportTests --ara)
-        set_tests_properties(AraPlayback PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
+        set_tests_properties(AraPlayback PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure"
+            LABELS needs-melodyne)
         set_tests_properties(AudioProcessPlayback PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         set_tests_properties(StretchPlayback PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         set_tests_properties(AudioFadesPlayback PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")

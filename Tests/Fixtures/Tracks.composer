@@ -1,0 +1,425 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<EDIT appVersion="Unknown" projectID="0/1ec37f3" creationTime="1792971655238"
+      composerSchemaVersion="2" lastSignificantChange="1a18c7b2db5" composerEditorOpen="1" composerEditorHeight="810"
+      composerPlayStartMode="resume" composerSelectedPart="1024" composerSelectedTrack="1015"
+      composerTempoTrackHeight="64" composerTempoTrackCollapsed="0"
+      composerGridMode="fixed" composerGridValue="16" composerGridFeel="straight"
+      composerRulerRows="1" composerTransportFormat0="0" composerTransportFormat1="2">
+  <TRANSPORT position="3.847034801136364" looping="0" loopPoint1="0.0" loopPoint2="8.0"/>
+  <PITCHSEQUENCE>
+    <PITCH startBeat="0.0" pitch="60"/>
+  </PITCHSEQUENCE>
+  <TEMPOSEQUENCE>
+    <TEMPO startBeat="0.0" bpm="120.0" curve="1.0"/>
+    <TIMESIG numerator="4" denominator="4" startBeat="0.0"/>
+  </TEMPOSEQUENCE>
+  <VIDEO/>
+  <CLICKTRACK level="0.5011872053146362" active="0" emphasiseBars="1"/>
+  <MASTERVOLUME>
+    <PLUGIN type="volume" volume="0.6376281380653381" id="1001" enabled="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+  </MASTERVOLUME>
+  <RACKS/>
+  <MASTERPLUGINS/>
+  <TRACKCOMPS/>
+  <SCENES/>
+  <composerFolders>
+    <FOLDER id="F1" name="Folder 1" colour="4283068325" bus="1028">
+      <ORIGINALROUTES>
+        <TRACKROUTE track="1018" output="(default audio output)"/>
+        <TRACKROUTE track="1021" output="(default audio output)"/>
+      </ORIGINALROUTES>
+    </FOLDER>
+  </composerFolders>
+  <AUXBUSNAMES>
+    <NAME bus="0" name="REV"/>
+    <NAME bus="1" name="ECHO"/>
+  </AUXBUSNAMES>
+  <ARRANGERTRACK name="Arranger" id="1006"/>
+  <CHORDTRACK name="Chord" id="1008"/>
+  <MARKERTRACK id="1002" name="Marker"/>
+  <TEMPOTRACK name="Global" id="1007">
+    <MODIFIERS/>
+  </TEMPOTRACK>
+  <MASTERTRACK name="Master" id="1009">
+    <MODIFIERS/>
+  </MASTERTRACK>
+  <TRACK id="1015" name="Traccia 3" colour="ffc6833c" solo="0" composerRecordArm="0"
+         composerTrackHeight="117" mute="0" composerMonitor="0" composerMidiInput="all_midi_in" composerAudioMonitor="0"
+         composerOutputTrack="1052">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <MIDICLIP name="Parte 3" start="0.0" length="8.0" offset="0.0" id="1024"
+              sync="0" currentTake="0" speed="1.0" colour="ffff8300">
+      <AUTOMATIONCURVES/>
+      <QUANTISATION/>
+      <GROOVE/>
+      <SEQUENCE ver="1" channelNumber="1">
+        <NOTE p="65" b="5.5" l="1.0" v="41" c="0"/>
+        <NOTE p="64" b="9.0" l="2.0" v="37" c="0"/>
+        <NOTE p="61" b="12.25" l="2.354166666666666" v="38" c="0"/>
+        <NOTE p="67" b="14.5" l="1.0" v="31" c="0"/>
+        <NOTE p="68" b="4.0" l="1.5" v="45" c="0"/>
+        <CONTROL b="0.0" type="1" val="0"/>
+        <CONTROL b="0.75" type="1" val="10880"/>
+        <CONTROL b="1.0" type="1" val="8448"/>
+        <CONTROL b="1.25" type="1" val="7424"/>
+        <CONTROL b="1.5" type="1" val="6656"/>
+        <CONTROL b="1.75" type="1" val="5760"/>
+        <CONTROL b="2.0" type="1" val="5376"/>
+        <CONTROL b="2.25" type="1" val="8192"/>
+        <CONTROL b="2.5" type="1" val="9088"/>
+        <CONTROL b="2.75" type="1" val="10240"/>
+        <CONTROL b="3.0" type="1" val="10240"/>
+        <CONTROL b="3.25" type="1" val="10240"/>
+        <CONTROL b="4.25" type="1" val="11904"/>
+        <CONTROL b="5.813165838068182" type="1" val="9856"/>
+        <CONTROL b="6.813165838068182" type="1" val="10240"/>
+        <CONTROL b="7.048694957386363" type="1" val="9856"/>
+        <CONTROL b="8.048694957386363" type="1" val="10240"/>
+        <CONTROL b="8.25" type="1" val="6144"/>
+        <CONTROL b="9.139071377840908" type="1" val="9856"/>
+        <CONTROL b="10.13907137784091" type="1" val="10240"/>
+        <CONTROL b="11.17041015625" type="1" val="9856"/>
+        <CONTROL b="12.17041015625" type="1" val="10240"/>
+        <CONTROL b="12.25" type="1" val="4992"/>
+        <CONTROL b="12.32515092329546" type="1" val="9856"/>
+        <CONTROL b="13.32515092329546" type="1" val="10240"/>
+        <CONTROL b="13.75" type="1" val="6272"/>
+        <CONTROL b="14.75" type="1" val="13696"/>
+        <CONTROL b="15.30952592329546" type="1" val="12032"/>
+        <CONTROL b="15.749999" type="1" val="8704"/>
+        <CONTROL b="0.0" type="11" val="0"/>
+        <CONTROL b="0.25" type="11" val="0"/>
+        <CONTROL b="0.5" type="11" val="1664"/>
+        <CONTROL b="0.75" type="11" val="3968"/>
+        <CONTROL b="1.0" type="11" val="5760"/>
+        <CONTROL b="1.25" type="11" val="8832"/>
+        <CONTROL b="1.5" type="11" val="12032"/>
+        <CONTROL b="1.75" type="11" val="12544"/>
+        <CONTROL b="2.0" type="11" val="6016"/>
+        <CONTROL b="2.25" type="11" val="6528"/>
+        <CONTROL b="2.5" type="11" val="5760"/>
+        <CONTROL b="2.75" type="11" val="4736"/>
+        <CONTROL b="3.0" type="11" val="4352"/>
+        <CONTROL b="3.25" type="11" val="4352"/>
+        <CONTROL b="3.5" type="11" val="5248"/>
+        <CONTROL b="3.75" type="11" val="5888"/>
+        <CONTROL b="4.0" type="11" val="6528"/>
+        <CONTROL b="4.25" type="11" val="7168"/>
+        <CONTROL b="4.515358664772728" type="11" val="7808"/>
+        <CONTROL b="4.765358664772728" type="11" val="8064"/>
+        <CONTROL b="5.015358664772728" type="11" val="8192"/>
+        <CONTROL b="5.265358664772728" type="11" val="9344"/>
+        <CONTROL b="5.515358664772728" type="11" val="9600"/>
+        <CONTROL b="5.75" type="11" val="9856"/>
+        <CONTROL b="6.0" type="11" val="10880"/>
+        <CONTROL b="6.25" type="11" val="11520"/>
+        <CONTROL b="6.5" type="11" val="11136"/>
+        <CONTROL b="6.75" type="11" val="11136"/>
+        <CONTROL b="7.0" type="11" val="10496"/>
+        <CONTROL b="7.25" type="11" val="9856"/>
+        <CONTROL b="7.5" type="11" val="8960"/>
+        <CONTROL b="7.75" type="11" val="8320"/>
+        <CONTROL b="8.0" type="11" val="6912"/>
+        <CONTROL b="8.25" type="11" val="5760"/>
+        <CONTROL b="8.5" type="11" val="4224"/>
+        <CONTROL b="8.75" type="11" val="6656"/>
+        <CONTROL b="9.0" type="11" val="3712"/>
+        <CONTROL b="9.25" type="11" val="13184"/>
+        <CONTROL b="9.5" type="11" val="5888"/>
+        <CONTROL b="9.75" type="11" val="7680"/>
+        <CONTROL b="10.0" type="11" val="9472"/>
+        <CONTROL b="10.25" type="11" val="11008"/>
+        <CONTROL b="10.5" type="11" val="11776"/>
+        <CONTROL b="10.75" type="11" val="12032"/>
+        <CONTROL b="11.0" type="11" val="7040"/>
+        <CONTROL b="11.25" type="11" val="8448"/>
+        <CONTROL b="11.5" type="11" val="10624"/>
+        <CONTROL b="11.75" type="11" val="11776"/>
+        <CONTROL b="12.0" type="11" val="11008"/>
+        <CONTROL b="12.25" type="11" val="10368"/>
+        <CONTROL b="12.5" type="11" val="8960"/>
+        <CONTROL b="12.75" type="11" val="4992"/>
+        <CONTROL b="13.0" type="11" val="5120"/>
+        <CONTROL b="13.25" type="11" val="6016"/>
+        <CONTROL b="13.5" type="11" val="7680"/>
+        <CONTROL b="13.75" type="11" val="10880"/>
+        <CONTROL b="14.0" type="11" val="10880"/>
+        <CONTROL b="14.25" type="11" val="10880"/>
+        <CONTROL b="14.5" type="11" val="10752"/>
+        <CONTROL b="14.75" type="11" val="7680"/>
+        <CONTROL b="15.0" type="11" val="7040"/>
+        <CONTROL b="15.25" type="11" val="6272"/>
+        <CONTROL b="15.5" type="11" val="6912"/>
+        <CONTROL b="15.75" type="11" val="6016"/>
+        <CONTROL b="15.999999" type="11" val="0"/>
+        <CONTROL b="0.5" type="110" val="6528"/>
+        <CONTROL b="0.75" type="110" val="9088"/>
+        <CONTROL b="1.0" type="110" val="11264"/>
+        <CONTROL b="1.25" type="110" val="12416"/>
+        <CONTROL b="1.5" type="110" val="12288"/>
+        <CONTROL b="1.75" type="110" val="6144"/>
+        <CONTROL b="2.0" type="110" val="5248"/>
+        <CONTROL b="2.25" type="110" val="5760"/>
+        <CONTROL b="2.5" type="110" val="9088"/>
+        <CONTROL b="2.75" type="110" val="10624"/>
+        <CONTROL b="3.0" type="110" val="12416"/>
+        <CONTROL b="3.25" type="110" val="13312"/>
+        <CONTROL b="3.5" type="110" val="9984"/>
+        <CONTROL b="3.75" type="110" val="4864"/>
+        <CONTROL b="4.0" type="110" val="4864"/>
+        <CONTROL b="4.25" type="110" val="5504"/>
+        <CONTROL b="4.5" type="110" val="6656"/>
+        <CONTROL b="4.75" type="110" val="7424"/>
+        <CONTROL b="5.0" type="110" val="8704"/>
+        <CONTROL b="5.25" type="110" val="5632"/>
+        <CONTROL b="5.5" type="110" val="5376"/>
+        <CONTROL b="5.75" type="110" val="6272"/>
+        <CONTROL b="6.0" type="110" val="7552"/>
+        <CONTROL b="6.25" type="110" val="9088"/>
+        <CONTROL b="0.5" type="7" val="6784"/>
+        <CONTROL b="0.75" type="7" val="7296"/>
+        <CONTROL b="1.0" type="7" val="7808"/>
+        <CONTROL b="1.25" type="7" val="8448"/>
+        <CONTROL b="1.5" type="7" val="6400"/>
+        <CONTROL b="1.75" type="7" val="4992"/>
+        <CONTROL b="2.0" type="7" val="4096"/>
+        <CONTROL b="2.25" type="7" val="3968"/>
+        <CONTROL b="2.5" type="7" val="4096"/>
+        <CONTROL b="2.75" type="7" val="4736"/>
+        <CONTROL b="3.0" type="7" val="5248"/>
+        <NOTE p="68" b="0.0" l="4.0" v="80" c="0"/>
+        <NOTE p="62" b="11.0" l="1.0" v="80" c="0"/>
+        <CONTROL b="0.0" type="4101" val="1763"/>
+        <CONTROL b="0.25" type="4101" val="5295"/>
+        <CONTROL b="0.5" type="4101" val="9166"/>
+        <CONTROL b="0.75" type="4101" val="14346"/>
+        <CONTROL b="1.0" type="4101" val="16383"/>
+        <CONTROL b="1.25" type="4101" val="16383"/>
+        <CONTROL b="1.5" type="4101" val="15774"/>
+        <CONTROL b="1.75" type="4101" val="14893"/>
+        <CONTROL b="2.0" type="4101" val="14508"/>
+        <CONTROL b="2.25" type="4101" val="13348"/>
+        <CONTROL b="2.5" type="4101" val="11954"/>
+        <CONTROL b="2.75" type="4101" val="8636"/>
+        <CONTROL b="3.0" type="4101" val="5536"/>
+        <CONTROL b="3.25" type="4101" val="1717"/>
+        <CONTROL b="3.5" type="4101" val="0"/>
+        <CONTROL b="3.75" type="4101" val="0"/>
+        <CONTROL b="4.0" type="4101" val="0"/>
+        <CONTROL b="4.25" type="4101" val="0"/>
+        <CONTROL b="4.5" type="4101" val="0"/>
+        <CONTROL b="4.75" type="4101" val="0"/>
+        <CONTROL b="5.0" type="4101" val="8628"/>
+        <CONTROL b="5.25" type="4101" val="13527"/>
+        <CONTROL b="5.5" type="4101" val="16383"/>
+        <CONTROL b="5.75" type="4101" val="16383"/>
+      </SEQUENCE>
+      <LANES velocityHeight="102">
+        <LANE controllerType="1" height="81" collapsed="0" name="Modulati CC1"/>
+        <LANE controllerType="11" height="70" collapsed="0"/>
+        <LANE controllerType="7" height="79" collapsed="0"/>
+        <LANE controllerType="110" height="64" collapsed="0"/>
+        <LANE controllerType="4101" height="64" collapsed="0"/>
+      </LANES>
+    </MIDICLIP>
+    <PLUGIN type="composerInputTrim" id="1033" enabled="1" remapOnTempoChange="1"
+            composerTrimDb="1.332267629550188e-15"/>
+    <PLUGIN type="composerStereoWidth" id="1050" enabled="1" remapOnTempoChange="1"
+            composerWidth="1.0"/>
+    <PLUGIN type="volume" id="1016" enabled="1" remapOnTempoChange="1" pan="0.0"
+            volume="0.740818202495575">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="auxsend" busNum="0" id="1048" enabled="1" quickParamName="send level"
+            remapOnTempoChange="1" auxSendSliderPos="0.0368831679224968">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="auxsend" busNum="1" id="1049" enabled="1" quickParamName="send level"
+            remapOnTempoChange="1" auxSendSliderPos="0.0368831679224968">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1017" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 9"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK id="1011" name="Traccia 2" colour="ffb6b038" solo="0" composerRecordArm="0"
+         composerMonitor="0" composerTrackHeight="24" mute="0" composerOutputTrack="1052">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <MIDICLIP name="Parte 2" start="0.0" length="8.0" offset="0.0" id="1014"
+              sync="0" currentTake="0" speed="1.0" colour="fffff300">
+      <AUTOMATIONCURVES/>
+      <QUANTISATION/>
+      <GROOVE/>
+      <SEQUENCE ver="1" channelNumber="1">
+        <NOTE p="62" b="0.0" l="1.0" v="80" c="0"/>
+        <NOTE p="64" b="1.0" l="1.0" v="80" c="0"/>
+        <NOTE p="65" b="2.5" l="1.0" v="80" c="0"/>
+        <NOTE p="65" b="4.0" l="1.0" v="80" c="0"/>
+      </SEQUENCE>
+    </MIDICLIP>
+    <PLUGIN type="volume" id="1012" enabled="1" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1013" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 9"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK id="1003" name="Piano" colour="ff285c57" solo="0" composerRecordArm="0"
+         composerTrackHeight="24" mute="0" composerOutputTrack="1052">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <MIDICLIP name="Parte MIDI" start="0.0" length="8.0" offset="0.0" id="1010"
+              sync="0" currentTake="0" speed="1.0" colour="ff55ff00">
+      <AUTOMATIONCURVES/>
+      <QUANTISATION/>
+      <GROOVE/>
+      <SEQUENCE ver="1" channelNumber="1">
+        <NOTE p="62" b="0.0" l="1.0" v="80" c="0"/>
+        <NOTE p="64" b="1.25" l="1.0" v="80" c="0"/>
+        <NOTE p="65" b="2.75" l="1.0" v="80" c="0"/>
+        <NOTE p="67" b="5.0" l="1.0" v="80" c="0"/>
+        <CONTROL b="0.0" type="1" val="4864"/>
+        <CONTROL b="0.5" type="1" val="10240"/>
+        <CONTROL b="1.5" type="1" val="3712"/>
+        <CONTROL b="1.75" type="1" val="4736"/>
+        <CONTROL b="2.25" type="1" val="10240"/>
+        <CONTROL b="2.75" type="1" val="12800"/>
+        <CONTROL b="3.0" type="1" val="13056"/>
+        <CONTROL b="3.25" type="1" val="12544"/>
+        <CONTROL b="4.0" type="1" val="6656"/>
+        <CONTROL b="4.25" type="1" val="7424"/>
+        <CONTROL b="4.75" type="1" val="11264"/>
+        <CONTROL b="5.0" type="1" val="11904"/>
+      </SEQUENCE>
+      <LANES>
+        <LANE controllerType="1" height="106" collapsed="0"/>
+      </LANES>
+    </MIDICLIP>
+    <PLUGIN type="volume" id="1004" enabled="1" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1005" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 9"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK name="Folder 1" composerTrackRole="bus" colour="4283068325" id="1028"
+         solo="0" mute="0" composerRecordArm="0" composerOutputTrack="1052"
+         composerTrackHeight="24">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <PLUGIN type="volume" id="1029" enabled="1" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1030" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 9"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK id="1018" name="Traccia 4" colour="ff5f58d6" solo="0" composerTrackHeight="128"
+         composerRecordArm="0" composerFolderId="F1" composerMidiInput="all_midi_in"
+         composerMonitor="0" mute="0">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <MIDICLIP name="Parte 4" start="0.0" length="8.0" offset="0.0" id="1025"
+              sync="0" currentTake="0" speed="1.0" colour="ff0e00ff">
+      <AUTOMATIONCURVES/>
+      <QUANTISATION/>
+      <GROOVE/>
+      <SEQUENCE ver="1" channelNumber="1">
+        <NOTE p="64" b="1.0" l="1.0" v="80" c="0"/>
+        <NOTE p="61" b="3.75" l="1.0" v="80" c="0"/>
+        <NOTE p="64" b="7.25" l="0.25" v="80" c="0"/>
+        <NOTE p="69" b="11.25" l="3.75" v="80" c="0"/>
+      </SEQUENCE>
+    </MIDICLIP>
+    <PLUGIN type="composerInputTrim" id="1032" enabled="1" remapOnTempoChange="1"
+            composerTrimDb="1.332267629550188e-15"/>
+    <PLUGIN type="volume" id="1019" enabled="1" remapOnTempoChange="1" volume="0.740818202495575">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1020" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 4"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK id="1021" name="Drums" solo="0" colour="ff5fe0d3" composerTrackHeight="24"
+         composerMonitor="0" composerMidiInput="" composerAudioMonitor="0"
+         composerRecordArm="0" composerFolderId="F1" mute="0">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <MIDICLIP name="Parte 5" start="0.0" length="8.0" offset="0.0" id="1026"
+              sync="0" currentTake="0" speed="1.0" colour="ff00ffe5">
+      <AUTOMATIONCURVES/>
+      <QUANTISATION/>
+      <GROOVE/>
+      <SEQUENCE ver="1" channelNumber="1">
+        <NOTE p="64" b="0.25" l="1.0" v="80" c="0"/>
+        <NOTE p="65" b="3.5" l="1.0" v="80" c="0"/>
+        <NOTE p="68" b="6.0" l="1.0" v="80" c="0"/>
+        <NOTE p="66" b="10.5" l="1.0" v="80" c="0"/>
+        <NOTE p="63" b="13.75" l="1.0" v="80" c="0"/>
+      </SEQUENCE>
+    </MIDICLIP>
+    <PLUGIN type="volume" id="1022" enabled="1" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="auxsend" busNum="0" id="1042" enabled="1" quickParamName="send level"
+            remapOnTempoChange="1" auxSendSliderPos="0.6941966414451599">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1023" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 4"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK name="REV" composerTrackRole="fx" id="1038" composerRecordArm="0"
+         solo="0" composerOutputTrack="1052" mute="0">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <PLUGIN type="auxreturn" busNum="0" id="1037" enabled="1" remapOnTempoChange="1"/>
+    <PLUGIN type="volume" id="1039" enabled="1" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1040" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 9"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK name="ECHO" composerTrackRole="fx" id="1044" composerRecordArm="0"
+         composerOutputTrack="1052">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <PLUGIN type="auxreturn" busNum="1" id="1043" enabled="1" remapOnTempoChange="1"/>
+    <PLUGIN type="volume" id="1045" enabled="1" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1046" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 9"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK name="Master" composerTrackRole="master" id="1052" mute="0">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <PLUGIN type="composerStereoWidth" id="1056" enabled="1" remapOnTempoChange="1"
+            composerWidth="1.0"/>
+    <PLUGIN type="volume" id="1053" enabled="1" remapOnTempoChange="1" pan="0.0"
+            volume="0.740818202495575">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="composerMasterMono" id="1055" enabled="1" remapOnTempoChange="1"
+            composerMono="0"/>
+    <PLUGIN type="level" id="1054" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="(default audio output)"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+</EDIT>

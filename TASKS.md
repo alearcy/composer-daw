@@ -4,6 +4,11 @@ The single ordered plan: take the first line of the first incomplete wave, spec 
 A line becomes a link once its specification exists in `Specs/`; when the task is done its line is removed.
 A spec in `Specs/` that this list does not link is done.
 
+**Process** — development cost and verification; no change to the app's behaviour
+- [P02 — Evidence out of the specs](Specs/P02-Evidence-Out-Of-Specs.md)
+- [P03 — Split the large source files](Specs/P03-Split-Large-Files.md)
+- D89 — AI/MCP command server driving the DAW (P04: interview, then spec)
+
 **0 Reliability.** Done.
 
 **1 Foundations.** PDC first: it gates the mixer, sidechain, freeze, bounce and render. Done.
@@ -41,7 +46,6 @@ A spec in `Specs/` that this list does not link is done.
 **Nice to have** — not in the first release
 - D64 — MPE with per-note automation
 - D107 — Groove: extract from audio or MIDI, apply to MIDI and audio, a groove library across projects (split from D73)
-- D89 — AI/MCP command server driving the DAW
 - E07 — Probe: whisper.cpp word timestamps on sung vocals, local model
 - D95 — Lyric lane: words extracted from a vocal clip, edges snapped to transients, a word selects its range for editing
 

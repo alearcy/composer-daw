@@ -98,8 +98,8 @@ struct LocatorChecks
                 "Locators reopen with the document; punch on/off is view state and reopens off");
 
         // The composer's punched take: its last note ends on the part end within a rounding error.
-        const auto example = juce::File(__FILE__).getParentDirectory().getParentDirectory()
-            .getChildFile("Examples").getChildFile("locators.composer");
+        const auto example = juce::File(__FILE__).getParentDirectory()
+            .getChildFile("Fixtures").getChildFile("locators.composer");
         const auto opened = s.open(example);
         require(opened.wasOk() && same(s.punchRange(), 4, 12) && !s.projectEndFollowsContent() && s.notes(s.parts()[0].identity).size() == 13,
                 ("The saved locators example opens with its punch, project end and take: " + opened.getErrorMessage()).toRawUTF8());

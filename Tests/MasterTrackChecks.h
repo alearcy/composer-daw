@@ -425,8 +425,8 @@ static void checkMasterPinnedLayout(const juce::File& directory)
         == ProjectSession::TrackRole::master, "The fresh composition ends with the pinned master");
 
     // The shipped example: two FX returns and the master, all pinned, and a folder bus in place.
-    const auto example = juce::File(__FILE__).getParentDirectory().getParentDirectory()
-        .getChildFile("Examples").getChildFile("Tracks.composer");
+    const auto example = juce::File(__FILE__).getParentDirectory()
+        .getChildFile("Fixtures").getChildFile("Tracks.composer");
     require(example.existsAsFile(), "The Tracks example is available");
     require(session.open(example).wasOk(), "Open the Tracks example");
     main.refresh();

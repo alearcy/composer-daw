@@ -86,16 +86,22 @@ struct GlueUIChecks
         view.mouseUp(UI::event(view, centre(chr[0]), mods));
         require(session.undoDescription() == steps && on(violins).size() == 3 && on(cello).size() == 2, "D79 UI: a refused glue changes nothing");
 
+        // Work still posted by the fixture and its edits (Tracktion's name tidy-up, clip timers) writes into the undo
+        // history. The running app delivers it at once; unless the test does, a slow machine files it as a step of its own.
+        const auto settle = [] { UI::pump(1500); };
+        settle();
         // Glue Parts on the two cello parts: rendered through the bar, one audio part, one undo step.
         require(session.selectParts(cel) && main.commands.enabled(command::glueParts) && main.commands.invoke(command::glueParts),
                 "D79 UI: Glue Parts on the cello parts");
-        UI::pump(50);
+        // The render is posted and takes as long as the machine needs.
+        for (int i = 0; i < 200 && (i == 0 || main.glueRendering || on(cello).size() != 1); ++i) UI::pump(50);
         require(on(cello).size() == 1 && session.isAudioPart(on(cello).front()) && session.undoDescription() == "Glue" && !main.glueRendering,
                 "D79 UI: the cello parts are one audio part");
         require(session.undo() && on(cello).size() == 2, "D79 UI: undo");
 
         // The hybrid question, with an instrument in the Plugin slot.
         require(session.selectTrack(index(harpTrack)) && session.loadInstrument(harp).wasOk(), "D79 UI: Harp instrument");
+        settle();
         require(session.selectParts(hrp) && main.commands.invoke(command::glueParts) && main.glueQuestion != nullptr
                 && main.glueQuestion->content().heading == "Glue Harp to audio?" && main.glueQuestion->content().primary == juce::String::fromUTF8("Glue to Audio ↩"),
                 "D79 UI: MIDI with audio asks first");
@@ -107,7 +113,8 @@ struct GlueUIChecks
         main.glueQuestion->primaryButton().triggerClick();
         for (int i = 0; i < 100 && (main.glueQuestion != nullptr || on(harpTrack).size() != 1); ++i) UI::pump(20);
         require(on(harpTrack).size() == 1 && session.isAudioPart(on(harpTrack).front()) && session.undoDescription() == "Glue",
-                "D79 UI: Glue to Audio makes one audio part");
+                ("D79 UI: Glue to Audio makes one audio part: parts " + juce::String(static_cast<int>(on(harpTrack).size()))
+                 + ", undo '" + session.undoDescription() + "'").toRawUTF8());
         engine.getPluginManager().createPluginInstance = {};
         std::cout << "D79 glue in the window PASS\n";
     }

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<EDIT appVersion="Unknown" projectID="0/230c29e" creationTime="1793318843763"
+      composerSchemaVersion="2" lastSignificantChange="1a18a239246"
+      composerPunchIn="4.0" composerPunchOut="12.0" composerProjectEnd="100.1161024305556"
+      composerEditorOpen="1" composerEditorHeight="480" composerTempoTrackHeight="126"
+      composerTempoTrackCollapsed="0" composerPlayStartMode="resume"
+      composerGridMode="fixed" composerGridValue="16" composerGridFeel="straight"
+      composerRulerRows="1" composerTransportFormat0="0" composerTransportFormat1="2"
+      composerSelectedPart="1016" composerSelectedTrack="1003">
+  <TRANSPORT looping="0" position="50.05805121527778"/>
+  <PITCHSEQUENCE>
+    <PITCH startBeat="0.0" pitch="60"/>
+  </PITCHSEQUENCE>
+  <TEMPOSEQUENCE>
+    <TEMPO startBeat="0.0" bpm="120.0" curve="1.0"/>
+    <TIMESIG numerator="4" denominator="4" startBeat="0.0"/>
+  </TEMPOSEQUENCE>
+  <VIDEO/>
+  <CLICKTRACK level="0.5011872053146362" active="0" emphasiseBars="1"/>
+  <MASTERVOLUME>
+    <PLUGIN type="volume" volume="0.6376281380653381" id="1001" enabled="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+  </MASTERVOLUME>
+  <RACKS/>
+  <MASTERPLUGINS/>
+  <TRACKCOMPS/>
+  <SCENES/>
+  <ARRANGERTRACK name="Arranger" id="1006"/>
+  <CHORDTRACK name="Chord" id="1008"/>
+  <MARKERTRACK id="1002" name="Marker"/>
+  <TEMPOTRACK name="Global" id="1007">
+    <MODIFIERS/>
+  </TEMPOTRACK>
+  <MASTERTRACK name="Master" id="1009">
+    <MODIFIERS/>
+  </MASTERTRACK>
+  <TRACK id="1003" name="Piano" composerOutputTrack="1011" composerMidiInput="all_midi_in"
+         composerMonitor="0" composerRecordArm="0" composerTrackHeight="65">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <MIDICLIP name="Piano Recording 1" start="2.0" length="4.0" offset="0.0"
+              id="1016" sync="0" currentTake="0" speed="1.0" colour="ff55ff00">
+      <AUTOMATIONCURVES/>
+      <QUANTISATION/>
+      <GROOVE/>
+      <SEQUENCE ver="1" channelNumber="1">
+        <NOTE p="60" b="0.07320833333333354" l="0.8410833333333336" v="62"
+              c="0"/>
+        <NOTE p="57" b="0.9888750000000002" l="0.641375" v="58" c="0"/>
+        <NOTE p="55" b="1.531958333333334" l="0.536458333333333" v="55" c="0"/>
+        <NOTE p="53" b="2.088" l="0.5981666666666667" v="58" c="0"/>
+        <NOTE p="55" b="2.65075" l="0.5399166666666666" v="61" c="0"/>
+        <NOTE p="57" b="3.219666666666667" l="0.8339999999999996" v="54" c="0"/>
+        <NOTE p="60" b="4.041083333333333" l="0.2387499999999996" v="73" c="0"/>
+        <NOTE p="60" b="4.849458333333333" l="0.9149166666666666" v="63" c="0"/>
+        <NOTE p="57" b="5.768583333333332" l="0.6394583333333337" v="60" c="0"/>
+        <NOTE p="55" b="6.284249999999998" l="0.5103750000000016" v="61" c="0"/>
+        <NOTE p="53" b="6.853874999999999" l="0.5107083333333335" v="58" c="0"/>
+        <NOTE p="55" b="7.345041666666665" l="0.4871250000000007" v="66" c="0"/>
+        <NOTE p="57" b="7.868541666666665" l="0.1314583333333346" v="66" c="0"/>
+      </SEQUENCE>
+    </MIDICLIP>
+    <PLUGIN type="volume" id="1004" enabled="1" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="level" id="1005" enabled="1"/>
+    <OUTPUTDEVICES>
+      <DEVICE name="track 2"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK name="Master" composerTrackRole="master" id="1011" composerRecordArm="0">
+    <MODIFIERS/>
+    <OUTPUTDEVICES>
+      <DEVICE name="(default audio output)"/>
+    </OUTPUTDEVICES>
+    <CLIPSLOTS/>
+    <PLUGIN type="volume" id="1012" enabled="1" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="composerMasterMono" id="1014" enabled="1" remapOnTempoChange="1"/>
+    <PLUGIN type="level" id="1013" enabled="1"/>
+  </TRACK>
+</EDIT>

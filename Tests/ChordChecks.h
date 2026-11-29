@@ -488,7 +488,9 @@ struct ChordChecks
         require(s.chordWriteSettings() == chord::WriteSettings {}, "Nothing is stored before Write");
         panel->setSettings({});
         panel->onWrite();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        // The dialog is deleted by a posted message; a slow machine needs more than one short pump.
+        for (int i = 0; i < 100 && (i == 0 || main.arrangement.chordWriter().panel() != nullptr); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
         require(main.arrangement.chordWriter().panel() == nullptr && s.parts().size() == 2 && s.notes(partStarting(s, 16)).size() == 13,
                 "Write writes the chords and closes the dialog");
         // The conflict prompt: the same write again asks; Add keeps the notes.

@@ -411,6 +411,7 @@ static void checkInstrumentRackLive(const juce::File& directory)
 }
 
 // D53: Play playlist starts at the first entry, jumps at each block end and stops after the last.
+// Needs a message-thread timer close to wall time, which a virtual runner cannot hold: only in PlaylistTiming.
 static void checkPlaylistPlayback(const juce::File& directory)
 {
     ProjectSession session(directory.getChildFile("PlaylistPlayback"));
@@ -454,6 +455,13 @@ static void checkPlaylistPlayback(const juce::File& directory)
     {
         pump(15);
         if (const auto entry = session.playlistCurrentEntry(); entry >= 0 && (entries.empty() || entries.back() != entry)) entries.push_back(entry);
+    }
+    if (entries != std::vector<int> { 0, 1 } || session.isPlaying()) // say what a failing machine saw
+    {
+        std::cerr << "adjacent entries seen:";
+        for (const auto entry : entries) std::cerr << ' ' << entry;
+        std::cerr << "; playing " << session.isPlaying() << "; playlist " << session.playlistPlayback()
+                  << "; beat " << session.positionInBeats() << std::endl;
     }
     require(entries == std::vector<int> { 0, 1 } && !session.isPlaying(), "Adjacent entries play in order and stop after the last");
 }
@@ -595,6 +603,12 @@ int main(int argc, char** argv)
             checkDisablePlayback();
             return 0;
         }
+        if (argc > 1 && juce::String(argv[1]) == "--playlist-timing")
+        {
+            checkPlaylistPlayback(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
         if (argc > 1 && juce::String(argv[1]) == "--bounce")
         {
             checkBouncePlayback();
@@ -647,7 +661,6 @@ int main(int argc, char** argv)
         checkAudioRecovery(directory);
         checkMonitorFx(directory);
         checkTrackStatePlayback();
-        checkPlaylistPlayback(directory);
         {
             ProjectSession session(directory);
             session.setAutoMonitoring(ProjectSession::AutoMonitoring::manual); // D15 manual semantics below

@@ -260,11 +260,17 @@ void checkBouncePlayback()
     {
         const auto up3 = [](double hz) { return hz * std::pow(2.0, 3.0 / 12.0); };
         const auto near = [](double got, double wanted) { return std::abs(got - wanted) < wanted * 0.01; };
+        // Tracktion tidies default track names on a posted message, writing into the undo history. The app delivers it
+        // at once; this test must too, or a slow machine files it as a step of its own between the two undone below.
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(500); };
+        settle();
         check(session.addTransposition(0.0, 3).wasOk(), "D82 D78 +3 from bar 1");
+        settle();
         for (const auto& p : partsOn(session, 0)) if (session.isAudioPart(p)) waitForStretch(session, p);
         auto audio = renderBuffer(freezeEdit(), rate, 512, seconds);
         check(near(frequencyOf(audio, rate, 0.1, 0.9), up3(440)) && near(frequencyOf(audio, rate, 1.1, 1.9), up3(220)), "D82 D78 MIDI and audio sound +3 before the bounce");
         check(session.bounceInPlace(settings, whole).wasOk(), "D82 D78 bounce under the transposition");
+        settle();
         for (const auto& p : partsOn(session, 1)) waitForStretch(session, p);
         audio = renderBuffer(freezeEdit(), rate, 512, seconds);
         const auto midiHz = frequencyOf(audio, rate, 0.1, 0.9), audioHz = frequencyOf(audio, rate, 1.1, 1.9);
