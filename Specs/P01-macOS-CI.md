@@ -1,6 +1,6 @@
 # P01 — CI on macOS
 
-Status: awaiting approval.
+Status: done (2026-11-29). Approved by the composer.
 
 ## Goal
 
@@ -36,15 +36,14 @@ longer has to check by hand that the project builds and that the automated tests
 | `needs-melodyne` | `AraUI`, `AraPlayback`, `TracktionAra` | Melodyne (third party) is not installed |
 | `needs-realtime` | `PlaylistTiming` | All playlist playback checks (D53): they need a message-thread timer close to wall time. The virtual runner failed "No block plays past its end" twice and "Adjacent entries play in order" twice (the second time stopped at beat 8.17); a CPU-throttled local run fails "Every entry plays in order". Not determined whether a loaded Mac can show the same in the app. Approved by the composer. |
 
-Known from reading the code, to be confirmed by the first runs:
+Confirmed by the runs:
 
 - No registered test opens audio hardware or a third-party VST3/AU instrument: playback tests use the hosted
   software device. The native modes (`--hosted`, `--recording`, `--punch`, `--loopback`, `--native-instruments`,
   `--ui-performance`) are not registered in ctest.
-- `ProjectSession` (menu anchoring) and `D63Lanes` put windows on the desktop; they need a window server, which
-  GitHub macOS runners are expected to provide. If one fails for that reason it gets `needs-display`.
-- `DocumentViewChecks.h` already skips its play-start checks, inside a passing test, when there is no audio
-  output or the clock does not advance. CI will report that "SKIPPED" line so it is not read as covered.
+- `ProjectSession` (menu anchoring) and `D63Lanes` put windows on the desktop; the runner provides a window
+  server, so no `needs-display` label was needed.
+- The checks that can skip themselves inside a passing test reported no "SKIPPED" line in the final run.
 - Any further exclusion is added here with the failing output that justifies it, and told to the composer.
 
 ## Found by the first runs
@@ -69,11 +68,23 @@ Known from reading the code, to be confirmed by the first runs:
 3. `ctest -N -L needs-` lists exactly the excluded tests.
 4. `AGENTS.md` says a task is closed only with green CI, in addition to the manual checks already required.
 
+## Evidence (2026-11-29, pull request 8)
+
+- Green: runs on `92f1954`, `af07752` and `af1afb6` (58/58).
+- Red: `edd2d92` broke `PlaybackStartup` on purpose; the run failed with its message. Removed in `af1afb6`.
+  The same run also failed `BounceUI` (see above), fixed in the same commit.
+- `ctest -N -L needs-`: `AraUI`, `PlaylistTiming`, `AraPlayback`, `TracktionAra`.
+
 ## Metrics
 
 | | Before | After |
 | --- | --- | --- |
-| Automated build and test per PR | none (run by the agent on the Mac) | to measure: cold and cached run time |
-| Tests run automatically | 0 | to measure |
-| Local build (incremental, `--parallel 8`) | 12 s (2026-11-29) | unchanged expected |
-| Local `ctest`, serial | 61/61 passed, 296 s, Melodyne installed (2026-11-29) | unchanged expected |
+| Automated build and test per PR | none (run by the agent on the Mac) | 11 min 19 s with caches (build 1 min 19 s, tests 8 min 42 s); about 23 to 29 min cold |
+| Tests run automatically | 0 | 58 of 62 |
+| Local build (incremental, `--parallel 8`) | 12 s | unchanged |
+| Local `ctest`, serial | 61/61 passed, 296 s, Melodyne installed | 62/62 passed, 288 s, Melodyne installed |
+
+## Remaining risks
+
+- Several UI and playback tests depend on wall-clock waits; those found were fixed, others may still fail
+  intermittently on the runner.
