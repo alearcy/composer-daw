@@ -27,8 +27,9 @@ jobs:
           path: .dependencies
           key: deps-${{ hashFiles('cmake/fetch-dependencies.sh') }}
 
-      - name: Cache compiled objects
-        uses: actions/cache@v6
+      # Restored here, saved after the build, so a red test run still leaves its objects for the next one.
+      - name: Restore compiled objects
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
@@ -41,9 +42,12 @@ jobs:
       - name: Fetch dependencies
         run: sh cmake/fetch-dependencies.sh
 
+      # Debug (JUCE assertions on) with -O1: unoptimised, the runner is too slow for the wall-clock tests.
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS_DEBUG="-O1 -gline-tables-only" -DCMAKE_CXX_FLAGS_DEBUG="-O1 -gline-tables-only"
+          -DCMAKE_OBJC_FLAGS_DEBUG="-O1 -gline-tables-only" -DCMAKE_OBJCXX_FLAGS_DEBUG="-O1 -gline-tables-only"
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
           -DJUCE_SOURCE_DIR="$PWD/.dependencies/tracktion_engine/modules/juce"
@@ -52,6 +56,12 @@ jobs:
 
       - name: Build
         run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Save compiled objects
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
       # needs-*: tests this runner cannot run (Specs/P01-macOS-CI.md). Local ctest still runs them.
       - name: Test

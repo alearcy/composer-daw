@@ -363,8 +363,13 @@ static void runRender(const juce::File& directory)
 
 static juce::AlertWindow* modalAlert()
 {
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
-    return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+    // The alert opens through posted messages; a slow machine needs more than one short pump.
+    for (int i = 0; i < 100; ++i)
+    {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+        if (auto* alert = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent())) return alert;
+    }
+    return nullptr;
 }
 
 static void answer(juce::AlertWindow* window, int code)
