@@ -248,6 +248,9 @@ struct AudioProcessChecks
         // ---- Save and reopen ----
         const auto song = directory.getChildFile("Processed.composer");
         require(session.save(song).wasOk(), "D72 save");
+        // Saving moves the media, which starts a new reverse. A Tracktion job cancelled before its start message is
+        // delivered still runs, unlisted, and fights the next job for the same file, so this one finishes first.
+        waitPrepared(session, part);
         {
             ProjectSession reopened(directory.getChildFile("ProcessReopen"));
             require(reopened.open(song).wasOk(), "D72 reopen");
