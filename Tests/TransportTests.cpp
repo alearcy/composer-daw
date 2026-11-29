@@ -540,6 +540,7 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--play-startup")
         {
             checkPlaybackStartup();
+            require(false, "P01 red proof: deliberately broken, to be reverted");
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--audio-editing")
