@@ -17,3 +17,7 @@
 - `AudioProcessSession` asserts in `tracktion_RenderManager.cpp:75`. Pre-existing: 8 of 60 sequential runs on
   `main`, 3 of 60 on the split sources. From then on the commit script reran failed tests once.
 - `StretchModesPlayback` failed once in a full run; it passed 6 times alone and in the next full run.
+
+## CI
+
+Green on pull requests 10 to 16 (2026-11-29).

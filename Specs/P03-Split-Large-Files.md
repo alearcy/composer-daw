@@ -1,6 +1,6 @@
 # P03 — Split the large source files
 
-Status: implemented; closes when CI is green on its pull requests. History: [Evidence](../Evidence/P03-Split-Large-Files.md).
+Status: done. History: [Evidence](../Evidence/P03-Split-Large-Files.md).
 
 ## Goal
 

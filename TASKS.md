@@ -5,7 +5,6 @@ A line becomes a link once its specification exists in `Specs/`; when the task i
 A spec in `Specs/` that this list does not link is done.
 
 **Process** — development cost and verification; no change to the app's behaviour
-- [P03 — Split the large source files](Specs/P03-Split-Large-Files.md)
 - D89 — AI/MCP command server driving the DAW (P04: interview, then spec)
 
 **0 Reliability.** Done.
