@@ -89,7 +89,8 @@ struct GlueUIChecks
         // Glue Parts on the two cello parts: rendered through the bar, one audio part, one undo step.
         require(session.selectParts(cel) && main.commands.enabled(command::glueParts) && main.commands.invoke(command::glueParts),
                 "D79 UI: Glue Parts on the cello parts");
-        UI::pump(50);
+        // The render is posted and takes as long as the machine needs.
+        for (int i = 0; i < 200 && (i == 0 || main.glueRendering || on(cello).size() != 1); ++i) UI::pump(50);
         require(on(cello).size() == 1 && session.isAudioPart(on(cello).front()) && session.undoDescription() == "Glue" && !main.glueRendering,
                 "D79 UI: the cello parts are one audio part");
         require(session.undo() && on(cello).size() == 2, "D79 UI: undo");
