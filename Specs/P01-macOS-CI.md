@@ -58,6 +58,8 @@ Known from reading the code, to be confirmed by the first runs:
   undo step of its own; the test now delivers it, as the running app does (not tried in the GUI).
 - `GlueUI` waited too little for the posted glue render, and pending fixture work became an unnamed undo step
   above "Glue"; the test now waits and delivers it first.
+- `BounceUI` showed the same unnamed undo step and assumed that a click is delivered within 50 ms; the test
+  now waits for each click's effect and delivers pending work before the "Replace part" bounce.
 - The `needs-melodyne` label drops all of `AraUI` from CI, including its checks that do not need Melodyne.
 
 ## Acceptance

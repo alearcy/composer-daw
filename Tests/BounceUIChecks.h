@@ -47,6 +47,14 @@ struct BounceUIChecks
         require(session.freezeTracks({ harp }).wasOk(), "D82 UI: Harp frozen");
         main.refresh();
         UI::pump(50);
+        // A click is a posted message: a slow machine needs more than one short pump to deliver it and lay out.
+        // A click is a posted message: a slow machine may take much longer than one short pump to deliver it.
+        const auto click = [](juce::Button& button, const std::function<bool()>& delivered)
+        {
+            button.triggerClick();
+            for (int i = 0; i < 500 && !delivered(); ++i) UI::pump(20);
+            UI::pump(50);
+        };
         const auto waitForBounce = [&]
         {
             for (int i = 0; i < 200 && (main.bounceWindow != nullptr || !main.rendering); ++i) { UI::pump(20); if (main.bounceWindow == nullptr && !main.rendering && i > 10) break; }
@@ -73,21 +81,17 @@ struct BounceUIChecks
                     && dialog->destinationButton(1).getToggleState() && dialog->signalButton(1).getToggleState(), "D82 UI: New track, Post-insert, 2 s by default");
             snapshot("bounce-dialog-new-track.png");
             const int plain = dialog->preferredHeight();
-            dialog->signalButton(2).triggerClick();
-            UI::pump(50);
+            click(dialog->signalButton(2), [&] { return dialog->preferredHeight() > plain && main.bounceWindow->getContentComponent()->getHeight() == dialog->preferredHeight(); });
             require(dialog->settings().signal == ProjectSession::BounceSignal::postFader && dialog->preferredHeight() > plain
                     && main.bounceWindow->getContentComponent()->getHeight() == dialog->preferredHeight(), "D82 UI: Post-fader shows the sends note and the window grows");
-            dialog->destinationButton(0).triggerClick();
-            UI::pump(50);
+            click(dialog->destinationButton(0), [&] { return !dialog->settings().newTrack && dialog->preferredHeight() == plain; });
             require(!dialog->settings().newTrack && dialog->signalButton(0).getToggleState() && dialog->signalButton(0).isEnabled()
                     && !dialog->signalButton(1).isEnabled() && !dialog->signalButton(2).isEnabled() && dialog->signalButton(1).getTooltip().contains("New track")
                     && dialog->preferredHeight() == plain, "D82 UI: Replace part prints the instrument only; the other signals say why");
             snapshot("bounce-dialog-replace.png");
-            dialog->destinationButton(1).triggerClick();
-            UI::pump(50);
+            click(dialog->destinationButton(1), [&] { return dialog->settings().newTrack; });
             require(dialog->settings().signal == ProjectSession::BounceSignal::postFader && dialog->signalButton(2).getToggleState(), "D82 UI: the signal chosen for New track is kept");
-            dialog->signalButton(1).triggerClick();
-            UI::pump(50);
+            click(dialog->signalButton(1), [&] { return dialog->settings().signal == ProjectSession::BounceSignal::postInsert; });
             const int tracks = session.trackNames().size();
             dialog->bounceButton().triggerClick();
             waitForBounce();
@@ -121,8 +125,7 @@ struct BounceUIChecks
             auto* dialog = main.bounceDialogContent();
             require(dialog->summaryText() == "1 part on 1 track" && dialog->skippedText().contains("Harp (frozen)") && dialog->skippedText().contains("Choir (no instrument)"),
                     ("D82 UI: the skipped targets are named: " + dialog->skippedText()).toRawUTF8());
-            dialog->signalButton(2).triggerClick();
-            UI::pump(50);
+            click(dialog->signalButton(2), [&] { return dialog->settings().signal == ProjectSession::BounceSignal::postFader; });
             snapshot("bounce-dialog-post-fader.png");
             require(dialog->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)), "D82 UI: Escape cancels");
             for (int i = 0; i < 100 && main.bounceWindow != nullptr; ++i) UI::pump(20);
@@ -136,10 +139,12 @@ struct BounceUIChecks
         {
             auto* dialog = main.bounceDialogContent();
             require(dialog->settings().newTrack && dialog->settings().signal == ProjectSession::BounceSignal::postInsert, "D82 UI: it opens on the last choices");
-            dialog->destinationButton(0).triggerClick();
-            UI::pump(50);
+            click(dialog->destinationButton(0), [&] { return !dialog->settings().newTrack; });
             const int tracks = session.trackNames().size();
             const auto before = partsOf(celli).front();
+            require(!dialog->settings().newTrack, "D82 UI: Replace part is chosen before Return");
+            // Posted and timer work left by the fixture (track-name tidy-up, clip proxies) must not land above "Bounce in Place".
+            UI::pump(1500);
             require(dialog->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)), "D82 UI: Return bounces");
             waitForBounce();
             require(session.trackNames().size() == tracks && partsOf(celli).size() == 1 && partsOf(celli).front() != before && session.isAudioPart(partsOf(celli).front())
