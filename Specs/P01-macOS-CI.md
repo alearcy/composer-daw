@@ -46,6 +46,15 @@ Known from reading the code, to be confirmed by the first runs:
   output or the clock does not advance. CI will report that "SKIPPED" line so it is not read as covered.
 - Any further exclusion is added here with the failing output that justifies it, and told to the composer.
 
+## Found by the first runs
+
+- The runner is slow and virtual: CI builds Debug with `-O1` (assertions on).
+- Tests that assumed one short message pump (chord dialog, preset alerts) now wait for the window, bounded.
+- The large rack window is clamped to the runner's screen: the grid is compared with the viewport's visible area.
+- `ProjectSession` read two projects from the ignored `Examples/`. Cleaned copies (no third-party plugins,
+  device names or author) are in `Tests/Fixtures/`; the composer approved publishing them.
+- The `needs-melodyne` label drops all of `AraUI` from CI, including its checks that do not need Melodyne.
+
 ## Acceptance
 
 1. A trial pull request shows a green run.
