@@ -107,4 +107,77 @@ struct ProjectSession::StepListener : te::PhysicalMidiInputDevice::Listener
     }
     step::Queue queue;
 };
+// D40: the only message this surface takes from its device is the learned trigger (and its note-off),
+// so nothing else is diverted from monitoring or recording.
+struct ProjectSession::TapSurface : te::ControlSurface
+{
+    TapSurface(te::ExternalControllerManager& manager, ProjectSession& owner) : te::ControlSurface(manager), session(owner)
+    {
+        deviceDescription = "Composer Tap Tempo";
+        needsMidiChannel = true;
+        needsMidiBackChannel = false;
+    }
+    // Called on the MIDI thread.
+    bool wantsMessage(int, const juce::MidiMessage& m) override { return session.tapTriggerWants(m); }
+    bool eatsAllMessages() override { return false; }
+    // Delivered on the message thread by Tracktion's ExternalController.
+    void acceptMidiMessage(int, const juce::MidiMessage& m) override { session.receiveTapMidi(m); }
+    ProjectSession& session;
+    // Packed trigger for the MIDI thread: controller << 11 | (channel - 1) << 7 | number, or -1.
+    std::atomic<int> packed { -1 };
+};
+// Learning listens to every physical input without consuming anything.
+struct ProjectSession::TapLearn : juce::AsyncUpdater
+{
+    struct Ear : te::PhysicalMidiInputDevice::Listener
+    {
+        Ear(TapLearn& o, te::PhysicalMidiInputDevice& d) : owner(o), device(&d), name(d.getName()) {}
+        void handleIncomingMidiMessage(const juce::MidiMessage& m) override
+        {
+            if (!m.isNoteOn() && !m.isController()) return;
+            const juce::SpinLock::ScopedLockType lock(owner.lock);
+            if (owner.heard) return;
+            owner.heard = tap::Trigger { name, m.getChannel(), m.isController() ? m.getControllerNumber() : m.getNoteNumber(),
+                                         m.isController() };
+            owner.triggerAsyncUpdate();
+        }
+        TapLearn& owner;
+        te::PhysicalMidiInputDevice* device;
+        juce::String name;
+    };
+    explicit TapLearn(ProjectSession& s) : session(s) {}
+    ~TapLearn() override { cancelPendingUpdate(); stop(); }
+    void start()
+    {
+        stop();
+        heard.reset();
+        for (const auto& device : session.engine->getDeviceManager().getMidiInDevices())
+            if (auto* physical = dynamic_cast<te::PhysicalMidiInputDevice*>(device.get()))
+            {
+                ears.push_back(std::make_unique<Ear>(*this, *physical));
+                physical->addListener(ears.back().get());
+            }
+    }
+    void stop()
+    {
+        // A vanished device must never be touched again: only current device objects are detached.
+        for (const auto& device : session.engine->getDeviceManager().getMidiInDevices())
+            for (const auto& ear : ears)
+                if (ear->device == device.get()) ear->device->removeListener(ear.get());
+        ears.clear();
+    }
+    void handleAsyncUpdate() override
+    {
+        std::optional<tap::Trigger> learned;
+        { const juce::SpinLock::ScopedLockType lock(this->lock); learned = heard; }
+        if (!learned || ears.empty()) return;
+        stop();
+        session.setTapTrigger(learned);
+        if (session.onTapTriggerLearned) session.onTapTriggerLearned();
+    }
+    ProjectSession& session;
+    std::vector<std::unique_ptr<Ear>> ears;
+    juce::SpinLock lock;
+    std::optional<tap::Trigger> heard;
+};
 }
