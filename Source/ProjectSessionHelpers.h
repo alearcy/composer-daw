@@ -70,4 +70,41 @@ juce::String midiRoute(te::AudioTrack& track);
 // Lowest aux bus number that no FX return or hidden sidechain bus owns yet.
 int nextFreeAuxBus(te::Edit& edit);
 te::RackInstance* instrumentRackOf(te::AudioTrack& track);
+struct ProjectSession::LiveInputFeedback : te::PhysicalMidiInputDevice::Listener
+{
+    // MIDI thread writes, message thread reads: plain counters, no allocation, no locking.
+    std::array<std::atomic<int>, 128> held {};
+    void handleIncomingMidiMessage (const juce::MidiMessage& message) override
+    {
+        if (message.isNoteOn())
+        {
+            const auto pitch = message.getNoteNumber();
+            if (pitch >= 0 && pitch < 128) held[(size_t) pitch].fetch_add (1);
+        }
+        else if (message.isNoteOff())
+        {
+            const auto pitch = message.getNoteNumber();
+            if (pitch >= 0 && pitch < 128 && held[(size_t) pitch].load() > 0)
+                held[(size_t) pitch].fetch_sub (1);
+        }
+        else if (message.isAllNotesOff() || message.isAllSoundOff())
+        {
+            clear();
+        }
+    }
+    void clear() { for (auto& count : held) count.store (0); }
+};
+// ---- D103: step input listening ------------------------------------------------------------------
+struct ProjectSession::StepListener : te::PhysicalMidiInputDevice::Listener
+{
+    // MIDI thread: push only (no allocation, no locking, no GUI work).
+    void handleIncomingMidiMessage (const juce::MidiMessage& message) override
+    {
+        if (message.isNoteOn())
+            queue.push ({ true, message.getNoteNumber(), message.getVelocity() });
+        else if (message.isNoteOff())
+            queue.push ({ false, message.getNoteNumber(), 0 });
+    }
+    step::Queue queue;
+};
 }
