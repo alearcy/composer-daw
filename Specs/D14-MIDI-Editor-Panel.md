@@ -9,14 +9,12 @@
 - Sequencer Select selects/moves parts; Draw clicks in empty track space create 16-quarter parts at whole-quarter positions through the existing Tracktion operation. Existing parts remain selectable/movable in either mode.
 - Losing the selected part closes the panel. Undo/refresh does not implicitly reopen it. Visibility and height are view state, not saved project data.
 
-## Validation — 2026-10-25
+## Later decisions
 
-- Build: matched Tracktion/JUCE Debug build passed.
-- Automated: CTest 4/4 passed. Added component checks for initial/explicit/closed visibility, refresh, divider dragging, independent arrangement controls, part double-click and Draw creation without opening. Existing arrangement/history/persistence checks passed.
-- Native GUI: launched app; bottom toggle opened/closed the panel; part double-click opened it; divider drag reduced height; sequencer Draw and MIDI Select remained simultaneously active; + Parte left the closed editor closed. Inspected panel screenshot.
-- Listening/hardware: not tested; this task changes UI and uses existing Tracktion editing operations.
-- Manual composer acceptance and VoiceOver review remain pending. No next roadmap task started.
+Decisions taken during feedback. Where they differ from the text above, they win.
 
-## Close button follow-up — 2026-10-25
+- A close (X) button at the top right of the editor toolbar, "Close MIDI editor".
 
-Added a top-right X inside the editor toolbar, with accessible title and tooltip **Close MIDI editor**. It closes the panel and synchronises the bottom toggle. Matched Debug build and CTest 4/4 passed, including close-button visibility and toggle synchronisation. Native GUI gesture for this follow-up was not repeated.
+## Evidence
+
+[History and evidence](../Evidence/D14-MIDI-Editor-Panel.md).

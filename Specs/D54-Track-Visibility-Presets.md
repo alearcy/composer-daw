@@ -14,11 +14,6 @@ Status: CLOSED 2026-10-30 — user acceptance: "perfetto chiudi task". Extends [
 - Recall: one undo step for visibility; folder collapse is restored as view state. Channels added after the save stay shown; deleted ids are ignored.
 - Hidden flags and presets survive save/reopen; folders keep their header row even with every member hidden.
 
-## Implementation
-
-`composerHidden` track property; `composerViewPresets/VIEWPRESET {slot, name, hidden, collapsed}` stored by Tracktion `IDs::id` and folder id. `ProjectSession::trackHidden`, `setTracksHidden`, `viewPresets`, `saveViewPreset`, `recallViewPreset`. `rebuildRows` skips hidden channels. Fourteen appended command ids.
-
 ## Evidence
 
-- Automated (2026-10-30): `ArrangementStateChecks::visibilityPresets` — hide removes the row without muting, slot/name validation, named save, recall with new-track and folder-state rules, one-step undo, empty slot, save/reopen. CommandChecks counts 187 actions.
-- Native GUI gestures (menus, name prompt): not driven. Listening/hardware: not applicable (playback untouched by design, not verified by ear).
+[History and evidence](../Evidence/D54-Track-Visibility-Presets.md).

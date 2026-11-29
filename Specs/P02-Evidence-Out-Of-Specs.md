@@ -1,6 +1,6 @@
 # P02 — Evidence out of the specs
 
-Status: awaiting approval.
+Status: approved by the composer (2026-11-29, "Vai con p02"); implemented, awaiting green CI on its pull request.
 
 ## Goal
 
@@ -33,13 +33,26 @@ Before (2026-11-29): 117 specs, 187,144 words. Ten longest:
 
 | Spec | Words before | After |
 | --- | --- | --- |
-| D59-FX-Composer | 10,703 | |
-| D63-Articulation-Lanes | 10,312 | |
-| D06-Chords | 6,534 | |
-| D73-Audio-Quantise | 5,448 | |
-| D66-MIDI-Takes | 4,447 | |
-| D05-Audio-Editing | 4,267 | |
-| D25-Track-Inspector | 4,261 | |
-| UI10-Component-Library | 4,191 | |
-| D28-MIDI-Controller-Lanes | 3,774 | |
-| D38-Latency-Compensation | 3,454 | |
+| D59-FX-Composer | 10,703 | 5,189 |
+| D63-Articulation-Lanes | 10,312 | 6,998 |
+| D06-Chords | 6,534 | 2,261 |
+| D73-Audio-Quantise | 5,448 | 2,252 |
+| D66-MIDI-Takes | 4,447 | 2,796 |
+| D05-Audio-Editing | 4,267 | 3,010 |
+| D25-Track-Inspector | 4,261 | 1,052 |
+| UI10-Component-Library | 4,191 | 1,358 |
+| D28-MIDI-Controller-Lanes | 3,774 | 1,529 |
+| D38-Latency-Compensation | 3,454 | 862 |
+
+Total, without the P02 and P03 specs: 187,992 words before, 109,558 after (-42 %); 108 evidence files, 83,372 words.
+
+## Resolved points
+
+- "Later decisions" at the end of a spec holds what feedback changed; it wins over the text above it. Older text
+  is not rewritten.
+- A design link found only in moved history is written back with those decisions (D06).
+- Links to the removed `UI/DESIGN.md` and `PRODUCT.md` now point to `UI/Library/README.md`.
+
+## Evidence
+
+[History and evidence](../Evidence/P02-Evidence-Out-Of-Specs.md).

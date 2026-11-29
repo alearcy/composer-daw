@@ -74,12 +74,6 @@ Evidence (2026-11-14): ctest 31/31 including `SlipSession` and `SlipUI`; the com
   ghost dietro perché non mi piace e crea sovrapposizione con altre parti"). The cursor and chip reuse kit visuals;
   `UI/Library/views/arrangement.md` documents them.
 
-## Implementation
+## Evidence
 
-- `ProjectSession::slipLimits` / `slipParts` (`Source/ProjectSessionSlip.cpp`): one transaction; audio sets the
-  offset with the same time range; MIDI uses `moveAllBeatPositions`, `takes::shift`, `directions::shifted`
-  (preflighted) and `moveRegionAutomation`. No crossfade reconciliation is needed: the edges do not move.
-- Arrangement timeline: `SlipDrag`, `slipBodyAt`, `updateSlipHover` (mouse move and modifier changes; Shift
-  mid-drag re-snaps at once), `slippedView` / `slippedNotes` for the in-part preview, `paintSlipOverlay` for the
-  snap line and chip.
-- Tests: `ProjectSessionTests --slip` (session) and `--slip-ui [renders]` (window); ctest `SlipSession`, `SlipUI`.
+[History and evidence](../Evidence/D104-Slip-Editing.md).
