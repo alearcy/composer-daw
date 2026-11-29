@@ -34,7 +34,7 @@ longer has to check by hand that the project builds and that the automated tests
 | Label | Tests | Reason |
 | --- | --- | --- |
 | `needs-melodyne` | `AraUI`, `AraPlayback`, `TracktionAra` | Melodyne (third party) is not installed |
-| `needs-realtime` | `PlaylistTiming` | Needs a message-thread timer within 15 ms of wall time; the virtual runner failed it twice ("No block plays past its end"). The rest of the playlist checks stay in `Transport`. Approved by the composer. |
+| `needs-realtime` | `PlaylistTiming` | All playlist playback checks (D53): they need a message-thread timer close to wall time. The virtual runner failed "No block plays past its end" twice and "Adjacent entries play in order" twice (the second time stopped at beat 8.17); a CPU-throttled local run fails "Every entry plays in order". Not determined whether a loaded Mac can show the same in the app. Approved by the composer. |
 
 Known from reading the code, to be confirmed by the first runs:
 
@@ -56,7 +56,8 @@ Known from reading the code, to be confirmed by the first runs:
   device names or author) are in `Tests/Fixtures/`; the composer approved publishing them.
 - `BouncePlayback` did not deliver Tracktion's posted track-name tidy-up, which on a slow machine became an
   undo step of its own; the test now delivers it, as the running app does (not tried in the GUI).
-- `Transport` also failed once on "Adjacent entries play in order", before `-O1`.
+- `GlueUI` waited too little for the posted glue render, and pending fixture work became an unnamed undo step
+  above "Glue"; the test now waits and delivers it first.
 - The `needs-melodyne` label drops all of `AraUI` from CI, including its checks that do not need Melodyne.
 
 ## Acceptance

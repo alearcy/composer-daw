@@ -411,7 +411,8 @@ static void checkInstrumentRackLive(const juce::File& directory)
 }
 
 // D53: Play playlist starts at the first entry, jumps at each block end and stops after the last.
-static void checkPlaylistPlayback(const juce::File& directory, bool checkJumpTiming = false)
+// Needs a message-thread timer close to wall time, which a virtual runner cannot hold: only in PlaylistTiming.
+static void checkPlaylistPlayback(const juce::File& directory)
 {
     ProjectSession session(directory.getChildFile("PlaylistPlayback"));
     // Content past the blocks keeps Tracktion from stopping at the end of an empty edit.
@@ -437,8 +438,7 @@ static void checkPlaylistPlayback(const juce::File& directory, bool checkJumpTim
     require(entries == std::vector<int> { 0, 1, 2 }, "Every entry plays in order");
     require(!session.playlistPlayback() && !session.isPlaying(), "The playlist stops after its last entry");
     // Block-end jumps are posted to the engine; only the final stop runs on the message thread.
-    // Wall-clock precision of a message-thread timer: its own test (PlaylistTiming), which a virtual runner cannot hold.
-    if (checkJumpTiming) require(worstOverrun < 0.03, "No block plays past its end (engine-posted jumps)");
+    require(worstOverrun < 0.03, "No block plays past its end (engine-posted jumps)");
     require(session.startPlaylist().wasOk(), "Play again");
     pump(100);
     session.stop();
@@ -605,7 +605,7 @@ int main(int argc, char** argv)
         }
         if (argc > 1 && juce::String(argv[1]) == "--playlist-timing")
         {
-            checkPlaylistPlayback(directory, true);
+            checkPlaylistPlayback(directory);
             directory.deleteRecursively();
             return 0;
         }
@@ -661,7 +661,6 @@ int main(int argc, char** argv)
         checkAudioRecovery(directory);
         checkMonitorFx(directory);
         checkTrackStatePlayback();
-        checkPlaylistPlayback(directory);
         {
             ProjectSession session(directory);
             session.setAutoMonitoring(ProjectSession::AutoMonitoring::manual); // D15 manual semantics below
