@@ -5,7 +5,6 @@ A line becomes a link once its specification exists in `Specs/`; when the task i
 A spec in `Specs/` that this list does not link is done.
 
 **Process** — development cost and verification; no change to the app's behaviour
-- [P02 — Evidence out of the specs](Specs/P02-Evidence-Out-Of-Specs.md)
 - [P03 — Split the large source files](Specs/P03-Split-Large-Files.md)
 - D89 — AI/MCP command server driving the DAW (P04: interview, then spec)
 
@@ -71,6 +70,7 @@ last. Complete one task and stop before starting the next. UI authority is
 
 ## Where evidence lives
 
-Dates, commands, results, limits and follow-ups are recorded in the specification of the task that
-produced them. This file holds the order and the acceptance criterion only, so nothing has to be read
+Dates, commands, results, limits, feedback and follow-ups of a task are recorded in `Evidence/`, in the
+file with the same name as its specification. Read it only when the history is needed. It is not a planning
+document; the specification holds only the current truth. This file holds the order and the acceptance criterion only, so nothing has to be read
 twice.

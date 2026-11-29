@@ -23,7 +23,7 @@ component and view files your change touches.
    the C++ by the kit tests.
 3. This library — what each component and view is, when to use it, its states and rules.
    `foundations.md` restates the token values; the kit tests check that it does so correctly.
-4. `Specs/` — the history of why each decision was made. A spec may describe something later
+4. `Specs/` and `Evidence/` — what each task decided, and the history of why. A spec may describe something later
    superseded; the library holds the current rule.
 
 Images in `UI/ComposerStyleKit/References/` and `UI/Mockups/` are illustrative only.

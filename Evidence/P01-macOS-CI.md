@@ -1,0 +1,30 @@
+# P01 — CI on macOS · evidence
+
+[Specification](../Specs/P01-macOS-CI.md)
+
+## Found by the first runs
+
+- The runner is slow and virtual: CI builds Debug with `-O1` (assertions on).
+- Tests that assumed one short message pump (chord dialog, preset alerts) now wait for the window, bounded.
+- The large rack window is clamped to the runner's screen: the grid is compared with the viewport's visible area.
+- `ProjectSession` read two projects from the ignored `Examples/`. Cleaned copies (no third-party plugins,
+  device names or author) are in `Tests/Fixtures/`; the composer approved publishing them.
+- `BouncePlayback` did not deliver Tracktion's posted track-name tidy-up, which on a slow machine became an
+  undo step of its own; the test now delivers it, as the running app does (not tried in the GUI).
+- `GlueUI` waited too little for the posted glue render, and pending fixture work became an unnamed undo step
+  above "Glue"; the test now waits and delivers it first.
+- `BounceUI` showed the same unnamed undo step and assumed that a click is delivered within 50 ms; the test
+  now waits for each click's effect and delivers pending work before the "Replace part" bounce.
+- The `needs-melodyne` label drops all of `AraUI` from CI, including its checks that do not need Melodyne.
+
+## Evidence (2026-11-29, pull request 8)
+
+- Green: runs on `92f1954`, `af07752` and `af1afb6` (58/58).
+- Red: `edd2d92` broke `PlaybackStartup` on purpose; the run failed with its message. Removed in `af1afb6`.
+  The same run also failed `BounceUI` (see above), fixed in the same commit.
+- `ctest -N -L needs-`: `AraUI`, `PlaylistTiming`, `AraPlayback`, `TracktionAra`.
+
+## Remaining risks
+
+- Several UI and playback tests depend on wall-clock waits; those found were fixed, others may still fail
+  intermittently on the runner.

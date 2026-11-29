@@ -19,22 +19,11 @@ Enter notes by recording a selected track from a chosen MIDI input, alongside ma
 
 One selected track records at a time. Uses Tracktion capture, MIDI routing, clips and history; no custom audio-thread processing or dependency added. No audio recording.
 
-## Validation — 2026-10-25
-
-- Build: PASS — `rtk cmake --build build-tracktion-matched --target ComposerDAWApp TransportTests -j 4`.
-- Automated non-GUI checks: PASS, 3/3 — `rtk ctest --test-dir build-tracktion-matched -R '^(MidiEditing|Transport|TracktionFeasibility)$' --output-on-failure`.
-- Native software MIDI recording regression: PASS — `rtk proxy build-tracktion-matched/TransportTests_artefacts/Debug/TransportTests --recording` outside the sandbox with CoreMIDI access. Covers monitoring off/on, forced monitoring during capture, immediate first and later notes, editable pitch/velocity/duration, undo/redo, independent shared-input monitoring, only the selected recording target capturing, creation/selection of a recorded part on an empty track, persistence, preserving previous takes, MIDI hotplug and held-note unplug commit. The test polls for asynchronous macOS endpoint removal, matching the application timer.
-- Focused `dsp-engineer` source validation identified deferred route-update and MIDI hotplug take-loss hazards; both addressed in the implementation and regression cases.
-- GUI launch and gestures: deliberately not performed; user will test and report.
-- Listening, physical MIDI keyboard/synth, latency and real hardware timing: not verified.
-- OS-level audio-device/sample-rate changes during recording are not covered by the MIDI hotplug guard; Tracktion can rebuild capture buffers on that path. Keep audio configuration stable during a take.
-
 ## User acceptance
 
 1. Select a track, an input and an instrument/output. With Monitor off, playing the keyboard while stopped should be silent; with Monitor on, it should sound.
 2. Turn Monitor off, press Record and play. It should sound throughout capture. Stop, open the recorded part, and inspect/edit the notes. Monitor should return to off.
 3. Play back; undo/redo the take. Save/reopen and verify notes/input/monitor state. Repeat on an initially empty track and check another track's monitoring remains independent.
-
 
 ## Any input and live recording preview — 2026-10-25
 
@@ -56,7 +45,10 @@ Validation:
 
 Known preview limit: Tracktion's visual FIFO holds 100 MIDI messages, including controllers. A burst or a stalled message thread can drop preview events; the authoritative recorded sequence uses a separate path and remains intact. Final committed positions may reflect Tracktion's recording timing adjustments rather than the raw live timestamp. This is a visual preview, not a latency measurement.
 
-
 ## Acceptance — 2026-10-25
 
 The user accepted the completed recording, monitoring, Any input and live-note preview workflow and requested closing the goal. D15 is DONE. Automated validation and independent listening/hardware limitations remain recorded above.
+
+## Evidence
+
+[History and evidence](../Evidence/D15-MIDI-Recording.md).

@@ -38,23 +38,6 @@ Extends [D97](D97-Startup-Session.md) (remember, loading screen, crash guard) an
    Remove recent session from list (both enabled only while the chooser shows a selection), Clear recent sessions.
    The list's Return and Delete run the same commands.
 
-## Revision 2026-11-11
-
-Approved by the user ("Approvato, implementa"): board "Startup · framed panel and background texture" of the same
-canvas. The chooser and the D97 loading screen sit in one panel over a barely visible damask (`text` at 2 %, outlines
-only, dense 60 × 79 repeat). The selected recent row takes `field`, since the panel is `surface`. The board's sweeping
-loading bar is not implemented: the load blocks the message thread, so the window cannot repaint until the session
-loads off it (Tracktion `EditLoader`).
-
-Async load (requested 2026-11-11; answers: sweep only, no cancel, quitting interrupts): the loading screen opens the
-session with `ProjectSession::openAsync`. The file is read and validated on the message thread, Tracktion builds the
-Edit on its `EditLoader` thread (each plugin still instantiates on the message thread, one at a time), and the
-message thread validates and adopts it exactly as `open` does. Meanwhile the bar sweeps, and every registry command
-is unavailable (menus grey, keys inert). Quitting releases the loader handle first, which cancels the load and joins
-its thread; an Edit built but not adopted is freed by the session while the engine exists. File › Open… without the
-loading screen stays synchronous. The final graph build after adoption still runs on the message thread, so the bar
-pauses at the very end.
-
 ## Difference from the board
 
 The board's note mapped a stored D97 "on" to Reopen last; it maps to Show chooser instead (2026-11-10, found in the
@@ -70,3 +53,13 @@ D97 reader does not do. It reads "Opened <date>" only.
 - `Tests/ChromeAndToolsChecks.h` covers launch in each mode, opening from the chooser through the loading screen,
   removal from the list, and the crash note; it saves a snapshot of the real chooser.
 - Launch shows the chooser; picking a session opens it; File › Open Recent lists the same sessions.
+
+## Later decisions
+
+Decisions taken during feedback. Where they differ from the text above, they win.
+
+- The chooser and loading screen sit in one panel over a faint damask; the selected recent row takes `field`. The session loads off the message thread behind the sweep bar: no cancel, quitting interrupts, registry commands unavailable meanwhile.
+
+## Evidence
+
+[History and evidence](../Evidence/D98-Startup-Chooser.md).

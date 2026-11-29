@@ -25,12 +25,6 @@ Specified 2026-10-30 from the composer interview; implemented 2026-10-30; accept
 9. **Persistence.** The overlap is an application setting: same for every project, kept across
    restarts.
 
-## Revision 2026-11-13 (D102)
-
-Legato moved from the MIDI editor toolbar into the MIDI functions drawer (D102): an Overlap slider and
-Apply with a live preview. The rule, the setting and the command are unchanged; the toolbar button,
-label and field below are retired.
-
 ## Command
 
 **Legato** (Piano Roll), through the registry, the Actions list, Commands search and the Edit menu,
@@ -44,16 +38,12 @@ when the editor is open with at least one selected note.
 - A selection with a single attack changes nothing and adds no undo step.
 - Same-pitch notes with the same start are not a limit for each other.
 
-## Validation
+## Later decisions
 
-2026-10-30, Debug build with the paired `.dependencies/tracktion_engine/modules/juce` checkout.
+Decisions taken during feedback. Where they differ from the text above, they win.
 
-- `rtk cmake --build build-tracktion-matched --parallel 6` succeeded and
-  `rtk ctest --test-dir build-tracktion-matched --output-on-failure` passed 5/5.
-- `Tests/MultiPartChecks.h::legato` covers: the 0–960 range and persistence; disabled without a
-  selection; a chord moving to the next attack + 120 ticks; a long note cut at an unselected
-  same-pitch note; the overlap stopped at the next same-pitch note; last attack and unselected notes
-  unchanged; a second part computed on its own; one undo step.
-- `CommandChecks` (159 actions) and the Edit-menu check include Legato.
+- Legato lives in the MIDI functions drawer (D102): an Overlap slider and Apply with live preview. The toolbar button and field are retired.
 
-Not claimed: native GUI gestures on the toolbar button and field, listening, Release and Windows.
+## Evidence
+
+[History and evidence](../Evidence/D47-Legato.md).

@@ -152,7 +152,7 @@ Per segnalare un problema sono utili: gesto o scorciatoia, valori prima/dopo, ri
 
 ## D04 — Transport and MIDI output
 
-Follow the [D04 manual acceptance procedure](Specs/D04-Transport.md#manual-acceptance). Select a MIDI destination connected to an external instrument or software synthesizer; the app contains no synthesizer. GUI actions, listening and physical timing remain pending.
+Follow the [D04 manual acceptance procedure](Specs/D04-Transport.md#manual-acceptance-procedure). Select a MIDI destination connected to an external instrument or software synthesizer; the app contains no synthesizer. GUI actions, listening and physical timing remain pending.
 
 ## D08 — Hosted instruments and hybrid tracks
 
@@ -167,7 +167,7 @@ Click either ruler to move the shared playhead; playback stops before seeking. F
 
 ## D15 — MIDI recording (user-owned acceptance)
 
-GUI tests are reserved for the user, as requested on 2026-10-25. Follow the [D15 acceptance steps](Specs/D15-MIDI-Recording.md#user-acceptance-pending) and report GUI behaviour and listening separately. Automated software MIDI results are recorded in that specification.
+GUI tests are reserved for the user, as requested on 2026-10-25. Follow the [D15 acceptance steps](Specs/D15-MIDI-Recording.md#user-acceptance) and report GUI behaviour and listening separately. Automated software MIDI results are recorded in that specification.
 
 ## D26 — FX returns and buses
 
