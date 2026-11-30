@@ -97,6 +97,15 @@ inline void checkAssistantTools(const juce::File& directory)
     require(session.automationPoints(session.trackIdentity(0), "channel/volume").size() == 2, "D89: automation points");
     require(session.undo() && session.automationPoints(session.trackIdentity(0), "channel/volume").empty(), "D89: lane and points are one step");
 
+    // A change made at once after an undone step is never taken for that step.
+    for (int i = 0; i < 50; ++i)
+    {
+        succeed(tools, "set_mixer", R"({"track":")" + first + R"(","volume_db":-3})");
+        require(session.undo() && session.setTrackWidth(session.trackIdentity(0), 0.25).wasOk()
+                && session.setTrackWidth(session.trackIdentity(0), 0.5).wasOk() && session.undo()
+                && std::abs(session.trackWidth(session.trackIdentity(0)) - 0.25) < 0.001 && session.undo(), "D89: one undo, one user step");
+    }
+
     // ---- A failing call leaves nothing -------------------------------------------------------
     const auto history = session.undoDescription();
     require(!call(tools, "add_notes", R"({"part":")" + partID + R"(","notes":[{"pitch":200,"start":"1.1","length_beats":1}]})").ok

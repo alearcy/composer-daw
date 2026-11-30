@@ -64,3 +64,11 @@ Checks after these changes (Debug, macOS): `ctest -j 4`, 63/63 passed in nine co
 had `ProjectSession` fail; its message was not captured and it passed alone and in every later run. The
 `Assistant` test now runs without any JUCE assertion. Asynchronous (AU) instrument loading and cancelling are
 not covered by a test.
+
+## 2026-11-30 — CI failure: one Undo reverted too much
+
+CI on alearcy/composer-daw#18 failed `Assistant` ("width follows too"); the same flags (`-O1`) reproduced it
+locally in four runs of five. A step is recognised by the time of its top transaction, which JUCE stamps to the
+millisecond: a new change made within the same millisecond as an undone AI step was taken for it. This was a
+real bug, and a likely cause of the uncaptured failure noted above. `runUndoStep` now waits for a new
+millisecond on both sides. After the fix: `Assistant` passed 30 of 30 with CI's flags.

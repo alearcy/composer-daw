@@ -1086,15 +1086,27 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
     return juce::Result::ok();
 }
 
+namespace
+{
+// A step is found again by the time of the transaction on top of it, and JUCE stamps transactions to the
+// millisecond. Waiting for the next one on both sides keeps any other transaction from sharing a step's time.
+void waitForNewMillisecond()
+{
+    const auto now = juce::Time::currentTimeMillis();
+    while (juce::Time::currentTimeMillis() <= now) juce::Thread::sleep(1);
+}
+}
 bool ProjectSession::runUndoStep(const juce::String& name, const std::function<bool()>& change)
 {
     endChannelGesture();
     endTrackStateGesture();
     auto* document = edit.get();
     auto* history = &document->getUndoManager();
+    waitForNewMillisecond();
     history->beginNewTransaction(name);
     const int before = history->getUndoDescriptions().size();
     const bool ok = change();
+    waitForNewMillisecond();
     if (edit.get() != document) return ok; // the change opened another document, with its own history
     history->beginNewTransaction();
     const int made = history->getUndoDescriptions().size() - before;
