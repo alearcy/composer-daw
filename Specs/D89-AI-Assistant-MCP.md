@@ -47,7 +47,9 @@ in results.
 ### In-app chat
 
 - The **Assistant** drawer is a right side drawer like Browser and Playlist (340 wide), toggled by ASSISTANT
-  in the status row. A Model menu and **+** (new conversation) at the top; the conversation, where each tool
+  in the status row. Opening it focuses the message field; the commands that switch the right drawer
+  (Browser, playlist) and the lower panel (EDITOR, MIXER, FX RACKS) stay available while typing there.
+  A Model menu and **+** (new conversation) at the top; the conversation, where each tool
   call is a row (✓, ● running, ✕ failed, name, short result) that expands to its details and undo name; the
   message field and **Stop**, which cancels the running turn between tool calls. Calls made by an MCP client
   are listed in the drawer too, under the client's name.

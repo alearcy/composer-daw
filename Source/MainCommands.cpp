@@ -849,7 +849,7 @@ void MainComponent::initialiseCommands()
         arrange(command::appendBlockToPlaylist), hasBlock);
     add(command::clearPlaylist, "Clear playlist", "Arrangement", "Remove every playlist entry", {}, arrange(command::clearPlaylist), hasPlaylist);
     add(command::togglePlaylistPanel, "Show playlist panel", "View", "Show or hide the playlist docked right of the arrangement", {},
-        [this] { playlistVisible = !playlistVisible; monitorFxVisible = browserVisible = false; refresh(); }, editable);
+        [this] { playlistVisible = !playlistVisible; monitorFxVisible = browserVisible = false; refresh(); }, [] { return true; });
     // D60: Monitor FX is machine state, so neither command depends on the document being editable.
     add(command::toggleMonitorFxPanel, "Show Monitor FX panel", "View", "Show or hide the listening-only effects per output pair, docked right", {},
         [this] { monitorFxVisible = !monitorFxVisible; playlistVisible = browserVisible = false; refresh(); }, [] { return true; });
@@ -957,16 +957,16 @@ void MainComponent::initialiseCommands()
     }, notes);
     add(command::toggleEditor, "Toggle editor", "View", "Show or hide the editor (piano roll) in the lower panel", {key('E', cmd)}, [this]
     { if (editorOpen && !session.mixerShown() && !session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::roll); },
-        [this, hasPart, editable] { return hasPart() || (editable() && (araEditorPart().isValid() || audioEditorPart().isValid())); });
+        [this] { return session.selectedPart().isValid() || araEditorPart().isValid() || audioEditorPart().isValid(); });
     add(command::closeEditor, "Close MIDI editor", "View", "Hide lower piano-roll panel", {key('E', cmd | shift)}, [this] { setEditorOpen(false); }, [this] { return editorOpen; });
     // D56: the lower panel's two tabs, and the mixer bank's sections.
     add(command::showPianoRoll, "Show piano roll", "View", "Show the piano roll in the lower panel", {},
         [this] { showLowerTab(LowerTab::roll); }, hasPart);
     add(command::showMixer, "Toggle mixer", "View", "Show or hide the mixer bank in the lower panel", {key(juce::KeyPress::F3Key)},
-        [this] { if (editorOpen && session.mixerShown()) setEditorOpen(false); else showLowerTab(LowerTab::mixer); }, editable);
+        [this] { if (editorOpen && session.mixerShown()) setEditorOpen(false); else showLowerTab(LowerTab::mixer); }, [] { return true; });
     // D59: the FX Racks tab and its graph actions; the shared Delete removes rack nodes or cables.
     add(command::showFxRacks, "Toggle FX racks", "View", "Show or hide the FX Racks tab: the selected track's racks and their graphs", {},
-        [this] { if (editorOpen && session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::racks); }, editable);
+        [this] { if (editorOpen && session.racksShown()) setEditorOpen(false); else showLowerTab(LowerTab::racks); }, [] { return true; });
     add(command::newRack, "FX Racks: New rack on selected track", "Mixer", "Append an empty rack as the last insert of the selected track", {},
         [this] { showLowerTab(LowerTab::racks); rackEditor.addRack(); }, [this, editable] { return editable() && rackEditor.canAddRack(); });
     add(command::rackBypassSelection, "FX Racks: Bypass selected nodes", "Mixer", "Bypass the selected rack nodes, or enable them when all are bypassed", {},
@@ -1170,15 +1170,15 @@ void MainComponent::initialiseCommands()
         [this] { showBrowser(Browser::racks); }, editable);
     add(command::showBrowser, "Show browser", "View",
         "Show or hide the Browser docked right of the arrangement: track presets, rack presets and plugins", {},
-        [this] { showBrowser(browser.segment()); }, editable);
+        [this] { showBrowser(browser.segment()); }, [] { return true; });
     add(command::browserTracks, "Browser: Tracks", "View", "Show the Browser on its track presets", {},
-        [this] { showBrowser(Browser::tracks); }, editable);
+        [this] { showBrowser(Browser::tracks); }, [] { return true; });
     add(command::browserRacks, "Browser: Racks", "View", "Show the Browser on its rack templates and presets", {},
-        [this] { showBrowser(Browser::racks); }, editable);
+        [this] { showBrowser(Browser::racks); }, [] { return true; });
     add(command::browserPlugins, "Browser: Plugins", "View", "Show the Browser on the installed plugins", {},
-        [this] { showBrowser(Browser::plugins); }, editable);
+        [this] { showBrowser(Browser::plugins); }, [] { return true; });
     add(command::browserAudio, "Browser: Audio", "View", "Show the Browser on the audio files of the folders you added", {},
-        [this] { showBrowser(Browser::audio); }, editable);
+        [this] { showBrowser(Browser::audio); }, [] { return true; });
     add(command::browserAddAudioFolder, juce::String::fromUTF8("Browser: Add audio folder…"), "View",
         "Add a folder to the Browser's Audio segment; folders are yours and stay in every project", {},
         [this] { addAudioFolder(); }, editable);
