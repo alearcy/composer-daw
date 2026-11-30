@@ -107,6 +107,10 @@ void require(bool condition, const char* message)
 #include "BounceUIChecks.h"
 #include "StepInput.h"
 #include "MidiFunctionChecks.h"
+#include "AssistantChecks.h"
+#if ! JUCE_WINDOWS
+ #include <sys/stat.h>
+#endif
 
 int main(int argc, char** argv)
 {
@@ -120,6 +124,14 @@ int main(int argc, char** argv)
             composer::checkFileImports(directory);
             directory.deleteRecursively();
             std::cout << "PASS: untrusted file imports\n";
+            return 0;
+        }
+        if (argc > 2 && juce::String(argv[1]) == "--assistant")
+        {
+            composer::checkAssistant(directory, juce::File(argv[2]));
+            if (argc > 3) composer::renderAssistant(directory, juce::File(argv[3]));
+            directory.deleteRecursively();
+            std::cout << "PASS: D89 assistant and MCP checks\n";
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--recovery-storage")

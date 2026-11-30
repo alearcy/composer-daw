@@ -283,6 +283,7 @@ ProjectSession::ProjectSession(const juce::File& settingsDirectory)
 
 ProjectSession::~ProjectSession()
 {
+    instrumentLoaded = nullptr; // D89: its listener is already gone
     // An async open's Edit not yet adopted goes while the engine exists; the owner released the loader
     // handle (joining its thread) before destroying the session.
     if (pendingOpen) { const std::scoped_lock hold(pendingOpen->lock); pendingOpen->edit.reset(); }
@@ -430,6 +431,21 @@ void ProjectSession::cancelInstrumentLoad()
     pendingTrack = {};
     loadStatus.clear();
     instrumentQueue.clear();
+    finishInstrumentStep(juce::Result::fail("The instrument load was cancelled."));
+}
+void ProjectSession::finishInstrumentStep(const juce::Result& result)
+{
+    instrumentStep.clear();
+    if (auto done = std::exchange(instrumentLoaded, nullptr)) done(result);
+}
+void ProjectSession::loadInstrumentStep(const juce::PluginDescription& description, const juce::ValueTree& identity,
+                                        const juce::String& step, std::function<void(juce::Result)> done)
+{
+    if (pendingInstrument) return done(juce::Result::fail("An instrument is still loading."));
+    instrumentStep = step;
+    instrumentLoaded = std::move(done);
+    // A plugin that loads at once has already reported by the time this returns.
+    if (const auto result = loadInstrument(description, { identity }); result.failed()) finishInstrumentStep(result);
 }
 juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& description,
                                            const std::vector<juce::ValueTree>& tracks)
@@ -473,21 +489,9 @@ juce::Result ProjectSession::loadInstrument(const juce::PluginDescription& descr
     if (pendingInstrument) startTimer(50);
     return loadStatus.startsWith("Failed") ? juce::Result::fail(loadStatus) : juce::Result::ok();
 }
-void ProjectSession::timerCallback()
+void ProjectSession::placeInstrument()
 {
     auto* plugin = dynamic_cast<te::ExternalPlugin*>(pendingInstrument.get());
-    if (!plugin) return;
-    if (!plugin->getAudioPluginInstance() && plugin->isInitialisingAsync()
-        && juce::Time::getMillisecondCounterHiRes() - loadStarted < 30000) return;
-    stopTimer();
-    if (!plugin->getAudioPluginInstance())
-    {
-        loadStatus = "Failed to load instrument: " + plugin->getLoadError() + ". Previous instrument retained.";
-        pendingInstrument = nullptr;
-        pendingTrack = {};
-        instrumentQueue.clear();
-        return;
-    }
     for (auto* track : channelTracks(*edit))
         if (track->state == pendingTrack)
         {
@@ -517,8 +521,28 @@ void ProjectSession::timerCallback()
             if (instrumentQueue.empty()) showOnLoad(*plugin);
             break;
         }
+}
+void ProjectSession::timerCallback()
+{
+    auto* plugin = dynamic_cast<te::ExternalPlugin*>(pendingInstrument.get());
+    if (!plugin) return;
+    if (!plugin->getAudioPluginInstance() && plugin->isInitialisingAsync()
+        && juce::Time::getMillisecondCounterHiRes() - loadStarted < 30000) return;
+    stopTimer();
+    if (!plugin->getAudioPluginInstance())
+    {
+        loadStatus = "Failed to load instrument: " + plugin->getLoadError() + ". Previous instrument retained.";
+        pendingInstrument = nullptr;
+        pendingTrack = {};
+        instrumentQueue.clear();
+        finishInstrumentStep(juce::Result::fail(loadStatus));
+        return;
+    }
+    if (instrumentStep.isEmpty()) placeInstrument();
+    else runUndoStep(instrumentStep, [this] { placeInstrument(); return !loadStatus.startsWith("Failed"); });
     pendingInstrument = nullptr;
     pendingTrack = {};
+    finishInstrumentStep(loadStatus.startsWith("Failed") ? juce::Result::fail(loadStatus) : juce::Result::ok());
     // D93: a multi-track load continues with the next track once this one has finished.
     while (!instrumentQueue.empty())
     {
@@ -737,6 +761,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     cancelAudioImport(); // D05: an import belongs to the old document
     forgetUntitledMedia();
     edit = std::move(candidate);
+    ++openedDocuments;
     documentFile = juce::File();
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing

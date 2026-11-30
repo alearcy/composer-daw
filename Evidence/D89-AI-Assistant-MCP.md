@@ -29,3 +29,38 @@ client calls listed in the drawer; one key per provider. The composer: "Approvo 
 ## 2026-11-30 — Undo granularity
 
 The composer: "Solo per chiamata". No grouped undo per chat turn.
+
+## 2026-11-30 — Implementation
+
+Code: `Source/ToolLayer.*` (shared tools), `Source/McpServer.*`, `Source/McpWire.h`, `Tools/clef-mcp.cpp`,
+`Source/Assistant.*`, `Source/AssistantProviders.*`, `Source/AssistantPanel.*`, `Source/CredentialStore.*`,
+`Source/MainComponentAssistant.cpp`; `ProjectSession::runUndoStep` groups a call's transactions into one step.
+
+Checks (Debug, macOS): full `ctest -j 4` in `build-tracktion-matched`, 63/63 passed. The new `Assistant` test
+covers the tool layer, undo per call, refusals, the MCP server through the real `clef-mcp` (handshake, list,
+call, wrong token, server off, endpoint file mode 0600), both adapters on recorded responses, Retry and Stop.
+Existing checks updated: 536 registered actions, the Assistant Settings category.
+
+Real-component snapshot `UI/Library/snapshots/assistant.png` compared with the mockup. Differences left: the
+Model button's text is centred (mockup: left), and expanded details are not monospaced.
+
+Not done: manual acceptance 1–7 (own API key, Keychain, live providers, Claude Code through `clef-mcp`, GUI
+gestures in the running app).
+
+Limits: bounce files
+go to the project's `Audio/` folder, so its question offers no Change….
+
+## 2026-11-30 — Feedback: instruments and the undo assertion
+
+The composer asked that the AI can load instruments, and that the `juce_UndoManager.cpp` assertion be fixed.
+
+- Added `load_instrument`; its insertion is one `AI: load instrument` step, also when the plugin loads
+  asynchronously. Replacing an instrument asks first.
+- Fader, pan, width and lane reset: the old actions set the parameter from inside undo, and Tracktion writes
+  that value into the plugin state through the same undo manager, so JUCE refused the write and asserted.
+  `Source/ParameterAction.h` now brackets the change and writes nothing from inside undo or redo.
+
+Checks after these changes (Debug, macOS): `ctest -j 4`, 63/63 passed in nine consecutive runs. One earlier run
+had `ProjectSession` fail; its message was not captured and it passed alone and in every later run. The
+`Assistant` test now runs without any JUCE assertion. Asynchronous (AU) instrument loading and cancelling are
+not covered by a test.

@@ -70,6 +70,19 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     target_link_libraries(ComposerSession PUBLIC
         tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph)
     target_link_libraries(ComposerSession PUBLIC Composer::Style)
+    # D89: the AI tool layer, the in-app chat and the MCP server; clef-mcp is the bridge MCP clients launch.
+    set(ASSISTANT_SOURCES Source/ToolLayer.cpp Source/McpServer.cpp Source/Assistant.cpp Source/AssistantProviders.cpp
+        Source/AssistantPanel.cpp Source/CredentialStore.cpp Source/MainComponentAssistant.cpp)
+    if(APPLE)
+        target_link_libraries(ComposerSession PUBLIC "-framework Security")
+    endif()
+    juce_add_console_app(clef-mcp PRODUCT_NAME "clef-mcp")
+    target_sources(clef-mcp PRIVATE Tools/clef-mcp.cpp)
+    target_include_directories(clef-mcp PRIVATE Source)
+    target_compile_features(clef-mcp PRIVATE cxx_std_20)
+    target_compile_definitions(clef-mcp PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(clef-mcp PRIVATE juce::juce_core)
+
     juce_add_gui_app(ClefApp PRODUCT_NAME "Clef"
         BUNDLE_ID "com.arcidiaco.clef.juce" COMPANY_NAME "Alessandro Arcidiaco"
         MICROPHONE_PERMISSION_ENABLED TRUE
@@ -105,20 +118,25 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
                 </dict>
             </dict></array>
         </dict></plist>]])
-    target_sources(ClefApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentMenus.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp)
+    target_sources(ClefApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentMenus.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp ${ASSISTANT_SOURCES})
     set_source_files_properties(Source/App.cpp PROPERTIES COMPILE_DEFINITIONS "CLEF_VERSION=\"${PROJECT_VERSION}\"")
     target_link_libraries(ClefApp PRIVATE ComposerSession Composer::Style)
+    add_dependencies(ClefApp clef-mcp)
+    add_custom_command(TARGET ClefApp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:clef-mcp>" "$<TARGET_FILE_DIR:ClefApp>/clef-mcp")
     if(APPLE)
         target_sources(ClefApp PRIVATE Source/AraKeyMonitor.mm) # D87: transport keys from an embedded plugin editor
     endif()
     if(BUILD_TESTING)
         juce_add_console_app(ProjectSessionTests PRODUCT_NAME "Composer Session Tests")
-        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentMenus.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp)
+        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentMenus.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp ${ASSISTANT_SOURCES})
         target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style)
         if(APPLE)
             target_sources(ProjectSessionTests PRIVATE Source/AraKeyMonitor.mm)
         endif()
         add_test(NAME ProjectSession COMMAND ProjectSessionTests)
+        add_dependencies(ProjectSessionTests clef-mcp)
+        add_test(NAME Assistant COMMAND ProjectSessionTests --assistant $<TARGET_FILE:clef-mcp>)
         add_test(NAME SessionRecoveryUI COMMAND ProjectSessionTests --recovery-ui)
         add_test(NAME SessionRecoveryStorage COMMAND ProjectSessionTests --recovery-storage)
         set_tests_properties(ProjectSession PROPERTIES TIMEOUT 90)

@@ -1086,7 +1086,58 @@ juce::Result ProjectSession::splitParts(const std::vector<juce::ValueTree>& iden
     return juce::Result::ok();
 }
 
+bool ProjectSession::runUndoStep(const juce::String& name, const std::function<bool()>& change)
+{
+    endChannelGesture();
+    endTrackStateGesture();
+    auto* document = edit.get();
+    auto* history = &document->getUndoManager();
+    history->beginNewTransaction(name);
+    const int before = history->getUndoDescriptions().size();
+    const bool ok = change();
+    if (edit.get() != document) return ok; // the change opened another document, with its own history
+    history->beginNewTransaction();
+    const int made = history->getUndoDescriptions().size() - before;
+    if (made <= 0) return ok;
+    if (!ok)
+    {
+        for (int i = 0; i < made; ++i) undoTransaction();
+        return false;
+    }
+    undoSteps.push_back({ name, history->getTimeOfUndoTransaction(), {}, before + made, made });
+    return true;
+}
+const ProjectSession::UndoStep* ProjectSession::undoStepOnTop(bool redo) const
+{
+    auto& history = edit->getUndoManager();
+    if (redo ? !history.canRedo() : !history.canUndo()) return nullptr;
+    const auto time = redo ? history.getTimeOfRedoTransaction() : history.getTimeOfUndoTransaction();
+    const int depth = history.getUndoDescriptions().size();
+    for (auto step = undoSteps.rbegin(); step != undoSteps.rend(); ++step)
+        if (redo ? step->redoTop == time && step->depth - step->transactions == depth
+                 : step->undoTop == time && step->depth == depth)
+            return &*step;
+    return nullptr;
+}
 bool ProjectSession::undo()
+{
+    edit->getUndoManager().beginNewTransaction();
+    auto* step = const_cast<UndoStep*>(undoStepOnTop(false));
+    const int count = step != nullptr ? step->transactions : 1;
+    for (int i = 0; i < count; ++i)
+        if (!undoTransaction()) return false;
+    if (step != nullptr) step->redoTop = edit->getUndoManager().getTimeOfRedoTransaction();
+    return true;
+}
+bool ProjectSession::redo()
+{
+    const auto* step = undoStepOnTop(true);
+    const int count = step != nullptr ? step->transactions : 1;
+    for (int i = 0; i < count; ++i)
+        if (!redoTransaction()) return false;
+    return true;
+}
+bool ProjectSession::undoTransaction()
 {
     tapSequence.reset();
     tapInhibitor.reset();
@@ -1119,7 +1170,7 @@ bool ProjectSession::undo()
     modified = true;
     return true;
 }
-bool ProjectSession::redo()
+bool ProjectSession::redoTransaction()
 {
     tapSequence.reset();
     tapInhibitor.reset();
@@ -1151,6 +1202,14 @@ bool ProjectSession::redo()
 }
 bool ProjectSession::canUndo() const { return edit->getUndoManager().canUndo(); }
 bool ProjectSession::canRedo() const { return edit->getUndoManager().canRedo(); }
-juce::String ProjectSession::undoDescription() const { return edit->getUndoManager().getUndoDescription(); }
-juce::String ProjectSession::redoDescription() const { return edit->getUndoManager().getRedoDescription(); }
+juce::String ProjectSession::undoDescription() const
+{
+    const auto* step = undoStepOnTop(false);
+    return step != nullptr ? step->name : edit->getUndoManager().getUndoDescription();
+}
+juce::String ProjectSession::redoDescription() const
+{
+    const auto* step = undoStepOnTop(true);
+    return step != nullptr ? step->name : edit->getUndoManager().getRedoDescription();
+}
 }

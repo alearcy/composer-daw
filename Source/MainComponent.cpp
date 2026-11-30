@@ -710,10 +710,12 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     refresh();
     showResult(session.initialisePlayback());
     updateTransport();
+    initialiseAssistant(settingsDirectory);
     startTimerHz(30);
 }
 MainComponent::~MainComponent()
 {
+    shutdownAssistant();
     loadHandle.reset(); // cancels an open in flight and joins its thread while the session still exists
     removeMouseListener(&pressWatcher);
     // Nothing may hold keyboard focus while members are destroyed: JUCE would hand it to a surviving child
@@ -818,6 +820,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::trackVisibility, true); add(command::hideSelectedTracks); add(command::showAllTracks);
         add(command::saveViewPreset);
         add(command::togglePlaylistPanel, true);
+        add(command::toggleAssistant, true);
         add(command::toggleMonitorFxPanel); add(command::bypassMonitorFx);
         add(command::showBrowser); add(command::browserTracks); add(command::browserRacks); add(command::browserPlugins);
         add(command::showPianoRoll, true); add(command::showMixer); add(command::showFxRacks);
@@ -1723,7 +1726,8 @@ void MainComponent::resized()
     // The lower panels live between the side drawers, which take the whole height.
     const int lowerLeft = inspectorVisible ? 18 + style::metrics::inspectorWidth + 12 : 18;
     const int dockWidth = browserVisible ? browser.preferredWidth() : style::metrics::inspectorWidth;
-    const int lowerRight = getWidth() - 18 - (playlistVisible || monitorFxVisible || browserVisible ? dockWidth + 12 : 0);
+    const int lowerRight = getWidth() - 18 - (playlistVisible || monitorFxVisible || browserVisible ? dockWidth + 12
+        : assistantVisible ? AssistantPanel::width + 12 : 0);
     mixerSectionsButton.setBounds(lowerLeft, toolbarY + 2, 84, style::metrics::controlHeight);
     x = lowerLeft;
     for (auto* button : { &rollSelectButton, &rollDrawButton, &rollPaintButton, &rollEraseButton, &rollCutButton, &rollShapeButton })
@@ -1798,6 +1802,11 @@ void MainComponent::resized()
     monitorFxPanel.setBounds(playlistPanel.getBounds());
     browser.setVisible(browserVisible);
     browser.setBounds(getWidth() - 18 - dockWidth, contentTop, dockWidth, drawerHeight);
+    // D89: the Assistant shares the right dock; opening any other drawer closes it.
+    if (playlistVisible || monitorFxVisible || browserVisible) assistantVisible = false;
+    assistantPanel.setVisible(assistantVisible);
+    assistantPanel.setBounds(getWidth() - 18 - AssistantPanel::width, contentTop, AssistantPanel::width, drawerHeight);
+    assistantButton.setToggleState(assistantVisible, juce::dontSendNotification);
     const int centreWidth = getWidth() - seqX - 18 - playlistWidth;
     arrangement.setBounds(seqX, contentTop, centreWidth, sequenceHeight);
     editorDivider.setBounds(seqX, panelTop, centreWidth, 10);
@@ -1816,7 +1825,11 @@ void MainComponent::resized()
     // D94: BROWSER closes the status row at the right, lit while the Browser shows.
     browserButton.setBounds(getWidth() - 18 - 92, getHeight() - 34, 92, 26);
     browserButton.setToggleState(browserVisible, juce::dontSendNotification);
-    status.setBounds(racksButton.getRight() + 12, getHeight() - 33, browserButton.getX() - racksButton.getRight() - 24, 24);
+    assistantButton.setBounds(browserButton.getX() - 96, getHeight() - 34, 92, 26);
+    mcpIndicator.setBounds(assistantButton.getX() - 56, getHeight() - 33, 52, 24);
+    const int statusEnd = mcpIndicator.isVisible() ? mcpIndicator.getX() : assistantButton.getX();
+    status.setBounds(racksButton.getRight() + 12, getHeight() - 33, statusEnd - racksButton.getRight() - 24, 24);
+    if (assistantQuestion) assistantQuestion->setBounds(getLocalBounds());
     // Both tabs keep their geometry while hidden, so commands that read it stay meaningful.
     mixer.setBounds(seqX, rollY, centreWidth, getHeight() - rollY - 44);
     // D87: the ARA editor's header takes the tool row's place, right under the divider.
@@ -1852,6 +1865,7 @@ void MainComponent::followPlayhead(double beat)
 }
 void MainComponent::timerCallback()
 {
+    pollAssistant(); // D89
     updateStepInput();
     session.updateRecordingPreview();
     if (auto stopped = session.checkAudioRecording()) showRecordingStopped(*stopped); // D106

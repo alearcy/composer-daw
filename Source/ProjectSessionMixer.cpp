@@ -147,30 +147,6 @@ int faderPluginIndex(te::AudioTrack& track)
     auto* fader = track.getVolumePlugin();
     return fader != nullptr ? pluginListIndex(track.pluginList, *fader) : -1;
 }
-
-// Track gain and pan are automatable plugin parameters outside the Edit undo history,
-// so the shared channel-strip setters record their own reversible action.
-class FaderAction : public juce::UndoableAction
-{
-public:
-    enum class Mode { gain, pan };
-    FaderAction(te::VolumeAndPanPlugin::Ptr plugin, Mode mode, double before, double after)
-        : fader(std::move(plugin)), parameter(mode), previous(before), next(after) {}
-    bool perform() override { return apply(next); }
-    bool undo() override { return apply(previous); }
-    int getSizeInUnits() override { return 32; }
-private:
-    bool apply(double value)
-    {
-        if (fader == nullptr) return false;
-        if (parameter == Mode::gain) fader->setVolumeDb(static_cast<float>(value));
-        else fader->setPan(static_cast<float>(value));
-        return true;
-    }
-    te::VolumeAndPanPlugin::Ptr fader;
-    Mode parameter;
-    double previous = 0, next = 0;
-};
 }
 void ProjectSession::resetMeterClient()
 {
@@ -622,7 +598,7 @@ juce::Result ProjectSession::setTrackGainDb(const juce::ValueTree& identity, dou
     auto& history = edit->getUndoManager();
     // A drag is one gesture: nested transactions would split it into many undo steps.
     if (!channelGesture) history.beginNewTransaction("Track gain");
-    history.perform(new FaderAction(fader, FaderAction::Mode::gain, previous, db));
+    ParameterAction::perform(history, fader->volParam, [&] { fader->setVolumeDb(static_cast<float>(db)); });
     if (!channelGesture) history.beginNewTransaction();
     modified = true;
     return juce::Result::ok();
@@ -673,7 +649,7 @@ juce::Result ProjectSession::setTrackPan(const juce::ValueTree& identity, double
     if (std::abs(previous - pan) < 0.0005) return juce::Result::ok();
     auto& history = edit->getUndoManager();
     if (!channelGesture) history.beginNewTransaction("Track pan");
-    history.perform(new FaderAction(fader, FaderAction::Mode::pan, previous, pan));
+    ParameterAction::perform(history, fader->panParam, [&] { fader->setPan(static_cast<float>(pan)); });
     if (!channelGesture) history.beginNewTransaction();
     modified = true;
     return juce::Result::ok();
@@ -1087,7 +1063,7 @@ juce::Result ProjectSession::setTrackWidth(const juce::ValueTree& identity, doub
     if (!channelGesture) history.beginNewTransaction("Stereo width");
     if (stage == nullptr) stage = ensureWidthStage(*track);
     if (stage == nullptr) return juce::Result::fail("Stereo width stage could not be created.");
-    history.perform(new ParameterAction(stage->widthParameter, static_cast<float>(stage->getWidth()), static_cast<float>(value)));
+    ParameterAction::perform(history, stage->widthParameter, [&] { stage->widthParameter->setParameter(static_cast<float>(value), juce::sendNotification); });
     if (!channelGesture) history.beginNewTransaction();
     modified = true;
     return juce::Result::ok();

@@ -42,3 +42,9 @@ the document.
 ## Freeze tail (D81)
 The Render category's second row, **Freeze tail**: a [value slider](../components/fader.md#value-slider), 0–30 s in
 0.1 s steps, default 2.0 s, with its caption. An application setting; it applies to the next freeze.
+
+## Assistant page (D89)
+
+Rows: Chat (On), Provider (two segments), API key (masked value, Add…/Replace…, Remove in `danger`),
+Endpoint (editable for OpenAI-compatible), Model, MCP server (On, with the connection state), Client
+configuration with Copy, Access token (New token).

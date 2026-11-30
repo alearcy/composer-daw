@@ -1,6 +1,6 @@
 # D89 — AI assistant and MCP command server
 
-Status: approved by the composer (spec and mockup). Interview held in P04.
+Status: implemented, automated checks pass; manual acceptance open. Spec and mockup approved (interview held in P04).
 
 Design: [Claude Design mockup](https://claude.ai/artifact/RsfMqn83EmDLW6Qzy4vFk1), approved — the Assistant
 drawer during a turn, the confirmation dialogs, Settings › Assistant and the drawer states. The UI follows it.
@@ -35,6 +35,7 @@ Tools in the first version:
 | Commands | `list_commands` (ID, name, category, availability in the current context); `run_command` by stable name. Unavailable commands are refused, as in Commands search |
 | Tracks | create track (MIDI/audio/FX/bus) and folder, rename, colour, move into/out of folder, delete |
 | Content | create/move/resize/delete parts; insert, edit, delete notes (pitch, start, length, velocity in bars/beats); write chords on the chord lane; tempo, meter and marker points |
+| Instruments | load an installed instrument on a MIDI track (replacing one asks first) |
 | Mixer | volume, pan, mute, solo, sends, outputs |
 | Automation | add lane for a parameter, write/replace/delete points in a range |
 | FX rack | create a rack on a track, insert/remove/reorder plugins (installed only), set plugin parameters, bypass |
@@ -84,7 +85,7 @@ in results.
   is returned to the AI as the tool result.
 - **File access asks**: any tool that reads or writes a file (save, save as, bounce, render, import, export)
   shows the path in a confirmation dialog before it runs; without confirmation nothing touches disk. Paths are
-  never chosen silently.
+  never chosen silently. Change… is offered for the render folder; bounce files always go to the project's `Audio/`.
 - Recording, audio/MIDI device settings and plugin scanning are not exposed.
 
 ### Commands

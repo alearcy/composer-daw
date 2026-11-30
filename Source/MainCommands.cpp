@@ -1610,6 +1610,7 @@ void MainComponent::initialiseCommands()
         return false;
     };
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
+    addAssistantCommands(entries); // D89
     commands.initialise(std::move(entries));
     installMacMenu();
     arrangement.onCommandKey = [this](const auto& k, bool part)
