@@ -56,9 +56,12 @@ struct AudioProcessChecks
     static void waitPrepared(ProjectSession& session, const juce::ValueTree& part)
     {
         const auto until = juce::Time::getMillisecondCounterHiRes() + 30000;
-        while (session.audioPart(part)->preparing && juce::Time::getMillisecondCounterHiRes() < until)
+        // The reversed file reads as ready before Tracktion's job has finished with it on this thread; an edit that
+        // drops the clip then cancels the job mid-call and asserts, so the job is waited for too.
+        const auto rendering = [&] { return session.audioPart(part)->preparing || session.engine->getRenderManager().getNumJobs() > 0; };
+        while (rendering() && juce::Time::getMillisecondCounterHiRes() < until)
             juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
-        require(!session.audioPart(part)->preparing, "D72 the reversed audio is prepared");
+        require(!rendering(), "D72 the reversed audio is prepared");
     }
 
     static void run(const juce::File& directory)
@@ -245,6 +248,9 @@ struct AudioProcessChecks
         // ---- Save and reopen ----
         const auto song = directory.getChildFile("Processed.composer");
         require(session.save(song).wasOk(), "D72 save");
+        // Saving moves the media, which starts a new reverse. A Tracktion job cancelled before its start message is
+        // delivered still runs, unlisted, and fights the next job for the same file, so this one finishes first.
+        waitPrepared(session, part);
         {
             ProjectSession reopened(directory.getChildFile("ProcessReopen"));
             require(reopened.open(song).wasOk(), "D72 reopen");
