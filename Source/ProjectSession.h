@@ -652,6 +652,10 @@ public:
     juce::ValueTree trackIdentity(int index) const;
     const std::vector<juce::ValueTree>& selectedTrackIdentities() const { return trackSelection; }
     bool selectTrack(int index, bool extend = false);
+    // D109: an edit on a channel that is not selected puts the track selection back.
+    struct TrackSelection { juce::ValueTree active, anchor; std::vector<juce::ValueTree> tracks; };
+    TrackSelection trackSelectionState() const { return { activeTrack, trackAnchor, trackSelection }; }
+    void restoreTrackSelection(const TrackSelection&);
     juce::ValueTree selectedPart() const;
     bool selectPart(const juce::ValueTree&);
     // D46: the part selection, in arrangement order; selectedPart() is its active member. The MIDI

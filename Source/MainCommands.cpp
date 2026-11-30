@@ -760,6 +760,9 @@ void MainComponent::initialiseCommands()
     add(command::trackEffect, "Track audio effects", "Track", "Load, open or remove a VST3/AU audio effect on the selected channel", {},
         [this] { showEffectMenu(); }, hasTrack);
     add(command::trackInspector, "Toggle channel strip inspector", "View", "Show or hide the selected channel's full strip left of the sequencer", {key('Y', cmd | alt)}, [this] { setInspectorVisible(!inspectorVisible); }, editable);
+    add(command::nextStripDestination, "Show next destination in second strip", "View",
+        "The second channel strip steps through the selected channel's output and sends", {},
+        [this] { showNextDestination(); }, [this] { return inspectorVisible && !sendDestinationCycle().empty(); });
     add(command::renameTrack, "Rename selected track", "Track", "Change track name", {key(juce::KeyPress::F2Key)}, arrange(command::renameTrack), [this, hasTrack] { return hasTrack() && session.selectedTrackIdentities().size() == 1
                                && session.role(session.selectedTrackIdentity()) != ProjectSession::TrackRole::master; });
     for (int i = 0; i < static_cast<int>(trackHeight::presets.size()); ++i)
@@ -1630,7 +1633,7 @@ void MainComponent::initialiseCommands()
             if (session.isAudioPart(part) && !session.isAraPart(part)) { if (!session.isGuidePart(part)) return false; any = true; }
         return any;
     };
-    strip.commandShortcut = mixer.commandShortcut = arrangement.commandShortcut; // D61 automation menus
+    strip.commandShortcut = secondStrip.commandShortcut = mixer.commandShortcut = arrangement.commandShortcut; // D61 automation menus
     arrangement.onTrackCommand = [this](int id, const juce::ValueTree& target)
     {
         for (int i = 0; i < session.trackNames().size(); ++i)

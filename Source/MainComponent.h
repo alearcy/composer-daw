@@ -160,7 +160,8 @@ private:
     void showTransportFormatMenu(int field);
     void showTimecodeSettings();
     // D62: the mode menu at a chip, and the glide setting.
-    void showAutomationModeMenu(const juce::ValueTree& track, juce::Component& chip);
+    // D109: `direct` applies to the chip's channel without selecting it (the second strip).
+    void showAutomationModeMenu(const juce::ValueTree& track, juce::Component& chip, bool direct = false);
     // D66: the global record mode menu on the transport chip, and a track's own on any anchor.
     void showRecordModeMenu();
     void showCountInMenu();
@@ -263,7 +264,7 @@ private:
     void showInstrumentMenu(juce::Component* clicked = nullptr);
     // UI10.7: the plugin picker, opened beside the slot that asked.
     void showInstrumentPicker(juce::Component* clicked = nullptr);
-    void showEffectPicker(int at = -1, juce::Component* clicked = nullptr);
+    void showEffectPicker(int at = -1, juce::Component* clicked = nullptr, const juce::ValueTree& channel = {});
     // D59.3a: a new instrument rack in the Plugin slot, or the slot's instrument wrapped in one.
     void putInstrumentRack(bool wrap);
     // D94: the Browser in the right dock (exclusive with the Playlist and Monitor FX), shown on a segment;
@@ -280,27 +281,40 @@ private:
     bool canSaveTrackPreset() const;
     std::pair<int, juce::String> belowSelection() const;
     void showTrackRouting(bool input, juce::Component* clicked = nullptr);
-    void showBusOutputMenu(juce::Component* clicked = nullptr);
+    void showBusOutputMenu(juce::Component* clicked = nullptr, const juce::ValueTree& channel = {});
     void showTrackCreationMenu(juce::Point<int> screen);
     // D28: controller lanes of the selected part.
     void showControllerLaneMenu();
     void showControllerLaneContextMenu();
     void toggleControllerLaneCollapsed();
     void editControllerCurvature();
-    void showSendsMenu(juce::Component* clicked = nullptr);
+    void showSendsMenu(juce::Component* clicked = nullptr, const juce::ValueTree& channel = {});
     // One action: create an FX return, load the chosen effect on it and send into it.
-    void showNewFxSendMenu(juce::Component* clicked = nullptr);
-    bool createSendWithEffect(const juce::PluginDescription&);
+    void showNewFxSendMenu(juce::Component* clicked = nullptr, const juce::ValueTree& channel = {});
+    bool createSendWithEffect(const juce::PluginDescription&, const juce::ValueTree& channel = {});
     void showAudioInputMenu(bool groups = false, juce::Component* clicked = nullptr);
     void toggleAudioMonitoring();
     void showPluginSettings();
     // slot < 0 opens the insert menu for the whole chain; otherwise that slot's own actions.
-    void showEffectMenu(int slot = -1, juce::Component* clicked = nullptr);
-    void toggleEffectBypass(int slot);
+    void showEffectMenu(int slot = -1, juce::Component* clicked = nullptr, const juce::ValueTree& channel = {});
+    void toggleEffectBypass(int slot, const juce::ValueTree& channel = {});
     // Left click on an insert slot: slot >= 0 opens that effect, -1 the instrument.
-    void openEffectEditor(int slot);
+    void openEffectEditor(int slot, const juce::ValueTree& channel = {});
     void toggleInstrumentBypass();
-    void moveEffect(int slot, int delta);
+    void moveEffect(int slot, int delta, const juce::ValueTree& channel = {});
+    void newRackOn(const juce::ValueTree& channel);
+    // D109: the channel menus act on: the one the second strip names, else the selected one.
+    juce::ValueTree channelOr(const juce::ValueTree& channel) const
+    { return channel.isValid() ? channel : session.selectedTrackIdentity(); }
+    // D109: what the second strip shows beside the selected channel (an aux bus, -1 the output, -2 nothing).
+    int secondDestination();
+    juce::ValueTree secondChannel();
+    juce::ValueTree sendChannel(const juce::ValueTree& source, int bus) const;
+    std::vector<int> sendDestinationCycle() const;
+    void showSecondDestination(int bus);
+    void showNextDestination();
+    void wireSecondStrip();
+    void layoutStrips(int x, int y, int height);
     void setInspectorVisible(bool);
     void undo();
     void redo();
@@ -383,7 +397,9 @@ private:
     Arrangement arrangement;
     // D25: the selected channel's strip lives left of the sequencer in its own scrolling column.
     juce::Viewport inspectorViewport;
-    ChannelStrip strip;
+    ChannelStrip strip, secondStrip;
+    int secondSend = -1;
+    juce::ValueTree secondOwner;
     Mixer mixer { session };
     style::TextToggle mixerButton { "MIXER", palette::secondary, style::metrics::body };
     juce::TextButton mixerSectionsButton { "Sections" };

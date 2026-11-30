@@ -27,6 +27,8 @@ Done.
 
 **7b MIDI functions.** Done.
 
+**7c Inspector.** Done.
+
 **8 Audio** — needs its own `UI/` pass before implementation
 
 **9 Render and resources**

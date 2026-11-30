@@ -207,7 +207,9 @@ enum ID
     disableTrack, enableTrack, toggleTrackEnabled,
     openRecoveryCopy, discardRecoveryCopy, continueStartup,
     // D89: the Assistant drawer, its chat and MCP switches, the running turn and the API key.
-    toggleAssistant, toggleAiChat, toggleMcpServer, stopAiTurn, setApiKey, removeApiKey, newMcpToken
+    toggleAssistant, toggleAiChat, toggleMcpServer, stopAiTurn, setApiKey, removeApiKey, newMcpToken,
+    // D109: the second channel strip cycles the output and the sends.
+    nextStripDestination
 };
 }
 

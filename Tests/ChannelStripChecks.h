@@ -286,11 +286,11 @@ struct ChannelStripChecks
     require(titles[titles.size() - 1] == "Output", "The output destination closes the strip");
     // Pan and width sit immediately before the untitled fader.
     require(titles.indexOf("Pan / Width") > titles.indexOf("Sends"), "Pan and width follow the inserts and sends");
-    // A lone trim stage is centred on the strip.
+    // A lone trim stage is centred on its column (D109: the left half of the strip).
     auto* trimForLayout = stripChild<juce::Slider>(main.strip, "Input trim");
     require(trimForLayout != nullptr
-        && std::abs(trimForLayout->getBounds().getCentreX() - main.strip.getWidth() / 2) <= 40,
-        "The trim knob is centred on the strip");
+        && std::abs(trimForLayout->getBounds().getCentreX() - (main.strip.getWidth() - ChannelStrip::columnGapWidth) / 4) <= 12,
+        "The trim knob is centred on its column");
     // The instrument slot is the first insert of a hybrid channel.
     require(stripChild<juce::TextButton>(main.strip, "FX 1: Choose instrument...") != nullptr,
         "FX 1 is offered as the instrument slot");
@@ -561,11 +561,9 @@ struct ChannelStripChecks
         require(sendKnob->getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag
             && !placement->getToggleState(), "The send starts post-fader with a knob, not a menu-only level");
         require(sendReadout->getText().contains("dB"), "A send carries its own dB readout");
-        require(placement->getX() < sendSlot->getX()
-            && sendSlot->getRight() <= sendKnob->getX()
-            && sendKnob->getRight() <= sendReadout->getX()
-            && sendReadout->getRight() <= sendPower->getX(),
-            "Send rows read placement, slot, level knob, dB readout, power");
+        require(placement->getRight() <= sendKnob->getX() && sendKnob->getRight() <= sendReadout->getX()
+            && sendKnob->getBottom() <= sendSlot->getY() && sendSlot->getRight() <= sendPower->getX(),
+            "A send reads placement, level knob and dB above its slot and power");
         require(sendPower->getToggleState() && main.session.sends(main.session.trackIdentity(0)).front().enabled,
             "A new send starts powered on");
         sendPower->onClick();
@@ -638,6 +636,90 @@ struct ChannelStripChecks
     // Back to the two inserts the earlier checks left in place for the rendered evidence.
     require(main.session.undo() && main.session.effectNames(uiBus).size() == 2,
         "Undoing the extra insert restores the channel chain");
+
+    // ---- D109: the second column shows what the selected channel feeds -------------------
+    {
+        auto& session = main.session;
+        const auto source = session.trackIdentity(0);
+        session.selectTrack(0);
+        main.refresh();
+        const auto master = session.masterTrackIdentity();
+        require(main.secondStrip.channel() == master && main.secondStrip.getX() > 0
+            && main.secondStrip.getRight() <= main.strip.getWidth()
+            && main.inspectorViewport.getWidth() == style::metrics::inspectorWidth,
+            "D109 a track without a bus shows the master, inside the drawer's width");
+        require(!main.secondStrip.sectionTitles().contains("Track")
+            && stripChild<style::TrackStateButton>(main.secondStrip, "Arm")->isVisible() == false,
+            "D109 the second column has no track details");
+        const auto top = [](ChannelStrip& strip, const char* title)
+        { return strip.getY() + stripChild<juce::Component>(strip, title)->getY(); };
+        require(top(main.strip, "Mute") == top(main.secondStrip, "Mute")
+            && top(main.strip, "Fader") == top(main.secondStrip, "Fader")
+            && top(main.strip, "Output destination") == top(main.secondStrip, "Output destination"),
+            "D109 faders, mute and output line up");
+        {
+            // In a tall window the columns take two thirds of the drawer, through the fader.
+            const auto size = main.getBounds();
+            const auto height = [&] { return stripChild<juce::Slider>(main.strip, "Fader")->getHeight(); };
+            main.setSize(size.getWidth(), 1400);
+            const int first = height();
+            main.setSize(size.getWidth(), 1700);
+            require(first > 208 && std::abs(height() - first - 200) <= 1
+                && stripChild<juce::Slider>(main.secondStrip, "Fader")->getHeight() == height()
+                && top(main.strip, "Fader") == top(main.secondStrip, "Fader")
+                && main.strip.getHeight() - stripChild<juce::Component>(main.strip, "Output destination")->getBottom() < 60,
+                "D109 the columns take two thirds of a tall drawer and stay on its bottom edge");
+            main.setBounds(size);
+        }
+        require(session.setTrackOutput(source, uiBus).wasOk(), "D109 route to the bus");
+        main.refresh();
+        require(main.secondStrip.channel() == uiBus, "D109 the second column follows the output");
+        require(session.undo(), "D109 undo the route");
+        main.refresh();
+        require(main.secondStrip.channel() == master, "D109 undo returns to the master");
+        require(session.setTrackOutput(source, uiBus).wasOk(), "D109 route to the bus again");
+        main.refresh();
+        stripChild<juce::Slider>(main.secondStrip, "Fader")->setValue(-4.0, juce::sendNotificationSync);
+        require(std::abs(session.trackGainDb(uiBus) + 4.0) < 0.05 && session.selectedTrackIdentity() == source,
+            "D109 editing the second column never moves the selection");
+        main.toggleEffectBypass(0, uiBus);
+        require(session.effectBypassed(0, uiBus) && session.selectedTrackIdentity() == source, "D109 its inserts act on it");
+        main.toggleEffectBypass(0, uiBus);
+
+        auto* slot = stripChild<juce::TextButton>(main.strip, "FX 1");
+        require(slot != nullptr, "D109 the send keeps its slot");
+        slot->onClick();
+        main.refresh();
+        require(session.role(main.secondStrip.channel()) == ProjectSession::TrackRole::fx
+            && main.strip.destinationMark() == stripChild<juce::TextButton>(main.strip, "FX 1"),
+            "D109 a click on a send shows its channel and marks it");
+        stripChild<juce::TextButton>(main.strip, "Output destination")->onClick();
+        main.refresh();
+        require(main.secondStrip.channel() == uiBus
+            && main.strip.destinationMark() == stripChild<juce::TextButton>(main.strip, "Output destination"),
+            "D109 Output returns to the output");
+        require(main.commands.find(command::nextStripDestination) != nullptr
+            && main.commands.invoke(command::nextStripDestination)
+            && session.role(main.secondStrip.channel()) == ProjectSession::TrackRole::fx,
+            "D109 the command steps to the first send");
+        require(main.commands.invoke(command::nextStripDestination) && main.commands.invoke(command::nextStripDestination)
+            && main.secondStrip.channel() == uiBus, "D109 the command cycles back to the output");
+        const auto selectionBefore = session.selectedTrackIdentities();
+        require(main.createSendWithEffect(firstEffect, uiBus) && session.selectedTrackIdentities() == selectionBefore
+            && session.sends(uiBus).size() == 1, "D109 a new send from the second column keeps the selection");
+        require(session.undo() && session.undo() && session.undo(), "D109 undo the bus send");
+        main.refresh();
+
+        for (int i = 0; i < session.trackNames().size(); ++i)
+            if (session.trackIdentity(i) == master) session.selectTrack(i);
+        main.refresh();
+        require(!main.secondStrip.channel().isValid() && main.secondStrip.controlCount() == 0
+            && main.inspectorViewport.getWidth() == style::metrics::inspectorWidth,
+            "D109 the master leaves the second column empty");
+        require(session.resetTrackOutput(source).wasOk(), "D109 restore the route");
+        session.selectTrack(1);
+        main.refresh();
+    }
 
     // ---- The inspector visibility command uses the shared registry -----------------------
     require(main.commands.find(command::trackInspector) != nullptr, "The inspector command is registered");
