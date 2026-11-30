@@ -1,0 +1,583 @@
+#include "MainComponent.h"
+#include "TrackDisable.h"
+#include "ProjectPackage.h"
+#include "AudioImportViews.h"
+#include "GridControls.h"
+#include "AudioInputPermission.h"
+#include "TrackCreationMenu.h"
+#include "AudioSettingsPanel.h"
+#include "SettingsPanel.h"
+#include "MarkerList.h"
+#include "MenuAnchor.h"
+#include "PluginPicker.h"
+#include "SidechainHeader.h"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <iterator>
+#include <optional>
+#include "MainComponentHelpers.h"
+
+namespace composer
+{
+// D87: Edit with ARA plugin. With one plugin able to take the selection it is used; with several, the caller
+// names one or a menu asks. Parts already in another ARA plugin are switched only after a confirmation.
+void MainComponent::editWithAra(juce::String plugin)
+{
+    const auto parts = session.selectedArrangementParts();
+    std::vector<ProjectSession::AraPlugin> usable;
+    for (const auto& candidate : session.araPlugins())
+        if (session.canEditWithAra(parts, candidate.id) && (plugin.isEmpty() || candidate.id == plugin)) usable.push_back(candidate);
+    if (usable.empty()) { showStatus("Select an audio part to edit with an ARA plugin.", true); return; }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    if (usable.size() > 1)
+    {
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < usable.size(); ++i) menu.addItem(static_cast<int>(i) + 1, usable[i].name);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(arrangement), [safe, usable](int chosen)
+        { if (safe && chosen > 0) safe->editWithAra(usable[static_cast<size_t>(chosen) - 1].id); });
+        return;
+    }
+    const auto chosen = usable.front();
+    const auto enter = [safe, parts, chosen]
+    {
+        if (!safe) return;
+        safe->araPanel.release(); // a part that changes plugin closes the first one's editor
+        if (safe->showResult(safe->session.editWithAra(parts, chosen.id)))
+        {
+            safe->session.setMixerShown(false);
+            safe->session.setRacksShown(false);
+            safe->setEditorOpen(true);
+        }
+        else safe->refresh();
+    };
+    if (!session.araEditSwitchesPlugin(parts, chosen.id)) { enter(); return; }
+    style::NoticeContent content;
+    content.question = true;
+    content.heading = "Edit with " + chosen.name + "?";
+    content.body = "Some selected parts are edited in another ARA plugin. Their edits there are discarded; Undo brings them back.";
+    content.secondary = "Cancel";
+    content.primary = "Edit with " + chosen.name + juce::String::fromUTF8(" \xe2\x86\xa9");
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->araQuestion.reset(); safe->araPanel.setCovered(false); safe->focusEditor(); } }); };
+    araPanel.setCovered(true); // the plugin's native view would sit above the question
+    araQuestion = std::make_unique<style::NoticeBox>(content, nullptr, [close, enter] { close(); juce::MessageManager::callAsync(enter); }, close);
+    addAndMakeVisible(*araQuestion);
+    araQuestion->setBounds(getLocalBounds());
+    araQuestion->toFront(true);
+    // After the command's own focus move: Return and Escape belong to the question while it shows.
+    juce::MessageManager::callAsync([safe] { if (safe && safe->araQuestion && safe->araQuestion->isShowing()) safe->araQuestion->grabKeyboardFocus(); });
+}
+// Render ARA to audio blocks while the plugin renders and runs the message loop for it: the window takes no
+// input and every command is suspended until it returns.
+bool MainComponent::renderAraParts(const std::vector<juce::ValueTree>& parts)
+{
+    if (araRendering) return false;
+    araPanel.release(); // the editor of a part that leaves ARA closes first
+    juce::Result result = juce::Result::ok();
+    {
+        const juce::ScopedValueSetter<bool> busy(araRendering, true);
+        juce::StringArray names;
+        for (const auto& part : parts) if (session.canRenderAra({ part })) names.add(session.partName(part));
+        araRenderView = std::make_unique<AraRenderOverlay>(names);
+        addAndMakeVisible(*araRenderView);
+        araRenderView->setBounds(getLocalBounds());
+        araRenderView->toFront(false);
+        setEnabled(false);
+        juce::MouseCursor::showWaitCursor();
+        showStatus(juce::String::fromUTF8("Rendering ARA to audio\xe2\x80\xa6"));
+        result = session.renderAra(parts);
+        juce::MouseCursor::hideWaitCursor();
+        setEnabled(true);
+        araRenderView.reset();
+    }
+    const bool ok = showResult(result);
+    if (ok) showStatus(parts.size() > 1 ? "The ARA parts are rendered to audio." : "The ARA part is rendered to audio.");
+    refresh();
+    return ok;
+}
+// D79: glue. MIDI parts alone join at once; audio is rendered; MIDI with audio asks first (board 2).
+void MainComponent::glueParts(const std::vector<juce::ValueTree>& parts)
+{
+    if (glueRendering || glueQuestion) return;
+    const auto groups = session.glueGroups(parts);
+    if (groups.empty()) { showStatus("Glue: choose two or more parts on a track.", true); return; }
+    if (const auto refusal = session.glueRefusal(groups); refusal.isNotEmpty()) { showStatus(refusal, true); return; }
+    std::vector<const ProjectSession::GlueGroup*> hybrid, audio;
+    for (const auto& group : groups)
+    {
+        if (group.kind == ProjectSession::GlueKind::hybrid) hybrid.push_back(&group);
+        if (group.kind == ProjectSession::GlueKind::audio) audio.push_back(&group);
+    }
+    if (hybrid.empty()) { runGlue(parts); return; }
+    style::NoticeContent content;
+    content.question = true;
+    if (hybrid.size() == 1 && audio.empty())
+    {
+        const auto& group = *hybrid.front();
+        juce::StringArray midi, wave;
+        for (const auto& part : group.parts) (session.isAudioPart(part) ? wave : midi).add(session.partName(part));
+        content.heading = "Glue " + group.trackName + " to audio?";
+        content.body = (midi.size() == 1 ? "The MIDI part " + midi[0] + " is" : "The MIDI parts " + midi.joinIntoString(", ") + " are")
+                       + " played through " + group.instrument + " and become" + (midi.size() == 1 ? "s" : "") + " audio, together with "
+                       + wave.joinIntoString(", ") + ".\nThe result is one audio part. Undo restores "
+                       + (group.parts.size() == 2 ? "both parts." : "the parts.");
+    }
+    else
+    {
+        // One line per track (board 2, second wording): the hybrid tracks with their instruments, then the audio ones.
+        juce::StringArray names, first, second;
+        for (const auto& group : groups) if (group.kind != ProjectSession::GlueKind::midi) names.add(group.trackName);
+        for (const auto* group : hybrid) first.add(group->trackName + ": the MIDI is played through " + group->instrument);
+        for (const auto* group : audio) second.add(group->trackName + ": " + juce::String(static_cast<int>(group->parts.size())) + " audio parts are rendered into one");
+        content.heading = "Glue " + names.joinIntoString(", ") + " to audio?";
+        content.body = first.joinIntoString("; ") + "." + (second.isEmpty() ? juce::String() : "\n" + second.joinIntoString("; ") + ".");
+    }
+    content.secondary = "Cancel";
+    content.primary = juce::String::fromUTF8("Glue to Audio \xe2\x86\xa9");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->glueQuestion.reset(); safe->focusEditor(); } }); };
+    glueQuestion = std::make_unique<style::NoticeBox>(content, nullptr,
+        [close, safe, parts] { close(); juce::MessageManager::callAsync([safe, parts] { if (safe) safe->runGlue(parts); }); }, close);
+    addAndMakeVisible(*glueQuestion);
+    glueQuestion->setBounds(getLocalBounds());
+    glueQuestion->toFront(true);
+    juce::MessageManager::callAsync([safe] { if (safe && safe->glueQuestion && safe->glueQuestion->isShowing()) safe->glueQuestion->grabKeyboardFocus(); });
+}
+void MainComponent::runGlue(const std::vector<juce::ValueTree>& parts)
+{
+    if (glueRendering) return;
+    const auto groups = session.glueGroups(parts);
+    std::vector<juce::String> rendering;
+    for (const auto& group : groups) if (group.kind != ProjectSession::GlueKind::midi) rendering.push_back(group.trackName);
+    juce::Result result = juce::Result::ok();
+    if (rendering.empty()) result = session.glueParts(parts);
+    else
+    {
+        // The render blocks and runs the message loop: the bar covers the window and every command is suspended.
+        const juce::ScopedValueSetter<bool> busy(glueRendering, true);
+        auto bar = std::make_unique<GlueRenderBar>();
+        addAndMakeVisible(*bar);
+        bar->setBounds(getLocalBounds());
+        bar->toFront(true);
+        if (bar->isShowing()) bar->grabKeyboardFocus(); // Escape cancels
+        const auto total = static_cast<int>(rendering.size());
+        result = session.glueParts(parts, [&](float progress)
+        {
+            const auto index = std::min(total - 1, static_cast<int>(progress * static_cast<float>(total)));
+            bar->setProgress(progress, "Rendering " + rendering[static_cast<size_t>(index)] + juce::String::fromUTF8(" \xc2\xb7 ")
+                                       + juce::String(index + 1) + " of " + juce::String(total) + (total == 1 ? " track" : " tracks"));
+            return !bar->cancelled;
+        });
+        bar.reset();
+    }
+    if (showResult(result)) showStatus("Glued.");
+    refresh();
+    focusEditor();
+}
+namespace
+{
+// D80: File > Render… opens the dialog in its own window, on the last settings (else the first preset, else the
+// defaults). Render closes it and runs the render: an overwrite question first when files exist, then the card that
+// covers the window while it runs (every command but Cancel Render is suspended) and shows the summary after it.
+struct RenderWindow final : juce::DocumentWindow
+{
+    RenderWindow(const juce::String& title, std::function<void()> close)
+        : juce::DocumentWindow(title, palette::surface, juce::DocumentWindow::closeButton), onClose(std::move(close))
+    {
+        setUsingNativeTitleBar(true);
+        setResizable(false, false);
+    }
+    void closeButtonPressed() override { if (onClose) onClose(); }
+    std::function<void()> onClose;
+};
+}
+RenderDialog* MainComponent::renderDialogContent() const
+{
+    return renderWindow ? dynamic_cast<RenderDialog*>(renderWindow->getContentComponent()) : nullptr;
+}
+void MainComponent::openRenderDialog()
+{
+    if (rendering) return;
+    if (renderWindow) { renderWindow->toFront(true); return; }
+    auto initial = session.lastRenderSettings();
+    if (!initial)
+    {
+        const auto presets = session.renderPresets();
+        initial = presets.empty() ? renderExport::Settings() : presets.front().second;
+    }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->renderWindow.reset(); safe->focusEditor(); } }); };
+    auto dialog = std::make_unique<RenderDialog>(session, *initial);
+    dialog->onCancel = close;
+    dialog->onRender = [safe, close](const renderExport::Settings& settings) {
+        close();
+        juce::MessageManager::callAsync([safe, settings] { if (safe) safe->runRender(settings); });
+    };
+    const auto project = session.file() != juce::File() ? session.file().getFileNameWithoutExtension() : juce::String("Untitled");
+    renderWindow = std::make_unique<RenderWindow>(juce::String::fromUTF8("Render \xe2\x80\x94 ") + project, close);
+    renderWindow->setContentOwned(dialog.release(), true);
+    renderWindow->centreAroundComponent(this, renderWindow->getWidth(), renderWindow->getHeight());
+    renderWindow->setVisible(true);
+    renderWindow->toFront(true);
+}
+void MainComponent::renderAgain()
+{
+    if (const auto last = session.lastRenderSettings()) runRender(*last);
+}
+void MainComponent::runRender(const renderExport::Settings& settings, std::optional<bool> keepBoth)
+{
+    if (rendering || renderQuestion) return;
+    const auto lame = renderExport::lameExecutable(session.lamePath());
+    auto plan = session.renderPlan(settings, keepBoth.value_or(false));
+    if (plan.empty()) { showStatus("Render: choose a source and a range with something to render.", true); return; }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    if (!keepBoth)
+    {
+        juce::StringArray existing;
+        for (const auto& f : plan) if (f.file.exists()) existing.add(f.file.getFileName());
+        if (!existing.isEmpty())
+        {
+            // Asked once per render (board 2): Replace all, Keep both (" 2" added), or Cancel.
+            style::NoticeContent content;
+            content.question = true;
+            content.heading = juce::String(existing.size()) + (existing.size() == 1 ? " file already exists in " : " files already exist in ")
+                              + session.renderFolder(settings).getFileName() + ".";
+            content.body = existing[0] + (existing.size() > 1 ? " and " + juce::String(existing.size() - 1) + (existing.size() == 2 ? " other." : " others.") : juce::String("."))
+                           + "\nKeep both adds \" 2\" to the new names.";
+            content.cancel = "Cancel";
+            content.secondary = "Keep both";
+            content.primary = juce::String::fromUTF8("Replace all \xe2\x86\xa9");
+            const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->renderQuestion.reset(); safe->focusEditor(); } }); };
+            renderQuestion = std::make_unique<style::NoticeBox>(content,
+                [safe, settings] { juce::MessageManager::callAsync([safe, settings] { if (safe) { safe->renderQuestion.reset(); safe->runRender(settings, true); } }); },
+                [safe, settings] { juce::MessageManager::callAsync([safe, settings] { if (safe) { safe->renderQuestion.reset(); safe->runRender(settings, false); } }); }, close);
+            addAndMakeVisible(*renderQuestion);
+            renderQuestion->setBounds(getLocalBounds());
+            renderQuestion->toFront(true);
+            juce::MessageManager::callAsync([safe] { if (safe && safe->renderQuestion && safe->renderQuestion->isShowing()) safe->renderQuestion->grabKeyboardFocus(); });
+            return;
+        }
+    }
+    session.setLastRenderSettings(settings);
+    ProjectSession::RenderOutcome outcome;
+    juce::Result result = juce::Result::ok();
+    {
+        // The render blocks and runs the message loop: the card covers the window and every command but Cancel Render
+        // is suspended.
+        const juce::ScopedValueSetter<bool> busy(rendering, true);
+        renderStatus = std::make_unique<RenderStatusView>(plan, settings.realTime);
+        addAndMakeVisible(*renderStatus);
+        renderStatus->setBounds(getLocalBounds());
+        renderStatus->toFront(true);
+        if (auto* window = getTopLevelComponent()) window->toFront(true);
+        if (renderStatus->isShowing()) renderStatus->grabKeyboardFocus(); // Escape cancels
+        result = session.render(settings, plan, lame, [this](const ProjectSession::RenderProgress& p) {
+            renderStatus->setProgress(p);
+            return !renderStatus->cancelled;
+        }, outcome);
+    }
+    if (result.failed())
+    {
+        renderStatus.reset();
+        const auto finished = static_cast<int>(outcome.files.size());
+        if (result.getErrorMessage() == "Render cancelled.")
+            showStatus("Render cancelled" + (finished > 0 ? juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(finished) + (finished == 1 ? " file finished." : " files finished.") : juce::String(".")));
+        else showResult(result);
+        focusEditor();
+        return;
+    }
+    if (settings.importTracks && settings.range != renderExport::RangeKind::markers && !outcome.files.empty())
+    {
+        juce::Array<juce::File> rendered;
+        for (const auto& f : outcome.files) rendered.add(f.file);
+        if (const auto imported = session.importAudio(rendered, {}, session.beatAtSeconds(outcome.files.front().start)); imported.failed())
+            outcome.warnings.add(imported.getErrorMessage());
+    }
+    juce::String format = renderExport::formatName(settings.format) + " "
+                          + (settings.format == renderExport::Format::mp3 ? juce::String(settings.mp3Kbps) + " kb/s"
+                             : settings.bitDepth == 32 ? juce::String("32-bit float") : juce::String(settings.bitDepth) + "-bit")
+                          + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String((settings.sampleRate > 0 ? settings.sampleRate : session.engineSampleRate()) / 1000.0, 1) + " kHz";
+    if (settings.normalise == renderExport::Normalise::peak) format << juce::String::fromUTF8(" \xc2\xb7 ") << juce::String(settings.peakTarget, 1).replace("-", juce::String::fromUTF8("\xe2\x88\x92")) << (settings.truePeak ? " dBTP" : " dBFS");
+    if (settings.normalise == renderExport::Normalise::lufs) format << juce::String::fromUTF8(" \xc2\xb7 ") << juce::String(settings.lufsTarget, 1).replace("-", juce::String::fromUTF8("\xe2\x88\x92")) << " LUFS";
+    if (settings.normalise != renderExport::Normalise::off) format << (settings.commonGain ? ", one gain" : ", per file");
+    const auto first = outcome.files.empty() ? juce::File() : outcome.files.front().file;
+    if (settings.reveal && first.exists()) first.revealToUser();
+    renderStatus->showSummary(outcome, format, [first] { if (first.exists()) first.revealToUser(); },
+                              [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->renderStatus.reset(); safe->focusEditor(); } }); });
+    showStatus("Rendered " + juce::String(static_cast<int>(outcome.files.size())) + (outcome.files.size() == 1 ? " file." : " files."));
+    refresh();
+}
+// D81 freeze. The freeze blocks and runs the message loop behind the render card, as a render does.
+std::vector<juce::ValueTree> MainComponent::freezeTargets(const juce::ValueTree& clicked) const
+{
+    const auto& selection = session.selectedTrackIdentities();
+    if (clicked.isValid() && std::find(selection.begin(), selection.end(), clicked) == selection.end()) return { clicked };
+    if (!selection.empty()) return selection;
+    const auto active = clicked.isValid() ? clicked : session.selectedTrackIdentity();
+    return active.isValid() ? std::vector<juce::ValueTree> { active } : std::vector<juce::ValueTree> {};
+}
+void MainComponent::freezeTracks(const std::vector<juce::ValueTree>& tracks)
+{
+    if (rendering || freezeNotice) return;
+    std::vector<juce::ValueTree> able;
+    juce::StringArray names;
+    juce::String refusal;
+    for (const auto& track : tracks)
+    {
+        const auto reason = session.freezeRefusal(track);
+        if (reason.isEmpty()) { able.push_back(track); names.add(session.trackName(track)); }
+        else if (refusal.isEmpty()) refusal = reason;
+    }
+    if (able.empty()) { showStatus(refusal.isNotEmpty() ? refusal : juce::String("Select a track to freeze."), true); return; }
+    int frozen = 0;
+    juce::Result result = juce::Result::ok();
+    {
+        const juce::ScopedValueSetter<bool> busy(rendering, true);
+        renderStatus = std::make_unique<RenderStatusView>(names, "FREEZE " + juce::String::fromUTF8("\xc2\xb7") + " RENDERING", "Freezing",
+                                                          "Cancel keeps the tracks already frozen; the current one stays live.");
+        addAndMakeVisible(*renderStatus);
+        renderStatus->setBounds(getLocalBounds());
+        renderStatus->toFront(true);
+        if (renderStatus->isShowing()) renderStatus->grabKeyboardFocus(); // Escape cancels
+        result = session.freezeTracks(able, [this](const ProjectSession::FreezeProgress& p)
+        {
+            ProjectSession::RenderProgress shown;
+            shown.file = p.track; shown.files = p.tracks; shown.fileProgress = p.trackProgress; shown.total = p.total; shown.name = p.name; shown.preparing = p.preparing;
+            renderStatus->setProgress(shown);
+            return !renderStatus->cancelled;
+        }, &frozen);
+    }
+    renderStatus.reset();
+    const auto count = juce::String(frozen) + (frozen == 1 ? " track frozen." : " tracks frozen.");
+    if (result.wasOk()) showStatus(count);
+    else if (result.getErrorMessage() == "Freeze cancelled.") showStatus("Freeze cancelled" + juce::String::fromUTF8(" \xc2\xb7 ") + count);
+    else showResult(result);
+    refresh();
+    focusEditor();
+}
+void MainComponent::unfreezeTracks(const std::vector<juce::ValueTree>& tracks)
+{
+    if (rendering) return;
+    std::vector<juce::ValueTree> frozen;
+    for (const auto& track : tracks) if (session.trackFrozen(track)) frozen.push_back(track);
+    const auto result = session.unfreezeTracks(frozen);
+    if (result.failed()) showResult(result);
+    else showStatus(juce::String(static_cast<int>(frozen.size())) + (frozen.size() == 1 ? " track unfrozen." : " tracks unfrozen."));
+    refresh();
+}
+MainComponent::DisableTargets MainComponent::disableTargets() const
+{
+    const auto folder = session.selectedFolder();
+    if (folder.isNotEmpty())
+    {
+        // A selected folder row: no track selected, or only the folder's own bus.
+        const auto& selection = session.selectedTrackIdentities();
+        const auto bus = session.folder(folder).bus;
+        if (selection.empty() || (selection.size() == 1 && bus.isValid() && selection.front() == bus)) return { {}, { folder } };
+    }
+    return { freezeTargets(), {} };
+}
+bool MainComponent::canSetDisabled(bool disabled) const
+{
+    if (rendering || session.isRecording()) return false;
+    const auto targets = disableTargets();
+    for (const auto& id : targets.folders)
+        if (session.folderDisabled(id) != disabled && session.folderDisablingParent(id).isEmpty()) return true;
+    for (const auto& track : targets.tracks)
+        if (session.disabledOwn(track) != disabled && session.disableRefusal(track).isEmpty()) return true;
+    return false;
+}
+void MainComponent::setTracksDisabled(std::optional<bool> wanted)
+{
+    if (rendering) return;
+    const auto targets = disableTargets();
+    // The toggle disables while any target can be disabled; when every one is, it enables them.
+    const bool disable = wanted.value_or(canSetDisabled(true));
+    if (const auto result = session.setTracksDisabled(targets.tracks, targets.folders, disable); result.failed())
+        arrangement.showRefusal(juce::Desktop::getMousePosition(), result.getErrorMessage());
+    else showStatus(juce::String(disable ? "Disabled" : "Enabled") + (targets.folders.empty() ? "" : " the folder") + ".");
+    refresh();
+}
+void MainComponent::toggleFreeze(const juce::ValueTree& clicked)
+{
+    const auto targets = freezeTargets(clicked);
+    std::vector<juce::ValueTree> live;
+    bool anyFrozen = false;
+    for (const auto& track : targets)
+    {
+        if (session.trackFrozen(track)) anyFrozen = true;
+        else if (session.freezeRefusal(track).isEmpty()) live.push_back(track);
+    }
+    // Live tracks among them freeze; when every one that can be frozen already is, they unfreeze.
+    if (!live.empty()) freezeTracks(live);
+    else if (anyFrozen) unfreezeTracks(targets);
+    else freezeTracks(targets); // says why not
+}
+ProjectSession::BounceSource MainComponent::bounceSource() const
+{
+    // From a track's menu the tracks are meant, whatever part is selected.
+    if (commandContext() != CommandContext::tracks)
+        if (auto parts = session.selectedArrangementParts(); !parts.empty()) return { std::move(parts), {} };
+    return { {}, freezeTargets() };
+}
+bool MainComponent::bounceHasSource() const
+{
+    const auto source = bounceSource();
+    if (!source.parts.empty()) return true;
+    for (const auto& track : source.tracks) if (session.canHoldParts(track) && session.trackHasParts(track)) return true;
+    return false;
+}
+BounceDialog* MainComponent::bounceDialogContent() const
+{
+    return bounceWindow ? dynamic_cast<BounceDialog*>(bounceWindow->getContentComponent()) : nullptr;
+}
+void MainComponent::openBounceDialog()
+{
+    if (rendering) return;
+    if (bounceWindow) { bounceWindow->toFront(true); return; }
+    const auto source = bounceSource();
+    // Nothing that any choice could bounce: say why, with no dialog.
+    ProjectSession::BounceSettings widest;
+    widest.signal = ProjectSession::BounceSignal::instrument;
+    if (const auto plan = session.bouncePlan(widest, source); plan.targets.empty()) { arrangement.showRefusal(juce::Desktop::getMousePosition(), plan.refusal); return; }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->bounceWindow.reset(); safe->focusEditor(); } }); };
+    auto dialog = std::make_unique<BounceDialog>(session.lastBounceSettings().value_or(ProjectSession::BounceSettings()),
+                                                 [safe, source](const ProjectSession::BounceSettings& settings)
+                                                 { return safe ? safe->session.bouncePlan(settings, source) : ProjectSession::BouncePlan(); });
+    dialog->setSize(BounceDialog::width, dialog->preferredHeight());
+    dialog->onCancel = close;
+    dialog->onBounce = [safe, close, source](const ProjectSession::BounceSettings& settings) {
+        close();
+        juce::MessageManager::callAsync([safe, settings, source] { if (safe) safe->runBounce(settings, source); });
+    };
+    dialog->onHeightChanged = [safe] {
+        if (auto* content = safe ? safe->bounceDialogContent() : nullptr) safe->bounceWindow->setContentComponentSize(BounceDialog::width, content->preferredHeight());
+    };
+    bounceWindow = std::make_unique<RenderWindow>("Bounce in Place", close);
+    bounceWindow->setContentOwned(dialog.release(), true);
+    bounceWindow->centreAroundComponent(this, bounceWindow->getWidth(), bounceWindow->getHeight());
+    bounceWindow->setVisible(true);
+    bounceWindow->toFront(true);
+}
+void MainComponent::bounceAgain()
+{
+    if (const auto last = session.lastBounceSettings()) runBounce(*last, bounceSource());
+}
+void MainComponent::runBounce(const ProjectSession::BounceSettings& settings, const ProjectSession::BounceSource& source)
+{
+    if (rendering) return;
+    const auto plan = session.bouncePlan(settings, source);
+    if (plan.targets.empty()) { arrangement.showRefusal(juce::Desktop::getMousePosition(), plan.refusal); return; }
+    juce::StringArray names;
+    for (const auto& target : plan.targets) names.add(target.trackName + juce::String::fromUTF8(" \xc2\xb7 ") + target.name);
+    int parts = 0, tracks = 0;
+    juce::Result result = juce::Result::ok();
+    {
+        const juce::ScopedValueSetter<bool> busy(rendering, true);
+        renderStatus = std::make_unique<RenderStatusView>(names, "BOUNCE " + juce::String::fromUTF8("\xc2\xb7") + " RENDERING", "Bouncing",
+                                                          "Cancel leaves the project as it was; no file is kept.");
+        addAndMakeVisible(*renderStatus);
+        renderStatus->setBounds(getLocalBounds());
+        renderStatus->toFront(true);
+        if (renderStatus->isShowing()) renderStatus->grabKeyboardFocus(); // Escape cancels
+        result = session.bounceInPlace(settings, source, [this](const ProjectSession::BounceProgress& p)
+        {
+            ProjectSession::RenderProgress shown;
+            shown.file = p.part; shown.files = p.parts; shown.fileProgress = p.partProgress; shown.total = p.total; shown.name = p.name; shown.preparing = p.preparing;
+            renderStatus->setProgress(shown);
+            return !renderStatus->cancelled;
+        }, &parts, &tracks);
+    }
+    renderStatus.reset();
+    if (result.wasOk())
+        showStatus("Bounced " + juce::String(parts) + (parts == 1 ? " part" : " parts")
+                   + (settings.newTrack ? " to " + juce::String(tracks) + (tracks == 1 ? " new track." : " new tracks.") : juce::String(" in place.")));
+    else if (result.getErrorMessage() == "Bounce cancelled.") showStatus("Bounce cancelled.");
+    else showResult(result);
+    refresh();
+    focusEditor();
+}
+void MainComponent::pollFreezes()
+{
+    if (rendering || freezeNotice || quarantineNotice || missingAudioNotice || loadingView != nullptr
+        || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->freezeNotice.reset(); safe->focusEditor(); } }); };
+    const auto show = [this, safe](std::unique_ptr<style::NoticeBox> box)
+    {
+        freezeNotice = std::move(box);
+        addAndMakeVisible(*freezeNotice);
+        freezeNotice->setBounds(getLocalBounds());
+        freezeNotice->toFront(true);
+        juce::MessageManager::callAsync([safe] { if (safe && safe->freezeNotice && safe->freezeNotice->isShowing()) safe->freezeNotice->grabKeyboardFocus(); });
+    };
+    if (const auto missing = session.takeMissingFreezes(); !missing.empty())
+    {
+        style::NoticeContent content;
+        const auto count = static_cast<int>(missing.size());
+        content.title = "Frozen audio missing";
+        content.heading = juce::String(count) + (count == 1 ? " frozen track was unfrozen" : " frozen tracks were unfrozen");
+        content.body = juce::String(count == 1 ? "Its" : "Their") + " frozen audio could not be found, so " + (count == 1 ? "its" : "their")
+                       + " plugins were loaded again.\nNothing in the track changed; freeze it again when you want.";
+        content.captions = { "Track", "File", "Last location" };
+        for (const auto& entry : missing) content.rows.push_back({ entry.track, entry.file, "Frozen/ in this project" });
+        content.primary = juce::String::fromUTF8("OK \xe2\x86\xa9");
+        show(std::make_unique<style::NoticeBox>(std::move(content), nullptr, close, close));
+        showStatus(content.heading + ".", true);
+        refresh();
+        return;
+    }
+    const auto stale = session.takeNewlyStaleFreezes();
+    if (stale.empty()) return;
+    juce::StringArray names;
+    for (const auto& track : stale) names.add(session.trackName(track));
+    const auto one = stale.size() == 1;
+    style::NoticeContent content;
+    content.question = true;
+    content.heading = one ? names[0] + " no longer matches the project" : juce::String(static_cast<int>(stale.size())) + " frozen tracks no longer match the project";
+    content.body = session.freezeStaleCause(stale) + (one ? " Its" : " Their") + " frozen audio plays as it was until " + (one ? "it is" : "they are") + " frozen again."
+                   + (one ? juce::String() : "\n" + names.joinIntoString(", "));
+    content.cancel = "Later";
+    content.secondary = "Unfreeze";
+    content.primary = juce::String::fromUTF8("Refreeze now \xe2\x86\xa9");
+    show(std::make_unique<style::NoticeBox>(std::move(content),
+        [safe, stale] { juce::MessageManager::callAsync([safe, stale] { if (safe) { safe->freezeNotice.reset(); safe->unfreezeTracks(stale); safe->focusEditor(); } }); },
+        [safe, stale] { juce::MessageManager::callAsync([safe, stale] { if (safe) { safe->freezeNotice.reset(); safe->freezeTracks(stale); } }); }, close));
+    refresh();
+}
+// Reverse, Normalise and Strip Silence work on the audio file: an ARA part among the selection is rendered
+// first, after a question (board 4 of the D87 mockup).
+void MainComponent::afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then)
+{
+    std::vector<juce::ValueTree> ara;
+    for (const auto& part : session.selectedArrangementParts()) if (session.isAraPart(part)) ara.push_back(part);
+    if (ara.empty()) { then(); return; }
+    for (const auto& part : ara)
+        if (!session.canRenderAra({ part }))
+        {
+            const auto view = session.audioPart(part);
+            showStatus(session.partName(part) + ": " + (view ? view->araPlugin + " " + view->araProblem : juce::String("its ARA plugin is unavailable"))
+                       + ". Remove ARA from the part first.", true);
+            return;
+        }
+    const auto view = session.audioPart(ara.front());
+    const auto plugin = view ? view->araPlugin : juce::String("the plugin");
+    style::NoticeContent content;
+    content.question = true;
+    content.heading = "Render ARA edits first?";
+    content.body = reason + " Rendering writes " + plugin + "'s edits into a new file in the project, then " + outcome + ".";
+    content.secondary = "Cancel";
+    content.primary = "Render and " + verb + juce::String::fromUTF8(" \xe2\x86\xa9");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe] { juce::MessageManager::callAsync([safe] { if (safe) { safe->araQuestion.reset(); safe->araPanel.setCovered(false); safe->focusEditor(); } }); };
+    const auto render = [safe, ara, then] { if (safe && safe->renderAraParts(ara)) then(); };
+    araPanel.setCovered(true); // the plugin's native view would sit above the question
+    araQuestion = std::make_unique<style::NoticeBox>(content, nullptr, [close, render] { close(); juce::MessageManager::callAsync(render); }, close);
+    addAndMakeVisible(*araQuestion);
+    araQuestion->setBounds(getLocalBounds());
+    araQuestion->toFront(true);
+    // After the command's own focus move: Return and Escape belong to the question while it shows.
+    juce::MessageManager::callAsync([safe] { if (safe && safe->araQuestion && safe->araQuestion->isShowing()) safe->araQuestion->grabKeyboardFocus(); });
+}
+}
