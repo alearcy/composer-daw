@@ -21,3 +21,5 @@ Spec: [D109](../Specs/D109-Dual-Channel-Strip.md).
   59/59 passed; renders at 1440x1200 checked and the library snapshot regenerated.
 - Feedback 3: 156 made the fader far too small, the columns taking about half of the drawer. The columns now
   take two thirds of it, with D25's 208 minimum fader.
+- CI green on alearcy/composer-daw pull request 20. The composer accepted the behaviour in the app on 2026-11-30
+  ("Sì, chiudi D109").

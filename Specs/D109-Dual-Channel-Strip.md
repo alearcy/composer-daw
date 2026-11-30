@@ -1,6 +1,6 @@
 # D109 — Dual channel strip
 
-Status: OPEN — approved 2026-11-30 and implemented; CI and manual acceptance pending.
+Status: done; automated checks and manual acceptance pass. Spec and mockup approved 2026-11-30.
 
 Extends [D25 Track Inspector](D25-Track-Inspector.md), whose strip behaviour stays unchanged unless
 stated here.
