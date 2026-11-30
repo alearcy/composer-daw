@@ -1,6 +1,6 @@
 # D89 — AI assistant and MCP command server
 
-Status: implemented, automated checks pass; manual acceptance open. Spec and mockup approved (interview held in P04).
+Status: done; automated checks and manual acceptance pass. Spec and mockup approved (interview held in P04).
 
 Design: [Claude Design mockup](https://claude.ai/artifact/RsfMqn83EmDLW6Qzy4vFk1), approved — the Assistant
 drawer during a turn, the confirmation dialogs, Settings › Assistant and the drawer states. The UI follows it.
