@@ -192,16 +192,14 @@ struct FitViewChecks
                     && tallerOut->getBottom() + ZoomScrollBars::gap == tallerIn->getY() && tallerIn->getX() == viewport.getRight(),
                 "Fit buttons close the tool row; zoom buttons end the scroll bars");
 
-        fitWidth->triggerClick();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        fitWidth->onClick(); // synchronous: a posted click may miss a fixed wait on a loaded runner
         require(view.fitActive(command::fitArrangementWidth) && fitWidth->getToggleState(), "Fit width lights its button");
         view.zoom(1.25);
         require(!view.fitActive(command::fitArrangementWidth) && !fitWidth->getToggleState(), "A zoom after the fit darkens the button");
 
         session.setViewZoom({});
         view.refresh();
-        zoomIn->triggerClick();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        zoomIn->onClick(); // synchronous: a posted click may miss a fixed wait on a loaded runner
         require(near(session.viewZoom().arrangementPixelsPerBeat, 22.5), "The + at the horizontal bar zooms in");
 
         const auto track = session.trackIdentity(0);
