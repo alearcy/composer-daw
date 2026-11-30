@@ -2,7 +2,7 @@
 name: Startup
 kind: view
 status: app-local
-source: [Source/StartupChooser.h, Source/MainComponent.cpp (StartupLoadingView)]
+source: [Source/StartupChooser.h, Source/MainComponentDocument.cpp (StartupLoadingView)]
 components: [list-row, text-button]
 kit: composer::style::paintStartupBackdrop, paintStartupPanel
 snapshot: snapshots/startup-chooser.png

@@ -2,7 +2,7 @@
 name: Freeze
 kind: view
 status: app-local
-source: [Source/ProjectSessionFreeze.cpp, Source/FreezeNode.h, Source/MainComponent.cpp (freezeTracks, pollFreezes), Source/Arrangement.cpp, Source/ChannelStrip.cpp, Source/Mixer.cpp]
+source: [Source/ProjectSessionFreeze.cpp, Source/FreezeNode.h, Source/MainComponentRender.cpp (freezeTracks, pollFreezes), Source/Arrangement*.cpp, Source/ChannelStrip.cpp, Source/Mixer.cpp]
 components: [freeze-button, notice-box, callout, slot-button, icons]
 snapshot: snapshots/freeze-headers.png
 snapshots: [snapshots/freeze-point-live.png, snapshots/freeze-point-frozen.png, snapshots/freeze-stale-question.png, snapshots/freeze-missing-notice.png]

@@ -3,7 +3,7 @@ name: Chip
 kind: component
 kit: composer::style::LookAndFeel (toggled TextButton), ModChip, TextToggle
 status: kit
-source: [Source/Arrangement.cpp, Source/Mixer.cpp, Source/MainComponent.cpp] (callers)
+source: [Source/Arrangement*.cpp, Source/Mixer.cpp, Source/MainComponent.cpp] (callers)
 tokens: [field, text, accent, secondary, background]
 used-in: [track-header, mixer, fx-rack, arrangement, transport-bar, window]
 snapshot: snapshots/shared-controls.png

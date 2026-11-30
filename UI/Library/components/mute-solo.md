@@ -3,7 +3,7 @@ name: Mute and solo
 kind: component
 kit: composer::style::MuteSoloButton (colours::solo, colours::oxblood)
 status: kit
-source: [Source/Arrangement.cpp, Source/Mixer.cpp] (subclasses for sweep gestures)
+source: [Source/Arrangement*.cpp, Source/Mixer.cpp] (subclasses for sweep gestures)
 tokens: [oxblood, solo, field, text, controlEdge]
 used-in: [track-header, channel-strip, mixer]
 snapshot: snapshots/shared-controls.png

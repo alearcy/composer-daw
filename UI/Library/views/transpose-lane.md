@@ -3,7 +3,7 @@ name: Transpose lane
 kind: view
 kit: paintGlobalHeader, drawIcon (Icon::transpose), makeValueSlider
 status: app-local
-source: [Source/TransposeLane.cpp, Source/TransposeLane.h, Source/PianoRoll.cpp]
+source: [Source/TransposeLane.cpp, Source/TransposeLane.h, Source/PianoRoll*]
 components: [callout, fader, menus, icons, track-state-button]
 views: [arrangement, chord-lane, piano-roll, track-header, channel-strip]
 snapshot: snapshots/transpose-lane.png

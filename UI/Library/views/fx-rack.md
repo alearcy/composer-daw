@@ -2,7 +2,7 @@
 name: FX rack
 kind: view
 status: app-local
-source: [Source/RackEditor.cpp, Source/RackEditor.h, Source/PinnedMacros.h]
+source: [Source/RackEditor*, Source/RackEditor.h, Source/PinnedMacros.h]
 components: [power-button, knob, knob-cell, fader, segmented-control, menu-button, text-field, chip, detach-button, list-row, callout, range-overlay, checkbox, colour-picker]
 snapshot: snapshots/fx-rack.png
 ---

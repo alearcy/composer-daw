@@ -3,7 +3,7 @@ name: Text field
 kind: component
 kit: LookAndFeel (TextEditor colours); app AmountField, inline rename editors
 status: mixed
-source: [Source/RackEditor.cpp (AmountField), Source/Arrangement.cpp, Source/PianoRoll.cpp, Source/MarkerList.cpp]
+source: [Source/RackEditorDisplays.h (AmountField), Source/Arrangement*.cpp, Source/PianoRoll*, Source/MarkerList.cpp]
 tokens: [field, text, accent, controlEdge]
 used-in: [track-header, track-lanes, fx-rack, settings, transport-bar, channel-strip, command-palette]
 snapshot: snapshots/kit-gallery.png

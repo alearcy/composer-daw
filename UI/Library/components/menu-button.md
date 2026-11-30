@@ -3,7 +3,7 @@ name: Menu button
 kind: component
 kit: composer::style::LookAndFeel::drawComboBox (ComboBox); app ShapeMenuButton and slot-style TextButtons
 status: mixed
-source: [Source/AutomationControls.h, Source/RackEditor.cpp, Source/ChannelStrip.cpp]
+source: [Source/AutomationControls.h, Source/RackEditor*, Source/ChannelStrip.cpp]
 tokens: [field, text, secondary, controlEdge]
 used-in: [tool-row, channel-strip, fx-rack, plugin-window, settings]
 snapshot: snapshots/kit-gallery.png

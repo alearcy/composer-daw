@@ -1,0 +1,608 @@
+#include "ArrangementTimeline.h"
+
+
+namespace composer
+{
+void Arrangement::Timeline::paintTimeline(juce::Graphics& g, juce::Rectangle<int> area)
+{
+    // D61.3 review: the project grid draws here as in the piano roll (`grid` lines, bars in `barLine`), so a
+    // snap change shows; a grid finer than 8 px (twice the roll's limit: rows of parts, not notes) is left undrawn
+    // but still snaps.
+    const auto fromBeat = std::max(0.0, beatOfX(area.getX()));
+    const auto toBeat = beatOfX(area.getRight()) + 1.0;
+    if (const auto step = owner.session.gridStep(fromBeat, scale); step <= 0 || step * scale >= 8)
+    {
+        g.setColour(palette::grid);
+        for (const auto beat : owner.session.gridLines(fromBeat, toBeat, scale))
+            g.drawVerticalLine(xPixel(beat), static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
+    }
+    // D43: bar lines follow the document's meter map; the ruler band itself is painted by the
+    // sticky tempo lane through paintRuler.
+    const auto bars = meter::thinned(owner.session.barsInRange(fromBeat - 1.0, toBeat), scale, 8);
+    for (const auto& bar : bars)
+    {
+        const int x = xPixel(bar.start);
+        g.setColour(palette::barLine);
+        g.drawVerticalLine(x, static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
+    }
+    paintAutomationLanes(g, area);
+    paintTakeLanes(g, area);
+    const auto selection = owner.session.selectedArrangementParts();
+    const auto contains = [](const std::vector<juce::ValueTree>& list, const juce::ValueTree& id)
+    { return std::find(list.begin(), list.end(), id) != list.end(); };
+    // UI09: parts displaced by a move drag lift: they paint last, over one shared shadow.
+    const bool lifting = dragging && (previewStart != moving.start || previewTrack != moving.track);
+    auto parts = partsNow();
+    // D106: a muted part paints first, under the parts that cover it.
+    std::stable_partition(parts.begin(), parts.end(), [](const auto& part) { return part.muted; });
+    const bool anyMuted = !parts.empty() && parts.front().muted;
+    const auto mutedBelow = [&](const PartInfo& over)
+    {
+        if (!anyMuted || over.muted) return 0;
+        return static_cast<int>(std::count_if(parts.begin(), parts.end(), [&](const auto& under)
+        { return under.muted && under.track == over.track && under.start >= over.start - 1.0e-6
+              && under.start + under.length <= over.start + over.length + 1.0e-6; }));
+    };
+    const auto isMoving = [&](const auto& part)
+    { return dragging && (part.identity == moving.identity || (groupDrag && contains(selection, part.identity))); };
+    const auto firstLifted = std::stable_partition(parts.begin(), parts.end(),
+                                                   [&](const auto& part) { return !(lifting && isMoving(part)); });
+    struct Painted { PartInfo part; juce::Rectangle<float> rect; juce::Colour colour; };
+    std::vector<Painted> audioPainted; // D70: their overlaps paint over every part
+    const auto shown = area.toFloat();
+    for (auto it = parts.begin(); it != parts.end(); ++it)
+    {
+        // A part outside the repaint that no gesture moves or reshapes is skipped before it is copied.
+        if (it != firstLifted && !isMoving(*it) && !bounds(*it).intersects(shown) && !stretching(it->identity)
+            && it->identity != resizingPart && it->identity != trimmingPart)
+            continue;
+        auto part = *it;
+        const bool selected = contains(selection, part.identity) || contains(marqueeHits, part.identity);
+        // D46: a group drag previews every selected part by the dragged part's offset.
+        if (isMoving(part))
+        {
+            part.start += previewStart - moving.start;
+            part.track += previewTrack - moving.track;
+        }
+        if (it == firstLifted)
+        {
+            juce::Path lifted;
+            for (auto l = firstLifted; l != parts.end(); ++l)
+            {
+                auto shifted = *l;
+                shifted.start += previewStart - moving.start;
+                shifted.track += previewTrack - moving.track;
+                lifted.addRoundedRectangle(bounds(shifted), 2.0f);
+            }
+            style::paintLiftShadow(g, lifted);
+        }
+        if (resizingPart.isValid() && part.identity == resizingPart) part.length = partResizePreview;
+        // D71: a stretched part's notes are drawn from its unstretched length into its stretched bounds.
+        const auto unstretchedLength = part.length;
+        const bool stretched = stretching(part.identity);
+        part = stretchedPart(part);
+        if (!bounds(part).intersects(area.toFloat()) && !(trimmingPart.isValid() && part.identity == trimmingPart)) continue;
+        // Parts inherit their track's colour, including parts created, recorded, imported,
+        // duplicated, pasted or moved onto the track; the default is the palette's first colour.
+        // D81: a frozen track's parts are attenuated towards the canvas: locked, their audio is the frozen file.
+        // D83: a disabled track's parts are attenuated the same way, and stay editable.
+        const auto colour = owner.session.partFrozen(part.identity) || owner.session.trackDisabled(owner.session.trackIdentity(part.track))
+                                ? trackColourAt(part.track).interpolatedWith(palette::canvas, 0.58f) : trackColourAt(part.track);
+        if (trimmingPart.isValid() && part.identity == trimmingPart)
+        {
+            // D05: the left trim's preview; the audio being cut away shows at 22 % on the canvas.
+            const auto end = part.start + part.length;
+            if (trimPreview > part.start) paintTrimmedAway(g, part, colour);
+            part.start = trimPreview;
+            part.length = end - trimPreview;
+        }
+        const auto rect = bounds(part);
+        // Selection keeps the track colour and adds an outline; the hue is never replaced.
+        g.setColour(part.missing ? colour.withAlpha(0.20f) : part.muted ? colour.withAlpha(0.22f) : colour);
+        g.fillRoundedRectangle(rect, 2);
+        if (part.muted && !part.missing)
+        {
+            // D106: a muted part keeps a dashed outline in its track colour.
+            juce::Path outline, dashed;
+            outline.addRoundedRectangle(rect.reduced(0.5f), 2.0f);
+            const float dashes[] { 3.0f, 3.0f };
+            juce::PathStrokeType(1.0f).createDashedStroke(dashed, outline, dashes, 2);
+            g.setColour(colour);
+            g.fillPath(dashed);
+        }
+        g.setColour(part.missing ? colour : part.muted ? palette::text : foregroundOn(colour));
+        if (selected || part.missing) g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+        if (stretchHover && stretchHover->part == part.identity)
+        {
+            // D71: the edge band Control would stretch lifts.
+            g.setColour(foregroundOn(colour).withAlpha(0.18f));
+            g.fillRect(stretchHover->fromLeft ? rect.withWidth(6.0f) : rect.withLeft(rect.getRight() - 6.0f));
+            g.setColour(part.missing ? colour : foregroundOn(colour));
+        }
+        if (isEraseTarget(part.identity))
+        {
+            // Erase strokes show what will disappear before one undoable commit.
+            g.setColour(palette::background.withAlpha(0.6f));
+            g.fillRoundedRectangle(rect, 2);
+            g.setColour(palette::danger);
+            g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+            continue;
+        }
+        if (part.audio)
+        {
+            paintAudioPart(g, part, rect, colour);
+            if (stretched) paintStretchOrigin(g, *it, rect, foregroundOn(colour));
+            if (const auto below = mutedBelow(part); below > 0) paintMutedBelow(g, rect, below, palette::text);
+            audioPainted.push_back({ part, rect, colour });
+            continue;
+        }
+        g.setFont(11.0f);
+        if (part.muted)
+        {
+            paintMutedCaption(g, part.name, juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2, std::max(0.0f, rect.getWidth() - 14), 13));
+            g.setColour(palette::text.withAlpha(0.4f));
+        }
+        else g.drawText(part.name, juce::Rectangle<float>(rect.getX() + 7, rect.getY() + 2,
+                        std::max(0.0f, rect.getWidth() - 14), 13).toNearestInt(), juce::Justification::centredLeft);
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(rect.toNearestInt());
+        const bool slipped = slipping(part.identity); // D104: the notes as the slip moves them
+        if (inlinePart(part) && !stretched && !slipped) { paintInline(g, part, colour); continue; }
+        const auto previewArea = previewBounds(rect);
+        for (const auto& mark : notePreview(slippedNotes(part.identity), stretched ? unstretchedLength : part.length, previewArea))
+            g.fillRect(mark);
+        if (slipped) continue;
+        if (!stretched) paintCompMarks(g, part.identity, it->start, rect, foregroundOn(colour));
+        else paintStretchOrigin(g, *it, rect, foregroundOn(colour));
+    }
+    for (const auto& painted : audioPainted) paintOverlap(g, painted.part, painted.rect, painted.colour);
+    paintFolderThumbnails(g, parts, area);
+    if (const auto recording = owner.session.recordingPreview())
+    {
+        const auto rect = bounds(recording->part);
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(rect.toNearestInt());
+        g.setColour(palette::selection.withAlpha(0.35f));
+        g.fillRoundedRectangle(rect, 2);
+        g.setColour(palette::danger);
+        g.drawRoundedRectangle(rect.reduced(0.5f), 2, 1);
+        const auto previewArea = previewBounds(rect);
+        for (const auto& mark : notePreview(recording->notes, recording->part.length, previewArea)) g.fillRect(mark);
+        g.setFont(11.0f);
+        g.drawText("Recording", rect.reduced(5, 0).removeFromTop(16).toNearestInt(), juce::Justification::centredLeft);
+    }
+    for (const auto& recording : owner.session.audioRecordingPreviews()) paintAudioRecording(g, recording);
+    {
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(static_cast<int>(labelWidth), 0, std::max(0, getWidth() - static_cast<int>(labelWidth)), getHeight());
+        paintPendingParts(g);
+        paintCuts(g);
+        paintGlue(g);
+        // D45: every marker crosses the track rows, over the parts; a range also marks its end.
+        // The lanes' live preview is drawn, so a line follows the marker while it is dragged.
+        paintMarkerLines(g, static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
+    }
+    if (marqueeArmed && !marqueeRect.isEmpty()) style::paintRangeOverlay(g, marqueeRect, true);
+    const int left = owner.viewport.getViewPositionX();
+    {
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), getHeight());
+        drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), 0, static_cast<float>(getHeight()), palette::accent);
+    }
+}
+
+void Arrangement::Timeline::paintContent(juce::Graphics& g)
+{
+    g.fillAll(palette::canvas);
+    const auto area = g.getClipBounds();
+    const auto tracks = owner.session.trackNames();
+    if (tracks.isEmpty())
+    {
+        g.setColour(palette::text);
+        g.setFont(16.0f);
+        g.drawFittedText("No tracks yet\nDouble-click the empty track column, add a track from the command search, or import MIDI.",
+                         getLocalBounds().reduced(24), juce::Justification::centred, 2);
+        return;
+    }
+    g.setFont(13.0f);
+    // Inside the sticky block only pinned rows draw their seams: scrolled rows pass beneath it.
+    for (int i = 0; i < (paintingTopBlock ? topEnd : static_cast<int>(rows.size())); ++i)
+    {
+        const auto& background = rows[static_cast<size_t>(i)];
+        // D59.2: a macro lane is a recessed band (its macros' automation has lanes of its own).
+        if (background.macroLane())
+        {
+            g.setColour(palette::canvas.withAlpha(0.6f));
+            g.fillRect(0, top(i), getWidth(), height(i));
+        }
+        // D61: an automation lane is recessed under its track and opens with its resize gutter;
+        // the "+ Lane" gap is the arrangement background. Neither draws a row rule.
+        if (background.automationLane())
+        {
+            g.setColour(style::colours::automationLane);
+            g.fillRect(0, top(i), getWidth(), height(i));
+            g.setColour(palette::surface);
+            g.fillRect(0, top(i), getWidth(), automationLane::gutter);
+            continue;
+        }
+        if (background.addLane)
+        {
+            g.setColour(palette::background);
+            g.fillRect(0, top(i), getWidth(), height(i));
+            continue;
+        }
+        if (background.takeLane())
+        {
+            g.setColour(style::colours::automationLane);
+            g.fillRect(0, top(i), getWidth(), height(i));
+            g.setColour(palette::surface);
+            g.fillRect(0, top(i), getWidth(), automationLane::gutter);
+            continue;
+        }
+        g.setColour(palette::divider);
+        g.drawHorizontalLine(top(i) + height(i), 0, static_cast<float>(getWidth()));
+    }
+    const int left = owner.viewport.getViewPositionX();
+    // The fixed column covers the timeline behind it: a clip inside the column (a header meter, a button)
+    // paints no grid and no part.
+    if (area.getX() < left || area.getRight() > left + labelWidth) paintTimeline(g, area);
+    // Paint after musical content so scrolling parts and the playhead stay behind the fixed column.
+    g.setColour(palette::surface);
+    g.fillRect(left, 0, labelWidth, getHeight());
+    g.setFont(13.0f);
+    for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+    {
+        if (paintingTopBlock && r >= topEnd) break;
+        const auto& row = rows[static_cast<size_t>(r)];
+        const int y = top(r), rowHeight = height(r);
+        if (y > area.getBottom() + 4 || y + rowHeight < area.getY() - 4) continue; // rows outside the clip
+        const int indent = row.depth * indentStep;
+        // Children step right as a whole; the gutter left of them carries the folder rails.
+        const int x0 = left + indent, width0 = labelWidth - indent;
+        if (row.isFolder)
+        {
+            const auto info = folderOf(row.folderID);
+            // D101: a search shows every enclosing folder open, whatever its saved state.
+            const bool collapsed = filter.isEmpty() && owner.session.folderCollapsed(row.folderID);
+            const bool selectedRow = owner.session.selectedFolder() == row.folderID
+                || (row.track >= 0 && std::find(owner.session.selectedTrackIdentities().begin(),
+                       owner.session.selectedTrackIdentities().end(),
+                       owner.session.trackIdentity(row.track)) != owner.session.selectedTrackIdentities().end());
+            // Selection keeps the surface: a field fill would swallow the row's field controls.
+            g.setColour(palette::surface);
+            g.fillRect(x0, y, width0, rowHeight);
+            if (info.colour.getAlpha() > 0)
+            {
+                g.setColour(info.colour);
+                g.fillRect(x0, y, 4, rowHeight);
+            }
+            else
+            {
+                g.setColour(palette::accent);
+                g.fillRect(x0, y, 3, rowHeight);
+            }
+            if (selectedRow) style::paintSelectionEdge(g, { x0, y, width0, rowHeight });
+            // Disclosure triangle: collapsed folders hide every member row.
+            juce::Path triangle;
+            // Name line on top, like a track header; the subtitle sits under it, never over it.
+            const int nameLine = std::min(rowHeight, 22);
+            const float cx = static_cast<float>(left + 10 + indent), cy = y + nameLine * 0.5f;
+            if (collapsed) { triangle.addTriangle(cx - 3, cy - 4, cx + 4, cy, cx - 3, cy + 4); }
+            else { triangle.addTriangle(cx - 4, cy - 3, cx + 4, cy - 3, cx, cy + 4); }
+            // D83: a disabled folder's disclosure and name are drawn `disabled`.
+            const bool folderOff = owner.session.folderDisabled(row.folderID) || owner.session.folderDisablingParent(row.folderID).isNotEmpty();
+            g.setColour(folderOff ? palette::disabled : palette::text);
+            g.fillPath(triangle);
+            g.setFont(13.0f);
+            g.drawText(info.name, left + 20 + indent, y, std::max(20, std::min(labelWidth - 50 - indent, headerLayout(labelWidth - indent, rowHeight, style::HeaderRowKind::folder).nameRight - 20)),
+                       nameLine, juce::Justification::centredLeft);
+            if (row.track < 0 && rowHeight >= 34)
+            {
+                g.setFont(10.0f);
+                g.setColour(palette::secondary);
+                g.drawText("visual folder", left + 20 + indent, y + 19,
+                           std::max(20, labelWidth - 30 - indent), 12, juce::Justification::centredLeft);
+                g.setFont(13.0f);
+            }
+            g.setColour(palette::divider);
+            g.drawHorizontalLine(y + rowHeight, static_cast<float>(left), static_cast<float>(left + labelWidth));
+            continue;
+        }
+        if (row.automationLane() || row.addLane)
+        {
+            // D61: the lane header is its own component; the gap keeps the arrangement background.
+            if (row.addLane)
+            {
+                g.setColour(palette::background);
+                g.fillRect(x0, y, width0, rowHeight);
+                continue;
+            }
+            // The lane's 4 px gutter separates it from the row above across the header as well.
+            g.setColour(palette::surface);
+            g.fillRect(left, y, labelWidth, automationLane::gutter);
+            g.setColour(style::colours::automationHeader);
+            g.fillRect(x0, y + automationLane::gutter, width0, rowHeight - automationLane::gutter);
+            continue;
+        }
+        if (row.takeLane())
+        {
+            // D66: the gutter crosses the header; the header component paints the rest, one step in.
+            g.setColour(palette::surface);
+            g.fillRect(left, y, labelWidth, automationLane::gutter);
+            g.fillRect(x0, y + automationLane::gutter, width0, rowHeight - automationLane::gutter);
+            continue;
+        }
+        if (row.laneOf >= 0)
+        {
+            // D59.2: the macro lane's header: a recessed band with its caption; the grid paints the cells.
+            g.setColour(palette::canvas);
+            g.fillRect(x0, y, width0, rowHeight);
+            g.setColour(trackColourAt(row.laneOf));
+            g.fillRect(x0, y, 3, rowHeight);
+            g.setColour(palette::secondary);
+            g.setFont(style::font(9.0f).boldened());
+            g.drawText("MACROS", x0 + 8, y + 3, width0 - 16, laneCaption - 4, juce::Justification::centredLeft, false);
+            g.setFont(13.0f);
+            g.setColour(palette::divider);
+            g.drawHorizontalLine(y + rowHeight, static_cast<float>(left), static_cast<float>(left + labelWidth));
+            continue;
+        }
+        const int track = row.track;
+        const auto identity = trackAt(track);
+        const auto& selected = owner.session.selectedTrackIdentities();
+        const bool rowSelected = std::find(selected.begin(), selected.end(), identity) != selected.end();
+        // A custom track colour adds only the 4px strip; the header surface stays neutral.
+        if (owner.session.trackHasColour(identity))
+        {
+            g.setColour(trackColourAt(track));
+            g.fillRect(x0, y, 4, rowHeight);
+        }
+        if (rowSelected) style::paintSelectionEdge(g, { x0, y, width0, rowHeight });
+        int nameX = x0 + 6;
+        const auto role = owner.session.role(identity);
+        auto nameWidth = headerNameWidth(width0 - keybedWidthFor(row.track), rowHeight, role, row.isFolder);
+        if (const auto badge = trackRole::label(role); badge.isNotEmpty())
+        {
+            // The master badge carries a longer word, so its chip grows instead of clipping.
+            const int chipWidth = badge == "MASTER" ? 46 : 26;
+            const juce::Rectangle<int> chip(nameX, y + (rowHeight >= 70 ? 3 : std::max(2, (rowHeight - 13) / 2)),
+                                            chipWidth, 13);
+            const auto chipColour = roleColour(role);
+            g.setColour(chipColour);
+            g.fillRoundedRectangle(chip.toFloat(), 3);
+            g.setColour(foregroundOn(chipColour));
+            g.setFont(9.0f);
+            g.drawText(badge, chip, juce::Justification::centred);
+            g.setFont(13.0f);
+            nameX = chip.getRight() + 4;
+            nameWidth = std::max(20, nameWidth - (chipWidth + 4));
+        }
+        // D66: a track whose record mode differs from Global says so at the end of its name line.
+        if (const auto own = owner.session.trackRecordMode(identity); own && rowHeight >= 70 && trackRole::acceptsClips(role))
+        {
+            const auto word = takes::name(*own);
+            g.setFont(10.0f);
+            const int wordWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), word)) + 2;
+            const int capWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), "REC")) + 5;
+            const int right = nameX + nameWidth;
+            g.setColour(*own == takes::Mode::replace ? palette::danger : *own == takes::Mode::newTake ? palette::accent : palette::secondary);
+            g.drawText(word, right - wordWidth, y, wordWidth, 22, juce::Justification::centredRight, false);
+            g.setColour(palette::secondary);
+            g.drawText("REC", right - wordWidth - capWidth, y, capWidth, 22, juce::Justification::centredLeft, false);
+            nameWidth = std::max(20, nameWidth - wordWidth - capWidth - 6);
+            g.setFont(13.0f);
+        }
+        const int nameLine = rowHeight >= 70 ? 22 : rowHeight;
+        // D100: the kind glyph leads a MIDI or audio track's name, in secondary; 14 px, 12 px when compact.
+        if (role == ProjectSession::TrackRole::hybrid)
+        {
+            const float glyph = rowHeight >= 70 ? 14.0f : 12.0f;
+            style::drawIcon(g, trackKind::isAudio(identity) ? style::Icon::trackAudio : style::Icon::trackMidi,
+                            juce::Rectangle<float>(glyph, glyph).withPosition(static_cast<float>(nameX), y + (nameLine - glyph) * 0.5f),
+                            palette::secondary);
+            nameX += static_cast<int>(glyph) + 6;
+            nameWidth = std::max(20, nameWidth - static_cast<int>(glyph) - 6);
+        }
+        // D101: a D54-hidden track shown by the search: the crossed-out eye, a dimmed name and HIDDEN.
+        const bool hiddenMatch = owner.session.trackHidden(identity);
+        if (hiddenMatch)
+        {
+            style::drawIcon(g, style::Icon::hidden, juce::Rectangle<float>(14.0f, 14.0f)
+                                .withPosition(static_cast<float>(nameX), y + (nameLine - 14) * 0.5f), palette::secondary);
+            nameX += 18;
+            g.setFont(9.0f);
+            const int wordWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), "HIDDEN")) + 2;
+            nameWidth = std::max(20, nameWidth - 18 - wordWidth - 6);
+            g.setColour(palette::secondary);
+            g.drawText("HIDDEN", nameX + nameWidth + 6, y, wordWidth, nameLine, juce::Justification::centredLeft, false);
+            g.setFont(13.0f);
+        }
+        // The MASTER chip already names the master row, so it carries no track name.
+        if (role != ProjectSession::TrackRole::master)
+        {
+            const auto name = owner.session.trackName(identity);
+            const juce::Rectangle<int> nameArea(nameX, y, nameWidth, nameLine);
+            style::paintMatchHighlight(g, g.getCurrentFont(), name, trackFilter::find(name, filter), filter.length(),
+                                       nameArea.toFloat(), juce::Justification::centredLeft);
+            // D83: a disabled track's name is drawn `disabled`.
+            g.setColour(owner.session.trackDisabled(identity) ? palette::disabled : hiddenMatch ? palette::secondary : palette::text);
+            g.drawText(name, nameArea, juce::Justification::centredLeft);
+            // D78 board 1: a track that plays as written while the project is transposed shows the crossed glyph
+            // after its name.
+            if (role == ProjectSession::TrackRole::hybrid && !owner.session.followsTransposition(identity)
+                && transpose::anyNonZero(owner.session.transpositions()))
+            {
+                const auto after = nameX + std::min(nameWidth - 16, juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), name)) + 6);
+                const auto mark = juce::Rectangle<float>(14.0f, 14.0f).withPosition(static_cast<float>(after), y + (nameLine - 14) * 0.5f);
+                style::drawIcon(g, style::Icon::transpose, mark, palette::secondary);
+                g.setColour(palette::danger);
+                g.drawLine(mark.getX() + 1, mark.getBottom() - 1, mark.getRight() - 1, mark.getY() + 1, 1.3f);
+            }
+        }
+        g.setColour(palette::divider);
+        g.drawHorizontalLine(y + rowHeight, static_cast<float>(left), static_cast<float>(left + labelWidth));
+    }
+    // Folder rails: one continuous 3-pixel rail per enclosing folder, at that folder's own indent and
+    // in its colour, so a nested group reads as a bracket without crossing any control.
+    for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+    {
+        const auto& row = rows[static_cast<size_t>(r)];
+        if (row.depth <= 0 || (paintingTopBlock && r >= topEnd)) continue;
+        if (top(r) > area.getBottom() || top(r) + height(r) < area.getY()) continue;
+        auto folder = row.isFolder ? folderOf(row.folderID).parent
+                                   : owner.session.trackFolder(owner.session.trackIdentity(row.owner()));
+        for (int level = row.depth - 1; level >= 0 && folder.isNotEmpty(); --level, folder = folderOf(folder).parent)
+        {
+            const auto colour = folderOf(folder).colour;
+            g.setColour(colour.getAlpha() > 0 ? colour : palette::accent);
+            g.fillRect(left + level * indentStep, top(r), 3, height(r));
+        }
+    }
+    paintInlineKeybeds(g, left);
+    paintDragIndicator(g, left);
+    paintChordDrop(g, left);
+    g.setColour(palette::divider);
+    g.drawVerticalLine(left + labelWidth - 1, 0, static_cast<float>(getHeight()));
+    paintPinnedBlock(g, left);
+}
+
+void Arrangement::Timeline::paintFolderThumbnails(juce::Graphics& g, const std::vector<PartInfo>& parts, juce::Rectangle<int> clip)
+{
+    for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+    {
+        const auto& row = rows[static_cast<size_t>(r)];
+        if (!row.isFolder || (paintingTopBlock && r >= topEnd)) continue;
+        const juce::Rectangle<float> stripe(static_cast<float>(labelWidth), top(r) + 3.0f,
+            static_cast<float>(getWidth() - labelWidth), height(r) - 6.0f);
+        if (!stripe.intersects(clip.toFloat())) continue;
+        const auto members = owner.session.folderTracksDeep(row.folderID);
+        const int count = static_cast<int>(members.size());
+        if (count == 0) continue;
+        const int bands = std::clamp(static_cast<int>(stripe.getHeight() / 3.0f), 1, count);
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(stripe.getSmallestIntegerContainer());
+        for (const auto& part : parts)
+        {
+            const auto member = std::find(members.begin(), members.end(), trackAt(part.track));
+            if (member == members.end()) continue;
+            style::FolderPart thumb { part.start, part.length,
+                static_cast<int>(member - members.begin()) * bands / count, trackColourAt(part.track) };
+            const auto rect = style::folderPartBounds(stripe, thumb, 0, stripe.getWidth() / scale, bands);
+            if (!rect || !rect->intersects(clip.toFloat())) continue;
+            // Segments only: notes stay in the member rows.
+            g.setColour(thumb.colour.withMultipliedAlpha(0.45f));
+            g.fillRect(*rect);
+        }
+    }
+}
+
+void Arrangement::Timeline::paintRuler(juce::Graphics& g)
+{
+    const int left = owner.viewport.getViewPositionX();
+    const int band = rulerHeight();
+    g.setColour(palette::canvas);
+    g.fillRect(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band);
+    g.setColour(palette::surface);
+    g.fillRect(left, 0, labelWidth, band);
+    const auto fromBeat = std::max(0.0, beatOfX(left + labelWidth) - 1.0);
+    const auto toBeat = beatOfX(left + owner.viewport.getMaximumVisibleWidth()) + 1.0;
+    const auto changes = owner.session.timeSignatures();
+    for (const auto& row : timelineRows::layout(owner.session.rulerRows(), rulerBase))
+    {
+        if (row.format != timecode::Format::bars) continue;
+        g.setFont(13.0f);
+        for (const auto& bar : meter::thinned(owner.session.barsInRange(fromBeat, toBeat), scale, 40))
+        {
+            const int x = xPixel(bar.start);
+            if (x < left + labelWidth) continue;
+            g.setColour(palette::grid);
+            g.drawVerticalLine(x, static_cast<float>(row.top), static_cast<float>(row.top + row.height));
+            g.setColour(palette::secondary);
+            const bool startsChange = std::any_of(changes.begin(), changes.end(), [&bar](const meter::Change& change)
+            { return std::abs(change.startBeat - bar.start) < 1.0e-6; });
+            auto label = juce::String(bar.number);
+            if (startsChange) label += "  " + juce::String(bar.numerator) + "/" + juce::String(bar.denominator);
+            g.drawText(label, x + 4, row.top, 90, row.height, juce::Justification::centredLeft);
+        }
+        // D105: when a beat is wide enough, beats, then sixteenths and ticks, label the row between the bars
+        // ("24.3", "24.3.240"), in the position format of the Bars clock; ticks are the finest.
+        const double steps[] { 1.0, 0.5, 0.25, 0.125, 60.0 / 960, 30.0 / 960, 10.0 / 960, 5.0 / 960, 2.0 / 960, 1.0 / 960 };
+        constexpr double minPixels = 92;
+        if (scale < minPixels) continue;
+        double step = steps[0];
+        for (const auto candidate : steps) if (candidate * scale >= minPixels) step = candidate;
+        g.setFont(11.0f);
+        for (auto i = static_cast<std::int64_t>(std::ceil(fromBeat / step - 1.0e-9)); static_cast<double>(i) * step <= toBeat; ++i)
+        {
+            const auto beat = static_cast<double>(i) * step;
+            meter::Bar bar;
+            if (meter::barAt(changes, beat, bar) && std::abs(beat - bar.start) < 1.0e-9) continue; // a bar's own label
+            const auto x = xOfBeatExact(beat);
+            if (x < left + labelWidth || x > left + owner.viewport.getMaximumVisibleWidth()) continue;
+            auto label = owner.session.formatPosition(timecode::Format::bars, beat);
+            if (step >= 0.25 && label.endsWith(".000")) label = label.dropLastCharacters(4);
+            g.setColour(palette::grid);
+            g.drawVerticalLine(juce::roundToInt(x), static_cast<float>(row.top + row.height / 2), static_cast<float>(row.top + row.height));
+            g.setColour(palette::secondary);
+            g.drawText(label, juce::roundToInt(x) + 3, row.top, 90, row.height, juce::Justification::centredLeft);
+        }
+    }
+    // D44: Timecode, Time and Samples stack under the first row with their names in the header column.
+    timelineRows::paintExtraRows(g, owner.session, rulerBase, { left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band },
+                                 fromBeat, toBeat, [this](double beat) { return static_cast<float>(xOfBeatExact(beat)); });
+    timelineRows::paintCaptions(g, owner.session, rulerBase, { left, 0, labelWidth, band });
+    locatorBand::paint(g, owner.session, { left + labelWidth, rowsHeight(), std::max(0, getWidth() - left - labelWidth), locator::bandHeight },
+                       [this](double beat) { return xOfBeat(beat); }, locatorGesture);
+    locatorBand::paintCaptions(g, { left, rowsHeight(), labelWidth, locator::bandHeight });
+    const juce::Graphics::ScopedSaveState saved(g);
+    g.reduceClipRegion(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band);
+    drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), 0, static_cast<float>(band), palette::accent);
+}
+
+void Arrangement::Timeline::paintMarkerLines(juce::Graphics& g, float top, float bottom)
+{
+    for (const auto& m : markers.shown())
+    {
+        if (m.id == 0) continue; // the ghost of a marker being created
+        const auto colour = MarkerLanes::colourOf(owner.session, m);
+        g.setColour(colour.withAlpha(0.85f));
+        g.drawVerticalLine(xPixel(m.start), top, bottom);
+        if (!m.range) continue;
+        g.setColour(colour.withAlpha(0.45f));
+        g.drawVerticalLine(xPixel(m.end), top, bottom);
+    }
+}
+
+void Arrangement::Timeline::paintPinnedBlock(juce::Graphics& g, int left)
+{
+    const int count = static_cast<int>(rows.size());
+    if (pinnedStart >= count) return;
+    const int y = pinnedTop(), band = pinnedHeight();
+    const int laneX = left + labelWidth;
+    const int laneWidth = std::max(0, getWidth() - laneX);
+    // A stronger rule separates the pinned footer from the scrolling music above it.
+    g.setColour(palette::divider);
+    g.drawHorizontalLine(y - 1, 0, static_cast<float>(getWidth()));
+    // The grid, the markers and the playhead stay in the lane: a bar or a playhead scrolled left of it never
+    // crosses the pinned headers.
+    const juce::Graphics::ScopedSaveState saved(g);
+    g.reduceClipRegion(laneX, y, laneWidth, band);
+    g.setColour(palette::canvas);
+    g.fillRect(laneX, y, laneWidth, band);
+    // D43: the footer's bar grid is the same meter map the ruler above it draws.
+    const auto bars = meter::thinned(owner.session.barsInRange(
+        std::max(0.0, beatOfX(owner.viewport.getViewPositionX())) - 1.0,
+        beatOfX(owner.viewport.getViewPositionX() + owner.viewport.getMaximumVisibleWidth()) + 1.0), scale, 8);
+    g.setColour(palette::grid);
+    for (const auto& bar : bars)
+        g.drawVerticalLine(xPixel(bar.start), static_cast<float>(y), static_cast<float>(y + band));
+    for (int r = pinnedStart; r < count; ++r)
+    {
+        g.setColour(palette::divider);
+        g.drawHorizontalLine(top(r + 1), static_cast<float>(laneX), static_cast<float>(getWidth()));
+    }
+    paintMarkerLines(g, static_cast<float>(y), static_cast<float>(y + band));
+    drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), static_cast<float>(y),
+                 static_cast<float>(y + band), palette::accent);
+}
+}
