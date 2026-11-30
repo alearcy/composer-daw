@@ -5,7 +5,7 @@ A line becomes a link once its specification exists in `Specs/`; when the task i
 A spec in `Specs/` that this list does not link is done.
 
 **Process** — development cost and verification; no change to the app's behaviour
-- [D89 — AI assistant and MCP command server](Specs/D89-AI-Assistant-MCP.md)
+Done.
 
 **0 Reliability.** Done.
 

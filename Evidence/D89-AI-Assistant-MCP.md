@@ -72,3 +72,14 @@ locally in four runs of five. A step is recognised by the time of its top transa
 millisecond: a new change made within the same millisecond as an undone AI step was taken for it. This was a
 real bug, and a likely cause of the uncaptured failure noted above. `runUndoStep` now waits for a new
 millisecond on both sides. After the fix: `Assistant` passed 30 of 30 with CI's flags.
+
+## 2026-11-30 — Drawer switching fix, merge and manual acceptance
+
+- Feedback: after Browser then Assistant, Browser did nothing. The Assistant focuses its message field, and the
+  commands behind the Browser, playlist, EDITOR, MIXER and FX RACKS buttons were unavailable in a text field.
+  Fixed, with checks in `Tests/BrowserChecks.h`. The channel strip button keeps the limit (composer's choice).
+- CI then failed `ProjectSession` ("Fit width lights its button"): a posted click with a fixed 20 ms wait. The
+  two D91 checks now click synchronously.
+- alearcy/composer-daw#18 merged into `main` (`bf0230f`) with CI green on `ca3baf9`.
+- Manual acceptance: the composer reports, in Italian, "I ran all the tests and it works". This is the
+  composer's report; the steps were not observed here.
