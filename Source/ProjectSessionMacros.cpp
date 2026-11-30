@@ -1120,7 +1120,7 @@ struct TemplateRack
 {
     TemplateRack(const juce::String& name, bool instrument) : instrument(instrument)
     {
-        rack = newRackTree(name, false, ProjectSession::newRackMacros, [this] { return nextID(); });
+        rack = newRackTree(name, ProjectSession::newRackMacros, [this] { return nextID(); });
     }
     te::EditItemID nextID() { return te::EditItemID::fromRawID(next++); }
     te::EditItemID node(const juce::String& type, juce::Point<float> at, const juce::String& caption = {})

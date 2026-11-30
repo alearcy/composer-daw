@@ -234,6 +234,8 @@ void splice(ProjectSession& session, const juce::String& rackID, const juce::Str
         if (!existing.midi && existing.dest == before && existing.source != node) feeding.push_back(existing);
     if (!feeding.empty()) check(session.disconnectRack(rackID, feeding));
     for (const auto& existing : feeding) check(session.connectRack(rackID, cable(rack, existing.source, node)));
+    // A new rack has no cables: the series starts at its In.
+    if (feeding.empty()) check(session.connectRack(rackID, cable(rack, ProjectSession::rackInput, node)));
     check(session.connectRack(rackID, cable(rack, node, before)));
 }
 // Takes `node` out of the audio path, joining its sources to its destinations.

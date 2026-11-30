@@ -36,7 +36,7 @@ namespace te = tracktion;
 namespace composer
 {
 void ensureSidechainInputs(te::RackType&, bool needed); // D59.4, ProjectSessionRacks.cpp
-te::RackType::Ptr createRackType(te::Edit&, const juce::String& name, bool transparent, int macros);
+te::RackType::Ptr createRackType(te::Edit&, const juce::String& name, int macros);
 juce::ValueTree remappedRackTree(te::Edit&, const juce::ValueTree& presetRack); // D59.5
 namespace
 {
@@ -734,7 +734,7 @@ juce::Result ProjectSession::addRack(const juce::ValueTree& identity)
     stop();
     auto& history = edit->getUndoManager();
     history.beginNewTransaction("New rack");
-    auto type = createRackType(*edit, "Rack " + juce::String(edit->getRackList().size() + 1), true, newRackMacros);
+    auto type = createRackType(*edit, "Rack " + juce::String(edit->getRackList().size() + 1), newRackMacros);
     if (type == nullptr) return juce::Result::fail("The rack could not be created.");
     auto plugin = edit->getPluginCache().createNewPlugin(te::RackInstance::create(*type));
     if (plugin == nullptr) { history.undoCurrentTransactionOnly(); return juce::Result::fail("The rack could not be created."); }
@@ -758,7 +758,7 @@ juce::Result ProjectSession::addInstrumentRack(const juce::ValueTree& identity)
     stop();
     auto& history = edit->getUndoManager();
     history.beginNewTransaction("New instrument rack");
-    auto type = createRackType(*edit, "Instrument Rack " + juce::String(edit->getRackList().size() + 1), true, newRackMacros);
+    auto type = createRackType(*edit, "Instrument Rack " + juce::String(edit->getRackList().size() + 1), newRackMacros);
     auto plugin = type != nullptr ? edit->getPluginCache().createNewPlugin(te::RackInstance::create(*type)) : nullptr;
     if (plugin == nullptr) { history.undoCurrentTransactionOnly(); return juce::Result::fail("The rack could not be created."); }
     plugin->state.setProperty("composerInstrument", true, nullptr);
@@ -841,7 +841,7 @@ juce::Result ProjectSession::wrapInstrumentInRack(const juce::ValueTree& identit
     auto& history = edit->getUndoManager();
     history.beginNewTransaction("Wrap instrument in rack");
     const int index = pluginListIndex(track->pluginList, *plugin);
-    auto type = createRackType(*edit, plugin->getName() + " Rack", false, newRackMacros);
+    auto type = createRackType(*edit, plugin->getName() + " Rack", newRackMacros);
     if (type == nullptr) { history.undoCurrentTransactionOnly(); return juce::Result::fail("The rack could not be created."); }
     // The same instance moves into the rack: its state, sound and window stay as they were.
     if (!addToInstrumentRack(*type, *plugin)) { history.undoCurrentTransactionOnly(); return juce::Result::fail("This instrument cannot live in a rack."); }

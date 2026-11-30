@@ -148,8 +148,7 @@ static void runPresets(const juce::File& directory)
     require(pluginNode != nullptr && effectIn(id, pluginNode->id) != nullptr, "D59.5: the test effect is hosted");
     effectIn(id, pluginNode->id)->text = "Brass at -3 dB, slow attack";
     const auto plugin = pluginNode->id;
-    require(session.disconnectRack(id, { { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 } }).wasOk()
-        && session.connectRack(id, { ProjectSession::rackInput, 1, gain, 0 }).wasOk() && session.connectRack(id, { gain, 0, plugin, 0 }).wasOk()
+    require(session.connectRack(id, { ProjectSession::rackInput, 1, gain, 0 }).wasOk() && session.connectRack(id, { gain, 0, plugin, 0 }).wasOk()
         && session.connectRack(id, { plugin, 0, ProjectSession::rackOutput, 1 }).wasOk(), "D59.5: In → Gain → plugin → Out");
     const auto macro = session.macros(id).front().id;
     require(session.mapMacro(id, macro, gain, "gain").wasOk() && session.setMacroPinned(id, macro, true).wasOk(), "D59.5: a pinned macro on the gain");
@@ -348,8 +347,7 @@ static void runRender(const juce::File& directory)
     const auto id = session.racks(identity).back().id;
     require(session.addRackPlugin(id, testEffect(), { 0.5f, 0.5f }).wasOk(), "D59.5 render: the test effect");
     const auto plugin = nodeNamed(*session.rack(id), "D59.5 test effect")->id;
-    require(session.disconnectRack(id, { { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 } }).wasOk()
-        && session.connectRack(id, { ProjectSession::rackInput, 1, plugin, 0 }).wasOk()
+    require(session.connectRack(id, { ProjectSession::rackInput, 1, plugin, 0 }).wasOk()
         && session.connectRack(id, { plugin, 0, ProjectSession::rackOutput, 1 }).wasOk(), "D59.5 render: In → plugin → Out");
     const auto preset = session.rackPreset(id);
     for (int i = 0; i < 10 && !session.racks(identity).empty(); ++i) session.undo();

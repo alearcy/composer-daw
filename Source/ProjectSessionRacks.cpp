@@ -327,13 +327,13 @@ void ensureSidechainInputs(te::RackType& rack, bool needed)
     for (int i = rack.getInputNames().size(); i < 5; ++i) rack.addInput(-1, i == 3 ? "sidechain (left)" : "sidechain (right)");
 }
 
-// A new rack: In feeds Out when `transparent` (MIDI and both audio channels), with its macros.
+// A new rack: no cables (the user wires In and Out), with its macros.
 // The whole tree is built first and added in one undoable step. Built piece by piece, Tracktion's
 // constructors added children outside the history (the rack's window state and pins) or from
 // inside another undo action (each macro's MODIFIERASSIGNMENTS list), so undo broke the tree and
 // redo lost the macros. Every child they would create is here already, so they add nothing.
 // D59.5: the same tree feeds the templates, which take their IDs from `nextID` and are remapped on load.
-juce::ValueTree newRackTree(const juce::String& name, bool transparent, int macros, const std::function<te::EditItemID()>& nextID)
+juce::ValueTree newRackTree(const juce::String& name, int macros, const std::function<te::EditItemID()>& nextID)
 {
     juce::ValueTree rack(te::IDs::RACK);
     nextID().writeID(rack, nullptr);
@@ -344,10 +344,6 @@ juce::ValueTree newRackTree(const juce::String& name, bool transparent, int macr
     for (const auto* pin : { "midi output", "output 1 (left)", "output 2 (right)" })
         rack.appendChild(te::createValueTree(te::IDs::OUTPUT, te::IDs::name, pin), nullptr);
     rack.appendChild(juce::ValueTree(te::IDs::MODIFIERS), nullptr);
-    if (transparent)
-        for (int pin = 0; pin < 3; ++pin)
-            rack.appendChild(te::createValueTree(te::IDs::CONNECTION, te::IDs::src, te::EditItemID(), te::IDs::dst, te::EditItemID(),
-                                                 te::IDs::srcPin, pin, te::IDs::dstPin, pin), nullptr);
     juce::ValueTree list(te::IDs::MACROPARAMETERS);
     nextID().writeID(list, nullptr);
     list.appendChild(juce::ValueTree(te::IDs::MODIFIERASSIGNMENTS), nullptr);
@@ -363,9 +359,9 @@ juce::ValueTree newRackTree(const juce::String& name, bool transparent, int macr
     return rack;
 }
 
-te::RackType::Ptr createRackType(te::Edit& edit, const juce::String& name, bool transparent, int macros)
+te::RackType::Ptr createRackType(te::Edit& edit, const juce::String& name, int macros)
 {
-    return edit.getRackList().addRackTypeFrom(newRackTree(name, transparent, macros, [&edit] { return edit.createNewItemID(); }));
+    return edit.getRackList().addRackTypeFrom(newRackTree(name, macros, [&edit] { return edit.createNewItemID(); }));
 }
 
 // D59.3a: an instrument joins a rack cabled MIDI In -> it and its main output -> Rack Out, summed with
@@ -377,7 +373,7 @@ bool addToInstrumentRack(te::RackType& rack, te::Plugin& plugin, juce::Point<flo
     for (auto* other : rack.getPlugins()) if (other->isSynth()) ++instruments;
     if (at.x < 0) at = { 0.5f, juce::jlimit(0.0f, 1.0f, 0.2f + 0.2f * static_cast<float>(instruments % 4)) };
     if (!rack.addPlugin(&plugin, at, false)) return false;
-    // The instrument takes over from the empty rack's In -> Out passthrough instead of summing with it.
+    // The instrument takes over from an In -> Out passthrough (drawn by hand, or saved by older projects).
     std::vector<std::pair<int, int>> passthrough;
     for (const auto* connection : rack.getConnections())
         if (!connection->sourceID.get().isValid() && !connection->destID.get().isValid())

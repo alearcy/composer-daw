@@ -77,7 +77,7 @@ static void runModel(const juce::File& directory)
         && racks.front().slotName == "PLUGIN" && racks.back().id == insert, "D59.3a: the instrument rack comes first, slot PLUGIN");
     require(session.effectNames(track) == juce::StringArray { "Rack 1" } && session.instrumentName(track) == racks.front().name,
         "D59.3a: the inserts list keeps only the insert rack; the slot shows the rack's name");
-    require(racks.front().cables.size() == 2, "D59.3a: a new instrument rack is transparent");
+    require(racks.front().cables.empty(), "D59.3a: a new instrument rack has no cables");
     require(session.undo() && session.instrumentRack(track).isEmpty() && session.redo() && session.instrumentRack(track) == id,
         "D59.3a: one undo step");
 
@@ -281,8 +281,6 @@ static void runRender(const juce::File& directory)
     require(synth != nullptr && type->addPlugin(synth, { 0.7f, 0.5f }, false), "D59.3a render: a test synth in the rack");
     require(session.addRackNode(id, rackNode::keySplitType, { 0.3f, 0.5f }).wasOk(), "D59.3a render: a Key Split");
     const auto splitID = node(*session.rack(id), rackNode::keySplitType)->id;
-    require(session.disconnectRack(id, { { ProjectSession::rackInput, 0, ProjectSession::rackOutput, 0 },
-                                         { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 } }).wasOk(), "D59.3a render: no passthrough");
     const auto synthID = synth->itemID.toString();
     require(session.connectRack(id, { ProjectSession::rackInput, 0, splitID, 0 }).wasOk()
         && session.connectRack(id, { splitID, 0, synthID, 0 }).wasOk()

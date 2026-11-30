@@ -301,8 +301,6 @@ static juce::AudioBuffer<float> renderArticulations(const juce::File& directory,
     require(synth != nullptr && type->addPlugin(synth, { 0.7f, 0.5f }, false), "D59.3b render: a test synth");
     require(session.addRackNode(id, rackNode::articulationType, { 0.3f, 0.5f }).wasOk(), "D59.3b render: an Articulation Split");
     const auto artID = M::node(*session.rack(id), rackNode::articulationType)->id;
-    require(session.disconnectRack(id, { { ProjectSession::rackInput, 0, ProjectSession::rackOutput, 0 },
-                                         { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 } }).wasOk(), "D59.3b render: no passthrough");
     const auto synthID = synth->itemID.toString();
     require(session.connectRack(id, { ProjectSession::rackInput, 0, artID, 0 }).wasOk() && session.connectRack(id, { artID, 0, synthID, 0 }).wasOk()
         && session.connectRack(id, { synthID, 0, ProjectSession::rackOutput, 1 }).wasOk(), "D59.3b render: In → Legato → synth → Out");

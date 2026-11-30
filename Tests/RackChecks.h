@@ -53,7 +53,10 @@ static void runModel(const juce::File& directory)
     const auto id = rack.id;
     require(rack.nodes.size() == 2 && rack.nodes.front().id == ProjectSession::rackInput && rack.nodes.back().id == ProjectSession::rackOutput,
         "D59: an empty rack shows only its In and Out");
-    require(rack.cables.size() == 2 && channelConnections(id) == 3, "D59: In feeds Out: one MIDI and one stereo cable (three channel connections)");
+    require(rack.cables.empty() && channelConnections(id) == 0, "D59: a new rack has no cables");
+    require(session.connectRack(id, { ProjectSession::rackInput, 0, ProjectSession::rackOutput, 0 }).wasOk()
+        && session.connectRack(id, { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 }).wasOk()
+        && channelConnections(id) == 3, "D59: wire In to Out: one MIDI and one stereo cable (three channel connections)");
     require(session.effectNames(track) == juce::StringArray { "Rack 1" } && session.rackAtSlot(0, track) == id && rack.slotName == "INSERT 1",
         "D59: the rack is the first insert, named by the session");
     require(session.showEffectEditor(0, track).failed(), "D59: a rack has no plugin window; the tab edits it");
@@ -366,7 +369,6 @@ static void runRender(const juce::File& directory)
         && session.addRackNode(id, rackNode::msDecodeType, { 0.7f, 0.5f }).wasOk(), "D59 render: M/S pair");
     auto rack = *session.rack(id);
     const auto encode = node(rack, rackNode::msEncodeType)->id, decode = node(rack, rackNode::msDecodeType)->id;
-    require(session.disconnectRack(id, { { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 } }).wasOk(), "D59 render: drop In → Out audio");
     require(session.connectRack(id, { ProjectSession::rackInput, 1, encode, 0 }).wasOk()
         && session.connectRack(id, { encode, 0, decode, 0 }).wasOk()
         && session.connectRack(id, { encode, 1, decode, 1 }).wasOk()

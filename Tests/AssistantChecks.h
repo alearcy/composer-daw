@@ -145,7 +145,7 @@ inline void checkAssistantTools(const juce::File& directory)
             return false;
         };
         require(wired("in", node) && wired(node, "out") && !wired("in", "out"), "D89: the plugin sits in series");
-        require(session.undo() && static_cast<int>(session.rack(rack)->nodes.size()) < inserted.data["rack"]["nodes"].size() && wired("in", "out"),
+        require(session.undo() && static_cast<int>(session.rack(rack)->nodes.size()) < inserted.data["rack"]["nodes"].size() && session.rack(rack)->cables.empty(),
                 "D89: insert and wiring are one step");
         require(session.redo(), "D89: redo the insert");
         succeed(tools, "set_rack_bypass", R"({"rack":")" + rack + R"(","node":")" + node + R"(","bypassed":true})");

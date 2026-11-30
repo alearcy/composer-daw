@@ -16,13 +16,13 @@ bool isInstrumentRack(te::Edit& edit, te::RackType& rack);
 rackNode::MorphNode* morphOf(te::RackType& rack);
 // Never drawn as nodes: a split's outlets and the D59.4 snapshot holder.
 bool isHidden(const te::Plugin& plugin);
-// A new rack: In feeds Out when `transparent` (MIDI and both audio channels), with its macros.
+// A new rack: no cables (the user wires In and Out), with its macros.
 // The whole tree is built first and added in one undoable step. Built piece by piece, Tracktion's
 // constructors added children outside the history (the rack's window state and pins) or from
 // inside another undo action (each macro's MODIFIERASSIGNMENTS list), so undo broke the tree and
 // redo lost the macros. Every child they would create is here already, so they add nothing.
 // D59.5: the same tree feeds the templates, which take their IDs from `nextID` and are remapped on load.
-juce::ValueTree newRackTree(const juce::String& name, bool transparent, int macros, const std::function<te::EditItemID()>& nextID);
+juce::ValueTree newRackTree(const juce::String& name, int macros, const std::function<te::EditItemID()>& nextID);
 // The track's racks in chain order: the instrument rack first, then the inserts.
 std::vector<te::RackInstance*> trackRacks(te::AudioTrack& track);
 }

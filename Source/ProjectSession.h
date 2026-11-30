@@ -748,9 +748,9 @@ public:
     std::optional<Rack> rack(const juce::String& rackID) const;
     // D59.4: the rack's instance, for the D58 sidechain calls that feed Rack In's SC pin.
     juce::ValueTree rackPluginState(const juce::String& rackID) const;
-    // Appends an empty, transparent rack as the last insert.
+    // Appends an empty, uncabled rack as the last insert.
     juce::Result addRack(const juce::ValueTree& track);
-    // D59.3a: an instrument rack in the Plugin slot: a new transparent one on an empty slot, or the
+    // D59.3a: an instrument rack in the Plugin slot: a new uncabled one on an empty slot, or the
     // slot's instrument moved (same instance) into a new rack, cabled MIDI In -> it -> Out.
     juce::Result addInstrumentRack(const juce::ValueTree& track);
     juce::Result wrapInstrumentInRack(const juce::ValueTree& track);
