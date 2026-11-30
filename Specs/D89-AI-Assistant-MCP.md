@@ -122,10 +122,7 @@ Manual (with the composer's own key):
 
 - Transport: stdio bridge + loopback TCP with token, chosen for macOS/Windows/Linux portability.
 - Registry exposed through two generic tools rather than one tool per command, to keep the tool list short.
-
-## Open points
-
-- Whether one chat turn (several tool calls) should also be undoable as a group.
+- Undo is per tool call only; a chat turn is never grouped into one undo step.
 
 ## Evidence
 

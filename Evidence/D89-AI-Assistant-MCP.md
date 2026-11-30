@@ -25,3 +25,7 @@ The composer approved the spec as written.
 Claude Design canvas https://claude.ai/artifact/RsfMqn83EmDLW6Qzy4vFk1 (4 boards: drawer during a turn,
 confirmations, Settings › Assistant, drawer states). Two additions proposed with it and approved: MCP
 client calls listed in the drawer; one key per provider. The composer: "Approvo tutto".
+
+## 2026-11-30 — Undo granularity
+
+The composer: "Solo per chiamata". No grouped undo per chat turn.
