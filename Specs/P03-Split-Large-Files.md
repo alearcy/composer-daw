@@ -1,6 +1,6 @@
 # P03 — Split the large source files
 
-Status: awaiting approval. The file map is proposed and approved before any code moves.
+Status: approved. One pull request per original file, one commit per new file; build and `ctest` green locally per commit, CI per pull request.
 
 ## Goal
 
@@ -16,6 +16,27 @@ Smaller source files, so an agent reads only the part a task touches.
 - Target: no file above about 2,500 lines where the boundaries allow it; otherwise the reason is written down.
 - `AGENTS.md` gains: a source file above about 2,500 lines is split along its existing boundaries, as a
   reorganisation-only task, before more code is added to it.
+
+## Proposed file map
+
+Line counts are estimates from the current boundaries. Order of work is top to bottom, one original file per
+pull request, one new file per commit. Headers marked private are included only by the files of their own group.
+
+| Original | New files (new code from the original) | Left in the original |
+| --- | --- | --- |
+| `ProjectSession.h` | `ProjectSessionTypes.h`: the public nested types, in a base `ProjectSessionTypes`, so every `ProjectSession::X` name stays valid | ~2,200 |
+| `ProjectSessionRacks.cpp` | `ProjectSessionMacros.cpp`: macros, modulation, snapshots, templates (~1,400) | ~1,100 |
+| `ProjectSession.cpp` | `ProjectSessionDevices.cpp` (inputs, outputs, monitoring, step listeners), `ProjectSessionTransport.cpp` (record, play, tempo, position), `ProjectSessionMixer.cpp` (channels, effects, sends, sidechain, routing), `ProjectSessionEditing.cpp` (parts, notes, controllers, undo), `ProjectSessionDocument.cpp` (save, open, MIDI files, track presets), `ProjectSessionFolders.cpp`, `ProjectSessionMarkers.cpp` (markers, locators) | ~1,500 |
+| `MainComponent.cpp` | `MainComponentSettings.cpp`, `MainComponentMenus.cpp` (routing, instrument, effect menus), `MainComponentRender.cpp` (ARA, glue, render, freeze, bounce), `MainComponentDocument.cpp` (open, startup, save) | ~2,400 |
+| `PianoRoll.cpp` | `PianoRollViews.h` (private): canvas, keyboard, ruler, lanes and part column, moved whole (~1,800) | ~1,800 |
+| `RackEditor.cpp` | `RackEditorDisplays.h` (private, ~900), `RackEditorViews.h` (private: node view and graph), `RackEditorNodeView.cpp` (~1,900) | ~1,800 |
+| `Arrangement.cpp` | `ArrangementTimeline.h` (private: the `Timeline` declaration), `ArrangementTimeline{Headers,Lanes,Mouse,Paint,Inline,Audio}.cpp` (~1,000-2,000 each), `ArrangementMenus.cpp` | ~1,400 |
+
+Helpers in anonymous namespaces that two new files need move to a private header of the group.
+
+`Arrangement::Timeline` is a single class body of about 7,300 lines, so it is the one case that is not a pure
+move: its large member functions become out-of-line definitions (declaration in the header, same signature and
+body in a `.cpp`).
 
 ## Out of scope
 
