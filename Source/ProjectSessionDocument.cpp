@@ -585,6 +585,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     retireRecovery();
     forgetUntitledMedia();
     edit = std::move(candidate);
+    ++openedDocuments;
     documentFile = recoveredFrom == juce::File() ? file : juce::File();
     if (recoveredFrom != juce::File()) untitledMedia = file;
     installMediaResolver(*edit);
@@ -820,6 +821,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     retireRecovery();
     forgetUntitledMedia();
     edit = std::move(candidate);
+    ++openedDocuments;
     documentFile = juce::File();
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing

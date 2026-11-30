@@ -205,7 +205,9 @@ enum ID
     bounceInPlace, bounceAgain,
     // D83: disable and enable the selected tracks (or the selected folder), and the header and mixer button's toggle.
     disableTrack, enableTrack, toggleTrackEnabled,
-    openRecoveryCopy, discardRecoveryCopy, continueStartup
+    openRecoveryCopy, discardRecoveryCopy, continueStartup,
+    // D89: the Assistant drawer, its chat and MCP switches, the running turn and the API key.
+    toggleAssistant, toggleAiChat, toggleMcpServer, stopAiTurn, setApiKey, removeApiKey, newMcpToken
 };
 }
 

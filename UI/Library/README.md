@@ -154,6 +154,7 @@ Code. Omit a section only when it would be empty.
 | [audio-editor](views/audio-editor.md) | Audio editor for plain audio parts: transients, warp markers, Audio functions drawer (D73) |
 | [side-drawers](views/side-drawers.md) | Browser (Tracks, Racks, Plugins, Audio), Playlist, Monitor FX |
 | [settings](views/settings.md) | Settings window |
+| [assistant](views/assistant.md) | D89 Assistant drawer, confirmations and MCP indicator |
 | [render](views/render.md) | D80 Render dialog, progress and summary card, overwrite question |
 | [freeze](views/freeze.md) | D81 frozen tracks: locked parts and slots, the freeze point, progress, the out-of-date question, the missing-file notice |
 | [bounce](views/bounce.md) | D82 Bounce in Place: the dialog, the result in the arrangement, progress and menus |

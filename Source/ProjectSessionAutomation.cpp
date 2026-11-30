@@ -887,7 +887,7 @@ juce::Result ProjectSession::resetAutomation(const juce::ValueTree& identity, co
     // The curves go first, so the default is not overwritten by the curve that is being removed.
     if (hasCurve) parameter->getCurve().clear(&history);
     for (auto* modifier : regions) modifier->remove();
-    history.perform(new ParameterAction(parameter, parameter->getCurrentBaseValue(), target));
+    ParameterAction::perform(history, parameter, [&] { parameter->setParameter(target, juce::sendNotification); });
     history.beginNewTransaction();
     modified = true;
     return juce::Result::ok();

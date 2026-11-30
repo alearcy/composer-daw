@@ -217,6 +217,19 @@ static void runUi(const juce::File& directory)
     require(main.browser.isVisible() && main.browserButton.getToggleState(), "D94 UI: clicking BROWSER opens it, lit");
     main.browserButton.onClick();
     require(!main.browser.isVisible() && !main.browserButton.getToggleState(), "D94 UI: and clicking again closes it");
+    // D89: the Assistant puts the caret in its message field; the drawer buttons still answer there.
+    main.commandContextOverride = MainComponent::CommandContext::text;
+    require(main.commands.invoke(command::toggleAssistant), "D89 UI: the Assistant opens");
+    main.browserButton.onClick();
+    require(main.browser.isVisible() && main.browserButton.getToggleState(), "D89 UI: BROWSER takes the dock from a focused message field");
+    require(main.commands.invoke(command::togglePlaylistPanel) && main.playlistPanel.isVisible()
+        && main.commands.invoke(command::togglePlaylistPanel), "D89 UI: so does the playlist");
+    require(main.commands.invoke(command::showMixer) && main.editorOpen && session.mixerShown()
+        && main.commands.invoke(command::showFxRacks) && session.racksShown()
+        && main.commands.invoke(command::showFxRacks) && !main.editorOpen, "D89 UI: and the lower panel's MIXER and FX RACKS");
+    require(main.commands.invoke(command::browserAudio) && main.browser.isVisible()
+        && main.commands.invoke(command::showBrowser), "D89 UI: Browser: Audio too");
+    main.commandContextOverride.reset();
     require(main.commands.invoke(command::browserTracks), "D94 UI: back on Tracks");
 
     // ---- Save from the command, then insert ----------------------------------------------------

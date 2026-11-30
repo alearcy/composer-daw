@@ -1,4 +1,5 @@
 #pragma once
+#include <deque>
 #include "Arrangement.h"
 #include "AraEditorPanel.h"
 #include "GlueRenderBar.h"
@@ -13,6 +14,8 @@
 #include "Mixer.h"
 #include "RackEditor.h"
 #include "PlaylistPanel.h"
+#include "AssistantPanel.h"
+#include "McpServer.h"
 #include "MonitorFxPanel.h"
 #include "Browser.h"
 #include "StartupChooser.h"
@@ -212,7 +215,7 @@ private:
     void midiDocument(bool exporting);
     void showAudioSettings();
     // D96: the one Settings window, on a category; the legacy settings commands open their page.
-    enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup, settingsGeneral, settingsRender };
+    enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup, settingsGeneral, settingsRender, settingsAssistant };
     void showSettings(int category = -1);
     std::unique_ptr<AudioSettingsPanel> makeAudioSettingsPanel();
     AudioSettingsPanel* audioSettingsPanel() const;
@@ -509,5 +512,36 @@ private:
     juce::Component::SafePointer<QuarantineList> quarantineList;
     int statusTicks = 0;
     bool awaitingDecision = false;
+    // D89 (MainComponentAssistant.cpp). The tool layer outlives the chat and the MCP server that call it.
+    ToolLayer toolLayer { session, &commands };
+    std::unique_ptr<McpServer> mcp;
+    assistant::Assistant chat { toolLayer };
+    AssistantPanel assistantPanel { chat };
+    style::TextToggle assistantButton { "ASSISTANT", palette::text, style::metrics::body };
+    juce::Label mcpIndicator;
+    std::deque<std::pair<ToolLayer::Question, ToolLayer::Answer>> questions;
+    std::unique_ptr<AssistantQuestion> assistantQuestion;
+    juce::String assistantQuestionSource;
+    bool assistantVisible = false, hasApiKey = false;
+    unsigned conversationDocument = 0;
+    void initialiseAssistant(const juce::File& settingsDirectory);
+    void shutdownAssistant();
+    void addAssistantCommands(std::vector<Commands::Entry>&);
+    bool aiSetting(const char* key) const;
+    void storeAiSetting(const char* key, const juce::var&);
+    assistant::ProviderSettings providerSettings() const;
+    void configureAssistant();
+    void refreshAssistant();
+    void pollAssistant();
+    void readKeyState();
+    void apiKeyChanged();
+    void askApiKey();
+    void showNextQuestion();
+    // Refuses the pending questions of one source: a stopped turn, or MCP clients that are cut off.
+    void withdrawQuestions(const juce::String& sourcePrefix);
+    void showModelMenu(juce::Component&);
+    std::unique_ptr<juce::Component> makeAssistantSettings();
+    void reloadAssistantSettings();
+    static juce::String mcpClientConfiguration();
 };
 }

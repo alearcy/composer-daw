@@ -412,6 +412,12 @@ void MainComponent::showSettings(int category)
                       juce::String::fromUTF8("0\xe2\x80\x93" "30 s \xc2\xb7 saved for this computer. A frozen track's file runs this long past its last part, for reverbs and releases; it applies to the next freeze."));
             return rows;
         } });
+    categories.push_back({ "Assistant", {
+        Setting { "Chat", "The Assistant drawer calls the model", "assistant ai chat claude openai" },
+        Setting { "Provider", "Anthropic or an OpenAI-compatible server", "provider anthropic openai ollama endpoint model" },
+        Setting { "API key", "Kept in the system credential store", "api key keychain token secret" },
+        Setting { "MCP server", "External clients drive Clef", "mcp server claude code desktop client token" } },
+        [safe]() -> std::unique_ptr<juce::Component> { return safe ? safe->makeAssistantSettings() : nullptr; } });
     auto panel = std::make_unique<SettingsPanel>(std::move(categories), category);
     panel->onCategoryShown = [safe](int shown)
     {

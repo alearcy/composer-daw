@@ -70,6 +70,10 @@ public:
     juce::Result loadInstrument(const juce::PluginDescription&);
     // D93: loads one instance per track, one after another, through the same asynchronous loader.
     juce::Result loadInstrument(const juce::PluginDescription&, const std::vector<juce::ValueTree>& tracks);
+    // D89: loadInstrument on one track, its insertion one undo step named `step`. `done` runs once, at once or
+    // when an asynchronous plugin has finished loading, failed or been cancelled.
+    void loadInstrumentStep(const juce::PluginDescription&, const juce::ValueTree& track, const juce::String& step,
+                            std::function<void(juce::Result)> done);
     juce::Result removeInstrument();
     juce::Result showInstrumentEditor();
     juce::String instrumentName(const juce::ValueTree& target = {}) const;
@@ -1562,6 +1566,9 @@ public:
     juce::Result setTracksDisabled(const std::vector<juce::ValueTree>& tracks, const std::vector<juce::String>& folders, bool disabled);
     // The plugins, arm and monitoring follow the flags; cheap when nothing changed (polled, and after Undo/Redo/open).
     void reconcileDisabled();
+    // D89: everything `edit` does becomes one Undo/Redo step named `name`, however many transactions the
+    // calls inside open. False from `edit` (a failed AI tool call) rolls its changes back.
+    bool runUndoStep(const juce::String& name, const std::function<bool()>& edit);
     bool undo();
     bool redo();
     bool canUndo() const;
@@ -1572,8 +1579,18 @@ public:
     bool isModified() const;
     void synchronisePluginState();
     juce::File file() const { return documentFile; }
+    // D89: grows each time another document takes the session's place.
+    unsigned documentNumber() const { return openedDocuments; }
 
 private:
+    unsigned openedDocuments = 0;
+    // D89: a named run of undo transactions, known by the time of the one on top of the stack it is in.
+    struct UndoStep { juce::String name; juce::Time undoTop, redoTop; int depth = 0, transactions = 0; };
+    // The step on top of the undo (or redo) stack, or null.
+    const UndoStep* undoStepOnTop(bool redo) const;
+    std::vector<UndoStep> undoSteps;
+    bool undoTransaction();
+    bool redoTransaction();
     // D97 revision: open's halves around Tracktion's Edit construction. The first reads and validates the
     // file, the second validates the built Edit and makes it the session's document.
     juce::Result readDocument(const juce::File&, juce::ValueTree& state);
@@ -2253,6 +2270,10 @@ private:
     // Where the last playback run started; a locate clears it.
     std::optional<double> playAnchor;
     tracktion::Plugin::Ptr pendingInstrument;
+    juce::String instrumentStep;                         // D89
+    std::function<void(juce::Result)> instrumentLoaded;  // D89
+    void finishInstrumentStep(const juce::Result&);
+    void placeInstrument();
     juce::ValueTree pendingTrack;
     double loadStarted = 0;
     juce::String loadStatus;

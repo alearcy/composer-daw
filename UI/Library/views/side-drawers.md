@@ -10,7 +10,7 @@ snapshot: snapshots/side-drawers.png
 # Side drawers
 
 Full-height drawers from below the transport to the status row. Left: the
-[channel strip](channel-strip.md). Right, one at a time: Playlist, Monitor FX, Browser.
+[channel strip](channel-strip.md). Right, one at a time: Playlist, Monitor FX, Browser, [Assistant](assistant.md).
 
 - **Browser** (D94): 248 wide (200–400 by its left edge), × closes, BROWSER chip in the status row.
   Bold title; a `field` well with Tracks | Racks | Plugins | Audio segments (`peacock` active), each with its
