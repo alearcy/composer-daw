@@ -1,6 +1,5 @@
 #include "TransposeLane.h"
 #include "Commands.h"
-#include "Playhead.h"
 
 namespace composer
 {
@@ -258,7 +257,6 @@ void TransposeLane::paint(juce::Graphics& g)
                 g.setColour(palette::accent);
                 g.fillRect(xOf(e.start), 2.0f, 2.0f, static_cast<float>(height - 4));
             }
-        drawPlayhead(g, xOf(playheadBeat), 0.0f, static_cast<float>(height), palette::accent);
     }
     // Header in the track column, painted last so events never show through it.
     style::paintGlobalHeader(g, { viewX, 0, labelWidth, height }, style::Icon::transpose, "Transpose");

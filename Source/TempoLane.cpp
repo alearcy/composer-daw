@@ -1,6 +1,5 @@
 #include "TempoLane.h"
 #include "Commands.h"
-#include "Playhead.h"
 
 namespace composer
 {
@@ -226,7 +225,6 @@ void TempoLane::paint(juce::Graphics& g)
             g.setColour(palette::accent);
             g.drawRect(juce::Rectangle<float>(down, last), 1.0f);
         }
-        drawPlayhead(g, xOf(playheadBeat), static_cast<float>(top), static_cast<float>(top + height), palette::accent);
         if (label.isNotEmpty())
         {
             g.setFont(11.0f);

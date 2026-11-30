@@ -184,11 +184,6 @@ void Arrangement::Timeline::paintTimeline(juce::Graphics& g, juce::Rectangle<int
     }
     if (marqueeArmed && !marqueeRect.isEmpty()) style::paintRangeOverlay(g, marqueeRect, true);
     const int left = owner.viewport.getViewPositionX();
-    {
-        const juce::Graphics::ScopedSaveState saved(g);
-        g.reduceClipRegion(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), getHeight());
-        drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), 0, static_cast<float>(getHeight()), palette::accent);
-    }
 }
 
 void Arrangement::Timeline::paintContent(juce::Graphics& g)
@@ -554,9 +549,6 @@ void Arrangement::Timeline::paintRuler(juce::Graphics& g)
     locatorBand::paint(g, owner.session, { left + labelWidth, rowsHeight(), std::max(0, getWidth() - left - labelWidth), locator::bandHeight },
                        [this](double beat) { return xOfBeat(beat); }, locatorGesture);
     locatorBand::paintCaptions(g, { left, rowsHeight(), labelWidth, locator::bandHeight });
-    const juce::Graphics::ScopedSaveState saved(g);
-    g.reduceClipRegion(left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band);
-    drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), 0, static_cast<float>(band), palette::accent);
 }
 
 void Arrangement::Timeline::paintMarkerLines(juce::Graphics& g, float top, float bottom)
@@ -583,8 +575,7 @@ void Arrangement::Timeline::paintPinnedBlock(juce::Graphics& g, int left)
     // A stronger rule separates the pinned footer from the scrolling music above it.
     g.setColour(palette::divider);
     g.drawHorizontalLine(y - 1, 0, static_cast<float>(getWidth()));
-    // The grid, the markers and the playhead stay in the lane: a bar or a playhead scrolled left of it never
-    // crosses the pinned headers.
+    // The grid and the markers stay in the lane: a bar scrolled left of it never crosses the pinned headers.
     const juce::Graphics::ScopedSaveState saved(g);
     g.reduceClipRegion(laneX, y, laneWidth, band);
     g.setColour(palette::canvas);
@@ -602,7 +593,5 @@ void Arrangement::Timeline::paintPinnedBlock(juce::Graphics& g, int left)
         g.drawHorizontalLine(top(r + 1), static_cast<float>(laneX), static_cast<float>(getWidth()));
     }
     paintMarkerLines(g, static_cast<float>(y), static_cast<float>(y + band));
-    drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), static_cast<float>(y),
-                 static_cast<float>(y + band), palette::accent);
 }
 }

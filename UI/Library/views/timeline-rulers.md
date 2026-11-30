@@ -24,5 +24,8 @@ Shared by the arrangement and the piano roll.
   faint `secondary` span with 2-pixel `text` grips (`secondary` when following content). Drag empty
   space to draw, the body to move, within 5 pixels of an edge to resize; snap, Alt free, Escape
   cancels. The band never scrubs.
+- **Playhead**: one unbroken `accent` line with a white edge and a single triangle at the top of the visible
+  ruler, drawn over every lane below it (global lanes, track band, track rows, pinned tracks) and never over the
+  header column. Lanes draw none of their own.
 - Grid tiers are suppressed, not aliased: bars always; beats above 7 px per beat; subdivision above
   7 px per subdivision (`minimumGridPixels`).

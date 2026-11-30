@@ -1,6 +1,5 @@
 #include "ArrangementLane.h"
 #include "Commands.h"
-#include "Playhead.h"
 
 namespace composer
 {
@@ -109,7 +108,6 @@ void ArrangementLane::paint(juce::Graphics& g)
                 g.drawRoundedRectangle(box.reduced(0.5f), 2, 1.5f);
             }
         }
-        drawPlayhead(g, xOf(playheadBeat), 0, static_cast<float>(height), palette::accent);
     }
     // Header in the track column, like the marker lanes: name, then the weld and playlist switches
     // and the add button, right-aligned.
