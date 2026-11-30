@@ -1,7 +1,9 @@
 # D89 — AI assistant and MCP command server
 
-Status: approved by the composer (spec). Interview held in P04. The chat panel needs a Claude Design mockup approved before
-its UI is implemented.
+Status: approved by the composer (spec and mockup). Interview held in P04.
+
+Design: [Claude Design mockup](https://claude.ai/artifact/RsfMqn83EmDLW6Qzy4vFk1), approved — the Assistant
+drawer during a turn, the confirmation dialogs, Settings › Assistant and the drawer states. The UI follows it.
 
 ## Goal
 
@@ -43,14 +45,23 @@ in results.
 
 ### In-app chat
 
-- A chat panel (dockable like the other drawers) shows the conversation, each tool call with its result, and
-  the provider and model in use. A **Stop** control cancels the running turn between tool calls.
+- The **Assistant** drawer is a right side drawer like Browser and Playlist (340 wide), toggled by ASSISTANT
+  in the status row. A Model menu and **+** (new conversation) at the top; the conversation, where each tool
+  call is a row (✓, ● running, ✕ failed, name, short result) that expands to its details and undo name; the
+  message field and **Stop**, which cancels the running turn between tool calls. Calls made by an MCP client
+  are listed in the drawer too, under the client's name.
+- States: no key ("Add key…"), off ("Turn on"), errors on the failed row and provider errors with **Retry**,
+  stopped turn. The status row shows an MCP dot while a client is connected.
 - Providers: Anthropic Messages API, and any OpenAI-compatible Chat Completions endpoint (OpenAI, local
   servers such as Ollama or LM Studio) with a configurable base URL and model name. One adapter per protocol;
   tool definitions come from the tool layer.
 - The API key is stored in the system credential store (macOS Keychain now; Windows Credential Manager and
-  libsecret when those platforms arrive), never in the project or in settings files. Settings show whether a
-  key is set, and allow replace and remove.
+  libsecret when those platforms arrive), one key per provider, never in the project or in settings files.
+  Settings › Assistant shows the chat switch, provider (two raised buttons), the masked key with Replace… and
+  Remove, the endpoint (editable for OpenAI-compatible), the model, and for MCP the switch, connection
+  status, the client configuration with Copy, and New token.
+- Confirmation dialogs name their source (Assistant with its model, or the MCP client), say what will
+  happen, and offer Refuse plus Allow (file access, with the path and Change…) or Delete in `danger`.
 - The conversation lives with the open document for the session only; it is not saved in the project.
 - The project data sent to the provider is only what tools return; the panel says so.
 
@@ -114,7 +125,6 @@ Manual (with the composer's own key):
 
 ## Open points
 
-- Chat panel layout: Claude Design mockup to approve before UI work.
 - Whether one chat turn (several tool calls) should also be undoable as a group.
 
 ## Evidence
