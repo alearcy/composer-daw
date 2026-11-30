@@ -72,10 +72,18 @@ struct ChromeChecks
         }
         require(main.commands.enabled(command::openRecentSession) && main.commands.enabled(command::removeRecentSession)
                     && main.commands.invoke(command::openRecentSession), "D98: the open command runs while the chooser shows a session");
-        for (int i = 0; i < 20 && main.loadingView == nullptr; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
-        require(main.loadingView != nullptr && main.chooserView == nullptr, "D98: opening hands over to the loading screen");
-        require(main.loadHandle != nullptr && !main.commands.enabled(command::newDocument) && !main.commands.enabled(command::openDocument),
-                "D97 revision: the session loads on Tracktion's loader thread and every command waits for it");
+        // The open is deferred and a fast load can start and finish within one dispatch slice, so the loading state is
+        // read by a message queued behind the open and ahead of the load's completion.
+        bool read = false, handedOver = false, waiting = false;
+        juce::MessageManager::callAsync([&]
+        {
+            read = true;
+            handedOver = main.loadingView != nullptr && main.chooserView == nullptr;
+            waiting = main.loadHandle != nullptr && !main.commands.enabled(command::newDocument) && !main.commands.enabled(command::openDocument);
+        });
+        for (int i = 0; i < 200 && !read; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        require(handedOver, "D98: opening hands over to the loading screen");
+        require(waiting, "D97 revision: the session loads on Tracktion's loader thread and every command waits for it");
         pump(main);
         juce::MessageManager::getInstance()->runDispatchLoopUntil(20); // the finished loader is released asynchronously
         require(main.loadHandle == nullptr && main.commands.enabled(command::newDocument), "D97 revision: the loader is released and commands return");
