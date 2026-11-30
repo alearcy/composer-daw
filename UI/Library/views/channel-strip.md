@@ -11,22 +11,30 @@ snapshot: snapshots/channel-strip.png
 # Channel strip
 
 ## Purpose
-The selected channel's full strip in the left drawer (`inspectorWidth` 208), one scrolling column.
+The selected channel and the channel it feeds, in the left drawer (`inspectorWidth` 208), scrolling as one.
+Approved mockup (D109): https://claude.ai/artifact/MYusqMeeByToUCuBPGRSbx
 
-## Anatomy (top to bottom, since UI10.4)
-Name row with arm and monitor (audio monitoring on an audio track, whose arm is unavailable); TRACK (record mode "Global (Merge) ▾" for MIDI tracks, D78's "Transpose" caption with a *Follow* [checkbox](../components/checkbox.md) under it on MIDI and audio tracks (the registry's Follow global transposition), the "Delay"
-caption with the track offset field and − / +, Chain and PDC wait readouts, Lanes); then the signal chain: INPUT (D100: the MIDI
-input on a MIDI track, the physical audio input on an audio track), TRIM, INSERTS (the Plugin slot on
-MIDI tracks only; an audio track's inserts start at FX 1; inserts with power and latency rows, "Add
-audio effect…"), SENDS (tap glyph, name, level knob, dB readout, power), AUTOMATION (the mode chip,
-full width), PAN / WIDTH, the fader with its dB scale and stereo meter and the dB readout, Mute /
-Solo (Mono on master), OUTPUT. Section headings are drawn by `paintSectionHeading`; sections are
-separated by spacing only; captions use a 62-pixel column. Insert and send rows keep 4 pixels
-between them, so stacked slots never touch.
+## Anatomy (D109)
+**Header**, full width, selected channel only: name row with arm and monitor (audio monitoring on an audio
+track, whose arm is unavailable); TRACK (record mode "Global (Merge) ▾" for MIDI and audio tracks, D78's
+"Transpose" caption with a *Follow* [checkbox](../components/checkbox.md), the "Delay" field and − / +,
+Chain and PDC wait readouts, Lanes). Captions use a 62-pixel column.
+
+**Two columns** under it, 98 wide with 4 pixels of `background` between them, 5-pixel side padding, built
+like [mixer](mixer.md) strips. Left: the selected channel. Right: its output (bus, else master), or the send
+chosen on the left; empty for the master. Top to bottom: input (none on the master), trim (34 knob + value),
+inserts (20-pixel slot + 14 power; the slot shows the plugin name, "FX n: name" in title and tooltip; a
+latency line only when the plugin declares one; "+"), sends (tap, level knob, dB above; slot and power below;
+"+ <bus>" and "+ FX send"), automation mode chip, pan and width (master: pan), fader 38 wide with its dB
+scale and 14-pixel meter, dB readout, M / S (MONO on master), output, name box tinted like the mixer's.
+No written headings: sections are 10 px apart and start at the same height in both columns. The left send or
+Output button that feeds the right column carries the [selection edge](../components/selection-edge.md).
 
 ## Rules
 - Neutral surface: no stripe, no colour wash; the [selection edge](../components/selection-edge.md)
-  only. MIDI tracks label the first slot **Plugin**. M/S appear once.
+  only. MIDI tracks label the first slot **Plugin**. M/S appear once per channel.
+- The columns take two thirds of the drawer, through the fader (never under 208), on its bottom edge; the
+  spare space stays empty under the header.
 - Every section stays reachable by scrolling; a hidden drawer gives its width back.
 
 ## Freeze point (D81)

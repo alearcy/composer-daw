@@ -10,9 +10,19 @@ namespace
 {
 constexpr int gutter = 10, headingHeight = 16, columnGap = 6;
 constexpr int faderMinimumHeight = 208;
-constexpr int knobSize = 44, knobColumn = 46, iconSize = 22, placementColumn = 40, powerColumn = 26, captionColumn = 62;
-// Send rows match the insert rows, so their level knob stays modest.
-constexpr int sendRowHeight = 26, sendKnobColumn = 28, sendValueColumn = 40, valueColumn = 44, placementColumnSend = 22;
+constexpr int knobSize = 34, knobColumn = 36, iconSize = 22, captionColumn = 62;
+// D109: the narrow column's rows follow the mixer strip.
+constexpr int columnGutter = 5, groupGap = 10, rowHeight = 20, powerColumn = 14;
+constexpr int sendKnobColumn = 24, placementColumnSend = 12, faderWidth = 38, meterWidth = 14;
+const juce::StringArray sectionNames { "Track", "Input", "Trim", "Inserts", "Sends", "Automation", "Pan", "Output" };
+size_t sectionOf(const juce::String& heading)
+{
+    const int found = sectionNames.indexOf(heading.upToFirstOccurrenceOf(" ", false, false));
+    jassert(found >= 0);
+    return static_cast<size_t>(found + 1);
+}
+// The header's Track heading is written; the column's sections are set apart by space alone.
+int headingSize(size_t section) { return section == 1 ? headingHeight : groupGap; }
 
 style::ChannelRole paintRole(ProjectSession::TrackRole role)
 {
@@ -101,6 +111,11 @@ ChannelStrip::ChannelStrip(ProjectSession& s) : session(s)
     widthValue.setTitle("Stereo width value");
     faderValue.setTitle("Fader value");
 
+    nameBox.setTitle("Channel name box");
+    nameBox.setJustificationType(juce::Justification::centred);
+    nameBox.setFont(style::font(style::metrics::body));
+    nameBox.setMinimumHorizontalScale(1.0f);
+
     // Trim and pan are knobs so the linear fader owns the only long throw on the strip.
     trimKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     trimKnob.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
@@ -161,7 +176,13 @@ ChannelStrip::ChannelStrip(ProjectSession& s) : session(s)
         notifyChanged();
     };
     outputButton.setTitle("Output destination");
-    outputButton.onClick = [this] { if (onOutputMenu) onOutputMenu(); };
+    // D109: while the second strip shows a send, a click returns it to the output.
+    outputButton.onClick = [this]
+    {
+        if (onShowSend && shownDestination && shownDestination() >= 0) { onShowSend(-1); triggerAsyncUpdate(); }
+        else if (onOutputMenu) onOutputMenu();
+    };
+    outputButton.onMenu = [this] { if (onOutputMenu) onOutputMenu(); };
     menuAnchor::mark(outputButton, "output");
     // D29: the master's mono listen is a strip control as well as an Actions command.
     monoButton.setTitle("Mono listening");
@@ -201,7 +222,7 @@ ChannelStrip::ChannelStrip(ProjectSession& s) : session(s)
     for (auto* component : std::initializer_list<juce::Component*> {
             &nameLabel, &emptyLabel, &trimKnob, &panKnob, &widthKnob, &faderSlider,
             &trimValue, &panValue, &widthValue, &faderValue, &muteButton, &soloButton, &monoButton, &outputButton,
-            &armButton, &monitorButton, &timeOffset, &chainLatency, &pdcWait, &modeChip })
+            &armButton, &monitorButton, &timeOffset, &chainLatency, &pdcWait, &modeChip, &nameBox })
     {
         addAndMakeVisible(component);
         makePointerOnly(*component);
@@ -253,25 +274,35 @@ void ChannelStrip::paint(juce::Graphics& g)
     // The surface stays neutral; a track colour never washes it.
     style::paintChannelBackground(g, getLocalBounds(), paintRole(role), juce::Colours::transparentBlack, false);
     for (const auto& [title, y] : headingRows)
-        style::paintSectionHeading(g, { gutter, y, getWidth() - gutter * 2, headingHeight - 4 }, title);
+        if (title == "Track") style::paintSectionHeading(g, { gutter, y, getWidth() - gutter * 2, headingHeight - 4 }, title);
+    // D109: the two columns stand apart on the window colour.
+    if (!columnOnly())
+    {
+        g.setColour(palette::background);
+        g.fillRect(chainWidth(), columnTop, columnGapWidth, getHeight() - columnTop);
+    }
     if (empty) return;
+    {
+        const auto colour = channelColour(session, target);
+        const auto role2 = session.role(target);
+        const auto tint = colour.value_or(role2 != ProjectSession::TrackRole::hybrid ? roleColour(role2) : palette::divider);
+        const auto box = nameBox.getBounds().toFloat();
+        g.setColour(tint.withAlpha(0.32f));
+        g.fillRoundedRectangle(box, 2.0f);
+        g.setColour(tint.withAlpha(0.85f));
+        g.drawRoundedRectangle(box.reduced(0.5f), 2.0f, 1.0f);
+    }
     if (!meterArea.isEmpty())
     {
         g.setColour(palette::divider);
         g.drawRect(meterArea.expanded(1, 1), 1);
-        const auto barWidth = (meterArea.getWidth() - 4) / 2;
+        const auto barWidth = (meterArea.getWidth() - 2) / 2;
         const auto onFader = [this](float fraction) { return faderFraction(faderSlider, fraction); };
         style::paintLevelMeter(g, meterArea.withWidth(barWidth).toFloat(),
                                style::LevelMeterState { onFader(ballistics.peakL), onFader(ballistics.holdL), clipTicks > 0 });
-        style::paintLevelMeter(g, meterArea.withTrimmedLeft(barWidth + 4).withWidth(barWidth).toFloat(),
+        style::paintLevelMeter(g, meterArea.withTrimmedLeft(barWidth + 2).withWidth(barWidth).toFloat(),
                                style::LevelMeterState { onFader(ballistics.peakR), onFader(ballistics.holdR), clipTicks > 0 });
-        g.setColour(palette::secondary);
-        g.setFont(style::font(style::metrics::small));
-        g.drawText("L", meterArea.withWidth(barWidth).withY(meterArea.getBottom() + 2).withHeight(14),
-                   juce::Justification::centred);
-        g.drawText("R", meterArea.withTrimmedLeft(barWidth + 4).withWidth(barWidth)
-                        .withY(meterArea.getBottom() + 2).withHeight(14), juce::Justification::centred);
-        paintMeterScale(g, meterArea, false, [this](double db) { return faderFractionForDb(faderSlider, db); });
+        paintMeterScale(g, meterArea, true, [this](double db) { return faderFractionForDb(faderSlider, db); });
     }
 }
 
@@ -313,9 +344,9 @@ void ChannelStrip::showEmptyState(bool shouldBeEmpty)
     for (auto* component : std::initializer_list<juce::Component*> {
             &nameLabel, &trimKnob, &panKnob, &widthKnob, &faderSlider,
             &trimValue, &panValue, &widthValue, &faderValue, &muteButton, &soloButton, &monoButton, &outputButton,
-            &armButton, &monitorButton, &timeOffset, &chainLatency, &pdcWait, &modeChip })
+            &armButton, &monitorButton, &timeOffset, &chainLatency, &pdcWait, &modeChip, &nameBox })
         component->setVisible(!empty);
-    emptyLabel.setVisible(empty);
+    emptyLabel.setVisible(empty && !channelSource); // D109: the second strip stays blank
 }
 
 juce::TextButton& ChannelStrip::addButton(const juce::String& text, const juce::String& description,
@@ -335,18 +366,21 @@ juce::TextButton& ChannelStrip::addButton(const juce::String& text, const juce::
 
 void ChannelStrip::pushPluginLatency(int slot)
 {
-    auto label = std::make_unique<juce::Label>();
     const auto seconds = session.pluginLatencySeconds(target, slot);
+    if (seconds <= 0) return; // D109: the narrow column names only a delay that exists
+    auto label = std::make_unique<juce::Label>();
     const auto rate = session.trackLatency(target).sampleRate;
     label->setTitle(slot < 0 ? "Instrument declared latency" : "Insert declared latency " + juce::String(slot + 1));
-    label->setText("Latency: " + (rate > 0 ? juce::String(juce::roundToInt(seconds * rate)) + " smp / " : juce::String())
-        + juce::String(seconds * 1000, 2) + " ms", juce::dontSendNotification);
+    const auto full = "Latency: " + (rate > 0 ? juce::String(juce::roundToInt(seconds * rate)) + " smp / " : juce::String())
+        + juce::String(seconds * 1000, 2) + " ms";
+    label->setText(rate > 0 ? juce::String(juce::roundToInt(seconds * rate)) + " smp" : juce::String(seconds * 1000, 1) + " ms",
+                   juce::dontSendNotification);
     label->setFont(style::font(style::metrics::small));
     label->setColour(juce::Label::textColourId, palette::secondary);
-    label->setTooltip("Plugin-declared processing delay, not CPU usage. Only you decide whether to bypass it.");
+    label->setTooltip(full + ". Plugin-declared processing delay, not CPU usage. Only you decide whether to bypass it.");
     addAndMakeVisible(*label);
     makePointerOnly(*label);
-    pushControl(*label, 18, 4);
+    pushControl(*label, 14, 3);
     owned.push_back(std::move(label));
 }
 
@@ -410,41 +444,85 @@ void ChannelStrip::pushRow(std::initializer_list<Column> columns, int height, in
     blocks.push_back(std::move(block));
 }
 
-void ChannelStrip::layoutContent()
+ChannelStrip::Sections ChannelStrip::measureSections() const
 {
-    headingRows.clear();
-    const int width = juce::jmax(60, getWidth() - gutter * 2);
-    // Natural height uses the minimum fader; spare height in a taller panel goes to the fader,
-    // so the long throw is never wasted and the strip only scrolls when it really is too short.
-    int naturalHeight = 6;
-    for (const auto& block : blocks)
-        naturalHeight += block.kind == BlockKind::heading ? headingHeight
-                        : block.kind == BlockKind::fader ? faderMinimumHeight + 20 + block.gapAfter
-                        : block.height + block.gapAfter;
-    const int stretch = juce::jmax(0, getHeight() - 8 - naturalHeight);
-
-    int y = 6;
+    Sections heights {};
+    size_t section = 0;
     for (const auto& block : blocks)
     {
         if (block.kind == BlockKind::heading)
         {
+            section = sectionOf(block.heading);
+            heights[section] += headingSize(section);
+        }
+        else heights[section] += block.kind == BlockKind::fader ? faderMinimumHeight + 20 + block.gapAfter
+                                                                : block.height + block.gapAfter;
+    }
+    return heights;
+}
+
+void ChannelStrip::alignSections(const Sections& minimums, int columnHeight)
+{
+    minimum = minimums;
+    columnTarget = columnHeight;
+    layoutContent();
+    repaint();
+}
+
+void ChannelStrip::layoutContent()
+{
+    headingRows.clear();
+    // D109: in a taller panel the columns grow to the host's target, through the fader, and stay on the bottom
+    // edge; the rest of the spare height opens between the header and them.
+    natural = measureSections();
+    Sections aligned {};
+    int naturalHeight = 6;
+    for (size_t i = 0; i < aligned.size(); ++i)
+    {
+        aligned[i] = std::max(natural[i], minimum[i]);
+        naturalHeight += aligned[i];
+    }
+    headerRows = aligned[0] + aligned[1];
+    const int spare = juce::jmax(0, getHeight() - 8 - naturalHeight);
+    int columns = 0;
+    for (size_t i = 2; i < aligned.size(); ++i) columns += aligned[i];
+    const int stretch = juce::jlimit(0, spare, columnTarget - columns);
+    columnTop = headerRows + spare - stretch;
+
+    // D109: each heading starts at its section's aligned top; sections 0 and 1 are the header.
+    const auto sectionTop = [&](size_t index)
+    {
+        int top = 6 + (index >= 2 ? spare - stretch : 0);
+        for (size_t i = 0; i < index; ++i) top += aligned[i] + (i == 7 ? stretch : 0);
+        return top;
+    };
+    int y = 6;
+    size_t section = 0;
+    for (const auto& block : blocks)
+    {
+        const bool header = section < 2;
+        const int left = header ? gutter : columnGutter;
+        const int width = juce::jmax(40, (header ? getWidth() : chainWidth()) - left * 2);
+        if (block.kind == BlockKind::heading)
+        {
+            section = sectionOf(block.heading);
+            y = sectionTop(section);
             headingRows.emplace_back(block.heading, y);
-            y += headingHeight;
+            y += headingSize(section);
             continue;
         }
         if (block.kind == BlockKind::fader)
         {
-            const int faderWidth = 52, meterWidth = 52;
-            const int height = faderMinimumHeight + stretch;
+            const int faderHeight = faderMinimumHeight + stretch;
             const auto& fader = block.columns[0];
             const auto& value = block.columns[1];
-            if (fader.component != nullptr) fader.component->setBounds(gutter, y, faderWidth, height);
+            if (fader.component != nullptr) fader.component->setBounds(left, y, faderWidth, faderHeight);
             if (auto* label = dynamic_cast<juce::Label*>(value.component)) label->setBorderSize({});
-            if (value.component != nullptr) value.component->setBounds(gutter, y + height + 2, faderWidth, 16);
+            if (value.component != nullptr) value.component->setBounds(left, y + faderHeight + 2, width, 16);
             // The meter spans exactly the fader's travel (inside the cap's inset), so one scale reads both.
             const int inset = getLookAndFeel().getSliderThumbRadius(faderSlider);
-            meterArea = { gutter + faderWidth + 14, y + inset, meterWidth, juce::jmax(0, height - inset * 2) };
-            y += height + 20 + block.gapAfter;
+            meterArea = { left + width - meterWidth, y + inset, meterWidth, juce::jmax(0, faderHeight - inset * 2) };
+            y += faderHeight + 20 + block.gapAfter;
             continue;
         }
         int fixed = 0, fills = 0, present = 0;
@@ -456,7 +534,7 @@ void ChannelStrip::layoutContent()
         }
         const int remaining = juce::jmax(0, width - fixed - columnGap * juce::jmax(0, present - 1));
         const int share = fills > 0 ? remaining / fills : 0;
-        int x = gutter;
+        int x = left;
         if (block.centred) x += remaining / 2;
         for (const auto& column : block.columns)
         {
@@ -548,29 +626,31 @@ void ChannelStrip::pushFreezePoint(bool frozen)
 }
 void ChannelStrip::paintOverChildren(juce::Graphics& g)
 {
+    if (marked != nullptr) style::paintSelectionEdge(g, marked->getBounds());
     if (freezePreview < 0 || freezeSlots.empty()) return;
     const auto count = static_cast<int>(freezeSlots.size());
     const auto* slot = freezeSlots[static_cast<size_t>(std::min(freezePreview, count - 1))];
     const int y = freezePreview < count ? slot->getY() - 3 : slot->getBottom() + 1;
     g.setColour(palette::accent);
-    g.fillRect(slot->getX(), y, getWidth() - slot->getX() * 2, 2);
+    g.fillRect(slot->getX(), y, chainWidth() - slot->getX() * 2, 2);
 }
 void ChannelStrip::rebuild()
 {
     if (gestureActive()) return;
+    marked = nullptr;
     owned.clear();
     blocks.clear();
     headingRows.clear();
-    target = session.selectedTrackIdentity();
+    target = currentChannel();
     renderedSignature = modelSignature();
     renderedName = target.isValid() ? session.trackName(target) : juce::String();
     showEmptyState(!target.isValid());
     if (!target.isValid())
     {
-        const int previousHeight = contentHeight;
+        const auto previous = natural;
         layoutContent();
         repaint();
-        if (contentHeight != previousHeight && onLayoutChanged) onLayoutChanged();
+        if (natural != previous && onLayoutChanged) onLayoutChanged();
         return;
     }
 
@@ -582,120 +662,129 @@ void ChannelStrip::rebuild()
     const bool recording = session.recordingOn(target);
     const bool armed = session.recordArmed(target);
 
-    // ---- Identity: name and, for hybrid channels, the record/monitor pair on one line -------
-    nameLabel.setText(renderedName, juce::dontSendNotification);
-    nameLabel.setTooltip(renderedName);
-    if (hybrid)
-    {
-        armButton.setVisible(true);
-        monitorButton.setVisible(true);
-        armButton.setCapturing(recording);
-        armButton.setToggleState(armed || recording, juce::dontSendNotification);
-        armButton.setEnabled(!session.isRecording());
-        armButton.repaint();
-        if (trackKind::isAudio(target))
-        {
-            monitorButton.setToggleState(session.audioMonitoring(target), juce::dontSendNotification);
-            monitorButton.setMonitorMark(style::TrackStateButton::MonitorMark::manual);
-            monitorButton.setTooltip("Audio Monitoring: " + juce::String(session.audioMonitoring(target) ? "On" : "Off"));
-        }
-        else monitorButton.setTooltip(showMonitorState(monitorButton, session, target));
-        monitorButton.setEnabled(!session.isRecording());
-        pushRow({ { &nameLabel, 0 }, { &armButton, iconSize }, { &monitorButton, iconSize } }, 24, 4);
-    }
+    nameBox.setText(renderedName, juce::dontSendNotification);
+    nameBox.setTooltip(renderedName);
+    // D109: the header belongs to the selected channel; the second column has none.
+    if (columnOnly())
+        for (auto* component : std::initializer_list<juce::Component*> { &nameLabel, &armButton, &monitorButton, &timeOffset, &chainLatency, &pdcWait })
+            component->setVisible(false);
     else
     {
-        armButton.setVisible(false);
-        monitorButton.setVisible(false);
-        pushControl(nameLabel, 24, 4);
-    }
-
-    // ---- UI10.4: the TRACK block. What is not signal path (record mode, timing, lanes) sits under
-    // the name, before the chain; the chain then reads Input → … → Output as on a mixer strip.
-    const auto caption = [this](const juce::String& text)
-    {
-        auto label = std::make_unique<juce::Label>();
-        label->setText(text, juce::dontSendNotification);
-        label->setTitle(text);
-        label->setFont(style::font(style::metrics::small));
-        label->setColour(juce::Label::textColourId, palette::secondary);
-        makePointerOnly(*label);
-        addAndMakeVisible(*label);
-        auto& shown = *label;
-        owned.push_back(std::move(label));
-        return &shown;
-    };
-    pushHeading("Track");
-    if (trackKind::isMidi(target) || trackKind::isAudio(target))
-    {
-        // D66: the track's record mode (D76: audio tracks too) (UI10.4: in the Track block); Global shows the global word.
-        const auto own = session.trackRecordMode(target);
-        const auto mode = own.value_or(session.recordMode());
-        auto& record = addButton((own ? takes::name(mode) : "Global (" + takes::name(mode) + ")") + juce::String::fromUTF8(" \xe2\x96\xbe"),
-                                 "Record mode of this track: Global follows the transport's", {});
-        record.onClick = [this, &record] { if (onRecordModeMenu) onRecordModeMenu(target, record); };
-        record.setTitle("Record mode: " + record.getButtonText());
-        record.setColour(juce::TextButton::textColourOffId, !own ? palette::secondary : mode == takes::Mode::replace ? palette::danger
-                                                            : mode == takes::Mode::newTake ? palette::accent : palette::secondary);
-        auto label = std::make_unique<juce::Label>();
-        label->setText("Record", juce::dontSendNotification);
-        label->setTitle("Record");
-        label->setFont(style::font(style::metrics::small));
-        label->setColour(juce::Label::textColourId, palette::secondary);
-        makePointerOnly(*label);
-        addAndMakeVisible(*label);
-        auto* recordCaption = label.get();
-        owned.push_back(std::move(label));
-        pushRow({ { recordCaption, captionColumn }, { &record, 0 } }, 24, own && *own != session.recordMode() ? 2 : 4);
-        if (own && *own != session.recordMode())
+        // ---- Identity: name and, for hybrid channels, the record/monitor pair on one line -------
+        nameLabel.setText(renderedName, juce::dontSendNotification);
+        nameLabel.setTooltip(renderedName);
+        if (hybrid)
         {
-            auto note = std::make_unique<juce::Label>();
-            note->setText("Overrides global " + takes::name(session.recordMode()), juce::dontSendNotification);
-            note->setTitle(note->getText());
-            note->setFont(style::font(10.0f));
-            note->setColour(juce::Label::textColourId, palette::secondary);
-            makePointerOnly(*note);
-            addAndMakeVisible(*note);
-            auto& shown = *note;
-            owned.push_back(std::move(note));
-            pushControl(shown, 14, 4);
+            armButton.setVisible(true);
+            monitorButton.setVisible(true);
+            armButton.setCapturing(recording);
+            armButton.setToggleState(armed || recording, juce::dontSendNotification);
+            armButton.setEnabled(!session.isRecording());
+            armButton.repaint();
+            if (trackKind::isAudio(target))
+            {
+                monitorButton.setToggleState(session.audioMonitoring(target), juce::dontSendNotification);
+                monitorButton.setMonitorMark(style::TrackStateButton::MonitorMark::manual);
+                monitorButton.setTooltip("Audio Monitoring: " + juce::String(session.audioMonitoring(target) ? "On" : "Off"));
+            }
+            else monitorButton.setTooltip(showMonitorState(monitorButton, session, target));
+            monitorButton.setEnabled(!session.isRecording());
+            pushRow({ { &nameLabel, 0 }, { &armButton, iconSize }, { &monitorButton, iconSize } }, 24, 4);
         }
-        // D78: Follow global transposition, the track menu's entry as a checkbox (registry command, ticked = follows).
-        auto follow = std::make_unique<juce::ToggleButton>("Follow");
-        follow->setTitle("Follow global transposition");
-        follow->setTooltip(withShortcut("Follow global transposition: off plays this track as written",
-                                        commandShortcut ? commandShortcut(command::toggleFollowTransposition) : juce::String()));
-        follow->setToggleState(session.ownFollowsTransposition(target), juce::dontSendNotification);
-        follow->setEnabled(!session.isRecording());
-        follow->setWantsKeyboardFocus(false);
-        follow->onClick = [this] { if (onTrackCommand) onTrackCommand(command::toggleFollowTransposition, target); };
-        addAndMakeVisible(*follow);
-        auto& followShown = *follow;
-        owned.push_back(std::move(follow));
-        pushRow({ { caption("Transpose"), captionColumn }, { &followShown, 0 } }, 20, 4);
-    }
-    const auto latency = session.trackLatency(target);
-    const auto text = [&](int samples)
-    {
-        return juce::String(samples) + " smp / " + juce::String(samples * 1000.0 / latency.sampleRate, 2) + " ms";
-    };
-    timeOffset.setValue(session.trackTimeOffsetMs(target), juce::dontSendNotification);
-    timeOffset.setEnabled(!session.isRecording());
-    // The track delay carries its caption like Record and Lanes, so the field never reads as bare numbers.
-    pushRow({ { caption("Delay"), captionColumn }, { &timeOffset, 0 } }, 24, 4);
-    chainLatency.setText("Chain: " + (latency.sampleRate > 0 ? text(latency.chainSamples) : juce::String("Unavailable")), juce::dontSendNotification);
-    pdcWait.setText("PDC wait: " + (latency.pdcWaitSamples >= 0 && latency.sampleRate > 0 ? text(latency.pdcWaitSamples) : juce::String("No playback graph")), juce::dontSendNotification);
-    pdcWait.setTooltip("Largest actual balancing delay across this channel's output paths. Downstream plugin processing is separate.");
-    pushControl(chainLatency, 18, 0); pushControl(pdcWait, 18, 4);
-    {
-        juce::StringArray names;
-        for (const auto& item : session.automationTargets(target))
-            if (item.automated) names.add(item.name);
-        auto* lanes = caption(names.isEmpty() ? juce::String("none") : "A " + juce::String(names.size()) + juce::String::fromUTF8(" \xc2\xb7 ") + names.joinIntoString(", "));
-        lanes->setColour(juce::Label::textColourId, palette::text);
-        lanes->setTooltip("Parameters with a curve on this channel");
-        lanes->setTitle("Automation lanes: " + lanes->getText());
-        pushRow({ { caption("Lanes"), captionColumn }, { lanes, 0 } }, 18, 6);
+        else
+        {
+            armButton.setVisible(false);
+            monitorButton.setVisible(false);
+            pushControl(nameLabel, 24, 4);
+        }
+
+        // ---- UI10.4: the TRACK block. What is not signal path (record mode, timing, lanes) sits under
+        // the name, before the chain; the chain then reads Input → … → Output as on a mixer strip.
+        const auto caption = [this](const juce::String& text)
+        {
+            auto label = std::make_unique<juce::Label>();
+            label->setText(text, juce::dontSendNotification);
+            label->setTitle(text);
+            label->setFont(style::font(style::metrics::small));
+            label->setColour(juce::Label::textColourId, palette::secondary);
+            makePointerOnly(*label);
+            addAndMakeVisible(*label);
+            auto& shown = *label;
+            owned.push_back(std::move(label));
+            return &shown;
+        };
+        pushHeading("Track");
+        if (trackKind::isMidi(target) || trackKind::isAudio(target))
+        {
+            // D66: the track's record mode (D76: audio tracks too) (UI10.4: in the Track block); Global shows the global word.
+            const auto own = session.trackRecordMode(target);
+            const auto mode = own.value_or(session.recordMode());
+            auto& record = addButton((own ? takes::name(mode) : "Global (" + takes::name(mode) + ")") + juce::String::fromUTF8(" \xe2\x96\xbe"),
+                                     "Record mode of this track: Global follows the transport's", {});
+            record.onClick = [this, &record] { if (onRecordModeMenu) onRecordModeMenu(target, record); };
+            record.setTitle("Record mode: " + record.getButtonText());
+            record.setColour(juce::TextButton::textColourOffId, !own ? palette::secondary : mode == takes::Mode::replace ? palette::danger
+                                                                : mode == takes::Mode::newTake ? palette::accent : palette::secondary);
+            auto label = std::make_unique<juce::Label>();
+            label->setText("Record", juce::dontSendNotification);
+            label->setTitle("Record");
+            label->setFont(style::font(style::metrics::small));
+            label->setColour(juce::Label::textColourId, palette::secondary);
+            makePointerOnly(*label);
+            addAndMakeVisible(*label);
+            auto* recordCaption = label.get();
+            owned.push_back(std::move(label));
+            pushRow({ { recordCaption, captionColumn }, { &record, 0 } }, 24, own && *own != session.recordMode() ? 2 : 4);
+            if (own && *own != session.recordMode())
+            {
+                auto note = std::make_unique<juce::Label>();
+                note->setText("Overrides global " + takes::name(session.recordMode()), juce::dontSendNotification);
+                note->setTitle(note->getText());
+                note->setFont(style::font(10.0f));
+                note->setColour(juce::Label::textColourId, palette::secondary);
+                makePointerOnly(*note);
+                addAndMakeVisible(*note);
+                auto& shown = *note;
+                owned.push_back(std::move(note));
+                pushControl(shown, 14, 4);
+            }
+            // D78: Follow global transposition, the track menu's entry as a checkbox (registry command, ticked = follows).
+            auto follow = std::make_unique<juce::ToggleButton>("Follow");
+            follow->setTitle("Follow global transposition");
+            follow->setTooltip(withShortcut("Follow global transposition: off plays this track as written",
+                                            commandShortcut ? commandShortcut(command::toggleFollowTransposition) : juce::String()));
+            follow->setToggleState(session.ownFollowsTransposition(target), juce::dontSendNotification);
+            follow->setEnabled(!session.isRecording());
+            follow->setWantsKeyboardFocus(false);
+            follow->onClick = [this] { if (onTrackCommand) onTrackCommand(command::toggleFollowTransposition, target); };
+            addAndMakeVisible(*follow);
+            auto& followShown = *follow;
+            owned.push_back(std::move(follow));
+            pushRow({ { caption("Transpose"), captionColumn }, { &followShown, 0 } }, 20, 4);
+        }
+        const auto latency = session.trackLatency(target);
+        const auto text = [&](int samples)
+        {
+            return juce::String(samples) + " smp / " + juce::String(samples * 1000.0 / latency.sampleRate, 2) + " ms";
+        };
+        timeOffset.setValue(session.trackTimeOffsetMs(target), juce::dontSendNotification);
+        timeOffset.setEnabled(!session.isRecording());
+        // The track delay carries its caption like Record and Lanes, so the field never reads as bare numbers.
+        pushRow({ { caption("Delay"), captionColumn }, { &timeOffset, 0 } }, 24, 4);
+        chainLatency.setText("Chain: " + (latency.sampleRate > 0 ? text(latency.chainSamples) : juce::String("Unavailable")), juce::dontSendNotification);
+        pdcWait.setText("PDC wait: " + (latency.pdcWaitSamples >= 0 && latency.sampleRate > 0 ? text(latency.pdcWaitSamples) : juce::String("No playback graph")), juce::dontSendNotification);
+        pdcWait.setTooltip("Largest actual balancing delay across this channel's output paths. Downstream plugin processing is separate.");
+        pushControl(chainLatency, 18, 0); pushControl(pdcWait, 18, 4);
+        {
+            juce::StringArray names;
+            for (const auto& item : session.automationTargets(target))
+                if (item.automated) names.add(item.name);
+            auto* lanes = caption(names.isEmpty() ? juce::String("none") : "A " + juce::String(names.size()) + juce::String::fromUTF8(" \xc2\xb7 ") + names.joinIntoString(", "));
+            lanes->setColour(juce::Label::textColourId, palette::text);
+            lanes->setTooltip("Parameters with a curve on this channel");
+            lanes->setTitle("Automation lanes: " + lanes->getText());
+            pushRow({ { caption("Lanes"), captionColumn }, { lanes, 0 } }, 18, 6);
+        }
     }
 
     // ---- Input: a master sums channels instead of taking an input ------------------------
@@ -726,8 +815,7 @@ void ChannelStrip::rebuild()
         }
         else
         {
-            auto& source = addButton(role == ProjectSession::TrackRole::fx ? "Receives aux sends"
-                                                                          : "Receives track outputs",
+            auto& source = addButton(role == ProjectSession::TrackRole::fx ? "Aux sends" : "Track outputs",
                                      "Routing channels hold no clips, MIDI input or instrument", [] {});
             source.setEnabled(false);
             pushControl(source, 24, 4);
@@ -757,7 +845,7 @@ void ChannelStrip::rebuild()
             trailing.setVisible(false);
         }
         trimValue.setJustificationType(juce::Justification::centred);
-        pushControl(trimValue, 14, 6);
+        pushControl(trimValue, 14, 2);
     }
     else
     {
@@ -777,9 +865,10 @@ void ChannelStrip::rebuild()
         auto& instrument = *instrumentSlot;
         instrument.setTitle(instrument.getButtonText());
         const bool loaded = instrumentName != "None";
+        instrument.setButtonText(loaded ? instrumentName : juce::String("Instrument..."));
         instrument.setDescription(loaded ? "Open the instrument editor. Right-click to load, replace or remove it"
                                          : "Choose the instrument for FX 1");
-        instrument.setTooltip(instrument.getDescription());
+        instrument.setTooltip(instrument.getTitle() + ". " + instrument.getDescription());
         instrument.onMenu = [this] { if (onInstrumentMenu) onInstrumentMenu(); };
         instrument.onClick = [this, loaded]
         {
@@ -826,7 +915,7 @@ void ChannelStrip::rebuild()
         addAndMakeVisible(toggle);
         owned.push_back(std::move(power));
         // UI10: insert rows keep the same 4 px of air as the send rows below.
-        pushRow({ { &instrument, 0 }, { &toggle, powerColumn } }, 26, 4);
+        pushRow({ { &instrument, 0 }, { &toggle, powerColumn } }, rowHeight, 3);
         if (loaded && !instrumentFrozen) pushPluginLatency(-1);
     }
     const auto effectNames = session.effectNames(target);
@@ -845,8 +934,9 @@ void ChannelStrip::rebuild()
         auto openButton = std::make_unique<style::SlotButton>("FX " + juce::String(firstEffectSlot + i) + ": " + effectNames[i]);
         auto& open = *openButton;
         open.setTitle(open.getButtonText());
+        open.setButtonText(effectNames[i]);
         open.setDescription("Open this insert's editor. Right-click for bypass, order, insert and remove");
-        open.setTooltip(open.getDescription());
+        open.setTooltip(open.getTitle() + ". " + open.getDescription());
         open.onMenu = [this, slot] { if (onEffectMenu) onEffectMenu(slot); };
         open.onClick = [this, slot] { if (onEffectOpen) onEffectOpen(slot); };
         makePointerOnly(open);
@@ -883,14 +973,15 @@ void ChannelStrip::rebuild()
         };
         addAndMakeVisible(toggle);
         owned.push_back(std::move(power));
-        pushRow({ { &open, 0 }, { &toggle, powerColumn } }, 26, 4);
+        pushRow({ { &open, 0 }, { &toggle, powerColumn } }, rowHeight, 3);
         if (!slotFrozen) pushPluginLatency(slot);
     }
     if (freezable && freezePoint >= effectNames.size()) pushFreezePoint(trackFrozen);
     auto& addEffect = addButton("Add audio effect...", "Load a VST3 or Audio Unit effect after the instrument",
                                 [this] { if (onEffectMenu) onEffectMenu(-1); });
+    addEffect.setButtonText("+");
     menuAnchor::mark(addEffect, "effect:-1");
-    pushControl(addEffect, 24, 6);
+    pushControl(addEffect, rowHeight, 3);
 
     // The master sums every channel and ends the signal path, so it has no sends at all.
     if (role != ProjectSession::TrackRole::master)
@@ -918,11 +1009,26 @@ void ChannelStrip::rebuild()
                                                  if (onResult) onResult(session.setSend(target, aux, true, 0.0, false));
                                                  notifyChanged();
                                              });
-                    pushRow({ { &create, 0 } }, sendRowHeight, 4);
+                    create.setButtonText("+ " + bus.name);
+                    pushRow({ { &create, 0 } }, rowHeight, 3);
                     continue;
                 }
-                auto& name = addButton(bus.name, "Open this send's menu: mute, level, placement or remove",
-                                       [this] { if (onSendsMenu) onSendsMenu(); });
+                auto slot = std::make_unique<style::SlotButton>(bus.name);
+                auto& name = *slot;
+                name.setTitle(bus.name);
+                name.setDescription(onShowSend ? "Show this send's channel in the second strip. Right-click for mute, level, placement or remove"
+                                               : "Open this send's menu: mute, level, placement or remove");
+                name.setTooltip(name.getDescription());
+                name.onMenu = [this] { if (onSendsMenu) onSendsMenu(); };
+                name.onClick = [this, aux]
+                {
+                    if (onShowSend) { onShowSend(aux); triggerAsyncUpdate(); }
+                    else if (onSendsMenu) onSendsMenu();
+                };
+                makePointerOnly(name);
+                addAndMakeVisible(name);
+                owned.push_back(std::move(slot));
+                if (shownDestination && shownDestination() == aux) marked = &name;
                 styleSlot(name, send->enabled, !send->enabled);
                 menuAnchor::mark(name, "sends");
                 auto& level = addKnob("Send level to " + bus.name, "Send level in dB into this FX or bus track",
@@ -978,9 +1084,9 @@ void ChannelStrip::rebuild()
                 };
                 addAndMakeVisible(toggle);
                 owned.push_back(std::move(power));
-                // Order matches the rest of the strip: placement, slot, level knob, dB readout, power.
-                pushRow({ { &choose, placementColumnSend }, { &name, 0 }, { &level, sendKnobColumn },
-                          { &readout, sendValueColumn }, { &toggle, powerColumn } }, sendRowHeight, 4);
+                // As on a mixer strip: placement, level knob and dB above; slot and power below.
+                pushRow({ { &choose, placementColumnSend }, { &level, sendKnobColumn }, { &readout, 0 } }, sendKnobColumn, 2);
+                pushRow({ { &name, 0 }, { &toggle, powerColumn } }, rowHeight, 3);
             }
             for (const auto& send : existing)
                 if (!send.resolved)
@@ -989,20 +1095,22 @@ void ChannelStrip::rebuild()
                                            "This send points at a missing FX return", [this] { if (onSendsMenu) onSendsMenu(); });
                     styleSlot(name, false, true);
                     menuAnchor::mark(name, "sends");
-                    pushRow({ { &name, 0 } }, sendRowHeight, 4);
+                    pushRow({ { &name, 0 } }, rowHeight, 3);
                 }
             // Choosing the effect is the whole setup: return, insert and send in one step.
             auto& newSend = addButton("New FX send...",
                                       "Create an FX return, load the chosen effect on it and send into it at 0 dB",
                                       [this] { if (onNewSend) onNewSend(); else if (onSendsMenu) onSendsMenu(); });
+            newSend.setButtonText("+ FX send");
             menuAnchor::mark(newSend, "newSend");
-            pushControl(newSend, 24, 4);
+            pushControl(newSend, rowHeight, 3);
         }
         else
         {
             auto& row = addButton("FX returns feed from sends only", "An FX return cannot send into another return", [] {});
+            row.setButtonText("No sends");
             row.setEnabled(false);
-            pushControl(row, 24, 4);
+            pushControl(row, rowHeight, 3);
         }
     }
 
@@ -1010,7 +1118,7 @@ void ChannelStrip::rebuild()
     pushHeading("Automation");
     modeChip.onClick = [this] { if (onAutomationModeMenu) onAutomationModeMenu(target, modeChip); };
     syncMode();
-    pushControl(modeChip, 24, 6);
+    pushControl(modeChip, rowHeight, 3);
 
     // ---- Pan and width, immediately before the fader ------------------------------------
     // The master keeps the ordinary pan and no width control: listening in mono is the MONO button.
@@ -1022,7 +1130,7 @@ void ChannelStrip::rebuild()
     widthKnob.setVisible(!master);
     widthValue.setVisible(!master);
     // Knobs close together, each with its value label underneath (as on a mixer strip).
-    constexpr int panWidthColumn = 56;
+    constexpr int panWidthColumn = 40;
     if (master)
     {
         pushRow({ { &panKnob, panWidthColumn } }, knobSize, 0, true);
@@ -1057,13 +1165,13 @@ void ChannelStrip::rebuild()
         monoButton.setVisible(true);
         monoButton.setToggleState(session.masterMono(), juce::dontSendNotification);
         monoButton.setTooltip(session.masterMono() ? "Mono listening on" : "Mono listening off");
-        pushRow({ { &muteButton, 0 }, { &monoButton, 0 } }, 28, 6);
+        pushRow({ { &muteButton, 0 }, { &monoButton, 0 } }, 22, 3);
     }
     else
     {
         soloButton.setVisible(true);
         monoButton.setVisible(false);
-        pushRow({ { &muteButton, 0 }, { &soloButton, 0 } }, 28, 6);
+        pushRow({ { &muteButton, 0 }, { &soloButton, 0 } }, 22, 3);
     }
     pushHeading("Output");
     outputButton.setButtonText(session.audioOutputName(target));
@@ -1071,19 +1179,22 @@ void ChannelStrip::rebuild()
         ? "Choose the hardware output the master feeds"
         : "Choose the master output or a subgroup bus for this channel");
     outputButton.setTooltip("Output: " + session.audioOutputName(target));
-    pushControl(outputButton, 26, 6);
+    pushControl(outputButton, rowHeight, 4);
+    pushControl(nameBox, rowHeight, 2);
 
-    const int previousHeight = contentHeight;
+    if (onShowSend && !master && shownDestination && shownDestination() == -1) marked = &outputButton;
+    const auto previous = natural;
     layoutContent();
     repaint();
-    if (contentHeight != previousHeight && onLayoutChanged) onLayoutChanged();
+    if (natural != previous && onLayoutChanged) onLayoutChanged();
 }
 
 juce::String ChannelStrip::modelSignature() const
 {
-    const auto identity = session.selectedTrackIdentity();
+    const auto identity = currentChannel();
     if (!identity.isValid()) return "none";
-    juce::String signature = session.trackName(identity) + "|" + juce::String(static_cast<int>(session.role(identity)))
+    juce::String signature = identity["id"].toString() + (columnOnly() ? "c" : "") + "|to" + juce::String(shownDestination ? shownDestination() : -2)
+        + "|" + session.trackName(identity) + "|" + juce::String(static_cast<int>(session.role(identity)))
         + "|" + session.instrumentName(identity) + "|" + session.audioOutputName(identity)
         + "|ib" + juce::String(session.instrumentBypassed(identity) ? "1" : "0") + "|iq" + session.slotQuarantine(-1, identity)
         + "|" + session.midiInputID(identity) + "|" + session.audioInputID(identity) + session.audioInputName(identity)
@@ -1183,7 +1294,13 @@ void ChannelStrip::syncMode()
 
 void ChannelStrip::timerCallback()
 {
-    if (empty || !target.isValid() || !isShowing()) return;
+    if (!isShowing()) return;
+    // D109: the second strip's channel can appear while it is blank.
+    if (empty || !target.isValid())
+    {
+        if (++tick % 4 == 0 && modelSignature() != renderedSignature) rebuild();
+        return;
+    }
     // Selection and model changes made outside the strip converge here without fighting a drag;
     // the signature costs ~30 session queries, so it is compared every 4th tick only.
     if (++tick % 4 == 0 && !gestureActive() && modelSignature() != renderedSignature) rebuild();

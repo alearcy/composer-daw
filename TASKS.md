@@ -27,6 +27,9 @@ Done.
 
 **7b MIDI functions.** Done.
 
+**7c Inspector**
+- [D109 — Dual channel strip](Specs/D109-Dual-Channel-Strip.md)
+
 **8 Audio** — needs its own `UI/` pass before implementation
 
 **9 Render and resources**

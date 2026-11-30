@@ -89,9 +89,9 @@ void MainComponent::showTrackCreationMenu(juce::Point<int> screen)
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screen.x, screen.y, 1, 1 }),
         [safe](int id) { if (safe && id != 0) safe->commands.invoke(id); });
 }
-void MainComponent::showBusOutputMenu(juce::Component* clicked)
+void MainComponent::showBusOutputMenu(juce::Component* clicked, const juce::ValueTree& channel)
 {
-    const auto target = session.selectedTrackIdentity();
+    const auto target = channelOr(channel);
     if (!target.isValid()) return;
     const auto destinations = session.busDestinations(target);
     const auto current = session.trackOutputDestination(target);
@@ -250,9 +250,9 @@ void MainComponent::toggleControllerLaneCollapsed()
     }
     refresh();
 }
-void MainComponent::showSendsMenu(juce::Component* clicked)
+void MainComponent::showSendsMenu(juce::Component* clicked, const juce::ValueTree& channel)
 {
-    const auto target = session.selectedTrackIdentity();
+    const auto target = channelOr(channel);
     if (!target.isValid() || session.isRecording()) return;
     const bool canSend = trackRole::acceptsSends(session.role(target));
     // Assigned sends always show, so a send the composer made stays editable; new ones only to
@@ -305,8 +305,12 @@ void MainComponent::showSendsMenu(juce::Component* clicked)
             if (!safe || !id) return;
             if (id == 1 || id == 2)
             {
+                // The new channel's sender stays selected, except from the second strip (D109).
+                const auto selection = safe->session.trackSelectionState();
+                const bool elsewhere = target != safe->session.selectedTrackIdentity();
                 safe->showResult(safe->session.sendToNewChannel({ target },
                     id == 1 ? ProjectSession::TrackRole::fx : ProjectSession::TrackRole::bus));
+                if (elsewhere) safe->session.restoreTrackSelection(selection);
                 safe->refresh();
                 return;
             }
@@ -338,23 +342,23 @@ void MainComponent::showSendsMenu(juce::Component* clicked)
             }
         });
 }
-void MainComponent::showNewFxSendMenu(juce::Component* clicked)
+void MainComponent::showNewFxSendMenu(juce::Component* clicked, const juce::ValueTree& channel)
 {
     // UI10.7: the picker opens beside the button; no menu lists plugins.
-    const auto target = session.selectedTrackIdentity();
+    const auto target = channelOr(channel);
     if (!target.isValid() || session.isRecording()) return;
     const auto available = session.effects();
     if (available.isEmpty()) { commands.invoke(command::discoverPlugins); return; }
     juce::Component::SafePointer<MainComponent> safe(this);
     PluginPicker::launch(std::make_unique<PluginPicker>(session, "New FX send", available, "Audio effects",
         "Loaded on a new FX return that " + session.trackName(target) + " sends into", "Create",
-        [safe](const juce::PluginDescription& plugin) { if (safe) safe->createSendWithEffect(plugin); }),
+        [safe, target](const juce::PluginDescription& plugin) { if (safe) safe->createSendWithEffect(plugin, target); }),
         PluginPicker::beside(clicked));
 }
-void MainComponent::showEffectPicker(int at, juce::Component* clicked)
+void MainComponent::showEffectPicker(int at, juce::Component* clicked, const juce::ValueTree& channel)
 {
     // UI10.7: an insert's picker, with "New rack" as its first row.
-    const auto target = session.selectedTrackIdentity();
+    const auto target = channelOr(channel);
     if (!target.isValid()) return;
     juce::Component::SafePointer<MainComponent> safe(this);
     auto picker = std::make_unique<PluginPicker>(session, "Add audio effect", session.effects(), "Audio effects",
@@ -365,7 +369,7 @@ void MainComponent::showEffectPicker(int at, juce::Component* clicked)
             safe->showResult(safe->session.loadEffect(plugin, target, at));
             safe->refresh();
         });
-    picker->setLeadingAction("New rack", "an empty FX rack in this slot", [safe] { if (safe) safe->commands.invoke(command::newRack); });
+    picker->setLeadingAction("New rack", "an empty FX rack in this slot", [safe, target] { if (safe) safe->newRackOn(target); });
     PluginPicker::launch(std::move(picker), PluginPicker::beside(clicked != nullptr ? clicked : menuAnchor::requested().getComponent()));
 }
 void MainComponent::showInstrumentPicker(juce::Component* clicked)
@@ -393,11 +397,18 @@ void MainComponent::showInstrumentPicker(juce::Component* clicked)
         picker->setLeadingAction("New instrument rack", "a rack in FX 1", [safe, selectTarget] { if (safe && selectTarget()) safe->putInstrumentRack(false); });
     PluginPicker::launch(std::move(picker), PluginPicker::beside(clicked != nullptr ? clicked : menuAnchor::requested().getComponent()));
 }
-bool MainComponent::createSendWithEffect(const juce::PluginDescription& description)
+// The registry's New rack acts on the selection; another channel gets its rack without moving it (D109).
+void MainComponent::newRackOn(const juce::ValueTree& channel)
 {
-    const auto target = session.selectedTrackIdentity();
+    if (channel == session.selectedTrackIdentity()) { commands.invoke(command::newRack); return; }
+    showResult(session.addRack(channel));
+    refresh();
+}
+bool MainComponent::createSendWithEffect(const juce::PluginDescription& description, const juce::ValueTree& channel)
+{
+    const auto target = channelOr(channel);
     if (!target.isValid() || description.isInstrument) return false;
-    const int sourceIndex = session.selectedTrackIndex();
+    const auto selection = session.trackSelectionState();
     const auto fxBefore = session.fxTracks();
     if (!showResult(session.addFxTrack())) return false;
     // The new return is the FX channel that was not there before; the master is not one of them.
@@ -409,7 +420,7 @@ bool MainComponent::createSendWithEffect(const juce::PluginDescription& descript
     {
         // A return without the requested effect is not what the composer asked for.
         showResult(session.deleteTracks({ fxTrack }));
-        if (sourceIndex >= 0) session.selectTrack(sourceIndex);
+        session.restoreTrackSelection(selection);
         refresh();
         return false;
     }
@@ -417,13 +428,13 @@ bool MainComponent::createSendWithEffect(const juce::PluginDescription& descript
     for (const auto& entry : session.fxBuses())
         if (entry.track == fxTrack) bus = entry.bus;
     const bool sent = bus >= 0 && showResult(session.setSend(target, bus, true, 0.0, false));
-    if (sourceIndex >= 0) session.selectTrack(sourceIndex);
+    session.restoreTrackSelection(selection);
     refresh();
     return sent;
 }
-void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
+void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked, const juce::ValueTree& channel)
 {
-    const auto target = session.selectedTrackIdentity();
+    const auto target = channelOr(channel);
     if (!target.isValid()) return;
     const auto loaded = session.effectNames(target);
     const auto available = session.effects();
@@ -470,12 +481,12 @@ void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
         {
             if (!safe || !id) return;
             if (id == 1) { safe->commands.invoke(command::discoverPlugins); return; }
-            if (id == 9000) { safe->commands.invoke(command::newRack); return; }
+            if (id == 9000) { safe->newRackOn(target); return; }
             if (id >= 3 && id <= 5)
             {
                 // Load at the end, before this slot or after it, like the lists below.
                 const int at = id == 3 ? -1 : id == 4 ? focusSlot : focusSlot + 1 < loaded.size() ? focusSlot + 1 : -1;
-                safe->showEffectPicker(at, nullptr);
+                safe->showEffectPicker(at, nullptr, target);
                 return;
             }
             if (id >= 100 && id < 100 + available.size())
@@ -505,10 +516,10 @@ void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
             }
             if (id >= 30 && id <= 34)
             {
-                if (id == 30) safe->openEffectEditor(focusSlot);
-                else if (id == 31) safe->toggleEffectBypass(focusSlot);
-                else if (id == 32) safe->moveEffect(focusSlot, -1);
-                else if (id == 33) safe->moveEffect(focusSlot, 1);
+                if (id == 30) safe->openEffectEditor(focusSlot, target);
+                else if (id == 31) safe->toggleEffectBypass(focusSlot, target);
+                else if (id == 32) safe->moveEffect(focusSlot, -1, target);
+                else if (id == 33) safe->moveEffect(focusSlot, 1, target);
                 else if (id == 34) safe->showResult(safe->session.removeEffect(focusSlot, target));
                 safe->refresh();
                 return;
@@ -516,8 +527,8 @@ void MainComponent::showEffectMenu(int focusSlot, juce::Component* clicked)
             if (id >= 10)
             {
                 const int slot = (id - 10) / 3, action = (id - 10) % 3;
-                if (action == 0) safe->openEffectEditor(slot);
-                else if (action == 1) safe->toggleEffectBypass(slot);
+                if (action == 0) safe->openEffectEditor(slot, target);
+                else if (action == 1) safe->toggleEffectBypass(slot, target);
                 else safe->showResult(safe->session.removeEffect(slot, target));
                 safe->refresh();
             }

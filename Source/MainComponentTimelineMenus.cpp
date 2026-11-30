@@ -191,7 +191,7 @@ void MainComponent::showTransportFormatMenu(int field)
         safe->updateTransport();
     });
 }
-void MainComponent::showAutomationModeMenu(const juce::ValueTree& track, juce::Component& chip)
+void MainComponent::showAutomationModeMenu(const juce::ValueTree& track, juce::Component& chip, bool direct)
 {
     // The board: Read, Touch, Latch, Write (in danger), then All channels to Read; each a registry
     // command with its live binding, acting on the selected channels (the chip's own when it is not
@@ -218,10 +218,19 @@ void MainComponent::showAutomationModeMenu(const juce::ValueTree& track, juce::C
     all.shortcutKeyDescription = commands.shortcut(command::automationModeAllRead);
     menu.addItem(std::move(all));
     juce::Component::SafePointer<MainComponent> safe(this);
-    menu.showMenuAsync(menuAnchor::options(&chip), [safe, track](int chosen)
+    menu.showMenuAsync(menuAnchor::options(&chip), [safe, track, direct](int chosen)
     {
         if (safe == nullptr || chosen == 0) return;
-        if (safe->arrangement.onTrackCommand) safe->arrangement.onTrackCommand(chosen, track);
+        if (direct && chosen != command::automationModeAllRead)
+        {
+            const auto mode = chosen == command::automationModeTouch ? tracktion::AutomationMode::touch
+                : chosen == command::automationModeLatch ? tracktion::AutomationMode::latch
+                : chosen == command::automationModeWrite ? tracktion::AutomationMode::write : tracktion::AutomationMode::read;
+            safe->showResult(safe->session.setAutomationMode({ track }, mode));
+            safe->refresh();
+        }
+        else if (direct) safe->commands.invoke(chosen);
+        else if (safe->arrangement.onTrackCommand) safe->arrangement.onTrackCommand(chosen, track);
     });
 }
 void MainComponent::showAutomationSettings() { showSettings(settingsAutomation); }

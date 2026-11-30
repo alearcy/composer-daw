@@ -167,7 +167,7 @@ struct AddTracksPanel final : juce::Component
 };
 }
 MainComponent::MainComponent(const juce::File& settingsDirectory)
-    : commands(settingsDirectory.getChildFile("keybindings.xml")), session(settingsDirectory), roll(session), arrangement(session), strip(session)
+    : commands(settingsDirectory.getChildFile("keybindings.xml")), session(settingsDirectory), roll(session), arrangement(session), strip(session), secondStrip(session)
 {
     setLookAndFeel(&look);
     // JUCE resolves every font's typeface through the default look and feel (installed by defaultLook):
@@ -291,6 +291,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     strip.onResult = [this](const juce::Result& result) { showResult(result); };
     strip.onChanged = [this] { refresh(); };
     strip.onLayoutChanged = [this] { resized(); };
+    wireSecondStrip();
     // D56: the mixer's strips ask the same host menus as the inspector, on their own channel.
     addChildComponent(mixer);
     mixer.onInputMenu = strip.onInputMenu;
@@ -1563,9 +1564,9 @@ void MainComponent::addAudioFolder()
             if (safe->showResult(safe->session.addAudioFolder(chosen.getResult()))) safe->browser.audioFiles().rescan();
         });
 }
-void MainComponent::openEffectEditor(int slot)
+void MainComponent::openEffectEditor(int slot, const juce::ValueTree& channel)
 {
-    const auto target = session.selectedTrackIdentity();
+    const auto target = channelOr(channel);
     if (!target.isValid()) return;
     // D83: a disabled track's plugins are not loaded; the call-out says so where the click was.
     if (session.trackDisabled(target)) { arrangement.showRefusal(juce::Desktop::getMousePosition(), trackDisable::message); return; }
@@ -1573,6 +1574,10 @@ void MainComponent::openEffectEditor(int slot)
     // Plugin slot too when it holds an instrument rack.
     if (const auto rack = slot >= 0 ? session.rackAtSlot(slot, target) : session.instrumentRack(target); rack.isNotEmpty())
     {
+        // The FX Racks tab shows the selected channel, so opening a rack selects it.
+        if (target != session.selectedTrackIdentity())
+            for (int i = 0; i < session.trackNames().size(); ++i)
+                if (session.trackIdentity(i) == target) { session.selectTrack(i); refresh(); break; }
         showLowerTab(LowerTab::racks);
         rackEditor.focusRack(rack);
         return;
@@ -1586,19 +1591,116 @@ void MainComponent::toggleInstrumentBypass()
     showResult(session.setInstrumentBypassed(target, !session.instrumentBypassed(target)));
     refresh();
 }
-void MainComponent::toggleEffectBypass(int slot)
+void MainComponent::toggleEffectBypass(int slot, const juce::ValueTree& channel)
 {
-    const auto target = session.selectedTrackIdentity();
+    const auto target = channelOr(channel);
     if (!target.isValid()) return;
     showResult(session.setEffectBypassed(slot, target, !session.effectBypassed(slot, target)));
     refresh();
 }
-void MainComponent::moveEffect(int slot, int delta)
+void MainComponent::moveEffect(int slot, int delta, const juce::ValueTree& channel)
 {
-    const auto target = session.selectedTrackIdentity();
+    const auto target = channelOr(channel);
     if (!target.isValid()) return;
     showResult(session.moveEffect(slot, target, delta));
     refresh();
+}
+juce::ValueTree MainComponent::sendChannel(const juce::ValueTree& source, int bus) const
+{
+    for (const auto& send : session.sends(source))
+        if (send.bus == bus && send.resolved)
+            for (const auto& entry : session.fxBuses())
+                if (entry.bus == bus) return entry.track;
+    return {};
+}
+int MainComponent::secondDestination()
+{
+    const auto selected = session.selectedTrackIdentity();
+    if (selected != secondOwner) { secondOwner = selected; secondSend = -1; }
+    if (!selected.isValid()) return -2;
+    if (secondSend >= 0 && !sendChannel(selected, secondSend).isValid()) secondSend = -1;
+    return secondSend < 0 && session.role(selected) == ProjectSession::TrackRole::master ? -2 : secondSend;
+}
+juce::ValueTree MainComponent::secondChannel()
+{
+    const int destination = secondDestination();
+    if (destination == -2) return {};
+    const auto selected = session.selectedTrackIdentity();
+    if (destination >= 0) return sendChannel(selected, destination);
+    const auto output = session.trackOutputDestination(selected);
+    return output.isValid() ? output : session.masterTrackIdentity();
+}
+std::vector<int> MainComponent::sendDestinationCycle() const
+{
+    std::vector<int> buses;
+    const auto selected = session.selectedTrackIdentity();
+    if (!selected.isValid()) return buses;
+    for (const auto& send : session.sends(selected))
+        if (sendChannel(selected, send.bus).isValid()) buses.push_back(send.bus);
+    return buses;
+}
+// The left strip may be inside its own click here: it redraws its mark on the next message.
+void MainComponent::showSecondDestination(int bus)
+{
+    secondOwner = session.selectedTrackIdentity();
+    secondSend = bus;
+    secondStrip.refresh();
+}
+void MainComponent::showNextDestination()
+{
+    auto cycle = sendDestinationCycle();
+    if (cycle.empty()) return;
+    if (session.role(session.selectedTrackIdentity()) != ProjectSession::TrackRole::master) cycle.insert(cycle.begin(), -1);
+    const auto at = std::find(cycle.begin(), cycle.end(), secondDestination());
+    showSecondDestination(at == cycle.end() || std::next(at) == cycle.end() ? cycle.front() : *std::next(at));
+    strip.refresh();
+}
+void MainComponent::wireSecondStrip()
+{
+    strip.addAndMakeVisible(secondStrip); // D109: the right column scrolls with the strip
+    secondStrip.setMouseClickGrabsKeyboardFocus(false);
+    strip.shownDestination = [this] { return secondDestination(); };
+    strip.onShowSend = [this](int bus) { showSecondDestination(bus); };
+    secondStrip.channelSource = [this] { return secondChannel(); };
+    secondStrip.setTitle("Second channel strip");
+    secondStrip.setDescription("The channel the selected one feeds: its output destination, or the send chosen on the left strip.");
+    // Every menu names the second strip's channel, so none of them moves the selection.
+    const auto channel = [this] { return secondStrip.channel(); };
+    secondStrip.onOutputMenu = [this, channel] { showBusOutputMenu(menuAnchor::clicked(), channel()); };
+    secondStrip.onSendsMenu = [this, channel] { showSendsMenu(menuAnchor::clicked(), channel()); };
+    secondStrip.onNewSend = [this, channel] { showNewFxSendMenu(menuAnchor::clicked(), channel()); };
+    secondStrip.onEffectMenu = [this, channel](int slot)
+    {
+        if (slot < 0) showEffectPicker(-1, menuAnchor::clicked(), channel());
+        else showEffectMenu(slot, menuAnchor::clicked(), channel());
+    };
+    secondStrip.onEffectBypass = [this, channel](int slot) { toggleEffectBypass(slot, channel()); };
+    secondStrip.onEffectOpen = [this, channel](int slot) { openEffectEditor(slot, channel()); };
+    secondStrip.onEffectMove = [this, channel](int slot, int delta) { moveEffect(slot, delta, channel()); };
+    secondStrip.onResult = strip.onResult;
+    secondStrip.onChanged = strip.onChanged;
+    secondStrip.onLayoutChanged = strip.onLayoutChanged;
+    secondStrip.onAutomationModeMenu = [this](const juce::ValueTree& track, juce::Component& chip) { showAutomationModeMenu(track, chip, true); };
+}
+// D109: the strip keeps the drawer's width; its second column starts under the header.
+void MainComponent::layoutStrips(int x, int y, int height)
+{
+    inspectorViewport.setBounds(x, y, style::metrics::inspectorWidth, height);
+    const int width = style::metrics::inspectorWidth - inspectorViewport.getScrollBarThickness();
+    const int column = (width - ChannelStrip::columnGapWidth) / 2;
+    auto left = strip.naturalSections(), right = secondStrip.naturalSections();
+    for (size_t i = 2; i < left.size(); ++i) left[i] = right[i] = std::max(left[i], right[i]);
+    right[0] = right[1] = 0;
+    strip.setSize(width, strip.getHeight());
+    secondStrip.setSize(column, secondStrip.getHeight());
+    const int columns = height * 2 / 3; // D109: the two columns take two thirds of the drawer
+    strip.alignSections(left, columns);
+    secondStrip.alignSections(right, columns);
+    const int header = strip.headerHeight();
+    // Fill a taller panel: the columns sit on its bottom edge.
+    const int content = std::max({ strip.preferredHeight(), secondStrip.preferredHeight() + header, height });
+    strip.setSize(width, content);
+    secondStrip.setBounds(column + ChannelStrip::columnGapWidth, header, column, content - header);
 }
 void MainComponent::setInspectorVisible(bool visible)
 {
@@ -1778,20 +1880,11 @@ void MainComponent::resized()
     // Side drawers (the channel strip on the left; the playlist, Monitor FX and the Browser docked
     // right) take the whole height between the transport bar and the status row. The arrangement and
     // the lower panels (MIDI editor, Mixer, FX Racks) share the width between them.
-    const int stripWidth = style::metrics::inspectorWidth;
-    const int stripX = 18;
     const int drawerHeight = getHeight() - contentTop - 44;
     const int seqX = lowerLeft;
     const int sequenceHeight = visible ? panelTop - contentTop : drawerHeight;
     inspectorViewport.setVisible(inspectorVisible);
-    if (inspectorVisible)
-    {
-        inspectorViewport.setBounds(stripX, contentTop, stripWidth, drawerHeight);
-        const int contentWidth = stripWidth - inspectorViewport.getScrollBarThickness();
-        strip.setSize(contentWidth, strip.getHeight());
-        // Fill a taller panel so the fader gains throw instead of leaving dead space below M/S.
-        strip.setSize(contentWidth, std::max(strip.preferredHeight(), drawerHeight));
-    }
+    if (inspectorVisible) layoutStrips(18, contentTop, drawerHeight);
     // D53: the playlist docks right, the channel strip's mirror; the arrangement keeps the rest.
     // D60, D94: Monitor FX and the Browser take the same dock; the three panels are exclusive. The
     // Browser keeps its own width.
@@ -2282,7 +2375,7 @@ void MainComponent::refresh()
     rackEditor.setVisible(visible && racksTab);
     if (rackEditor.isVisible() || rackEditor.hasWindows()) rackEditor.refresh(); // a detached rack window follows edits with the tab hidden
     inspectorViewport.setVisible(inspectorVisible);
-    if (inspectorVisible) strip.refresh();
+    if (inspectorVisible) { strip.refresh(); secondStrip.refresh(); }
     if (playlistVisible) playlistPanel.refresh();
     arrangement.setPlaylistShown(playlistVisible);
     updateMonitorFx();

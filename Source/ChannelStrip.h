@@ -37,6 +37,9 @@ inline std::optional<juce::Colour> channelColour(const ProjectSession& session, 
     return std::nullopt;
 }
 
+// D109: the strip is a header (name and TRACK block, full width) over a narrow signal-chain column in its
+// left half; a second ChannelStrip with a channel source is a column only and fills the right half.
+//
 // D25: the selected channel's complete strip, placed left of the sequencer and independent of
 // the fixed arrangement header column and of the piano-roll note inspector.
 //
@@ -60,6 +63,25 @@ public:
     void editTimeOffset() { timeOffset.showTextBox(); }
     void setTimeOffsetHint(const juce::String& binding)
     { timeOffset.setTooltip("Track time offset" + (binding.isEmpty() ? binding : " (" + binding + ")") + ". Negative plays earlier, positive later. Double-click or Option-click resets to zero."); }
+    // D109: the second strip shows the channel `source` names and stays blank for an invalid one.
+    // Set it before the first refresh; the strip never reads the selection afterwards.
+    std::function<juce::ValueTree()> channelSource;
+    juce::ValueTree channel() const { return target; }
+    // D109, left strip: the aux bus whose send the second strip shows (-1 the output, -2 none), and the
+    // request to show another (-1 returns to the output). With onShowSend set, a right click keeps the menus.
+    std::function<int()> shownDestination;
+    std::function<void(int)> onShowSend;
+    // The control marked as feeding the second strip.
+    juce::Component* destinationMark() const { return marked; }
+    // D109: name, Track, Input, Trim, Inserts, Sends, Automation, Pan (with fader and M/S), Output. The host
+    // gives both strips the taller of each, so equal sections start at the same height.
+    static constexpr int columnGapWidth = 4;
+    // The header sections' height: where the second column starts.
+    int headerHeight() const { return headerRows; }
+    static constexpr int sectionCount = 9;
+    using Sections = std::array<int, sectionCount>;
+    const Sections& naturalSections() const { return natural; }
+    void alignSections(const Sections& minimums, int columnHeight);
     // Content height for the scrolling host; the strip itself never clips a section away.
     int preferredHeight() const { return contentHeight; }
     juce::String selectedChannelName() const;
@@ -127,6 +149,14 @@ private:
     bool inControlCallback = false;
     void rebuild();
     void layoutContent();
+    Sections measureSections() const;
+    juce::ValueTree currentChannel() const { return channelSource ? channelSource() : session.selectedTrackIdentity(); }
+    Sections natural {}, minimum {};
+    juce::Component* marked = nullptr;
+    int headerRows = 0, columnTop = 0, columnTarget = 0;
+    bool columnOnly() const { return channelSource != nullptr; }
+    int chainWidth() const { return columnOnly() ? getWidth() : (getWidth() - columnGapWidth) / 2; }
+    juce::Label nameBox; // the channel's name at the foot of its column, tinted like the mixer's
     void applyTrim();
     void pushPluginLatency(int slot);
     void applyPan();
@@ -168,7 +198,7 @@ private:
     style::MuteSoloButton muteButton { false }, soloButton { true };
     AutomationModeChip modeChip;
     juce::TextButton monoButton { "MONO" };
-    juce::TextButton outputButton { "Output" };
+    style::SlotButton outputButton { "Output" };
     style::TrackStateButton armButton { style::TrackStateButton::Kind::record }, monitorButton { style::TrackStateButton::Kind::monitor };
     std::vector<std::unique_ptr<juce::Component>> owned;
     std::vector<Block> blocks;

@@ -880,6 +880,15 @@ void ProjectSession::setActiveTrack(const juce::ValueTree& identity)
     if (identity.isValid()) trackSelection.push_back(identity);
     refreshAutoMonitoringAfterSelection(before, folderBefore);
 }
+void ProjectSession::restoreTrackSelection(const TrackSelection& saved)
+{
+    const auto before = selectedTrackIdentity();
+    const bool folderBefore = selectedFolderID.isNotEmpty();
+    activeTrack = saved.active;
+    trackAnchor = saved.anchor;
+    trackSelection = saved.tracks;
+    refreshAutoMonitoringAfterSelection(before, folderBefore);
+}
 void ProjectSession::refreshAutoMonitoringAfterSelection(const juce::ValueTree& before, bool folderBefore)
 {
     // D67: selection moves Auto monitoring at once; other selection changes cost nothing.
