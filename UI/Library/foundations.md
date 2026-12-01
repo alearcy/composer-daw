@@ -34,7 +34,7 @@ Use the role, never the hex. In `Source/` the roles are `composer::palette::<rol
 | peacock | content | #336A64 | Filled active control (primary button, lit segment, lit chip and every lit transport button: READ, 1 BAR, TAP, MONITOR FX), highlighted menu row, default content; text on it 5.0:1 |
 | oxblood | selection | #882820 | Selected points and segments fill, mute lamp, FX role accent (piano-roll notes: white outline since 2026-11-13) |
 | danger | danger | #C7847C | Readable error/destructive text, record lamp, Write mode, punch |
-| solo | — (kit) | #D8B23C | Solo lamp only, with a dark label |
+| solo | — (kit) | #D8B23C | Solo lamp (dark label) and the Loop button and locator-band row |
 | divider | divider | #2B3B3D | Menu and call-out edges, separators, a disabled control's edge. Never a region rule |
 | grid | grid | #243236 | Beat and subdivision lines |
 | barLine | barLine, controlEdge | #3A4D50 | Bar lines, dashed empty-node edges; as `controlEdge` the hover edge of field controls and the checkbox box (1.8:1 on panel) |
@@ -74,7 +74,8 @@ shows its nearest coloured folder's.
   dark power glyph.
 - The transport owns the two global lamps: play accent green, record danger red, painted as the
   glyph's own colour while running or recording. A lit lamp stays lit while its button is disabled.
-- Every other active glyph is accent (tools, loop, punch, metronome, fit buttons). Never turn a lamp
+- Loop is the third lamp: yellow (`solo`) on the transport button and the locator-band row.
+- Every other active glyph is accent (tools, punch, metronome, fit buttons). Never turn a lamp
   into a filled tile, border or underline (the freeze and disable buttons are the exceptions above).
 - Selected piano-roll notes keep their track colour with a white (`capLight`) outline (composer,
   2026-11-13); the arrangement's inline notes are filled white when selected; points and segments take the oxblood selection fill; arrangement parts keep their colour and
@@ -166,7 +167,7 @@ carries a control's shape; soft depth does, painted by the kit (`paintControlBod
 - **Raised** — every field control you press or type into: text and slot buttons, mute/solo at
   rest, combo boxes, menu buttons, mode chips, text fields, value boxes and editable values (the
   user moved fields from recessed to raised, variant B, on 2026-11-11). A 1-pixel top light (white
-  9 %, 1.54:1 on panel) and a 2-pixel soft shadow under the body (black 55 % fading out).
+  9 %, 1.54:1 on panel) and a 2-pixel soft shadow under the body (black 18 % fading out; lightened from 55 % on 2026-12-02, variant B "Whisper").
 - **Recessed** — only travels and tracks other controls sit in: fader grooves and segment tracks.
   An inner top shadow (black 50 % over 3 px) and a 1-pixel bottom light (white 7 %).
 - **One body height.** Raised and recessed controls share `controlBody`, 2 px shorter than the

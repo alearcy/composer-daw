@@ -1376,7 +1376,7 @@ void paintControlBody(juce::Graphics& g, juce::Rectangle<int> bounds, juce::Colo
     }
     // Raised: a short soft shadow in the 2 px under the body, the body, then its top light.
     const auto under = juce::Rectangle<float>(b.getX() + 1.0f, b.getBottom() - 1.0f, b.getWidth() - 2.0f, 3.0f);
-    g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.55f), 0, under.getY(),
+    g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.18f), 0, under.getY(),
                                            juce::Colours::black.withAlpha(0.0f), 0, under.getBottom(), false));
     g.fillRoundedRectangle(under, 1.5f);
     g.setColour(fill); g.fillRoundedRectangle(b, 2.0f);

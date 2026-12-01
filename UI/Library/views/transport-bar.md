@@ -14,7 +14,7 @@ snapshot: snapshots/transport-bar.png
 Back to start, Play (with a caret in its own 16-pixel slot opening the play-start menu), Stop,
 Record, Capture MIDI (back chevron + record dot: `disabled` when nothing is buffered, `accent` when a
 phrase is ready, never a second red lamp), the global record-mode chip "REC Merge ▾" (24 high, D66
-colours: Merge `secondary`, New take `accent`, Replace `danger`), Punch, Loop, Metronome, Click,
+colours: Merge `secondary`, New take `accent`, Replace `danger`), Punch, Loop (`solo` yellow when on), Metronome, Click,
 READ (44 × 24 text button, `peacock` while automation read is on), BPM, TAP, the Conductor glyph,
 the bars and time [segment displays](../components/segment-display.md), the device format display, CPU/Disk,
 Commands… and the settings glyph.

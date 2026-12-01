@@ -1146,8 +1146,8 @@ struct ChromeChecks
         require(main.playButton.getActiveColour() == composer::style::colours::accent
                 && main.recordButton.getActiveColour() == composer::style::colours::danger
                 && main.stopButton.getActiveColour() == composer::style::colours::accent
-                && main.loopButton.getActiveColour() == composer::style::colours::accent,
-                "Play is the green lamp, record the red lamp, and nothing else claims a colour");
+                && main.loopButton.getActiveColour() == composer::style::colours::solo,
+                "Play is the green lamp, record the red lamp, loop the yellow one while on, and nothing else claims a colour");
         main.loopButton.onClick();
         require(main.session.isLooping() && main.loopButton.getToggleState(), "Loop glyph toggles the transport loop");
         main.loopButton.onClick();

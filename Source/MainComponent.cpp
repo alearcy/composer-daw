@@ -640,6 +640,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     // transport is legible from a glance even while the button itself is unavailable.
     playButton.setActiveColour(palette::accent);
     recordButton.setActiveColour(palette::danger);
+    loopButton.setActiveColour(style::colours::solo);
     // F03: the caret is the only surface for the play-start modes, and each row is a registry action.
     playModeButton.onClick = [this] { showPlayModeMenu(); };
     // F03: the first Stop press stops in place, a further press returns to the project start.

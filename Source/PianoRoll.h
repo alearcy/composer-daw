@@ -371,7 +371,7 @@ private:
     juce::Rectangle<float> marquee;
     NoteValue anchor;
     Gesture gesture = Gesture::none;
-    Tool tool = Tool::draw;
+    Tool tool = Tool::select;
     double playheadBeat = 0;
     // Pitches whose key is lit: live input held plus committed notes under a running playhead.
     std::array<bool, 128> sounding {};
