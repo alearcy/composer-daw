@@ -161,7 +161,8 @@ void Arrangement::Timeline::paintAudioPart(juce::Graphics& g, const PartInfo& pa
     g.reduceClipRegion(rect.toNearestInt());
     // D70: the name starts 12 px in, clear of the corner handle, or just past a fade in or crossfade.
     const auto layout = fadeLayout(part, rect);
-    const float lead = layout ? std::max(12.0f, (layout->overlapIn > 0 ? layout->overlapEnd : layout->fadeIn > 0 ? layout->inEnd : rect.getX()) - rect.getX() + 6.0f) : 12.0f;
+    const float rest = layout ? std::max(12.0f, (layout->overlapIn > 0 ? layout->overlapEnd : layout->fadeIn > 0 ? layout->inEnd : rect.getX()) - rect.getX() + 6.0f) : 12.0f;
+    const float lead = stickyLead(rect, rest, part.name);
     const auto caption = juce::Rectangle<float>(rect.getX() + lead, rect.getY() + 2, std::max(0.0f, rect.getWidth() - lead - 7), 13);
     g.setFont(11.0f);
     if (part.missing)
@@ -721,6 +722,13 @@ void Arrangement::Timeline::paintAudioRecording(juce::Graphics& g, const Project
             g.fillRect(band.getX(), band.getY(), band.getWidth(), 1.0f);
         }
     }
+}
+
+float Arrangement::Timeline::stickyLead(juce::Rectangle<float> part, float rest, const juce::String& name) const
+{
+    const float hidden = static_cast<float>(owner.viewport.getViewPositionX() + labelWidth) + 7.0f - part.getX();
+    const float last = part.getWidth() - 7.0f - textWidth(style::font(11.0f), name) - 2.0f;
+    return std::max(rest, std::min(hidden, last));
 }
 
 void Arrangement::Timeline::paintMutedCaption(juce::Graphics& g, const juce::String& name, juce::Rectangle<float> caption)

@@ -378,7 +378,7 @@ private:
     ZoomScrollBars scrollBars { *this, viewport, "arrangement" };
     std::vector<PartInfo> displayed;
     juce::Rectangle<int> recordingArea; // the recording preview's last painted area in the timeline
-    juce::ScopedMessageBox deleteConfirmation, folderConfirmation, cutConfirmation;
+    style::ScopedDialog deleteConfirmation, folderConfirmation, cutConfirmation;
     bool awaitingTrackDeletion = false, awaitingFolderDecision = false;
     void confirmFolderDecision(const juce::String&, const juce::String& title, const juce::String& message,
                                const juce::String& action, std::function<void(const juce::String&)> apply);

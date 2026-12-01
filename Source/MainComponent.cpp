@@ -589,6 +589,8 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     positionFormatButton.onClick = [this] { showTransportFormatMenu(0); };
     secondaryPosition.setTitle("Secondary position");
     secondaryPosition.onClick = [this] { showTransportFormatMenu(1); };
+    addAndMakeVisible(formatDisplay);
+    formatDisplay.onClick = [this] { commands.invoke(command::audioSettings); };
     tempoField.setTitle("Tempo at current position, BPM");
     addAndMakeVisible(tapButton);
     tapButton.setTitle("Tap tempo");
@@ -999,8 +1001,7 @@ void MainComponent::chordTrackFromSelection()
         safe->refresh();
     };
     if (overlapping == 0) { write(); return; }
-    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options()
         .withTitle("The chord track already has chords there")
         .withMessage(juce::String((int) overlapping) + (overlapping == 1 ? " chord" : " chords")
                      + " in that range. Replace removes them and writes the chords heard in the selection.")
@@ -1023,8 +1024,7 @@ void MainComponent::splitChordIntoTracks()
     int voices = 0;
     if (const auto check = session.voicesToSplit(notes, voices); check.failed()) { showStatus(check.getErrorMessage(), true); return; }
     juce::Component::SafePointer<MainComponent> safe(this);
-    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options()
         .withTitle("Split into " + juce::String(voices) + " tracks")
         .withMessage("Each voice goes to a new track below, top voice first. Keep leaves the original notes in place; "
                      "Delete removes them.")
@@ -1291,21 +1291,20 @@ void MainComponent::showStepVelocityMenu()
         auto settings = safe->stepInput.settings;
         if (id == 1) { settings.fixedVelocity = false; safe->setStepSettings(settings); return; }
         if (id > 1000) { settings.fixedVelocity = true; settings.velocity = id - 1000; safe->setStepSettings(settings); return; }
-        auto* window = new juce::AlertWindow("Step input velocity", "A fixed velocity for every step, 1-127.", juce::MessageBoxIconType::NoIcon, safe.getComponent());
-        window->addTextEditor("velocity", juce::String(settings.velocity), "Velocity");
-        window->addButton("Set", 1, juce::KeyPress(juce::KeyPress::returnKey));
-        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
-        {
-            if (!safe || result != 1) return;
-            const auto text = window->getTextEditorContents("velocity").trim();
-            const auto value = text.getIntValue();
-            if (!text.containsOnly("0123456789") || value < 1 || value > 127) { safe->showStatus("Velocity: 1-127.", true); return; }
-            auto settings = safe->stepInput.settings;
-            settings.fixedVelocity = true;
-            settings.velocity = value;
-            safe->setStepSettings(settings);
-        }), true);
+        safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Step input velocity")
+            .withMessage("A fixed velocity for every step, 1-127.").withAssociatedComponent(safe.getComponent())
+            .withTextField("velocity", "Velocity", juce::String(settings.velocity)).withButton("Set", 1).withButton("Cancel", 0),
+            [safe](const style::Dialog::Answer& answer)
+            {
+                if (!safe || answer.result != 1) return;
+                const auto text = answer.text("velocity").trim();
+                const auto value = text.getIntValue();
+                if (!text.containsOnly("0123456789") || value < 1 || value > 127) { safe->showStatus("Velocity: 1-127.", true); return; }
+                auto settings = safe->stepInput.settings;
+                settings.fixedVelocity = true;
+                settings.velocity = value;
+                safe->setStepSettings(settings);
+            });
     });
 }
 // D78: Reset asks first; it is one undo step.
@@ -1313,8 +1312,7 @@ void MainComponent::resetTransposition()
 {
     if (session.transpositions().empty()) { showStatus("There is no transposition to reset.", true); return; }
     juce::Component::SafePointer<MainComponent> safe(this);
-    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options()
         .withTitle("Reset transposition")
         .withMessage("Every transposition event is removed and the project plays as written. Undo brings them back.")
         .withAssociatedComponent(this).withButton("Reset", 1).withButton("Cancel", 0),
@@ -1726,7 +1724,8 @@ void MainComponent::paint(juce::Graphics& g)
     if (roll.isVisible()) g.drawVerticalLine(roll.getRight() + 14, static_cast<float>(roll.getY()), static_cast<float>(getHeight() - 36));
     // UI10: a 1 × 12 divider tick between the panel switch's words: the control's own separator.
     g.setColour(palette::divider);
-    for (const auto* left : { static_cast<const juce::Component*>(&editorButton), static_cast<const juce::Component*>(&mixerButton) })
+    for (const auto* left : { static_cast<const juce::Component*>(&editorButton), static_cast<const juce::Component*>(&mixerButton),
+                              static_cast<const juce::Component*>(&assistantButton) })
         if (left->isVisible())
             g.fillRect(left->getRight() + 5, left->getBounds().getCentreY() - 6, 1, 12);
 }
@@ -1804,17 +1803,27 @@ void MainComponent::resized()
     conductorButton.setBounds(x, ty, style::metrics::toolTarget, style::metrics::toolTarget);
     // 10 px before the counters keeps the row whole at the 1024 px minimum window with READ in it.
     x += style::metrics::toolTarget + 10;
-    transport(positionFormatButton, 64);
-    transport(positionField, 112);
-    // D65: the time counter yields to the transport glyphs when the right-hand group would overlap it.
+    // The glyphs and MONITOR FX at the right end; the counters stop before them.
     const int rightGroup = transportBounds.getRight() - 8 - 112 - 6
    #if JUCE_MAC
         - style::metrics::toolTarget - 6
    #endif
         ;
+    // At the minimum width the format word gives up what the bars counter needs.
+    transport(positionFormatButton, juce::jlimit(44, 64, rightGroup - x - 6 - 112));
+    transport(positionField, 112);
+    // D65: the time counter yields to the transport glyphs when the right-hand group would overlap it.
     secondaryPosition.setVisible(x + 112 <= rightGroup);
     if (secondaryPosition.isVisible()) transport(secondaryPosition, 112);
     else secondaryPosition.setBounds({});
+    // UI11: the device format follows the time counter, compact when the full form does not fit, and
+    // yields before it.
+    const int formatWidth = !secondaryPosition.isVisible() ? 0
+                          : x + style::FormatDisplay::wideWidth <= rightGroup ? style::FormatDisplay::wideWidth
+                          : x + style::FormatDisplay::compactWidth <= rightGroup ? style::FormatDisplay::compactWidth : 0;
+    formatDisplay.setVisible(formatWidth > 0);
+    if (formatWidth > 0) transport(formatDisplay, formatWidth);
+    else formatDisplay.setBounds({});
     // D60: MONITOR and its on/off glyph sit at the right end of the transport bar
     // (F05: on macOS the Commands search glyph sits just before it; D93 removed the settings glyph, settings live in the app menu).
     const int monitorHeight = style::metrics::toolTarget - 4;
@@ -1916,9 +1925,12 @@ void MainComponent::resized()
         { b->setBounds(x, y, widthOf(*b), h); x = b->getRight() + gap; }
     }
     // D94: BROWSER closes the status row at the right, lit while the Browser shows.
-    browserButton.setBounds(getWidth() - 18 - 92, getHeight() - 34, 92, 26);
+    // ASSISTANT | BROWSER read like the centred tabs: text-sized targets, the same gap and tick.
+    const auto dockWidthOf = [](const juce::Button& b)
+    { return juce::roundToInt(juce::GlyphArrangement::getStringWidth(style::font(style::metrics::body), b.getButtonText())) + 20; };
+    browserButton.setBounds(getWidth() - 18 - dockWidthOf(browserButton), getHeight() - 34, dockWidthOf(browserButton), 26);
     browserButton.setToggleState(browserVisible, juce::dontSendNotification);
-    assistantButton.setBounds(browserButton.getX() - 96, getHeight() - 34, 92, 26);
+    assistantButton.setBounds(browserButton.getX() - 11 - dockWidthOf(assistantButton), getHeight() - 34, dockWidthOf(assistantButton), 26);
     mcpIndicator.setBounds(assistantButton.getX() - 56, getHeight() - 33, 52, 24);
     const int statusEnd = mcpIndicator.isVisible() ? mcpIndicator.getX() : assistantButton.getX();
     status.setBounds(racksButton.getRight() + 12, getHeight() - 33, statusEnd - racksButton.getRight() - 24, 24);
@@ -2013,7 +2025,7 @@ void MainComponent::RecordModeChip::paintButton(juce::Graphics& g, bool over, bo
                           : mode == takes::Mode::newTake ? palette::accent : palette::secondary;
     const auto ink = isEnabled() ? palette::secondary : palette::disabled;
     g.setFont(style::font(style::metrics::small)); // the same 11 px as the automation mode chips
-    auto text = style::controlBody(getLocalBounds(), style::ControlDepth::raised).reduced(7, 0);
+    auto text = style::captionBody(getLocalBounds()).reduced(7, 0);
     g.setColour(ink);
     g.drawText("REC", text.removeFromLeft(24), juce::Justification::centredLeft, false);
     g.drawText(juce::String::fromUTF8("\xe2\x96\xbe"), text.removeFromRight(8), juce::Justification::centredRight, false);
@@ -2156,13 +2168,31 @@ void MainComponent::updateTransport()
     automationReadButton.setToggleState(session.automationRead(), juce::dontSendNotification);
     metronomeButton.setEnabled(session.canPlay());
     conductorButton.setToggleState(session.conductorEnabled(), juce::dontSendNotification);
+    updatePositionReadouts();
+    const auto format = session.deviceFormat();
+    formatDisplay.setFormat(format.sampleRate, format.bitDepth);
+    const auto described = format.sampleRate > 0 ? formatDisplay.rateText() + " kHz, " + formatDisplay.depthText() + " bit"
+                                                 : juce::String("no audio device");
+    formatDisplay.setTitle("Audio format: " + described);
+    formatDisplay.setTooltip(withShortcut("Audio device: " + described + ". Click for Audio settings", commands.shortcut(command::audioSettings)));
+    if (!tempoField.hasKeyboardFocus(true)) tempoField.setText(juce::String(session.tempo(), 2), false);
+}
+// Called on every display frame, so the counters run with the transport rather than at the 5 Hz status poll.
+void MainComponent::updatePositionReadouts()
+{
     const auto primary = session.transportFormat(0), secondary = session.transportFormat(1);
+    const auto beat = session.displayPositionInBeats();
+    const auto first = positionField.hasKeyboardFocus(true) ? positionField.getText() : session.formatPosition(primary, beat);
+    const auto second = session.formatPosition(secondary, beat);
+    const bool recording = session.isRecording();
+    if (first == positionField.getText() && second == secondaryPosition.getButtonText() && recording == readoutRecording
+        && positionFormatButton.getButtonText() == timecode::name(primary)) return;
+    readoutRecording = recording;
     positionFormatButton.setButtonText(timecode::name(primary));
     positionField.setTitle(juce::String("Position, ") + timecode::name(primary));
-    if (!positionField.hasKeyboardFocus(true)) positionField.setText(session.formatPosition(primary, session.displayPositionInBeats()), false);
-    secondaryPosition.setButtonText(session.formatPosition(secondary, session.displayPositionInBeats()));
+    if (!positionField.hasKeyboardFocus(true)) positionField.setText(first, false);
+    secondaryPosition.setButtonText(second);
     secondaryPosition.setTooltip(juce::String(timecode::name(secondary)) + ": click to choose the format");
-    if (!tempoField.hasKeyboardFocus(true)) tempoField.setText(juce::String(session.tempo(), 2), false);
     // The counters change colour with the record state, which their own controls do not repaint.
     repaint(positionField.getBounds().getUnion(secondaryPosition.getBounds()));
 }

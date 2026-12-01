@@ -421,6 +421,40 @@ struct PianoRoll::Canvas : juce::Component
     PianoRoll& owner;
 };
 
+// UI11: a note scrolled out of view leaves a 3-pixel tick on that edge of the grid, in its track colour: at the
+// note's x and length on the top and bottom edges, at its pitch row on the left and right. Display only: it
+// never takes a click. A note out of view on both axes, and a note Fold hides, leave no tick.
+struct PianoRoll::HiddenNotes : juce::Component
+{
+    explicit HiddenNotes(PianoRoll& p) : owner(p) { setInterceptsMouseClicks(false, false); }
+    void paint(juce::Graphics& g) override
+    {
+        if (!owner.viewport) return;
+        constexpr float thickness = 3.0f;
+        const auto view = owner.viewport->getViewArea().toFloat();
+        const auto width = static_cast<float>(getWidth()), height = static_cast<float>(getHeight());
+        g.setColour(owner.partTrackColour());
+        for (const auto& note : owner.visibleNotes())
+        {
+            if (owner.pitchRows[static_cast<size_t>(juce::jlimit(0, 127, note.value.pitch))] < 0) continue;
+            const auto b = owner.noteBounds(note.value);
+            const bool above = b.getBottom() <= view.getY(), below = b.getY() >= view.getBottom();
+            const bool before = b.getRight() <= view.getX(), after = b.getX() >= view.getRight();
+            if ((above || below) && !(before || after))
+            {
+                const auto left = std::max(b.getX(), view.getX()) - view.getX(), right = std::min(b.getRight(), view.getRight()) - view.getX();
+                g.fillRoundedRectangle(left, above ? 0.0f : height - thickness, right - left, thickness, 1.0f);
+            }
+            else if (before != after && !(above || below))
+            {
+                const auto top = std::max(b.getY(), view.getY()) - view.getY(), bottom = std::min(b.getBottom(), view.getBottom()) - view.getY();
+                g.fillRoundedRectangle(before ? 0.0f : width - thickness, top, thickness, bottom - top, 1.0f);
+            }
+        }
+    }
+    PianoRoll& owner;
+};
+
 struct PianoRoll::Keyboard : juce::Component
 {
     explicit Keyboard(PianoRoll& p) : owner(p)

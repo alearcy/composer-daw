@@ -115,6 +115,7 @@ Code. Omit a section only when it would be empty.
 | [list-row](components/list-row.md) | Rows in browser, playlist, pickers, chooser | app-local |
 | [callout](components/callout.md) | Anchored editing pop-over | app-local |
 | [notice-box](components/notice-box.md) | Once-on-open notice: quarantined plugins, missing audio | kit |
+| [dialog](components/dialog.md) | Questions, text prompts and warnings, in app | kit |
 | [colour-picker](components/colour-picker.md) | The one colour chooser | app-local |
 | [scroll-zoom-bars](components/scroll-zoom-bars.md) | Scroll bars with zoom buttons | mixed |
 | [tabs](components/tabs.md) | Tab buttons | kit |

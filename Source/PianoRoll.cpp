@@ -18,6 +18,7 @@ PianoRoll::PianoRoll(ProjectSession& s) : session(s)
     for (size_t i = 0; i < rowPitches.size(); ++i) pitchRows[(size_t) rowPitches[i]] = static_cast<int>(i);
     canvas = std::make_unique<Canvas>(*this);
     viewport = std::make_unique<ScrollingViewport>(*this);
+    hiddenNotes = std::make_unique<HiddenNotes>(*this);
     keyboard = std::make_unique<Keyboard>(*this);
     ruler = std::make_unique<Ruler>(*this);
     velocity = std::make_unique<Velocity>(*this);
@@ -33,7 +34,7 @@ PianoRoll::PianoRoll(ProjectSession& s) : session(s)
         if (vertical) zoomRows(steps > 0, anchor ? std::optional<int>(anchor->y) : std::nullopt);
         else zoom(std::pow(1.25, steps), anchor ? std::optional<int>(anchor->x) : std::nullopt);
     };
-    for (auto* component : std::vector<juce::Component*> { viewport.get(), keyboard.get(), ruler.get(), velocity.get() })
+    for (auto* component : std::vector<juce::Component*> { viewport.get(), hiddenNotes.get(), keyboard.get(), ruler.get(), velocity.get() })
         addAndMakeVisible(component);
     addChildComponent(*partColumn);
     addAndMakeVisible(*articulations);
@@ -355,6 +356,7 @@ void PianoRoll::resized()
     partColumn->setVisible(column > 0);
     partColumn->setBounds(0, 0, column, getHeight());
     scrollBars->layout({ left, noteTop(), getWidth() - left, contentHeight });
+    hiddenNotes->setBounds(viewport->getBounds());
     keyboard->setBounds(column, noteTop(), keyWidth, viewport->getMaximumVisibleHeight());
     // D78: the ruler also paints the Transpose row under its locator band.
     ruler->setBounds(left, 0, viewport->getMaximumVisibleWidth(), rulerHeight() + transposeRowExtent());
@@ -486,6 +488,7 @@ void PianoRoll::repaintAll()
 {
     repaint();
     if (canvas) canvas->repaint();
+    if (hiddenNotes) hiddenNotes->repaint();
     if (keyboard) keyboard->repaint();
     if (ruler) ruler->repaint();
     if (articulations) articulations->repaint();

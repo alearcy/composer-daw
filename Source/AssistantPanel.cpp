@@ -122,7 +122,6 @@ AssistantPanel::AssistantPanel(assistant::Assistant& a) : chat(a), conversation(
     caption.setColour(juce::Label::textColourId, palette::secondary);
     caption.setFont(style::font(10.0f));
     caption.setMinimumHorizontalScale(1.0f);
-    close.setTitle("Close the Assistant");
     model.setTitle("Assistant model");
     fresh.setTitle("New conversation");
     stop.setButtonText(utf8("\xe2\x96\xa0 Stop"));
@@ -196,7 +195,7 @@ void AssistantPanel::resized()
 {
     auto area = getLocalBounds();
     auto header = area.removeFromTop(34).reduced(12, 6);
-    close.setBounds(header.removeFromRight(22));
+    close.setBounds(header.removeFromRight(28).withSizeKeepingCentre(28, 28)); // the editor's and mixer's close
     title.setBounds(header);
     auto row = area.removeFromTop(34).reduced(12, 0).withTrimmedBottom(10);
     fresh.setBounds(row.removeFromRight(28));

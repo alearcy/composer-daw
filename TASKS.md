@@ -19,7 +19,8 @@ Done.
 
 **5 Automation.** Done.
 
-**UI pass.** Done.
+**UI pass.**
+- [UI11 — Interface fixes](Specs/UI11-Interface-Fixes.md) — all items built; manual checks open
 
 **6 Recording and takes.** Done.
 

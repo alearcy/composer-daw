@@ -13,7 +13,7 @@ snapshot: snapshots/audio-missing-notice.png
 ## Purpose
 The notice shown once over the workspace when a project opens with something the composer must know about:
 quarantined plugins (D88) and missing audio files (D05), and when the disk stopped a recording (D106). It is not a
-general dialog.
+general dialog: those are the [dialog](dialog.md).
 
 ## Anatomy
 A solid `panel` box, 560 wide and centred, with a 1-pixel `divider` edge and no shadow, padded 16: the

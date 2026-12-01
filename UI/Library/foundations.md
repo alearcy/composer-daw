@@ -100,6 +100,10 @@ Numbers that the composer reads (dB, ms, samples, beats) always carry their unit
 beside the control; nothing is truncated — a node or column grows instead, and an ellipsised name has
 a full tooltip.
 
+**Text is never squeezed** (UI11). The kit `LookAndFeel` sets the minimum horizontal scale to 1: text
+that does not fit keeps its shape and ends in "…". `style::TooltipWindow` shows the whole text of a
+button or label that has no tooltip of its own.
+
 ## Metrics
 
 Window and chrome (`composer::style::metrics`):

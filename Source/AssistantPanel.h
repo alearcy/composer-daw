@@ -36,7 +36,8 @@ private:
     juce::Rectangle<int> well;
     juce::String providerName;
     juce::Label title, empty, caption;
-    juce::TextButton close { juce::String::fromUTF8("\xc3\x97") }, model, fresh { "+" }, action, stop, retry { "Retry" };
+    style::ToolButton close { style::Icon::close, "Close the Assistant" };
+    juce::TextButton model, fresh { "+" }, action, stop, retry { "Retry" };
     juce::TextEditor input;
     juce::Viewport viewport;
     Conversation conversation;

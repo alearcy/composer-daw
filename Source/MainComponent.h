@@ -146,6 +146,8 @@ private:
     void afterAraRender(const juce::String& verb, const juce::String& reason, const juce::String& outcome, std::function<void()> then);
     juce::PopupMenu mixerSectionsMenu() const;
     void updateTransport();
+    void updatePositionReadouts();
+    bool readoutRecording = false;
     // F03: keys a focused plugin window leaves unhandled reach the same command registry.
     bool handlePluginKey(const juce::KeyPress&);
     // The play-start modes as a registry projection; the caret is their only surface.
@@ -368,7 +370,7 @@ private:
         explicit DefaultLook(composer::style::LookAndFeel& l)
         { composer::applyComposerLookAndFeel(l); juce::LookAndFeel::setDefaultLookAndFeel(&l); }
     } defaultLook { look };
-    juce::TooltipWindow tooltips { this, 650 };
+    style::TooltipWindow tooltips { this, 650 };
     Commands commands;
     std::unique_ptr<CommandPalette> commandPalette;
     std::optional<CommandContext> commandContextOverride;
@@ -436,7 +438,7 @@ private:
     // The status row's right end: flat text, accent while the Browser shows (UI10, as the panel switch).
     style::TextToggle browserButton { "BROWSER", palette::text, style::metrics::body };
     PresetSaver trackSaver;
-    juce::ScopedMessageBox instrumentQuestion;
+    style::ScopedDialog instrumentQuestion;
     void updateMonitorFx();
     bool inspectorVisible = true;
     juce::Label subtitle, selectedCount, inspectorTitle, status, help, snapLabel, lengthLabel;
@@ -477,6 +479,7 @@ private:
     juce::Label tempoLabel;
     // D44: the primary readout's format chip, and the secondary readout; each click opens its format menu.
     juce::TextButton positionFormatButton, secondaryPosition;
+    style::FormatDisplay formatDisplay;
     // D40: flashes with the accent on every tap from any source; right-click holds the MIDI trigger.
     struct TapButton : juce::TextButton
     {
@@ -506,7 +509,7 @@ private:
     std::array<juce::Label, 4> fieldLabels;
     std::array<juce::TextEditor, 4> fields;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::ScopedMessageBox messageBox;
+    style::ScopedDialog messageBox;
     std::unique_ptr<juce::DialogWindow> settingsWindow, markerListWindow, addTracksWindow;
     int lastSettingsCategory = settingsAudio;
     std::unique_ptr<juce::Component> loadingView; // D97
@@ -559,5 +562,7 @@ private:
     std::unique_ptr<juce::Component> makeAssistantSettings();
     void reloadAssistantSettings();
     static juce::String mcpClientConfiguration();
+    // Last, so it stops before anything it reads is destroyed.
+    juce::VBlankAttachment readoutFrames { this, [this] { updatePositionReadouts(); } };
 };
 }

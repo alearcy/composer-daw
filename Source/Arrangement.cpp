@@ -144,8 +144,7 @@ void Arrangement::cutParts(std::vector<juce::ValueTree> parts, std::vector<doubl
         return;
     }
     juce::Component::SafePointer<Arrangement> safe(this);
-    cutConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Notes cross the cut")
+    cutConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Notes cross the cut")
         .withMessage("Cut the crossing notes at the line, or keep each one whole in the part where it starts?")
         .withAssociatedComponent(this).withButton("Split notes", 1).withButton("Keep notes whole", 2).withButton("Cancel", 0),
         [safe, parts = std::move(parts), beats = std::move(beats)](int result)
@@ -782,8 +781,7 @@ void Arrangement::performCommand(int id)
         case command::flattenPlaylist:
         {
             juce::Component::SafePointer<Arrangement> safe(this);
-            folderConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Flatten playlist?")
+            folderConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Flatten playlist?")
                 .withMessage("The song is rewritten in playlist order, with each block's parts repeated as listed, and the "
                              "arrangement blocks are removed. Parts between blocks inside the arranged region are removed and "
                              "later parts follow the new end. Tempo, meter and markers stay. One undo restores everything.")

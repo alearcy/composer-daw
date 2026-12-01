@@ -359,21 +359,21 @@ static void runRender(const juce::File& directory)
 }
 
 
-static juce::AlertWindow* modalAlert()
+static style::Dialog* modalAlert()
 {
-    // The alert opens through posted messages; a slow machine needs more than one short pump.
+    // The dialog opens through posted messages; a slow machine needs more than one short pump.
     for (int i = 0; i < 100; ++i)
     {
         juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
-        if (auto* alert = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent())) return alert;
+        if (auto* dialog = style::Dialog::frontmost()) return dialog;
     }
     return nullptr;
 }
 
-static void answer(juce::AlertWindow* window, int code)
+static void answer(style::Dialog* window, int code)
 {
     require(window != nullptr, "D59.5 UI: a dialog is open");
-    window->exitModalState(code);
+    require(window->answer(code), "D59.5 UI: the dialog has that button");
     juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
 }
 
@@ -427,12 +427,12 @@ static void runUi(const juce::File& directory)
     editor.focusRack(racks[0].id);
     require(main.commands.invoke(command::rackSavePreset) && editor.savingPreset(), "D59.5 UI: Save rack as preset opens its dialog");
     auto* dialog = modalAlert();
-    require(dialog != nullptr && dialog->getTextEditorContents("name") == "M/S EQ" && dialog->getComboBoxComponent("category")->getNumItems() == 1,
+    require(dialog != nullptr && dialog->editor("name")->getText() == "M/S EQ" && dialog->choice("category")->getNumItems() == 1,
         "D59.5 UI: it offers the rack's name and New category… on an empty library");
     answer(dialog, 1);
     auto* naming = modalAlert();
-    require(naming != nullptr && naming->getTextEditor("category") != nullptr, "D59.5 UI: New category… asks for its name");
-    naming->getTextEditor("category")->setText("Mix utilities");
+    require(naming != nullptr && naming->editor("category") != nullptr, "D59.5 UI: New category… asks for its name");
+    naming->editor("category")->setText("Mix utilities");
     answer(naming, 1);
     require(presetLibrary::fileFor(root, "Mix utilities", "M/S EQ").existsAsFile() && rowNamed(browser, "Mix utilities") >= 0 && rowNamed(browser, "M/S EQ") >= 0,
         "D59.5 UI: the preset is written and listed under its new category");

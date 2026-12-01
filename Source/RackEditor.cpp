@@ -1017,8 +1017,7 @@ void RackEditor::insertPreset(const juce::ValueTree& preset, const juce::String&
     if (fill.isEmpty() && ProjectSession::presetIsInstrument(preset) && session.instrumentName(target) != "None")
     {
         questionOpen = true;
-        presetQuestion = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::QuestionIcon)
+        presetQuestion = style::Dialog::showScopedAsync(style::Dialog::Options()
             .withTitle("Replace the instrument " + session.instrumentName(target) + " on " + session.trackName(target) + "?")
             .withMessage(name + " takes the Plugin slot. One undo step.")
             .withAssociatedComponent(this).withButton("Cancel", 0).withButton("Replace", 1),
@@ -1332,8 +1331,7 @@ void RackEditor::setMacroCount(const juce::String& rack, int count)
     const auto loss = macroCountLoss(rack, count);
     if (loss.isEmpty()) { changed(session.setMacroCount(rack, count)); return; }
     juce::Component::SafePointer<RackEditor> safe(this);
-    countConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Remove macros?")
+    countConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Remove macros?")
         .withMessage(loss + " Remove them with their mappings? This can be undone.")
         .withAssociatedComponent(this).withButton("Cancel", 0).withButton("Remove", 1),
         [safe, rack, count](int result)

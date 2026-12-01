@@ -188,7 +188,7 @@ private:
     PresetSaver saver;
     bool dropHover = false; // a preset dragged over the row: the accent bar where it lands
     bool dropInstrument = false; // an instrument preset lands in the Plugin slot, first in the row
-    juce::ScopedMessageBox presetQuestion;
+    style::ScopedDialog presetQuestion;
     bool questionOpen = false;
     juce::Component::SafePointer<juce::Component> picker;
     juce::ValueTree track;
@@ -205,7 +205,7 @@ private:
     bool flowing = false;
     int quietTicks = 0;
     int seenMacroRevision = 0;
-    juce::ScopedMessageBox countConfirmation;
+    style::ScopedDialog countConfirmation;
     bool countQuestionOpen = false;
     // Each graph keeps where it was scrolled across rebuilds; keyed by rack ID ("#window" for windows).
     std::map<juce::String, juce::Point<int>> scrollMemory;

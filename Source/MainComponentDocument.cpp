@@ -29,10 +29,11 @@ void MainComponent::confirmDiscard(std::function<void()> continuation)
     if (awaitingDecision) return;
     awaitingDecision = true;
     juce::Component::SafePointer<MainComponent> safe(this);
-    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Save changes?")
-        .withMessage("The composition has unsaved changes.").withAssociatedComponent(this)
-        .withButton("Save", 1).withButton("Don't Save", 2).withButton("Cancel", 0),
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(juce::String::fromUTF8("Save changes to \xe2\x80\x9c")
+                   + (session.file() == juce::File() ? juce::String("Untitled session") : session.file().getFileNameWithoutExtension())
+                   + juce::String::fromUTF8("\xe2\x80\x9d?"))
+        .withMessage(juce::String::fromUTF8("If you don\xe2\x80\x99t save, the changes since the last save are lost.")).withAssociatedComponent(this)
+        .withButton("Save", 1).withButton(juce::String::fromUTF8("Don\xe2\x80\x99t save"), 2, true).withButton("Cancel", 0),
         [safe, continuation = std::move(continuation)](int result)
         {
             if (!safe) return;
@@ -252,8 +253,7 @@ void MainComponent::openRecoveryCopy()
     if (!recovery::stageOpen(checkpoint, work))
     {
         work.deleteRecursively();
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
-                                             "Could not prepare the recovery copy for opening.", "OK", this);
+        style::Dialog::notify(this, "Session recovery", "Could not prepare the recovery copy for opening.");
         return;
     }
     openWithLoadingScreen(work, true, checkpoint);
@@ -269,8 +269,7 @@ void MainComponent::discardRecoveryCopy()
         if (!safe) return;
         if (!recovery::retire(selected.getParentDirectory()))
         {
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
-                                                 "Could not discard the recovery copy.", "OK", safe.getComponent());
+            style::Dialog::notify(safe.getComponent(), "Session recovery", "Could not discard the recovery copy.");
             return;
         }
         const auto crashed = safe->recoveryInterrupted;
@@ -336,8 +335,7 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
         {
             file.deleteRecursively();
             if (!safe->showRecoveryChooser(safe->recoveryInterrupted)) safe->continueStartup(safe->recoveryInterrupted);
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
-                                                 result.getErrorMessage(), "OK", safe.getComponent());
+            style::Dialog::notify(safe.getComponent(), "Session recovery", result.getErrorMessage());
             return;
         }
         if (!fromChooser)
@@ -372,8 +370,7 @@ void MainComponent::clearRecentSessions()
 {
     if (session.recentDocuments().empty()) return;
     juce::Component::SafePointer<MainComponent> safe(this);
-    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Clear recent sessions?")
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Clear recent sessions?")
         .withMessage("The list of recent sessions is emptied. No file is deleted.").withAssociatedComponent(this)
         .withButton("Clear", 1).withButton("Cancel", 0),
         [safe](int result)
@@ -444,8 +441,7 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
                 if (completion) completion(saved);
             };
             if (file != original && file.exists())
-                safe->messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                    .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Replace the document?")
+                safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Replace the document?")
                     .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
                     .withButton("Replace", 1).withButton("Cancel", 0),
                     [save, completion](int result)
@@ -482,8 +478,7 @@ void MainComponent::midiDocument(bool exporting)
         };
         if (!exporting) safe->confirmDiscard(perform);
         else if (file != original && file.existsAsFile())
-            safe->messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Replace the MIDI file?")
+            safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Replace the MIDI file?")
                 .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
                 .withButton("Replace", 1).withButton("Cancel", 0),
                 [perform](int result) { if (result == 1) perform(); });

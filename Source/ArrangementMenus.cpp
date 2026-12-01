@@ -561,8 +561,7 @@ void Arrangement::confirmDeleteTracks(const std::vector<juce::ValueTree>& target
     const bool multiple = deletable.size() > 1;
     juce::Component::SafePointer<Arrangement> safe(this);
     awaitingTrackDeletion = true;
-    deleteConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle(multiple ? "Delete tracks?" : "Delete track?")
+    deleteConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(multiple ? "Delete tracks?" : "Delete track?")
         .withMessage("Delete " + names.joinIntoString(", ") + " and all their parts? This can be undone.")
         .withAssociatedComponent(this).withButton("Cancel", 0).withButton(multiple ? "Delete tracks" : "Delete track", 1),
         [safe, deletable](int result)
@@ -581,8 +580,7 @@ void Arrangement::confirmDisconnectAndDelete(const std::vector<juce::ValueTree>&
     if (awaitingTrackDeletion) return;
     awaitingTrackDeletion = true;
     juce::Component::SafePointer<Arrangement> safe(this);
-    deleteConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::WarningIcon).withTitle("Disconnect and delete?")
+    deleteConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Disconnect and delete?")
         .withMessage(message + "\n\nDisconnect those routes and delete the channel? This can be undone.")
         .withAssociatedComponent(this).withButton("Cancel", 0).withButton("Disconnect and delete", 1),
         [safe, targets](int result)
@@ -690,8 +688,7 @@ void Arrangement::confirmFolderDecision(const juce::String& id, const juce::Stri
     if (awaitingFolderDecision) return;
     awaitingFolderDecision = true;
     juce::Component::SafePointer<Arrangement> safe(this);
-    folderConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle(title).withMessage(message)
+    folderConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(title).withMessage(message)
         .withAssociatedComponent(this).withButton("Cancel", 0).withButton(action, 1),
         [safe, id, run](int result)
         {
@@ -763,14 +760,14 @@ void Arrangement::showSavePresetMenu()
     {
         if (!safe || slot == 0) return;
         const auto found = std::find_if(presets.begin(), presets.end(), [slot](const auto& p) { return p.slot == slot; });
-        auto* window = new juce::AlertWindow("Save view preset " + juce::String(slot), "Name this view.", juce::MessageBoxIconType::NoIcon, safe);
-        window->addTextEditor("name", found != presets.end() ? found->name : "View " + juce::String(slot));
-        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, slot](int result)
-        {
-            if (safe && result == 1) safe->apply(safe->session.saveViewPreset(slot, window->getTextEditorContents("name")));
-        }), true);
+        safe->folderConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Save view preset " + juce::String(slot))
+            .withMessage("Name this view.").withAssociatedComponent(safe.getComponent())
+            .withTextField("name", "Name", found != presets.end() ? found->name : "View " + juce::String(slot))
+            .withButton("Save", 1).withButton("Cancel", 0),
+            [safe, slot](const style::Dialog::Answer& answer)
+            {
+                if (safe && answer.result == 1) safe->apply(safe->session.saveViewPreset(slot, answer.text("name")));
+            });
     });
 }
 void Arrangement::togglePinTop()

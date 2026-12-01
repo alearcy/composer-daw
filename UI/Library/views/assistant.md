@@ -15,7 +15,7 @@ D89: the AI drawer, its confirmations and Settings › Assistant. Approved mocku
 ## Anatomy
 
 - **Drawer**: right dock, 340 wide, one at a time with Playlist, Monitor FX and Browser; ASSISTANT toggle in
-  the status row left of BROWSER. Bold title and ×; a "Model: provider · model ▾" button and + (new
+  the status row left of BROWSER. Bold title and the close tool button (28 px, the editor's and mixer's); a "Model: provider · model ▾" button and + (new
   conversation); the conversation on a `canvas` well; the message field; under it a 10-px `secondary` line
   naming what is sent, and ■ Stop in `danger` while a turn runs.
 - **Conversation**: the composer's words in a `content` bubble at the right; answers as plain 13-px text; each

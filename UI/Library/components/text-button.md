@@ -32,3 +32,6 @@ with `peacock` fill (READ while automation read is on).
 - Don't colour it with a track colour.
 
 Raised (UI10 Fix 7): a body 2 px shorter than its bounds with a 1-pixel top light and a soft 2-pixel shadow under it (`paintControlBody`, `ControlDepth::raised`); hover adds the `controlEdge` edge; lit or pressed keeps the body and shadow and drops the top light; disabled is flat `panel` with a `divider` edge. See control depth in [foundations](../foundations.md).
+
+Caption centring (UI11): words are centred with `style::captionBody` — the body without its shadow, 1 px up
+because the system font's capitals sit below the middle of their line. Horizontal padding is at least 2.

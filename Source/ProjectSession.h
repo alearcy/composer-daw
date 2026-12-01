@@ -1519,6 +1519,9 @@ public:
     juce::String lamePath() const;
     // The rate the project plays at (the device's, 48 kHz without one): a render's "project rate".
     double engineSampleRate() const;
+    // UI11: the open audio device's rate and bit depth; zeros without one.
+    struct DeviceFormat { double sampleRate = 0; int bitDepth = 0; };
+    DeviceFormat deviceFormat() const;
     void setLamePath(const juce::String&);
     BouncePlan bouncePlan(const BounceSettings&, const BounceSource&) const;
     // One undo step "Bounce in Place"; cancel or a failure leaves no file and no history. `progress` runs on the

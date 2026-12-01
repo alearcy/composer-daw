@@ -128,7 +128,7 @@ void ArrangementLane::paint(juce::Graphics& g)
                     style::controlBody(weldButton(), style::ControlDepth::raised).toFloat().withSizeKeepingCentre(16, 16), weldInk);
     g.setColour(chip(playlistButton(), playlistShown));
     g.setFont(9.0f);
-    g.drawText("LIST", style::controlBody(playlistButton(), style::ControlDepth::raised), juce::Justification::centred);
+    g.drawText("LIST", style::captionBody(playlistButton()), juce::Justification::centred);
     style::drawIcon(g, style::Icon::plus, addButton().toFloat().withSizeKeepingCentre(12, 12), palette::secondary);
 }
 

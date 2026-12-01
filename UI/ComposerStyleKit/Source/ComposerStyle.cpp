@@ -337,18 +337,22 @@ std::uint8_t segmentsFor(char c)
 {
     static constexpr std::uint8_t digits[] { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
     if (c >= '0' && c <= '9') return digits[c - '0'];
+    if (c == '-') return 0x40;
     return c == '.' || c == ':' || c == ';' ? 0x80 : 0;
 }
 
-void paintSegmentDisplay(juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, juce::Colour colour)
+namespace
 {
-    if (area.isEmpty()) return;
-    const auto bounds = area.toFloat();
+void paintSegmentWell(juce::Graphics& g, juce::Rectangle<float> bounds, juce::Colour edge)
+{
     g.setColour(colours::background);
     g.fillRoundedRectangle(bounds, 2.0f);
-    g.setColour(colours::divider);
+    g.setColour(edge);
     g.drawRoundedRectangle(bounds.reduced(0.5f), 2.0f, 1.0f);
-    const auto inner = bounds.reduced(6.0f, 5.0f);
+}
+// Digits right-aligned in `inner`, as tall as it. Returns the width used, including the trailing gap.
+float paintSegments(juce::Graphics& g, juce::Rectangle<float> inner, const juce::String& text, juce::Colour colour)
+{
     const float h = inner.getHeight(), t = juce::jmax(1.5f, h * 0.13f);
     float w = h * 0.5f, gap = t, sep = t * 2.0f;
     float total = 0;
@@ -393,6 +397,68 @@ void paintSegmentDisplay(juce::Graphics& g, juce::Rectangle<int> area, const juc
     g.fillPath(ghost);
     g.setColour(colour);
     g.fillPath(lit);
+    return total;
+}
+}
+
+void paintSegmentDisplay(juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, juce::Colour colour)
+{
+    if (area.isEmpty()) return;
+    paintSegmentWell(g, area.toFloat(), colours::divider);
+    paintSegments(g, area.toFloat().reduced(6.0f, 5.0f), text, colour);
+}
+
+FormatDisplay::FormatDisplay() : juce::Button("Audio format")
+{
+    setTitle("Audio format");
+    setMouseClickGrabsKeyboardFocus(false);
+}
+void FormatDisplay::setFormat(double sampleRate, int bitDepth)
+{
+    if (sampleRate == rate && bitDepth == bits) return;
+    rate = sampleRate;
+    bits = bitDepth;
+    repaint();
+}
+juce::String FormatDisplay::rateText() const
+{
+    // kHz without trailing zeros: "48", "44.1", "176.4".
+    if (rate <= 0) return "--";
+    return juce::String(rate / 1000.0, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+}
+juce::String FormatDisplay::depthText() const { return bits > 0 ? juce::String(bits) : juce::String("--"); }
+void FormatDisplay::paintButton(juce::Graphics& g, bool over, bool)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    paintSegmentWell(g, bounds, showsFocusRing(*this) ? colours::accent : over ? colours::controlEdge : colours::divider);
+    const bool wide = getWidth() >= wideWidth, known = rate > 0;
+    const auto ink = known ? colours::text : colours::disabled;
+    auto row = bounds.reduced(wide ? 6.0f : 5.0f, 5.0f);
+    // From the right edge. The digits' trailing gap sits outside the row, so they end on its edge.
+    const float gap = juce::jmax(1.5f, row.getHeight() * 0.13f);
+    const auto digits = [&](const juce::String& text)
+    { row.removeFromRight(paintSegments(g, row.withRight(row.getRight() + gap), text, ink) - gap); };
+    const auto unit = [&](const char* word, float width)
+    {
+        g.setColour(known ? colours::secondary : colours::disabled);
+        g.setFont(font(10.0f));
+        g.drawText(word, row.removeFromRight(width).withBottom(bounds.getBottom() - 3.0f).withTrimmedTop(4.0f),
+                   juce::Justification::bottomRight, false);
+        row.removeFromRight(3.0f);
+    };
+    if (wide) unit("bit", 13.0f);
+    digits(depthText());
+    if (wide)
+    {
+        row.removeFromRight(8.0f);
+        unit("kHz", 18.0f);
+    }
+    else
+    {
+        g.setColour(colours::divider);
+        g.fillRect(row.removeFromRight(9.0f).withSizeKeepingCentre(1.0f, 12.0f));
+    }
+    digits(rateText());
 }
 
 ToolButton::ToolButton(Icon i, const juce::String& name) : juce::Button(name), icon(i)
@@ -785,7 +851,7 @@ void MuteSoloButton::paintButton(juce::Graphics& g, bool over, bool down)
     getLookAndFeel().drawButtonBackground(g, *this, colours::field, over, down);
     g.setColour(getToggleState() ? foregroundFor(onColour(solo)) : (isEnabled() ? colours::text : colours::disabled));
     g.setFont(font(metrics::small));
-    g.drawText(getButtonText(), controlBody(getLocalBounds(), ControlDepth::raised), juce::Justification::centred, false);
+    g.drawText(getButtonText(), captionBody(getLocalBounds()), juce::Justification::centred, false);
     if (showsFocusRing(*this, true)) { g.setColour(colours::accent); g.drawRect(getLocalBounds(), 1); }
 }
 
@@ -1186,6 +1252,8 @@ LookAndFeel::~LookAndFeel()
 }
 LookAndFeel::LookAndFeel()
 {
+    // Text is never squeezed: what does not fit ends in an ellipsis (TooltipWindow then shows it whole).
+    juce::Font::setDefaultMinimumHorizontalScaleFactor(1.0f);
     if (auto& cause = FocusCause::get(); cause.users++ == 0 && juce::MessageManager::getInstanceWithoutCreating() != nullptr)
     {
         juce::Desktop::getInstance().addGlobalMouseListener(&cause);
@@ -1228,6 +1296,16 @@ LookAndFeel::LookAndFeel()
     setColour(juce::TableHeaderComponent::backgroundColourId, colours::panel);
     setColour(juce::TableHeaderComponent::textColourId, colours::text);
 }
+juce::String TooltipWindow::getTipFor(juce::Component& component)
+{
+    if (auto tip = juce::TooltipWindow::getTipFor(component); tip.isNotEmpty()) return tip;
+    juce::String text;
+    int room = component.getWidth() - 8;
+    if (auto* button = dynamic_cast<juce::TextButton*>(&component)) text = button->getButtonText();
+    else if (auto* label = dynamic_cast<juce::Label*>(&component))
+    { text = label->getText(); room = label->getBorderSize().subtractedFrom(label->getLocalBounds()).getWidth(); }
+    return juce::GlyphArrangement::getStringWidth(font(), text) > (float) room ? text : juce::String();
+}
 juce::Typeface::Ptr LookAndFeel::getTypefaceForFont(const juce::Font& f)
 {
     if (f.getTypefaceName() != juce::Font::getDefaultSansSerifFontName()) return juce::LookAndFeel_V4::getTypefaceForFont(f);
@@ -1255,6 +1333,11 @@ juce::Rectangle<int> controlBody(juce::Rectangle<int> bounds, ControlDepth)
     // under a raised body holds its shadow, and a recessed one leaves it empty, so a button and a
     // field side by side line up in every state.
     return bounds.getHeight() > 8 ? bounds.withTrimmedBottom(2) : bounds;
+}
+juce::Rectangle<int> captionBody(juce::Rectangle<int> bounds)
+{
+    const auto body = controlBody(bounds, ControlDepth::raised);
+    return bounds.getHeight() > 8 ? body.translated(0, -1) : body;
 }
 void paintRecessedCues(juce::Graphics& g, juce::Rectangle<int> bounds, bool enabled, bool over)
 {
@@ -1341,7 +1424,7 @@ void LookAndFeel::drawTextEditorOutline(juce::Graphics& g, int w, int h, juce::T
 void LookAndFeel::positionComboBoxText(juce::ComboBox& box, juce::Label& label)
 {
     // The text centres on the raised body, which is 2 px shorter than the box.
-    label.setBounds(1, 1, box.getWidth() - 26, controlBody(box.getLocalBounds(), ControlDepth::raised).getHeight() - 2);
+    label.setBounds(1, 0, box.getWidth() - 26, controlBody(box.getLocalBounds(), ControlDepth::raised).getHeight());
     label.setFont(getComboBoxFont(box));
 }
 void LookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& base, bool over, bool down)
@@ -1380,7 +1463,7 @@ void setSidechainOutline(juce::Button& b, bool on)
 void LookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool)
 {
     // A control hosted inside the button (D60's MONITOR glyph) keeps the caption clear of it.
-    auto r = !b.findColour(juce::TextButton::buttonColourId).isTransparent() ? controlBody(b.getLocalBounds(), ControlDepth::raised)
+    auto r = !b.findColour(juce::TextButton::buttonColourId).isTransparent() ? captionBody(b.getLocalBounds())
                                                                               : b.getLocalBounds();
     for (auto* child : b.getChildren()) if (child->isVisible()) r.setRight(juce::jmin(r.getRight(), child->getX()));
     // A host colour set on the button itself wins (a bypassed slot's disabled label, a mode's word,
@@ -1404,7 +1487,7 @@ void LookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, b
         return;
     }
     g.setColour(ink);
-    g.drawFittedText(b.getButtonText(), r.reduced(4, 0), juce::Justification::centred, 1);
+    g.drawFittedText(b.getButtonText(), r.reduced(2, 0), juce::Justification::centred, 1);
 }
 void LookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& b, bool over, bool)
 {
@@ -1513,6 +1596,7 @@ void paintAutomationModeChip(juce::Graphics& g, juce::Rectangle<int> area, Autom
 {
     if (area.isEmpty()) return;
     paintControlBody(g, area, over && enabled ? colours::field.brighter(0.10f) : colours::field, ControlDepth::raised, enabled, over);
+    const auto caption = captionBody(area);
     area = controlBody(area, ControlDepth::raised);
     if (focused) { g.setColour(colours::accent); g.drawRect(area, 1); }
     const auto tone = !enabled ? colours::disabled
@@ -1520,7 +1604,7 @@ void paintAutomationModeChip(juce::Graphics& g, juce::Rectangle<int> area, Autom
                     : mode == AutomationModeLook::write ? colours::danger : colours::accent;
     const auto word = mode == AutomationModeLook::touch ? "Touch" : mode == AutomationModeLook::latch ? "Latch"
                     : mode == AutomationModeLook::write ? "Write" : "Read";
-    auto r = area.reduced(4, 0);
+    auto r = caption.reduced(4, 0);
     // The mode word is ordinary small text (11 px), like every other chip caption.
     g.setFont(font(area.getHeight() >= 16 ? (float) metrics::small : 9.0f));
     const auto text = juce::String(word) + juce::String::fromUTF8(" \xe2\x96\xbe");

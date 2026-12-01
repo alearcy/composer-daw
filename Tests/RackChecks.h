@@ -997,11 +997,10 @@ static void run(const juce::File& directory)
         main.rackEditor.setMacroCount(rack, 6);
         require(main.rackEditor.confirmingMacroCount() && session.macros(rack).size() == 8, "D59.2 UI: nothing goes before the answer");
         // Answer "Remove" through the box's own callback, as a click does (it once crashed here).
-        auto* alert = dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0));
+        auto* alert = style::Dialog::frontmost();
         if (alert != nullptr)
         {
-            alert->exitModalState(1);
-            juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+            alert->answer(1);
             require(!main.rackEditor.confirmingMacroCount() && session.macros(rack).size() == 6, "D59.2 UI: Remove removes them");
             require(session.undo() && session.macros(rack).size() == 8, "D59.2 UI: and undo brings them back");
         }
