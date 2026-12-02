@@ -305,8 +305,6 @@ inline void checkArticulationRender(const juce::File& directory)
         auto* type = RackMidiChecks::typeOf(rack);
         auto synth = edit.getPluginCache().createNewPlugin(te::FourOscPlugin::xmlTypeName, {});
         require(synth && type->addPlugin(synth, {}, false), "D63 render: native synth");
-        require(session.disconnectRack(rack, { { ProjectSession::rackInput, 0, ProjectSession::rackOutput, 0 },
-            { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 } }).wasOk(), "D63 render: remove passthrough");
         juce::String upstream = ProjectSession::rackInput;
         if (generated)
         {

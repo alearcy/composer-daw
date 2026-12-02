@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "TrackDisable.h"
 #include "ProjectPackage.h"
+#include "ProjectTemplates.h"
 #include "AudioImportViews.h"
 #include "GridControls.h"
 #include "AudioInputPermission.h"
@@ -29,10 +30,11 @@ void MainComponent::confirmDiscard(std::function<void()> continuation)
     if (awaitingDecision) return;
     awaitingDecision = true;
     juce::Component::SafePointer<MainComponent> safe(this);
-    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Save changes?")
-        .withMessage("The composition has unsaved changes.").withAssociatedComponent(this)
-        .withButton("Save", 1).withButton("Don't Save", 2).withButton("Cancel", 0),
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(juce::String::fromUTF8("Save changes to \xe2\x80\x9c")
+                   + (session.file() == juce::File() ? juce::String("Untitled session") : session.file().getFileNameWithoutExtension())
+                   + juce::String::fromUTF8("\xe2\x80\x9d?"))
+        .withMessage(juce::String::fromUTF8("If you don\xe2\x80\x99t save, the changes since the last save are lost.")).withAssociatedComponent(this)
+        .withButton("Save", 1).withButton(juce::String::fromUTF8("Don\xe2\x80\x99t save"), 2, true).withButton("Cancel", 0),
         [safe, continuation = std::move(continuation)](int result)
         {
             if (!safe) return;
@@ -48,20 +50,6 @@ void MainComponent::requestClose(std::function<void()> continuation)
     {
         session.retireRecovery();
         continuation();
-    });
-}
-void MainComponent::newDocument()
-{
-    juce::Component::SafePointer<MainComponent> safe(this);
-    confirmDiscard([safe]
-    {
-        if (safe && safe->showResult(safe->session.newComposition(false)))
-        {
-            safe->roll.resetProposedNoteLength();
-            safe->clearTrackSearches();
-            safe->refresh();
-            safe->showStatus("New empty composition.");
-        }
     });
 }
 void MainComponent::closeDocument()
@@ -252,8 +240,7 @@ void MainComponent::openRecoveryCopy()
     if (!recovery::stageOpen(checkpoint, work))
     {
         work.deleteRecursively();
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
-                                             "Could not prepare the recovery copy for opening.", "OK", this);
+        style::Dialog::notify(this, "Session recovery", "Could not prepare the recovery copy for opening.");
         return;
     }
     openWithLoadingScreen(work, true, checkpoint);
@@ -269,8 +256,7 @@ void MainComponent::discardRecoveryCopy()
         if (!safe) return;
         if (!recovery::retire(selected.getParentDirectory()))
         {
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
-                                                 "Could not discard the recovery copy.", "OK", safe.getComponent());
+            style::Dialog::notify(safe.getComponent(), "Session recovery", "Could not discard the recovery copy.");
             return;
         }
         const auto crashed = safe->recoveryInterrupted;
@@ -286,24 +272,29 @@ void MainComponent::showStartupChooser(const juce::File& crashed)
     StartupChooser::Actions actions;
     actions.open = [later](const juce::File& file) { later([file](MainComponent& main) { main.openRecent(file); }); };
     actions.remove = [later](const juce::File& file) { later([file](MainComponent& main) { main.removeRecent(file); }); };
-    actions.newSession = [later] { later([](MainComponent& main) { main.chooserView.reset(); main.showStatus("New empty session."); main.focusEditor(); }); };
+    actions.newSession = [later] { later([](MainComponent& main) { main.newFromDefaultTemplate(); }); };
+    actions.templateAction = [later](TemplateAction action, const TemplateRow& row)
+    { later([action, row](MainComponent& main) { main.handleTemplateAction(action, row); }); };
     actions.openOther = [later] { later([](MainComponent& main) { main.openDocument(); }); };
     actions.audioSettings = [later] { later([](MainComponent& main) { main.commands.invoke(command::audioSettings); }); };
     chooserView = std::make_unique<StartupChooser>(session.recentDocuments(), crashed, std::move(actions));
     chooserView->setButtonKeys(commands.shortcut(command::audioSettings), commands.shortcut(command::openDocument),
                                commands.shortcut(command::newDocument));
+    bool missingDefault = false;
+    chooserView->setTemplates(templateRows(), session.defaultTemplate(&missingDefault));
     addAndMakeVisible(*chooserView);
     chooserView->setBounds(getLocalBounds());
     chooserView->toFront(false);
     chooserView->focusInitial();
 }
-void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChooser, const juce::File& recoveredFrom)
+void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChooser, const juce::File& recoveredFrom, const juce::File& templateOrigin)
 {
     const bool recovering = recoveredFrom != juce::File();
-    const auto heading = recovering ? juce::String("Opening recovery copy")
+    const bool fromTemplate = templateOrigin != juce::File(); // `file` is its work copy, opened untitled (D110)
+    const auto heading = recovering ? juce::String("Opening recovery copy") : fromTemplate ? juce::String("Opening template")
         : fromChooser ? juce::String("Opening session") : juce::String("Opening last session");
-    loadingView = std::make_unique<StartupLoadingView>(recovering ? recovery::originalFile(recoveredFrom) : file,
-                                                       heading, ProjectSession::activePlugins(file));
+    loadingView = std::make_unique<StartupLoadingView>(recovering ? recovery::originalFile(recoveredFrom) : fromTemplate ? templateOrigin : file,
+                                                       heading, ProjectSession::activePlugins(fromTemplate ? templateOrigin : file));
     addAndMakeVisible(*loadingView);
     loadingView->setBounds(getLocalBounds());
     loadingView->toFront(false);
@@ -316,8 +307,8 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
     juce::Component::SafePointer<MainComponent> safe(this);
     // The Edit builds on Tracktion's loader thread, so the screen keeps painting its sweeping bar;
     // plugins still instantiate on the message thread one at a time, where the bar pauses.
-    session.markStartupLoad(recovering ? recoveredFrom : file);
-    loadHandle = session.openAsync(file, [safe, file, fromChooser, recoveredFrom](juce::Result result)
+    session.markStartupLoad(recovering ? recoveredFrom : fromTemplate ? templateOrigin : file);
+    loadHandle = session.openAsync(file, [safe, file, fromChooser, recoveredFrom, templateOrigin, fromTemplate](juce::Result result)
     {
         if (!safe) return;
         safe->session.markStartupLoad({});
@@ -330,14 +321,18 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
             safe->documentOpened();
             if (recoveredFrom != juce::File())
                 safe->showStatus("Recovery copy opened. Use Save As to keep it." + safe->session.takeRecoveryNotice());
+            else if (fromTemplate)
+                safe->showStatus("New session from the template " + projectTemplate::identify(templateOrigin).second + ". Save asks where to keep it.");
+            else if (safe->session.isTemplateDocument())
+                safe->showStatus("Editing the template " + projectTemplate::identify(safe->session.file()).second + ". Save writes it back; Save As makes a project.");
             return;
         }
+        if (fromTemplate) file.deleteRecursively(); // the work copy
         if (recoveredFrom != juce::File())
         {
             file.deleteRecursively();
             if (!safe->showRecoveryChooser(safe->recoveryInterrupted)) safe->continueStartup(safe->recoveryInterrupted);
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Session recovery",
-                                                 result.getErrorMessage(), "OK", safe.getComponent());
+            style::Dialog::notify(safe.getComponent(), "Session recovery", result.getErrorMessage());
             return;
         }
         if (!fromChooser)
@@ -347,11 +342,11 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
             safe->clearTrackSearches();
         }
         safe->refresh();
-        safe->showStatus((fromChooser ? "The session could not be opened: " : "The last session could not be opened: ")
+        safe->showStatus((fromTemplate ? "The template could not be opened: " : fromChooser ? "The session could not be opened: " : "The last session could not be opened: ")
                          + result.getErrorMessage(), true);
         if (fromChooser && safe->session.file() == juce::File() && !safe->session.isModified()) safe->showStartupChooser({});
         else safe->focusEditor();
-    }, recoveredFrom);
+    }, recoveredFrom, fromTemplate);
 }
 void MainComponent::openRecent(const juce::File& file)
 {
@@ -372,8 +367,7 @@ void MainComponent::clearRecentSessions()
 {
     if (session.recentDocuments().empty()) return;
     juce::Component::SafePointer<MainComponent> safe(this);
-    messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Clear recent sessions?")
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Clear recent sessions?")
         .withMessage("The list of recent sessions is emptied. No file is deleted.").withAssociatedComponent(this)
         .withButton("Clear", 1).withButton("Cancel", 0),
         [safe](int result)
@@ -424,8 +418,10 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
         return;
     }
     juce::Component::SafePointer<MainComponent> safe(this);
-    const auto initial = projectPackage::saveAsPath(session.file() == juce::File()
-        ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Senza titolo") : session.file());
+    const auto documents = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    // A template saves as a project named after it, in Documents.
+    const auto initial = projectPackage::saveAsPath(session.file() == juce::File() ? documents.getChildFile("Senza titolo")
+        : session.isTemplateDocument() ? documents.getChildFile(session.file().getFileNameWithoutExtension()) : session.file());
     chooser = std::make_unique<juce::FileChooser>("Save composition", initial, projectPackage::saveWildcard, true, false, this);
     chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                         | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -444,8 +440,7 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
                 if (completion) completion(saved);
             };
             if (file != original && file.exists())
-                safe->messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                    .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Replace the document?")
+                safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Replace the document?")
                     .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
                     .withButton("Replace", 1).withButton("Cancel", 0),
                     [save, completion](int result)
@@ -482,8 +477,7 @@ void MainComponent::midiDocument(bool exporting)
         };
         if (!exporting) safe->confirmDiscard(perform);
         else if (file != original && file.existsAsFile())
-            safe->messageBox = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Replace the MIDI file?")
+            safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Replace the MIDI file?")
                 .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
                 .withButton("Replace", 1).withButton("Cancel", 0),
                 [perform](int result) { if (result == 1) perform(); });

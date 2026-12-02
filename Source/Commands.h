@@ -209,7 +209,9 @@ enum ID
     // D89: the Assistant drawer, its chat and MCP switches, the running turn and the API key.
     toggleAssistant, toggleAiChat, toggleMcpServer, stopAiTurn, setApiKey, removeApiKey, newMcpToken,
     // D109: the second channel strip cycles the output and the sends.
-    nextStripDestination
+    nextStripDestination,
+    // D110: project templates (New… itself is newDocument) and recalling a track preset from the track menu.
+    newFromDefaultTemplate, saveAsTemplate, editTemplate, setDefaultTemplate, clearDefaultTemplate, newFromTrackPreset
 };
 }
 

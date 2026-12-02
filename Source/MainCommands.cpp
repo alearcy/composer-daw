@@ -79,7 +79,19 @@ void MainComponent::initialiseCommands()
     }
     add(command::palette, "Search actions", "Application", "Quick command palette Spotlight search", {key('P', cmd | shift)}, [this] { showCommandPalette(); });
     add(command::keybindings, "Configure keyboard shortcuts", "Application", "Edit keybindings and reset defaults", {key('K', cmd | alt)}, [this] { showKeybindings(); });
-    add(command::newDocument, "New", "File", "Create a document", {key('N', cmd)}, [this] { this->newDocument(); });
+    add(command::newDocument, juce::String::fromUTF8("New…"), "File", "Choose a template (the default is selected) and create a document", {key('N', cmd)}, [this] { this->newDocument(); });
+    add(command::newFromDefaultTemplate, "New from Default Template", "File", "Create a document from the default template, without the chooser", {},
+        [this] { newFromDefaultTemplate(); }, [this] { return loadingView == nullptr && !(chooserView && chooserView->isRecovery()); });
+    add(command::saveAsTemplate, juce::String::fromUTF8("Save as Template…"), "File", "Save the open document as a project template", {},
+        [this] { saveAsTemplate(); }, [this, editable] { return editable() && chooserView == nullptr && loadingView == nullptr; });
+    add(command::editTemplate, juce::String::fromUTF8("Edit Template…"), "File", "Choose a template and open it for editing; Save writes it back", {},
+        [this] { editTemplate(); }, [this, editable] { return editable() && chooserView == nullptr && loadingView == nullptr; });
+    const auto templatesShown = [this] { return chooserView && !chooserView->isRecovery() && chooserView->segment() == StartupChooser::Segment::templates; };
+    add(command::setDefaultTemplate, "Templates: Set Selected as Default", "File", "Make the template selected in the chooser the default; Empty makes New start empty", {},
+        [this] { if (const auto* row = chooserView->selectedTemplate()) handleTemplateAction(TemplateAction::setDefault, *row); },
+        [this, templatesShown] { const auto* row = templatesShown() ? chooserView->selectedTemplate() : nullptr; return row != nullptr && row->kind != TemplateRow::Kind::category; });
+    add(command::clearDefaultTemplate, "Templates: Clear Default", "File", "New starts empty again", {},
+        [this] { setDefaultTemplate({}); }, [this] { return session.defaultTemplate() != juce::File(); });
     add(command::openDocument, "Open", "File", "Load a saved project", {key('O', cmd)}, [this] { this->openDocument(); });
     add(command::save, "Save", "File", "Save project", {key('S', cmd)}, [this] { saveDocument(false); });
     add(command::saveAs, "Save as", "File", "Save project to another file", {key('S', cmd | shift)}, [this] { saveDocument(true); });
@@ -94,9 +106,9 @@ void MainComponent::initialiseCommands()
     add(command::continueStartup, "Continue", "File", "Continue through normal startup and keep the recovery copies", {},
         [this] { continueStartup(recoveryInterrupted); }, recoveryShown);
     add(command::openRecentSession, "Open selected recent session", "File", "Open the session selected in the startup chooser", {},
-        [this] { if (chooserView) chooserView->openSelected(); }, [this] { return chooserView != nullptr && !chooserView->isRecovery() && chooserView->canOpenSelected(); });
+        [this] { if (chooserView) chooserView->openSelected(); }, [this] { return chooserView != nullptr && !chooserView->isRecovery() && chooserView->segment() == StartupChooser::Segment::recent && chooserView->canOpenSelected(); });
     add(command::removeRecentSession, "Remove recent session from list", "File", "Remove the session selected in the startup chooser from the recent list; the file is kept", {},
-        [this] { if (chooserView) chooserView->removeSelected(); }, [this] { return chooserView != nullptr && !chooserView->isRecovery() && chooserView->selectedFile() != juce::File(); });
+        [this] { if (chooserView) chooserView->removeSelected(); }, [this] { return chooserView != nullptr && !chooserView->isRecovery() && chooserView->segment() == StartupChooser::Segment::recent && chooserView->selectedFile() != juce::File(); });
     add(command::clearRecentSessions, "Clear recent sessions", "File", "Empty the recent sessions list after a confirmation", {},
         [this] { clearRecentSessions(); }, [this] { return !session.recentDocuments().empty(); });
     add(command::undo, "Undo", "Edit", "Undo last project action", {key('Z', cmd)}, [this] { this->undo(); }, [this] { return session.canUndo(); });
@@ -1198,6 +1210,9 @@ void MainComponent::initialiseCommands()
     add(command::browserShowAudioFolder, "Browser: Show audio folder in Finder", "View", "Reveal the selected folder in Finder", {},
         [this] { browser.audioFiles().targetFolder().revealToUser(); },
         [this, editable] { return editable() && browser.audioFiles().targetFolder().isDirectory(); });
+    add(command::newFromTrackPreset, juce::String::fromUTF8("Tracks: New from Track Preset…"), "Tracks",
+        "Choose a track preset by category and create it below the selection, as a double-click in the Browser does", {},
+        [this] { arrangement.showTrackPresetMenu(); }, editable);
     add(command::saveTrackPreset, juce::String::fromUTF8("Tracks: Save track as preset…"), "Tracks",
         "Save the selected track, or the selected folder with its tracks, to a category of the track library", {},
         [this] { saveTrackPreset(); }, [this, editable] { return editable() && canSaveTrackPreset(); });
@@ -1603,13 +1618,18 @@ void MainComponent::initialiseCommands()
     add(command::addNote, "Add MIDI note", "Piano Roll", "Insert a note at the visible grid start", {key('N')}, [this] { roll.addNote(); }, notes);
 
     commands.onError = [this](auto message) { showStatus(message, true); };
-    commands.suspended = [this] { return loadingView != nullptr || (chooserView && chooserView->isRecovery()) || araRendering || glueRendering || rendering; }; // D87, D79, D80: or a render is running
-    commands.runsWhileSuspended = [this](int id)
+    // D110: the New… and Edit Template… panels cover a working document, so they hold the registry like a recovery chooser.
+    const auto modalPanel = [this] { return chooserView && chooserView->purpose() != StartupChooser::Purpose::launch; };
+    commands.suspended = [this, modalPanel] { return loadingView != nullptr || (chooserView && chooserView->isRecovery()) || modalPanel() || araRendering || glueRendering || rendering; }; // D87, D79, D80: or a render is running
+    commands.runsWhileSuspended = [this, modalPanel](int id)
     {
         if (rendering) return id == command::cancelRender;
         if (chooserView && chooserView->isRecovery() && !chooserView->hasDiscardQuestion())
             return id == command::openRecoveryCopy || id == command::discardRecoveryCopy
                 || id == command::continueStartup || id == command::palette || id == command::keybindings;
+        if (modalPanel())
+            return id == command::newDocument || id == command::setDefaultTemplate || id == command::clearDefaultTemplate
+                || id == command::palette || id == command::keybindings;
         return false;
     };
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };

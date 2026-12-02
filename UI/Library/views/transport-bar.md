@@ -14,15 +14,16 @@ snapshot: snapshots/transport-bar.png
 Back to start, Play (with a caret in its own 16-pixel slot opening the play-start menu), Stop,
 Record, Capture MIDI (back chevron + record dot: `disabled` when nothing is buffered, `accent` when a
 phrase is ready, never a second red lamp), the global record-mode chip "REC Merge ▾" (24 high, D66
-colours: Merge `secondary`, New take `accent`, Replace `danger`), Punch, Loop, Metronome, Click,
+colours: Merge `secondary`, New take `accent`, Replace `danger`), Punch, Loop (`solo` yellow when on), Metronome, Click,
 READ (44 × 24 text button, `peacock` while automation read is on), BPM, TAP, the Conductor glyph,
-the bars and time [segment displays](../components/segment-display.md), CPU/Disk, Commands… and the
-settings glyph.
+the bars and time [segment displays](../components/segment-display.md), the device format display, CPU/Disk,
+Commands… and the settings glyph.
 
 ## Lamps
 Play accent green while running; Record `danger` while recording; everything else `accent` when
 active. A lit lamp stays lit while disabled.
 
 ## Rules
-- One row; it never grows a second row. The time counter yields first at narrow widths.
+- One row; it never grows a second row. At narrow widths the device format turns compact, then hides, then the
+  time counter yields; at the minimum width the format word narrows.
 - Every control is a registry command with its live shortcut in the tooltip.

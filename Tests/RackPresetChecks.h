@@ -148,8 +148,7 @@ static void runPresets(const juce::File& directory)
     require(pluginNode != nullptr && effectIn(id, pluginNode->id) != nullptr, "D59.5: the test effect is hosted");
     effectIn(id, pluginNode->id)->text = "Brass at -3 dB, slow attack";
     const auto plugin = pluginNode->id;
-    require(session.disconnectRack(id, { { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 } }).wasOk()
-        && session.connectRack(id, { ProjectSession::rackInput, 1, gain, 0 }).wasOk() && session.connectRack(id, { gain, 0, plugin, 0 }).wasOk()
+    require(session.connectRack(id, { ProjectSession::rackInput, 1, gain, 0 }).wasOk() && session.connectRack(id, { gain, 0, plugin, 0 }).wasOk()
         && session.connectRack(id, { plugin, 0, ProjectSession::rackOutput, 1 }).wasOk(), "D59.5: In → Gain → plugin → Out");
     const auto macro = session.macros(id).front().id;
     require(session.mapMacro(id, macro, gain, "gain").wasOk() && session.setMacroPinned(id, macro, true).wasOk(), "D59.5: a pinned macro on the gain");
@@ -348,8 +347,7 @@ static void runRender(const juce::File& directory)
     const auto id = session.racks(identity).back().id;
     require(session.addRackPlugin(id, testEffect(), { 0.5f, 0.5f }).wasOk(), "D59.5 render: the test effect");
     const auto plugin = nodeNamed(*session.rack(id), "D59.5 test effect")->id;
-    require(session.disconnectRack(id, { { ProjectSession::rackInput, 1, ProjectSession::rackOutput, 1 } }).wasOk()
-        && session.connectRack(id, { ProjectSession::rackInput, 1, plugin, 0 }).wasOk()
+    require(session.connectRack(id, { ProjectSession::rackInput, 1, plugin, 0 }).wasOk()
         && session.connectRack(id, { plugin, 0, ProjectSession::rackOutput, 1 }).wasOk(), "D59.5 render: In → plugin → Out");
     const auto preset = session.rackPreset(id);
     for (int i = 0; i < 10 && !session.racks(identity).empty(); ++i) session.undo();
@@ -361,21 +359,21 @@ static void runRender(const juce::File& directory)
 }
 
 
-static juce::AlertWindow* modalAlert()
+static style::Dialog* modalAlert()
 {
-    // The alert opens through posted messages; a slow machine needs more than one short pump.
+    // The dialog opens through posted messages; a slow machine needs more than one short pump.
     for (int i = 0; i < 100; ++i)
     {
         juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
-        if (auto* alert = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent())) return alert;
+        if (auto* dialog = style::Dialog::frontmost()) return dialog;
     }
     return nullptr;
 }
 
-static void answer(juce::AlertWindow* window, int code)
+static void answer(style::Dialog* window, int code)
 {
     require(window != nullptr, "D59.5 UI: a dialog is open");
-    window->exitModalState(code);
+    require(window->answer(code), "D59.5 UI: the dialog has that button");
     juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
 }
 
@@ -429,12 +427,12 @@ static void runUi(const juce::File& directory)
     editor.focusRack(racks[0].id);
     require(main.commands.invoke(command::rackSavePreset) && editor.savingPreset(), "D59.5 UI: Save rack as preset opens its dialog");
     auto* dialog = modalAlert();
-    require(dialog != nullptr && dialog->getTextEditorContents("name") == "M/S EQ" && dialog->getComboBoxComponent("category")->getNumItems() == 1,
+    require(dialog != nullptr && dialog->editor("name")->getText() == "M/S EQ" && dialog->choice("category")->getNumItems() == 1,
         "D59.5 UI: it offers the rack's name and New category… on an empty library");
     answer(dialog, 1);
     auto* naming = modalAlert();
-    require(naming != nullptr && naming->getTextEditor("category") != nullptr, "D59.5 UI: New category… asks for its name");
-    naming->getTextEditor("category")->setText("Mix utilities");
+    require(naming != nullptr && naming->editor("category") != nullptr, "D59.5 UI: New category… asks for its name");
+    naming->editor("category")->setText("Mix utilities");
     answer(naming, 1);
     require(presetLibrary::fileFor(root, "Mix utilities", "M/S EQ").existsAsFile() && rowNamed(browser, "Mix utilities") >= 0 && rowNamed(browser, "M/S EQ") >= 0,
         "D59.5 UI: the preset is written and listed under its new category");

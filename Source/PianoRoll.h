@@ -207,6 +207,7 @@ private:
     friend struct ArticulationLaneChecks;
     struct Canvas;
     struct ScrollingViewport;
+    struct HiddenNotes;
     struct Keyboard;
     struct Ruler;
     struct Velocity;
@@ -355,6 +356,7 @@ private:
     ProjectSession& session;
     std::unique_ptr<Canvas> canvas;
     std::unique_ptr<ScrollingViewport> viewport;
+    std::unique_ptr<HiddenNotes> hiddenNotes; // UI11: ticks on the grid's edges for notes scrolled out of view
     std::unique_ptr<ZoomScrollBars> scrollBars;
     std::unique_ptr<Keyboard> keyboard;
     std::unique_ptr<Ruler> ruler;
@@ -369,7 +371,7 @@ private:
     juce::Rectangle<float> marquee;
     NoteValue anchor;
     Gesture gesture = Gesture::none;
-    Tool tool = Tool::draw;
+    Tool tool = Tool::select;
     double playheadBeat = 0;
     // Pitches whose key is lit: live input held plus committed notes under a running playhead.
     std::array<bool, 128> sounding {};

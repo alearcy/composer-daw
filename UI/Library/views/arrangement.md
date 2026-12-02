@@ -100,6 +100,8 @@ Approved board: [D106 Audio Recording](https://claude.ai/artifact/Fog4bUWpYRKwRA
 ## Fades and crossfades (D70)
 Approved boards: [Fades and Crossfades (D70)](https://claude.ai/artifact/8cNxVaNrXFtBMAjsB4rSW2). Snapshots:
 `snapshots/fade-drag.png`, `fade-shape.png`, `crossfades.png`, `crossfade-move.png`, `settings-anti-click.png`.
+- **Sticky name** (UI11): when a part starts left of the view, its name (and the rename field) stays at the
+  view's left edge, and leaves with the part's end; MIDI and audio parts alike.
 - **Name**: an audio part's name starts 12 px in (D05: 7 px), clear of the corner handle; a fade in or a
   crossfade at the start pushes it to 6 px past its end, so the name never sits under a curve.
 - **Fade**: a curve from the edge to the fade's length across the part's full height, in `foregroundFor(fill)`

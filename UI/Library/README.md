@@ -17,7 +17,7 @@ component and view files your change touches.
 
 ## Authority, in order
 
-1. `UI/ComposerStyleKit/Source/ComposerStyle.h/.cpp` — the C++ that actually paints. Constants and
+1. `UI/ComposerStyleKit/Source/ComposerStyle*.h/.cpp` — the C++ that actually paints. Constants and
    painters there win over any prose.
 2. `UI/ComposerStyleKit/tokens.json` — machine-readable copy of colours and metrics, checked against
    the C++ by the kit tests.
@@ -115,6 +115,7 @@ Code. Omit a section only when it would be empty.
 | [list-row](components/list-row.md) | Rows in browser, playlist, pickers, chooser | app-local |
 | [callout](components/callout.md) | Anchored editing pop-over | app-local |
 | [notice-box](components/notice-box.md) | Once-on-open notice: quarantined plugins, missing audio | kit |
+| [dialog](components/dialog.md) | Questions, text prompts and warnings, in app | kit |
 | [colour-picker](components/colour-picker.md) | The one colour chooser | app-local |
 | [scroll-zoom-bars](components/scroll-zoom-bars.md) | Scroll bars with zoom buttons | mixed |
 | [tabs](components/tabs.md) | Tab buttons | kit |
@@ -125,7 +126,7 @@ Code. Omit a section only when it would be empty.
 | [range-overlay](components/range-overlay.md) | Marquee and range selection | kit |
 | [selection-edge](components/selection-edge.md) | The one selected-row/strip cue | kit |
 | [shadows](components/shadows.md) | Lift and region shadows | kit |
-| [sweep-bar](components/sweep-bar.md) | Indeterminate progress bar (loading screen, ARA render) |
+| [sweep-bar](components/sweep-bar.md) | Indeterminate progress bar (loading screen, ARA render) | kit |
 | [hierarchy-rail](components/hierarchy-rail.md) | Folder rails in the header gutter | kit |
 | [caption-and-heading](components/caption-and-heading.md) | Section heading, caption, readout text | app-local |
 

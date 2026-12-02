@@ -1,5 +1,7 @@
 #include "ToolLayer.h"
 #include "ChordVoicing.h"
+#include "PresetLibrary.h"
+#include "ProjectTemplates.h"
 
 namespace te = tracktion::engine;
 
@@ -234,6 +236,8 @@ void splice(ProjectSession& session, const juce::String& rackID, const juce::Str
         if (!existing.midi && existing.dest == before && existing.source != node) feeding.push_back(existing);
     if (!feeding.empty()) check(session.disconnectRack(rackID, feeding));
     for (const auto& existing : feeding) check(session.connectRack(rackID, cable(rack, existing.source, node)));
+    // A new rack has no cables: the series starts at its In.
+    if (feeding.empty()) check(session.connectRack(rackID, cable(rack, ProjectSession::rackInput, node)));
     check(session.connectRack(rackID, cable(rack, node, before)));
 }
 // Takes `node` out of the audio path, joining its sources to its destinations.
@@ -324,6 +328,17 @@ std::vector<Definition> makeDefinitions()
         { "set_rack_bypass", "Bypass", "Bypass or restore a rack node.", schema({ "rack:s!", "node:s!", "bypassed:b!" }) },
         { "bounce", "Bounce", "Bounce parts, or every part of the tracks, in place. The composer confirms the file location first.",
           schema({ "tracks:a", "parts:a", "mode:s new_track or replace", "signal:s instrument, post_insert or post_fader", "tail_seconds:n" }) },
+        { "list_track_presets", "List track presets", "The track preset library: categories, presets, kind and track count.", schema({}) },
+        { "load_track_preset", "Load track preset", "Create the tracks of a track preset. Below the selected track unless before or folder says where.",
+          schema({ "category:s!", "name:s!", "before:s track id to insert before", "folder:s existing folder id to place it in" }) },
+        { "save_track_preset", "Save track preset", "Save a track (a folder bus saves its folder) as a track preset. The composer confirms first.",
+          schema({ "track:s!", "name:s!", "category:s!", "on_clash:s overwrite, keep_both or fail (default)" }) },
+        { "list_project_templates", "List project templates", "The template library: categories, templates, whether each includes parts, and the default.", schema({}) },
+        { "save_project_as_template", "Save project as template", "Save the open project as a template. The composer confirms first.",
+          schema({ "name:s!", "category:s!", "include_parts:b keep MIDI and audio parts (default false)", "on_clash:s overwrite, keep_both or fail (default)" }) },
+        { "new_project_from_template", "New project from template", "Replace the open project with a new untitled one from a template; empty or no arguments use Empty or the default. The composer confirms first.",
+          schema({ "category:s", "name:s", "empty:b start with Empty" }) },
+        { "set_default_template", "Set default template", "Choose the template New starts from, or Empty.", schema({ "category:s", "name:s", "empty:b make Empty the default" }) },
         { "render", "Render", "Render the mix or stems to files. The composer confirms the folder first.",
           schema({ "sources:a track or folder ids for stems", "mix:b", "range:s project, loop, selection or markers", "format:s wav, aiff or flac", "tail_seconds:n" }) },
     };
@@ -333,6 +348,8 @@ bool editsModel(const juce::String& name)
 {
     static const juce::StringArray readOnly { "get_project", "get_tracks", "get_parts", "get_part", "get_mixer", "get_automation",
                                               "get_racks", "list_plugins", "list_commands", "run_command", "render",
+                                              "list_track_presets", "save_track_preset", "list_project_templates", "save_project_as_template",
+                                              "new_project_from_template", "set_default_template",
                                               "load_instrument" /* the session makes its step when the plugin arrives */ };
     return !readOnly.contains(name);
 }
@@ -360,6 +377,41 @@ renderExport::Settings renderSettings(const ProjectSession& session, const juce:
     settings.reveal = false;
     if (chosen != juce::File()) settings.folder = chosen.getFullPathName();
     return settings;
+}
+// D110: a track preset or a template named by category and name, and how a name clash is settled.
+juce::File trackPresetFile(const ProjectSession& session, const juce::var& a)
+{
+    const auto category = text(a, "category"), name = text(a, "name");
+    const auto file = presetLibrary::fileFor(session.trackLibraryRoot(), category, name, presetLibrary::trackExtension);
+    if (!file.existsAsFile()) throw Fail { "No track preset \"" + name + "\" in " + category + ". Use list_track_presets." };
+    return file;
+}
+ProjectSession::TemplateClash clashFrom(const juce::var& a)
+{
+    const auto value = a.getProperty("on_clash", "fail").toString();
+    if (value == "fail") return ProjectSession::TemplateClash::fail;
+    if (value == "overwrite") return ProjectSession::TemplateClash::overwrite;
+    if (value == "keep_both") return ProjectSession::TemplateClash::keepBoth;
+    throw Fail { "on_clash is overwrite, keep_both or fail." };
+}
+// The template an argument list names; an invalid file is Empty. Without arguments, the default.
+juce::File templateFrom(const ProjectSession& session, const juce::var& a, bool defaultWhenUnnamed)
+{
+    if (flag(a, "empty", false)) return {};
+    if (!has(a, "category") && !has(a, "name"))
+    {
+        if (!defaultWhenUnnamed) throw Fail { "Give a category and name, or empty." };
+        return session.defaultTemplate();
+    }
+    const auto category = text(a, "category"), name = text(a, "name");
+    const auto found = projectTemplate::find(session.templateLibraryRoot(), category, name);
+    if (found == juce::File()) throw Fail { "No template \"" + name + "\" in " + category + ". Use list_project_templates." };
+    return found;
+}
+int positionOf(const ProjectSession& session, const juce::ValueTree& identity)
+{
+    for (int i = 0; i < session.trackNames().size(); ++i) if (session.trackIdentity(i) == identity) return i;
+    return session.trackNames().size();
 }
 ProjectSession::BounceSettings bounceSettings(const ProjectSession& session, const juce::var& a)
 {
@@ -401,7 +453,7 @@ ToolLayer::ToolLayer(ProjectSession& s, Commands* c) : session(s), commands(c) {
 bool ToolLayer::commandHidden(int id)
 {
     using namespace command;
-    static const std::set<int> hidden { record, monitor, audioSettings, discoverPlugins, trackArm, trackInput, trackAudioInput,
+    static const std::set<int> hidden { editTemplate, setDefaultTemplate, clearDefaultTemplate, newFromTrackPreset, record, monitor, audioSettings, discoverPlugins, trackArm, trackInput, trackAudioInput,
         trackAudioMonitor, trackOutput, audioInputGroups, selectAllAudioInputs, selectAllAudioOutputs, captureMidi, stepInput,
         settings, tapTempoLearn, lowLatencyToggle, lowLatencyManual, lowLatencyAutomatic, lowLatencyBuffer, cycleAutoMonitoring,
         toggleAiChat, toggleMcpServer, setApiKey, removeApiKey, newMcpToken, keybindings, palette };
@@ -412,13 +464,13 @@ bool ToolLayer::commandWritesFiles(int id)
     using namespace command;
     static const std::set<int> files { save, saveAs, importMidi, exportMidi, importAudio, relinkMissingAudio, renderDialog, renderAgain,
         bounceInPlace, bounceAgain, rackSavePreset, saveTrackPreset, browserAddAudioFolder, glueParts, freezeTrack, toggleFreeze,
-        refreezeStale, openRecoveryCopy };
+        refreezeStale, openRecoveryCopy, saveAsTemplate };
     return files.count(id) > 0;
 }
 bool ToolLayer::commandDestroys(int id, const juce::String& name)
 {
     using namespace command;
-    static const std::set<int> destroying { newDocument, openDocument, openRecentSession, closeDocument, cutSelection, arrangementCut,
+    static const std::set<int> destroying { newDocument, newFromDefaultTemplate, openDocument, openRecentSession, closeDocument, cutSelection, arrangementCut,
         noteCut, takeFlatten, flattenPlaylist, araRender, stripSilence, folderToBus, folderToVisual };
     if (destroying.count(id) > 0) return true;
     // A command added later that removes something asks without being listed here.
@@ -498,6 +550,34 @@ juce::Result ToolLayer::ask(Call& call, std::optional<Question>& question)
             q.body = "It wants to render " + names.joinIntoString(", ") + ".";
             q.path = session.renderFolder(settings);
             q.canChangeFolder = true;
+        }
+        else if (call.name == "save_track_preset")
+        {
+            const auto identity = track(session, text(a, "track"));
+            if (!session.trackPreset(identity).isValid()) return juce::Result::fail("That track cannot be saved as a preset.");
+            const auto file = presetLibrary::fileFor(session.trackLibraryRoot(), text(a, "category"), text(a, "name"), presetLibrary::trackExtension);
+            if (file.existsAsFile() && clashFrom(a) == ProjectSession::TemplateClash::fail)
+                return juce::Result::fail(text(a, "name") + " already exists in " + text(a, "category") + ". Use on_clash overwrite or keep_both.");
+            q.heading = "Save a track preset?";
+            q.body = "It wants to save " + session.trackName(identity) + " as " + text(a, "name") + " in " + text(a, "category") + ".";
+            q.path = file;
+        }
+        else if (call.name == "save_project_as_template")
+        {
+            const auto file = projectTemplate::fileFor(session.templateLibraryRoot(), text(a, "category"), text(a, "name"));
+            if (file.exists() && clashFrom(a) == ProjectSession::TemplateClash::fail)
+                return juce::Result::fail(text(a, "name") + " already exists in " + text(a, "category") + ". Use on_clash overwrite or keep_both.");
+            q.heading = "Save the project as a template?";
+            q.body = "It wants to save " + text(a, "name") + " in " + text(a, "category") + (flag(a, "include_parts", false) ? ", with its parts." : ", without parts.");
+            q.path = file;
+        }
+        else if (call.name == "new_project_from_template")
+        {
+            const auto package = templateFrom(session, a, true);
+            q.heading = "Start a new project?";
+            q.body = "It wants to replace the open project with " + (package == juce::File() ? juce::String("an empty one") : "one from the template "
+                     + projectTemplate::identify(package).second) + (session.isModified() ? ". The project has unsaved changes." : ".");
+            q.destructive = true;
         }
         else if (call.name == "run_command")
         {
@@ -1063,6 +1143,111 @@ ToolLayer::Outcome ToolLayer::run(Call& request)
             outcome.summary = bypassed ? "bypassed" : "on";
             return object({ { "bypassed", bypassed } });
         }
+        // ---- Track presets and project templates (D110) -------------------------------------------
+        if (name == "list_track_presets")
+        {
+            auto categories = list();
+            const auto root = session.trackLibraryRoot();
+            for (const auto& category : presetLibrary::categories(root))
+            {
+                auto presets = list();
+                for (const auto& preset : presetLibrary::presets(root, category, presetLibrary::trackExtension))
+                    presets.append(object({ { "name", preset.name }, { "kind", preset.kind }, { "tracks", preset.count } }));
+                categories.append(object({ { "category", category }, { "presets", presets } }));
+            }
+            return object({ { "categories", categories } });
+        }
+        if (name == "load_track_preset")
+        {
+            const auto file = trackPresetFile(session, a);
+            const auto preset = presetLibrary::load(file);
+            if (!preset.hasType(ProjectSession::trackPresetType)) throw Fail { text(a, "name") + " could not be read as a track preset." };
+            int index = session.trackNames().size();
+            juce::String into;
+            if (has(a, "folder")) into = folder(session, text(a, "folder")).id;
+            else if (has(a, "before"))
+            {
+                const auto before = track(session, text(a, "before"));
+                index = positionOf(session, before);
+                into = session.trackFolder(before);
+            }
+            else if (const auto selected = session.selectedTrackIdentity(); selected.isValid() && session.role(selected) == ProjectSession::TrackRole::hybrid)
+            {
+                index = session.selectedTrackIndex() + 1;
+                into = session.trackFolder(selected);
+            }
+            juce::StringArray missing;
+            std::vector<juce::ValueTree> made;
+            check(session.loadTrackPreset(preset, index, into, &missing, &made, false));
+            auto items = list(), notFound = list();
+            for (const auto& identity : made) items.append(trackJson(session, identity));
+            for (const auto& entry : missing) notFound.append(entry);
+            outcome.summary = made.empty() ? juce::String() : session.trackName(made.front());
+            return object({ { "tracks", items }, { "missing", notFound } });
+        }
+        if (name == "save_track_preset")
+        {
+            const auto identity = track(session, text(a, "track"));
+            const auto preset = session.trackPreset(identity);
+            if (!preset.isValid()) throw Fail { "That track cannot be saved as a preset." };
+            const auto root = session.trackLibraryRoot();
+            const auto category = text(a, "category");
+            auto presetName = text(a, "name");
+            if (const auto existing = presetLibrary::fileFor(root, category, presetName, presetLibrary::trackExtension); existing.existsAsFile())
+            {
+                const auto clash = clashFrom(a);
+                if (clash == ProjectSession::TemplateClash::fail) throw Fail { presetName + " already exists in " + category + "." };
+                if (clash == ProjectSession::TemplateClash::keepBoth) presetName = presetLibrary::freeName(root, category, presetName, presetLibrary::trackExtension);
+                else check(presetLibrary::trash(existing));
+            }
+            check(presetLibrary::save(root, category, presetName, preset, presetLibrary::trackExtension));
+            outcome.summary = presetName;
+            return object({ { "saved", presetName }, { "category", category },
+                            { "path", presetLibrary::fileFor(root, category, presetName, presetLibrary::trackExtension).getFullPathName() } });
+        }
+        if (name == "list_project_templates")
+        {
+            auto categories = list();
+            const auto root = session.templateLibraryRoot();
+            const auto standing = session.defaultTemplate();
+            for (const auto& category : presetLibrary::categories(root))
+            {
+                auto items = list();
+                for (const auto& entry : projectTemplate::templates(root, category))
+                    items.append(object({ { "name", entry.name }, { "includes_parts", entry.parts }, { "default", entry.file == standing } }));
+                categories.append(object({ { "category", category }, { "templates", items } }));
+            }
+            auto chosen = juce::var();
+            if (standing != juce::File())
+            {
+                const auto [category, templateName] = projectTemplate::identify(standing);
+                chosen = object({ { "category", category }, { "name", templateName } });
+            }
+            return object({ { "categories", categories }, { "default", chosen } });
+        }
+        if (name == "save_project_as_template")
+        {
+            juce::File written;
+            check(session.saveAsTemplate(text(a, "category"), text(a, "name"), flag(a, "include_parts", false), clashFrom(a), &written));
+            outcome.summary = projectTemplate::identify(written).second;
+            return object({ { "saved", projectTemplate::identify(written).second }, { "category", projectTemplate::identify(written).first },
+                            { "path", written.getFullPathName() } });
+        }
+        if (name == "new_project_from_template")
+        {
+            const auto package = templateFrom(session, a, true);
+            check(newDocumentRunner ? newDocumentRunner(package)
+                                    : package == juce::File() ? session.newComposition(false) : session.newFromTemplate(package));
+            outcome.summary = package == juce::File() ? juce::String("empty") : projectTemplate::identify(package).second;
+            return object({ { "created", true }, { "template", package == juce::File() ? juce::var() : juce::var(projectTemplate::identify(package).second) } });
+        }
+        if (name == "set_default_template")
+        {
+            const auto package = templateFrom(session, a, false);
+            check(session.setDefaultTemplate(package));
+            outcome.summary = package == juce::File() ? juce::String("empty") : projectTemplate::identify(package).second;
+            return object({ { "default", package == juce::File() ? juce::var() : juce::var(projectTemplate::identify(package).second) } });
+        }
         // ---- Bounce and render ------------------------------------------------------------------
         if (name == "bounce")
         {
@@ -1117,7 +1302,7 @@ ToolLayer::Outcome ToolLayer::run(Call& request)
             outcome.undoName = session.undoDescription();
     }
     else guarded();
-    if (onChanged && (editsModel(name) || name == "run_command" || name == "render")) onChanged();
+    if (onChanged && (editsModel(name) || name == "run_command" || name == "render" || (name == "new_project_from_template" && !newDocumentRunner))) onChanged();
     return outcome;
 }
 }

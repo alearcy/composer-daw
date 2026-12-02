@@ -82,12 +82,13 @@ void MainComponent::showTrackRouting(bool input, juce::Component* clicked)
 // D100: the empty-space menu of the sequencer track column and the mixer bank, at the pointer.
 void MainComponent::showTrackCreationMenu(juce::Point<int> screen)
 {
+    const auto presets = trackPresetMenu();
     auto menu = trackCreationMenu::build([this](int id) { return commands.shortcut(id); }, true,
-                                         [this](int id) { return commands.enabled(id); });
+                                         [this](int id) { return commands.enabled(id); }, &presets);
     menu.setLookAndFeel(&look);
     juce::Component::SafePointer<MainComponent> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screen.x, screen.y, 1, 1 }),
-        [safe](int id) { if (safe && id != 0) safe->commands.invoke(id); });
+        [safe](int id) { if (safe && id > 0) safe->commands.invoke(id); });
 }
 void MainComponent::showBusOutputMenu(juce::Component* clicked, const juce::ValueTree& channel)
 {
@@ -151,18 +152,17 @@ void MainComponent::showControllerLaneMenu()
         if (id == command::automationAddRegionLane) { safe->commands.invoke (id); return; }
         if (id == 1)
         {
-            auto* window = new juce::AlertWindow ("Other CC", "Controller number 0-127", juce::MessageBoxIconType::NoIcon, safe);
-            window->addTextEditor ("number", "", "Number");
-            window->addButton ("Add", 1, juce::KeyPress (juce::KeyPress::returnKey));
-            window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, part, window] (int result)
-            {
-                if (safe == nullptr || result != 1) return;
-                const auto number = window->getTextEditorContents ("number").getIntValue();
-                safe->showResult (safe->session.addControllerLane (part, number));
-                safe->refresh();
-                safe->roll.focusControllerLaneType (number);
-            }), true);
+            safe->messageBox = style::Dialog::showScopedAsync (style::Dialog::Options().withTitle ("Other CC")
+                .withMessage ("Controller number 0-127").withAssociatedComponent (safe.getComponent())
+                .withTextField ("number", "Number", {}).withButton ("Add", 1).withButton ("Cancel", 0),
+                [safe, part] (const style::Dialog::Answer& answer)
+                {
+                    if (safe == nullptr || answer.result != 1) return;
+                    const auto number = answer.text ("number").getIntValue();
+                    safe->showResult (safe->session.addControllerLane (part, number));
+                    safe->refresh();
+                    safe->roll.focusControllerLaneType (number);
+                });
             return;
         }
         const auto type = id >= 40000 ? id - 40000 : id - 30000;
@@ -218,21 +218,20 @@ void MainComponent::showNoteContextMenu(juce::Point<int> screen)
 void MainComponent::editControllerCurvature()
 {
     if (! roll.hasControllerCurveTarget()) return;
-    auto* window = new juce::AlertWindow ("Controller curvature", "Curvature in percent: 0 is straight, positive bows upward, -100 to 100.",
-                                          juce::MessageBoxIconType::NoIcon, this);
-    window->addTextEditor ("curvature", juce::String (juce::roundToInt (roll.controllerCurvature())), "Curvature %");
-    window->addButton ("Apply", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     juce::Component::SafePointer<MainComponent> safe (this);
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window] (int result)
-    {
-        if (safe == nullptr || result != 1) return;
-        const auto text = window->getTextEditorContents ("curvature").trim().upToFirstOccurrenceOf ("%", false, false).trim();
-        const auto valid = text.isNotEmpty() && text.containsOnly ("+-0123456789.");
-        safe->showResult (valid ? safe->roll.setControllerCurvature (text.getDoubleValue())
-                                : juce::Result::fail ("Curvature must be a number from -100 to 100 percent."));
-        safe->refresh();
-    }), true);
+    messageBox = style::Dialog::showScopedAsync (style::Dialog::Options().withTitle ("Controller curvature")
+        .withMessage ("Curvature in percent: 0 is straight, positive bows upward, -100 to 100.").withAssociatedComponent (this)
+        .withTextField ("curvature", "Curvature %", juce::String (juce::roundToInt (roll.controllerCurvature())))
+        .withButton ("Apply", 1).withButton ("Cancel", 0),
+        [safe] (const style::Dialog::Answer& answer)
+        {
+            if (safe == nullptr || answer.result != 1) return;
+            const auto text = answer.text ("curvature").trim().upToFirstOccurrenceOf ("%", false, false).trim();
+            const auto valid = text.isNotEmpty() && text.containsOnly ("+-0123456789.");
+            safe->showResult (valid ? safe->roll.setControllerCurvature (text.getDoubleValue())
+                                    : juce::Result::fail ("Curvature must be a number from -100 to 100 percent."));
+            safe->refresh();
+        });
 }
 void MainComponent::toggleControllerLaneCollapsed()
 {
@@ -737,8 +736,7 @@ void MainComponent::dropInstrument(const juce::ValueTree& track, const juce::Plu
     };
     const auto current = session.instrumentName(track);
     if (current == "None") { load(); return; }
-    instrumentQuestion = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+    instrumentQuestion = style::Dialog::showScopedAsync(style::Dialog::Options()
         .withTitle("Replace the instrument " + current + " on " + session.trackName(track) + "?")
         .withMessage(plugin.name + " takes the Plugin slot.")
         .withAssociatedComponent(this).withButton("Cancel", 0).withButton("Replace", 1),

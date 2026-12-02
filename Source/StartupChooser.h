@@ -3,21 +3,39 @@
 #include "SessionRecovery.h"
 #include "ComposerTheme.h"
 #include "ProjectSession.h"
+#include "ProjectTemplates.h"
 #include <functional>
 #include <vector>
 
 namespace composer
 {
+// D110: what a template row stands for, and what the owner is asked to do with one.
+struct TemplateRow
+{
+    enum class Kind { empty, category, templ } kind = Kind::empty;
+    juce::String name, category;
+    juce::File file;
+    bool parts = false;
+    int count = 0; // a category's templates
+};
+// move: the row's `category` already names the target.
+enum class TemplateAction { create, edit, setDefault, clearDefault, rename, move, reveal, trash, newCategory, renameCategory, trashCategory };
+
 // D98: the launch chooser over the workspace. Recent sessions on the left (the selected row carries Open and
 // ×), the selected session's details and plugins on the right, the other ways in at the bottom right.
 // It only reads the recent list and the files; every action goes back to its owner.
+// D110: the same panel is the New… panel (Templates, default preselected, Escape cancels) and the Edit Template…
+// panel (Templates only, primary Edit).
 class StartupChooser final : public juce::Component, private juce::ListBoxModel
 {
 public:
+    enum class Purpose { launch, newDocument, editTemplate };
+    enum class Segment { recent, templates };
     struct Actions
     {
         std::function<void(const juce::File&)> open, remove;
-        std::function<void()> newSession, openOther, audioSettings, openRecovery, discardRecovery;
+        std::function<void()> newSession, openOther, audioSettings, openRecovery, discardRecovery, cancel;
+        std::function<void(TemplateAction, const TemplateRow&)> templateAction;
     };
     StartupChooser(std::vector<ProjectSession::RecentDocument> entries, juce::File crashedDocument, Actions handlers)
         : crashed(std::move(crashedDocument)), actions(std::move(handlers))
@@ -30,6 +48,9 @@ public:
         listCaption.setFont(style::font(13.0f));
         listCaption.setColour(juce::Label::textColourId, palette::secondary);
         for (auto* label : { &title, &listCaption }) addAndMakeVisible(*label);
+        segmentControl.setTitle("Recent sessions or templates");
+        segmentControl.onSelect = [this](int index) { showSegment(index == 0 ? Segment::recent : Segment::templates); };
+        addChildComponent(segmentControl);
         list.setModel(this);
         list.setRowHeight(rowHeight);
         list.setColour(juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
@@ -41,9 +62,9 @@ public:
             button->setColour(juce::TextButton::buttonColourId, palette::field);
             addAndMakeVisible(*button);
         }
-        audioButton.onClick = [this] { if (actions.audioSettings) actions.audioSettings(); };
+        audioButton.onClick = [this] { if (purpose_ != Purpose::launch) { if (actions.cancel) actions.cancel(); } else if (actions.audioSettings) actions.audioSettings(); };
         openOtherButton.onClick = [this] { if (actions.openOther) actions.openOther(); };
-        newButton.onClick = [this] { if (actions.newSession) actions.newSession(); };
+        newButton.onClick = [this] { activateNew(); };
         setRecents(std::move(entries));
     }
     StartupChooser(std::vector<recovery::Entry> entries, juce::File crashedDocument, Actions handlers)
@@ -67,6 +88,72 @@ public:
         setRecents(std::move(rows));
     }
     bool isRecovery() const { return !recoveryEntries.empty(); }
+    Purpose purpose() const { return purpose_; }
+    juce::TextButton& primaryButton() { return newButton; } // New session, or Edit
+    Segment segment() const { return segment_; }
+    // D110: the Cmd-N and Edit Template panels show Templates and have no recent list, Audio settings or Open….
+    void setPurpose(Purpose purpose)
+    {
+        purpose_ = purpose;
+        const bool launch = purpose == Purpose::launch;
+        setTitle(launch ? "Choose a session" : purpose == Purpose::newDocument ? "New session" : "Edit template");
+        openOtherButton.setVisible(launch);
+        segmentControl.setVisible(purpose == Purpose::newDocument || launch);
+        listCaption.setVisible(!segmentControl.isVisible());
+        listCaption.setText("Templates", juce::dontSendNotification);
+        if (!launch) showSegment(Segment::templates);
+        refreshButtons();
+    }
+    // The template rows in library order (Empty, then each category with its templates) and the default.
+    void setTemplates(std::vector<TemplateRow> rows, juce::File defaultPackage)
+    {
+        const auto before = selectedTemplate();
+        const auto keepFile = before != nullptr ? before->file : juce::File();
+        const auto keepName = before != nullptr ? before->name : juce::String();
+        const auto keepKind = before != nullptr ? before->kind : TemplateRow::Kind::empty;
+        templateRows = std::move(rows);
+        defaultFile = std::move(defaultPackage);
+        if (segment_ != Segment::templates) return;
+        list.updateContent();
+        int row = -1;
+        for (int i = 0; i < static_cast<int>(templateRows.size()); ++i)
+        {
+            const auto& candidate = templateRows[(size_t) i];
+            if (before != nullptr && candidate.kind == keepKind && candidate.file == keepFile && candidate.name == keepName) row = i;
+        }
+        if (row < 0) row = defaultRow();
+        list.selectRow(row);
+        list.repaint();
+    }
+    const std::vector<TemplateRow>& templateList() const { return templateRows; }
+    const juce::File& defaultTemplate() const { return defaultFile; }
+    // The selected template or Empty or category row; null on the Recent segment or with no selection.
+    const TemplateRow* selectedTemplate() const
+    {
+        if (segment_ != Segment::templates) return nullptr;
+        const auto row = list.getSelectedRow();
+        return juce::isPositiveAndBelow(row, static_cast<int>(templateRows.size())) ? &templateRows[(size_t) row] : nullptr;
+    }
+    // The primary button: New session on Recent (the owner uses the default), the selected template on Templates.
+    void activateNew()
+    {
+        if (segment_ == Segment::recent) { if (actions.newSession) actions.newSession(); return; }
+        activateTemplate();
+    }
+    void showSegment(Segment segment)
+    {
+        if (isRecovery()) return;
+        segment_ = segment;
+        segmentControl.setSelected(segment == Segment::recent ? 0 : 1);
+        list.setTitle(segment == Segment::recent ? "Recent sessions" : "Templates");
+        list.updateContent();
+        list.deselectAllRows();
+        if (segment == Segment::recent) setRecents(recents);
+        else list.selectRow(defaultRow());
+        refreshButtons();
+        resized();
+        repaint();
+    }
     bool hasDiscardQuestion() const { return discardQuestion != nullptr; }
     void confirmDiscard(std::function<void()> confirmed)
     {
@@ -107,14 +194,25 @@ public:
     // Captions carry the live bindings of the commands the buttons run.
     void setButtonKeys(const juce::String& audioKey, const juce::String& openKey, const juce::String& newKey)
     {
+        keys[0] = audioKey; keys[1] = openKey; keys[2] = newKey;
+        refreshButtons();
+    }
+    void refreshButtons()
+    {
+        if (isRecovery()) return;
         const auto caption = [](const juce::String& name, const juce::String& key) { return key.isEmpty() ? name : name + "  " + key; };
-        audioButton.setButtonText(caption(juce::String::fromUTF8("Audio/MIDI settings…"), audioKey));
-        openOtherButton.setButtonText(caption(juce::String::fromUTF8("Open…"), openKey));
-        newButton.setButtonText(caption("New session", newKey));
+        const bool launch = purpose_ == Purpose::launch;
+        audioButton.setButtonText(launch ? caption(juce::String::fromUTF8("Audio/MIDI settings…"), keys[0]) : juce::String("Cancel  Esc"));
+        openOtherButton.setButtonText(caption(juce::String::fromUTF8("Open…"), keys[1]));
+        newButton.setButtonText(purpose_ == Purpose::editTemplate ? juce::String::fromUTF8("Edit ↩") : caption("New session", keys[2]));
+        const auto* selected = selectedTemplate();
+        newButton.setEnabled(segment_ == Segment::recent || (selected != nullptr && selected->kind != TemplateRow::Kind::category
+                                                              && (purpose_ != Purpose::editTemplate || selected->kind == TemplateRow::Kind::templ)));
         resized();
     }
     void setRecents(std::vector<ProjectSession::RecentDocument> updated)
     {
+        if (segment_ == Segment::templates) { recents = std::move(updated); return; }
         const auto previous = selectedFile();
         recents = std::move(updated);
         list.updateContent();
@@ -131,23 +229,25 @@ public:
     // The first focus: the list when there is something to open, else New session.
     void focusInitial()
     {
-        if (recents.empty()) newButton.grabKeyboardFocus(); else list.grabKeyboardFocus();
+        if (segment_ == Segment::recent && recents.empty()) newButton.grabKeyboardFocus(); else list.grabKeyboardFocus();
     }
     juce::File selectedFile() const
     {
+        if (segment_ == Segment::templates) { const auto* row = selectedTemplate(); return row != nullptr ? row->file : juce::File(); }
         const auto row = list.getSelectedRow();
         return juce::isPositiveAndBelow(row, static_cast<int>(recents.size())) ? recents[(size_t) row].file : juce::File();
     }
     bool canOpenSelected() const { return projectPackage::exists(selectedFile()); }
     void openSelected()
     {
+        if (segment_ == Segment::templates) { activateTemplate(); return; }
         if (!canOpenSelected()) return;
         if (isRecovery()) { if (actions.openRecovery) actions.openRecovery(); }
         else if (actions.open) actions.open(selectedFile());
     }
     void removeSelected()
     {
-        if (selectedFile() == juce::File()) return;
+        if (segment_ == Segment::templates || selectedFile() == juce::File()) return;
         if (isRecovery()) { if (actions.discardRecovery) actions.discardRecovery(); }
         else if (actions.remove) actions.remove(selectedFile());
     }
@@ -166,6 +266,7 @@ public:
             g.setFont(bold ? style::font(size).boldened() : style::font(size));
             g.drawFittedText(s, text.removeFromTop(h), juce::Justification::centredLeft, lines, 1.0f);
         };
+        if (segment_ == Segment::templates) { paintTemplateDetails(g, text, line); return; }
         const auto file = selectedFile();
         if (file == juce::File())
         {
@@ -218,15 +319,82 @@ public:
         auto footer = area.removeFromBottom(24);
         area.removeFromBottom(16);
         auto left = area.removeFromLeft(listWidth);
-        listCaption.setBounds(left.removeFromTop(22).withTrimmedLeft(8));
+        const auto captionArea = left.removeFromTop(22).withTrimmedLeft(8);
+        listCaption.setBounds(captionArea);
+        segmentControl.setBounds(captionArea.withWidth(std::min(captionArea.getWidth(), 220)));
         list.setBounds(left);
         for (auto* button : { isRecovery() ? &openOtherButton : &newButton,
                               isRecovery() ? &newButton : &openOtherButton, &audioButton })
         {
+            if (!button->isVisible()) continue;
             const int width = juce::roundToInt(juce::TextLayout::getStringWidth(style::font(), button->getButtonText())) + 24;
             button->setBounds(footer.removeFromRight(width));
             footer.removeFromRight(8);
         }
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::escapeKey && purpose_ != Purpose::launch && !isRecovery() && actions.cancel) { actions.cancel(); return true; }
+        return false;
+    }
+    // The selected template row's own action, as the Return key and a double-click run it.
+    void activateTemplate()
+    {
+        const auto* row = selectedTemplate();
+        if (row == nullptr || row->kind == TemplateRow::Kind::category || !actions.templateAction) return;
+        actions.templateAction(purpose_ == Purpose::editTemplate ? TemplateAction::edit : TemplateAction::create, *row);
+    }
+    // The context menu of a template row: the owner runs what is chosen.
+    void showTemplateMenu(int index)
+    {
+        if (!juce::isPositiveAndBelow(index, static_cast<int>(templateRows.size())) || !actions.templateAction) return;
+        const auto row = templateRows[(size_t) index];
+        list.selectRow(index);
+        juce::PopupMenu menu;
+        const bool isDefault = row.kind == TemplateRow::Kind::templ ? row.file == defaultFile : defaultFile == juce::File();
+        if (row.kind != TemplateRow::Kind::category)
+            menu.addItem(1, isDefault && row.kind == TemplateRow::Kind::templ ? "Clear Default" : "Set as Default", !(row.kind == TemplateRow::Kind::empty && isDefault));
+        if (row.kind == TemplateRow::Kind::templ)
+        {
+            menu.addItem(2, juce::String::fromUTF8("Edit Template"));
+            menu.addItem(3, juce::String::fromUTF8("Rename…"));
+            juce::PopupMenu moves;
+            for (int i = 0; i < static_cast<int>(templateRows.size()); ++i)
+                if (templateRows[(size_t) i].kind == TemplateRow::Kind::category)
+                    moves.addItem(100 + i, templateRows[(size_t) i].name, templateRows[(size_t) i].name != row.category);
+            menu.addSubMenu("Move to", moves, moves.getNumItems() > 0);
+            menu.addItem(4, "Reveal in Finder");
+            menu.addItem(5, "Move to Trash");
+        }
+        if (row.kind == TemplateRow::Kind::category)
+        {
+            menu.addItem(6, juce::String::fromUTF8("Rename…"));
+            menu.addItem(4, "Reveal in Finder");
+            menu.addItem(7, juce::String::fromUTF8("Move to Trash…"));
+        }
+        menu.addItem(8, juce::String::fromUTF8("New category…"));
+        juce::Component::SafePointer<StartupChooser> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, row](int choice)
+        {
+            if (safe == nullptr || choice == 0 || !safe->actions.templateAction) return;
+            const bool templ = row.kind == TemplateRow::Kind::templ;
+            const auto run = [&](TemplateAction action) { safe->actions.templateAction(action, row); };
+            if (choice == 1) run(templ && row.file == safe->defaultFile ? TemplateAction::clearDefault : TemplateAction::setDefault);
+            else if (choice == 2) run(TemplateAction::edit);
+            else if (choice == 3) run(TemplateAction::rename);
+            else if (choice == 4) run(TemplateAction::reveal);
+            else if (choice == 5) run(TemplateAction::trash);
+            else if (choice == 6) run(TemplateAction::renameCategory);
+            else if (choice == 7) run(TemplateAction::trashCategory);
+            else if (choice >= 100)
+            {
+                auto moved = row;
+                moved.category = safe->templateRows[(size_t) (choice - 100)].name;
+                safe->actions.templateAction(TemplateAction::move, moved);
+            }
+            else run(TemplateAction::newCategory);
+        });
     }
 
     // Shared with the checks: the row and details geometry.
@@ -257,6 +425,56 @@ private:
         const auto date = juce::String(time.getDayOfMonth()) + " " + time.getMonthName(true)
                         + (time.getYear() != now.getYear() || full ? " " + juce::String(time.getYear()) : juce::String());
         return full ? date + " " + clock : date;
+    }
+
+    // The default template's row, else Empty (the first row).
+    int defaultRow() const
+    {
+        for (int i = 0; i < static_cast<int>(templateRows.size()); ++i)
+            if (templateRows[(size_t) i].kind == TemplateRow::Kind::templ && templateRows[(size_t) i].file == defaultFile) return i;
+        return 0;
+    }
+    template <typename Line>
+    void paintTemplateDetails(juce::Graphics& g, juce::Rectangle<int>& text, Line& line)
+    {
+        const auto* row = selectedTemplate();
+        if (row == nullptr) { line(18, "Select a template.", 14.0f, palette::secondary); return; }
+        if (row->kind == TemplateRow::Kind::empty)
+        {
+            line(26, "Empty", 20.0f, palette::text, true);
+            line(18, "A session with no tracks.", 13.0f, palette::secondary);
+            if (defaultFile == juce::File()) line(18, "Default", 13.0f, palette::secondary);
+            return;
+        }
+        if (row->kind == TemplateRow::Kind::category)
+        {
+            line(26, row->name, 20.0f, palette::text, true);
+            line(18, juce::String(row->count) + (row->count == 1 ? " template" : " templates"), 13.0f, palette::secondary);
+            return;
+        }
+        line(26, row->name, 20.0f, palette::text, true);
+        line(18, row->category, 13.0f, palette::secondary);
+        line(18, row->parts ? "Includes parts" : "Structure only", 13.0f, palette::secondary);
+        if (row->file == defaultFile) line(18, "Default template", 13.0f, palette::secondary);
+        text.removeFromTop(10);
+        line(18, plugins.empty() ? juce::String("No plugins to load")
+                                 : juce::String(plugins.size()) + (plugins.size() == 1 ? " active plugin" : " active plugins"),
+             13.0f, palette::secondary);
+        constexpr int shown = 12;
+        for (int i = 0; i < std::min(static_cast<int>(plugins.size()), shown); ++i)
+        {
+            auto entry = text.removeFromTop(26);
+            const auto& plugin = plugins[(size_t) i];
+            g.setFont(style::font(12.0f));
+            g.setColour(palette::secondary);
+            const int placeWidth = juce::roundToInt(juce::TextLayout::getStringWidth(style::font(12.0f), plugin.place)) + 4;
+            g.drawText(plugin.place, entry.removeFromRight(std::min(placeWidth, entry.getWidth() / 2)), juce::Justification::centredRight, true);
+            g.setFont(style::font(14.0f));
+            g.setColour(palette::text);
+            g.drawText(plugin.plugin, entry, juce::Justification::centredLeft, true);
+        }
+        if (static_cast<int>(plugins.size()) > shown)
+            line(26, juce::String::fromUTF8("… and ") + juce::String(static_cast<int>(plugins.size()) - shown) + " more", 14.0f, palette::secondary);
     }
 
     struct Row final : juce::Component
@@ -337,10 +555,56 @@ private:
         return file == juce::File() ? juce::String() : file.getFullPathName();
     }
 
-    int getNumRows() override { return static_cast<int>(recents.size()); }
-    void paintListBoxItem(int, juce::Graphics&, int, int, bool) override {}
+    int getNumRows() override { return static_cast<int>(segment_ == Segment::templates ? templateRows.size() : recents.size()); }
+    void paintListBoxItem(int index, juce::Graphics& g, int width, int height, bool selected) override
+    {
+        if (segment_ != Segment::templates || !juce::isPositiveAndBelow(index, static_cast<int>(templateRows.size()))) return;
+        const auto& row = templateRows[(size_t) index];
+        auto area = juce::Rectangle<int>(0, 0, width, height).reduced(0, 1);
+        if (row.kind == TemplateRow::Kind::category)
+        {
+            g.setColour(palette::secondary);
+            g.setFont(style::font(12.0f).boldened());
+            g.drawText(row.name.toUpperCase(), area.reduced(8, 0).withTrimmedTop(height / 3), juce::Justification::centredLeft, true);
+            if (selected) { g.setColour(palette::accent.withAlpha(0.8f)); g.drawRoundedRectangle(area.toFloat().reduced(0.75f), 2.0f, 1.5f); }
+            return;
+        }
+        if (selected)
+        {
+            g.setColour(palette::field);
+            g.fillRoundedRectangle(area.toFloat(), 2.0f);
+            g.setColour(palette::accent.withAlpha(0.8f));
+            g.drawRoundedRectangle(area.toFloat().reduced(0.75f), 2.0f, 1.5f);
+        }
+        auto text = area.reduced(row.kind == TemplateRow::Kind::empty ? 8 : 16, 2);
+        const bool isDefault = row.kind == TemplateRow::Kind::empty ? defaultFile == juce::File() : row.file == defaultFile;
+        if (isDefault)
+        {
+            g.setFont(style::font(12.0f));
+            g.setColour(palette::secondary);
+            g.drawText("Default", text.removeFromRight(56), juce::Justification::centredRight, false);
+        }
+        g.setFont(style::font(14.0f));
+        g.setColour(palette::text);
+        g.drawText(row.kind == TemplateRow::Kind::empty ? juce::String("Empty") : row.name, text.removeFromTop(text.getHeight() / 2 + 1), juce::Justification::bottomLeft, true);
+        g.setFont(style::font(12.0f));
+        g.setColour(palette::secondary);
+        g.drawText(row.kind == TemplateRow::Kind::empty ? juce::String("No tracks") : row.parts ? juce::String("Includes parts") : juce::String("Structure only"),
+                   text, juce::Justification::topLeft, true);
+    }
+    void listBoxItemClicked(int row, const juce::MouseEvent& e) override
+    {
+        if (segment_ == Segment::templates && e.mods.isPopupMenu()) showTemplateMenu(row);
+    }
+    void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override
+    {
+        if (segment_ != Segment::templates) return;
+        list.selectRow(row);
+        activateTemplate();
+    }
     juce::Component* refreshComponentForRow(int row, bool selected, juce::Component* existing) override
     {
+        if (segment_ == Segment::templates) { delete existing; return nullptr; }
         auto* component = dynamic_cast<Row*>(existing);
         if (component == nullptr) { delete existing; component = new Row(*this); }
         component->update(row, selected);
@@ -348,6 +612,15 @@ private:
     }
     void selectedRowsChanged(int) override
     {
+        if (segment_ == Segment::templates)
+        {
+            const auto* row = selectedTemplate();
+            plugins = row != nullptr && row->kind == TemplateRow::Kind::templ && projectPackage::exists(row->file)
+                ? ProjectSession::activePlugins(row->file) : std::vector<ProjectSession::PluginPlace> {};
+            refreshButtons();
+            repaint();
+            return;
+        }
         const auto file = selectedFile();
         if (isRecovery())
         {
@@ -372,12 +645,12 @@ private:
         plugins = projectPackage::exists(file) ? ProjectSession::activePlugins(file) : std::vector<ProjectSession::PluginPlace> {};
         repaint();
     }
-    void returnKeyPressed(int) override { openSelected(); }
+    void returnKeyPressed(int) override { if (segment_ == Segment::templates) activateTemplate(); else openSelected(); }
     void deleteKeyPressed(int) override { removeSelected(); }
     void backgroundClicked(const juce::MouseEvent&) override {}
     void paintOverChildren(juce::Graphics& g) override
     {
-        if (!recents.empty()) return;
+        if (segment_ == Segment::templates || !recents.empty()) return;
         g.setColour(palette::secondary);
         g.setFont(style::font(14.0f));
         g.drawText("No recent sessions", list.getBounds().removeFromTop(rowHeight).withTrimmedLeft(8), juce::Justification::centredLeft, false);
@@ -388,10 +661,16 @@ private:
     juce::StringArray missingInputs;
     bool interruptedAudio = false;
     std::vector<ProjectSession::RecentDocument> recents;
+    std::vector<TemplateRow> templateRows;
+    juce::File defaultFile;
+    Purpose purpose_ = Purpose::launch;
+    Segment segment_ = Segment::recent;
+    juce::String keys[3];
     std::vector<ProjectSession::PluginPlace> plugins;
     juce::File crashed;
     Actions actions;
     juce::Label title, listCaption;
+    style::SegmentedControl segmentControl { { "Recent", "Templates" } };
     juce::TextButton audioButton { juce::String::fromUTF8("Audio/MIDI settings…") }, openOtherButton { juce::String::fromUTF8("Open…") },
         newButton { "New session" };
 };

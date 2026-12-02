@@ -22,6 +22,8 @@ The tabs become flat text like BROWSER: EDITOR · MIXER · FX RACKS in 13-px (`b
 off, `accent` for the shown panel, `text` on hover, a 1 × 12-pixel `divider` between items, 26-pixel
 hit targets with 10-pixel padding, keyboard focus an `accent` edge.
 
+ASSISTANT | BROWSER at the right of the status row use the same targets, gap and divider tick (UI11).
+
 ## Legacy tab painter (drawTabButton)
 Front tab `peacock` with `text`; others `panel` with `secondary`, `field` on hover; keyboard focus an
 `accent` edge. Each tab is a registry command.

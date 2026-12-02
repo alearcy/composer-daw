@@ -261,7 +261,9 @@ void Arrangement::Timeline::positionPartNameEditor()
     const auto part = findPartInfo(partRenameTarget);
     if (!part) { closePartRename(); return; }
     const auto area = bounds(*part);
-    partNameEditor.setBounds(juce::roundToInt(area.getX()) + 2, top(part->track) + 1,
+    // Over the sticky name when the part starts left of the view.
+    const float x = area.getX() + stickyLead(area, 2.0f, owner.session.partName(partRenameTarget));
+    partNameEditor.setBounds(juce::roundToInt(x), top(part->track) + 1,
         std::clamp(juce::roundToInt(area.getWidth()) - 4, 40, 220),
         std::min(20, height(part->track) - 2));
     keepInFront();

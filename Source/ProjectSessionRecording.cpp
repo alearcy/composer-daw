@@ -360,6 +360,13 @@ void ProjectSession::prepareAudioTake(const std::vector<juce::ValueTree>& target
     audioTakeDevice = deviceFingerprint();
 }
 
+ProjectSession::DeviceFormat ProjectSession::deviceFormat() const
+{
+    auto* device = engine != nullptr ? engine->getDeviceManager().deviceManager.getCurrentAudioDevice() : nullptr;
+    if (!device || !device->isOpen()) return {};
+    return { device->getCurrentSampleRate(), device->getCurrentBitDepth() };
+}
+
 juce::String ProjectSession::deviceFingerprint() const
 {
     auto& manager = engine->getDeviceManager().deviceManager;

@@ -1769,6 +1769,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     // waveform in the danger ink, the latest stretch of the file (a loop take shows its current pass).
     void paintAudioRecording(juce::Graphics& g, const ProjectSession::AudioRecordingPreview& recording);
     // D106: " · Muted" and the crossed speaker after a muted part's name, in `text`.
+    // A part's name stays at the left edge of the view while the part scrolls under it, never past its own end.
+    float stickyLead(juce::Rectangle<float> part, float rest, const juce::String& name) const;
     void paintMutedCaption(juce::Graphics& g, const juce::String& name, juce::Rectangle<float> caption);
     // D106: "N muted below" in a part's lower-left corner when it covers muted pieces; drops on a narrow or short part.
     void paintMutedBelow(juce::Graphics& g, juce::Rectangle<float> rect, int count, juce::Colour ink);

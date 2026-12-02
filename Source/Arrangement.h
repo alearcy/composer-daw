@@ -135,6 +135,8 @@ public:
     juce::String trackSearchText() const;
     void setTrackSearchText(const juce::String&);
     void showAddTrackMenu();
+    void showTrackPresetMenu(); // D110
+    std::function<juce::PopupMenu()> trackPresetMenu;
     // D43: the meter menu, on the bar under the pointer or on the bar the playhead is in.
     void showMeterMenu(double beat, juce::Point<int> screenPosition, bool withMeter = true);
     // D44: the registry's timeline-row entries, appended to every ruler menu; chosen IDs go to onCommand.
@@ -378,7 +380,7 @@ private:
     ZoomScrollBars scrollBars { *this, viewport, "arrangement" };
     std::vector<PartInfo> displayed;
     juce::Rectangle<int> recordingArea; // the recording preview's last painted area in the timeline
-    juce::ScopedMessageBox deleteConfirmation, folderConfirmation, cutConfirmation;
+    style::ScopedDialog deleteConfirmation, folderConfirmation, cutConfirmation;
     bool awaitingTrackDeletion = false, awaitingFolderDecision = false;
     void confirmFolderDecision(const juce::String&, const juce::String& title, const juce::String& message,
                                const juce::String& action, std::function<void(const juce::String&)> apply);

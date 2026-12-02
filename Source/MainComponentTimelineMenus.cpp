@@ -236,24 +236,22 @@ void MainComponent::showAutomationModeMenu(const juce::ValueTree& track, juce::C
 void MainComponent::showAutomationSettings() { showSettings(settingsAutomation); }
 void MainComponent::showTimecodeSettings()
 {
-    auto* window = new juce::AlertWindow("Timecode settings", "Frame rate and the timecode at project start. "
-                                         "Time and Samples always count from project zero.", juce::MessageBoxIconType::NoIcon, this);
     juce::StringArray names;
     for (auto rate : timecode::rates) names.add(timecode::name(rate));
-    window->addComboBox("rate", names, "Frame rate");
-    if (auto* box = window->getComboBoxComponent("rate"))
-        box->setSelectedItemIndex(static_cast<int>(session.timecodeRate()), juce::dontSendNotification);
-    window->addTextEditor("start", session.timecodeStart(), "Start timecode (hh:mm:ss:ff)");
-    window->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<MainComponent> safe(this);
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
-    {
-        if (safe == nullptr || result != 1) return;
-        const auto index = std::clamp(window->getComboBoxComponent("rate")->getSelectedItemIndex(), 0, static_cast<int>(timecode::rates.size()) - 1);
-        if (safe->showResult(safe->session.setTimecode(timecode::rates[static_cast<size_t>(index)], window->getTextEditorContents("start"))))
-            safe->refresh();
-    }), true);
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Timecode settings")
+        .withMessage("Frame rate and the timecode at project start. Time and Samples always count from project zero.")
+        .withAssociatedComponent(this)
+        .withChoice("rate", "Frame rate", names, static_cast<int>(session.timecodeRate()))
+        .withTextField("start", "Start timecode (hh:mm:ss:ff)", session.timecodeStart())
+        .withButton("Apply", 1).withButton("Cancel", 0),
+        [safe](const style::Dialog::Answer& answer)
+        {
+            if (safe == nullptr || answer.result != 1) return;
+            const auto index = std::clamp(answer.index("rate"), 0, static_cast<int>(timecode::rates.size()) - 1);
+            if (safe->showResult(safe->session.setTimecode(timecode::rates[static_cast<size_t>(index)], answer.text("start"))))
+                safe->refresh();
+        });
 }
 void MainComponent::locateMarker(std::optional<marker::Marker> target, const juce::String& missing)
 {
@@ -266,17 +264,16 @@ void MainComponent::locateMarker(std::optional<marker::Marker> target, const juc
 }
 void MainComponent::showGoToMarker()
 {
-    auto* window = new juce::AlertWindow("Go to marker", "Type a marker id or part of its name.", juce::MessageBoxIconType::NoIcon, this);
-    window->addTextEditor("marker", {}, "Marker");
-    window->addButton("Go", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<MainComponent> safe(this);
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
-    {
-        if (safe == nullptr || result != 1) return;
-        const auto query = window->getTextEditorContents("marker");
-        safe->locateMarker(marker::find(safe->session.markers(), query), "No marker matches \"" + query.trim() + "\"");
-    }), true);
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Go to marker")
+        .withMessage("Type a marker id or part of its name.").withAssociatedComponent(this)
+        .withTextField("marker", "Marker", {}).withButton("Go", 1).withButton("Cancel", 0),
+        [safe](const style::Dialog::Answer& answer)
+        {
+            if (safe == nullptr || answer.result != 1) return;
+            const auto query = answer.text("marker");
+            safe->locateMarker(marker::find(safe->session.markers(), query), "No marker matches \"" + query.trim() + "\"");
+        });
 }
 void MainComponent::showMarkerList()
 {

@@ -235,11 +235,11 @@ static void runUi(const juce::File& directory)
     // ---- Save from the command, then insert ----------------------------------------------------
     require(main.commands.invoke(command::saveTrackPreset) && main.trackSaver.dialogOpen(), "D94 UI: Save track as preset opens its dialog");
     auto* dialog = RackPresetChecks::modalAlert();
-    require(dialog != nullptr && dialog->getTextEditorContents("name") == session.trackName(session.trackIdentity(0)), "D94 UI: named after the track");
+    require(dialog != nullptr && dialog->editor("name")->getText() == session.trackName(session.trackIdentity(0)), "D94 UI: named after the track");
     RackPresetChecks::answer(dialog, 1);
     auto* naming = RackPresetChecks::modalAlert();
     require(naming != nullptr, "D94 UI: an empty library asks for a category");
-    naming->getTextEditor("category")->setText("Solo instruments");
+    naming->editor("category")->setText("Solo instruments");
     RackPresetChecks::answer(naming, 1);
     auto& tracks = main.browser.trackPresets();
     const int row = RackPresetChecks::rowNamed(tracks, session.trackName(session.trackIdentity(0)));

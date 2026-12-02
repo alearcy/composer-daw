@@ -144,8 +144,7 @@ void Arrangement::cutParts(std::vector<juce::ValueTree> parts, std::vector<doubl
         return;
     }
     juce::Component::SafePointer<Arrangement> safe(this);
-    cutConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Notes cross the cut")
+    cutConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Notes cross the cut")
         .withMessage("Cut the crossing notes at the line, or keep each one whole in the part where it starts?")
         .withAssociatedComponent(this).withButton("Split notes", 1).withButton("Keep notes whole", 2).withButton("Cancel", 0),
         [safe, parts = std::move(parts), beats = std::move(beats)](int result)
@@ -195,18 +194,27 @@ void Arrangement::setTrackSearchText(const juce::String& text)
 void Arrangement::showAddTrackMenu()
 {
     // D101: the Tracks menu's creation commands, in its order, with their live bindings.
-    auto menu = trackCreationMenu::build(commandShortcut, false);
+    const auto presets = trackPresetMenu ? trackPresetMenu() : juce::PopupMenu();
+    auto menu = trackCreationMenu::build(commandShortcut, false, {}, trackPresetMenu ? &presets : nullptr);
     auto& anchor = timeline->addButton;
     menu.showMenuAsync(menuAnchor::options(menuAnchor::onScreen(anchor) ? &anchor : nullptr),
         [safe = juce::Component::SafePointer<Arrangement>(this)](int id)
         {
-            if (safe == nullptr || id == 0) return;
+            if (safe == nullptr || id <= 0) return; // a preset item runs its own action
             // A new track always shows: an active search would hide it. The timeline takes focus so the
             // creation command (unavailable while a text field has focus) runs.
             safe->setTrackSearchText({});
             safe->focusTimeline();
             if (safe->onCommand) safe->onCommand(id);
         });
+}
+// D110: the track presets by category under the "+", for the command that recalls one by keystroke.
+void Arrangement::showTrackPresetMenu()
+{
+    if (!trackPresetMenu) return;
+    auto menu = trackPresetMenu();
+    auto& anchor = timeline->addButton;
+    menu.showMenuAsync(menuAnchor::options(menuAnchor::onScreen(anchor) ? &anchor : nullptr));
 }
 void Arrangement::updateCommandHints()
 {
@@ -782,8 +790,7 @@ void Arrangement::performCommand(int id)
         case command::flattenPlaylist:
         {
             juce::Component::SafePointer<Arrangement> safe(this);
-            folderConfirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Flatten playlist?")
+            folderConfirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Flatten playlist?")
                 .withMessage("The song is rewritten in playlist order, with each block's parts repeated as listed, and the "
                              "arrangement blocks are removed. Parts between blocks inside the arranged region are removed and "
                              "later parts follow the new end. Tempo, meter and markers stay. One undo restores everything.")

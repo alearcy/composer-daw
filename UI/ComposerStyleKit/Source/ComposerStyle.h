@@ -97,6 +97,21 @@ void paintTransportBar(juce::Graphics&, juce::Rectangle<int>);
 std::uint8_t segmentsFor(char);
 // A dark recessed well with right-aligned digits in `colour` over faint unlit "8" ghosts.
 void paintSegmentDisplay(juce::Graphics&, juce::Rectangle<int>, const juce::String&, juce::Colour);
+// UI11: the audio device's sample rate and bit depth in the counters' well. Wide, it names its units
+// ("48 kHz 24 bit"); at compactWidth it shows the two numbers around a divider. 0 reads as unavailable.
+class FormatDisplay final : public juce::Button
+{
+public:
+    static constexpr int wideWidth = 112, compactWidth = 72;
+    FormatDisplay();
+    void setFormat(double sampleRate, int bitDepth);
+    juce::String rateText() const;
+    juce::String depthText() const;
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    double rate = 0;
+    int bits = 0;
+};
 // The pointer carries the armed tool's own glyph (draw, paint, erase), so the mouse never hides
 // which tool is active; Select returns the platform arrow. Cursors are cached, so a host can
 // compare the cursor it set with the one it asks for and the platform handle is built once.
@@ -336,8 +351,8 @@ private:
     Icon icon;
 };
 
-// Two to four exclusive choices on one recessed field well: the lit segment is peacock, the others
-// secondary text. The host maps a click (onSelect) to its command or session edit and reports the
+// UI12: two to four exclusive choices as raised text buttons side by side (`segmentGap` apart, equal
+// widths), the chosen one peacock. No recessed well. The host maps a click (onSelect) to its command or session edit and reports the
 // value back with setSelected; segments stay real TextButtons for titles, tooltips and focus.
 class SegmentedControl : public juce::Component
 {
@@ -348,8 +363,8 @@ public:
     int getSelected() const { return selected; }
     int size() const { return static_cast<int>(segments.size()); }
     juce::TextButton& segment(int index) { return *segments[static_cast<size_t>(index)]; }
-    void paint(juce::Graphics&) override;
     void resized() override;
+    static constexpr int segmentGap = 4;
 private:
     std::vector<std::unique_ptr<juce::TextButton>> segments;
     int selected = -1;
@@ -430,6 +445,13 @@ private:
 // control's own state and colour, so it needs no ring. Tab, arrows and shortcuts still show it.
 bool showsFocusRing(const juce::Component& c, bool orChild = false);
 
+// A button or label without a tooltip of its own shows its whole text when it had to be cut.
+class TooltipWindow final : public juce::TooltipWindow
+{
+public:
+    using juce::TooltipWindow::TooltipWindow;
+    juce::String getTipFor(juce::Component&) override;
+};
 class LookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -704,6 +726,9 @@ void paintControlEdge(juce::Graphics&, juce::Rectangle<int>, bool enabled = true
 // disabled is flat.
 enum class ControlDepth { raised, recessed };
 juce::Rectangle<int> controlBody(juce::Rectangle<int> bounds, ControlDepth);
+// Where a button's words are centred: the body without its shadow, 1 px up because the system font's
+// capitals sit below the middle of their line.
+juce::Rectangle<int> captionBody(juce::Rectangle<int> bounds);
 void paintControlBody(juce::Graphics&, juce::Rectangle<int> bounds, juce::Colour fill, ControlDepth,
                       bool enabled = true, bool over = false, bool lit = false);
 // The recessed cues alone, over a fill something else painted (a JUCE label's background).
@@ -722,3 +747,5 @@ void paintLevelMeter(juce::Graphics&, juce::Rectangle<float>, LevelMeterState);
 void paintPerformance(juce::Graphics&, juce::Rectangle<int>, std::optional<float> cpu,
                       std::optional<float> disk);
 }
+
+#include "ComposerStyleDialog.h"

@@ -29,6 +29,7 @@ public:
     bool keyPressed(const juce::KeyPress&) override;
 
 private:
+    style::ScopedDialog presetName;
     struct SourceList;
     ProjectSession& session;
     renderExport::Settings current;

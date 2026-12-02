@@ -321,8 +321,7 @@ public:
         const auto target = session.chordWriteTarget(track, from, to, part);
         if (target.notes == 0) { done(session.writeChords(track, events, chord::Conflict::replace, part)); return; }
         const auto quoted = [](const juce::String& text) { return juce::String::fromUTF8("\xe2\x80\x9c") + text + juce::String::fromUTF8("\xe2\x80\x9d"); };
-        prompt = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::QuestionIcon)
+        prompt = style::Dialog::showScopedAsync(style::Dialog::Options()
             .withTitle(session.trackName(track) + " already has notes there")
             .withMessage(juce::String(target.notes) + (target.notes == 1 ? " note" : " notes")
                          + (target.partName.isNotEmpty() ? " in " + quoted(target.partName) : juce::String())
@@ -341,7 +340,7 @@ private:
     ProjectSession& session;
     juce::Component& owner;
     std::unique_ptr<juce::DialogWindow> window;
-    juce::ScopedMessageBox prompt;
+    style::ScopedDialog prompt;
     std::shared_ptr<int> life = std::make_shared<int>(0);
 };
 }

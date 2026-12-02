@@ -22,6 +22,7 @@
 #include "PluginQuarantine.h"
 #include "DocumentXml.h"
 #include "ProjectPackage.h"
+#include "ProjectTemplates.h"
 #include "AudioFades.h"
 #include <array>
 #include <map>
@@ -427,15 +428,20 @@ void ProjectSession::writeDocumentViewState(juce::ValueTree state)
     else state.removeProperty("composerSelectedTrack", nullptr);
 }
 
-juce::Result ProjectSession::save(const juce::File& file)
+void ProjectSession::flushForSave()
 {
-    if (audioImportJob) return juce::Result::fail("Wait for the audio import to finish, or cancel it, before saving.");
     endTrackStateGesture();
     releaseHeldAutomation(); // D61: a hand hold's bypass is never saved
     stop();
     endTakeSolos(); // D76: the document keeps the comp
     for (auto* p : te::getAllPlugins(*edit, false)) p->flushPluginStateToValueTree();
     writeDocumentViewState(edit->state);
+}
+
+juce::Result ProjectSession::save(const juce::File& file)
+{
+    if (audioImportJob) return juce::Result::fail("Wait for the audio import to finish, or cancel it, before saving.");
+    flushForSave();
     // D05: the document is a package; a legacy flat file becomes one, its original kept as -legacy.
     const auto previousRoot = mediaRoot();
     if (auto result = projectPackage::save(file, previousRoot,
@@ -446,7 +452,9 @@ juce::Result ProjectSession::save(const juce::File& file)
     documentFile = file;
     adoptMediaRoot(previousRoot);
     removeUnusedWarpCopies(); // D73
-    rememberDocument(file);
+    // D110: a template saved back says whether it still holds parts; a template is never a recent session.
+    if (isTemplateDocument()) projectTemplate::writeInfo(file, documentHasParts());
+    else rememberDocument(file);
     edit->resetChangedStatus();
     modified = false;
     retireRecovery();
@@ -456,7 +464,7 @@ juce::Result ProjectSession::save(const juce::File& file)
     return juce::Result::ok();
 }
 
-juce::Result ProjectSession::open(const juce::File& file)
+juce::Result ProjectSession::open(const juce::File& file, bool untitled)
 {
     endTrackStateGesture();
     juce::ValueTree state;
@@ -466,10 +474,11 @@ juce::Result ProjectSession::open(const juce::File& file)
     // D05: while the Edit builds, media resolves inside the package being opened.
     options.filePathResolver = [root = projectPackage::isPackage(file) ? file : juce::File()](const juce::String& stored)
     { return projectPackage::resolve(root, stored); };
-    return adoptOpened(te::Edit::createEdit(std::move(options)), file);
+    return adoptOpened(te::Edit::createEdit(std::move(options)), file, {}, untitled);
 }
 
-std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::File& file, std::function<void(juce::Result)> done, juce::File recoveredFrom)
+std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::File& file, std::function<void(juce::Result)> done, juce::File recoveredFrom,
+                                                                  bool untitled)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     endTrackStateGesture();
@@ -483,18 +492,18 @@ std::shared_ptr<te::EditLoader::Handle> ProjectSession::openAsync(const juce::Fi
     const std::weak_ptr<int> alive = lifetime;
     auto pending = std::make_shared<PendingOpen>();
     pendingOpen = pending;
-    return te::EditLoader::loadEdit(std::move(options), [this, alive, pending, file, recoveredFrom, done = std::move(done)](std::unique_ptr<te::Edit> loaded)
+    return te::EditLoader::loadEdit(std::move(options), [this, alive, pending, file, recoveredFrom, untitled, done = std::move(done)](std::unique_ptr<te::Edit> loaded)
     {
         // On the loader thread: only park the Edit. The message thread adopts it; if the session has gone
         // by then, its destructor already freed the parked Edit while the engine existed.
         { const std::scoped_lock hold(pending->lock); pending->edit = std::move(loaded); }
-        juce::MessageManager::callAsync([this, alive, pending, file, recoveredFrom, done]
+        juce::MessageManager::callAsync([this, alive, pending, file, recoveredFrom, untitled, done]
         {
             if (alive.expired()) return;
             std::unique_ptr<te::Edit> built;
             { const std::scoped_lock hold(pending->lock); built = std::move(pending->edit); }
             if (pendingOpen == pending) pendingOpen.reset();
-            done(adoptOpened(std::move(built), file, recoveredFrom));
+            done(adoptOpened(std::move(built), file, recoveredFrom, untitled));
         });
     });
 }
@@ -524,7 +533,7 @@ juce::Result ProjectSession::readDocument(const juce::File& file, juce::ValueTre
     return juce::Result::ok();
 }
 
-juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, const juce::File& file, const juce::File& recoveredFrom)
+juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, const juce::File& file, const juce::File& recoveredFrom, bool untitled)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     if (!candidate)
@@ -586,8 +595,9 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     forgetUntitledMedia();
     edit = std::move(candidate);
     ++openedDocuments;
-    documentFile = recoveredFrom == juce::File() ? file : juce::File();
-    if (recoveredFrom != juce::File()) untitledMedia = file;
+    // A recovery copy and a template's work copy have no document file: their media is the folder opened.
+    documentFile = recoveredFrom == juce::File() && !untitled ? file : juce::File();
+    if (recoveredFrom != juce::File() || untitled) untitledMedia = file;
     installMediaResolver(*edit);
     adoptCrossfades(*edit); // D70: older overlaps keep summing
     adoptEarlierStretch(*edit); // D75: a stretch kept as Tracktion's speed becomes the part's ratio
@@ -630,7 +640,10 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     reconcileFreezes(true); // D81: a frozen track without its file is unfrozen; files no track names go
     disabledGeneration = ~std::uint64_t {};
     reconcileDisabled(); // D83
-    if (recoveredFrom == juce::File()) rememberDocument(file);
+    if (recoveredFrom == juce::File())
+    {
+        if (!untitled && !isTemplateDocument()) rememberDocument(file); // D110: a template is not a recent session
+    }
     else
     {
         recoverySlot = recoveredFrom.getParentDirectory();

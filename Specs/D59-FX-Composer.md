@@ -56,7 +56,7 @@ Interviewed 2026-11-02; mockups accepted the same day
   shows only the "New rack" box. Boxes scroll horizontally; box header: power glyph (rack bypass),
   slot label (PLUGIN, INSERT n), editable name, total latency.
 - Graph: Rack In (MIDI and audio outputs) and Rack Out (MIDI and audio inputs) are fixed nodes; a new
-  rack is transparent (In feeds Out). Rack In's sidechain output arrives with the Pump in D59.4.
+  rack has no cables (its In and Out are wired by hand). Rack In's sidechain output arrives with the Pump in D59.4.
   Nodes are dragged; a drag from an output pin to a compatible input pin makes a cable; dropping on
   an incompatible pin or a cycle does nothing; a cable is selected by click and deleted with the
   delete command; deleting a node removes its cables. Selection takes the shared accent edge.
@@ -168,14 +168,14 @@ scaling velocity. Pitch-dependent nodes take their key from the node for now (se
 #### D59.3a — Instrument racks and MIDI routing nodes
 
 - Instrument rack: the Plugin slot menu (inspector and mixer strip) offers "New instrument rack"
-  (transparent: In feeds Out) and, when the slot holds an instrument, "Wrap in rack": the same
+  (no cables) and, when the slot holds an instrument, "Wrap in rack": the same
   plugin instance moves into a new rack, cabled MIDI In → instrument → Rack Out, state and window
   kept. One undo step each. The FX Racks tab shows the instrument rack first, slot label PLUGIN.
   Removing the slot removes the rack (one undo step restores both).
 - Choosing an instrument from the slot while it holds a rack adds the instrument to the rack.
 - Adding an instrument to an instrument rack (slot choice or the node menu's Plugin…) cables it:
-  MIDI In → instrument, its main output → Rack Out (summed with the others). The empty rack's
-  In → Out passthrough cables are replaced, not summed with. Extra outputs of a multi-out
+  MIDI In → instrument, its main output → Rack Out (summed with the others). An In → Out passthrough
+  (drawn by hand or saved by an older project) is replaced, not summed with. Extra outputs of a multi-out
   instrument stay free. One undo step.
 - Node menu in an instrument rack: Plugin… (instruments, audio effects, MIDI effects), the D59.1
   audio nodes, and a MIDI section: Key Split, Velocity Split, Velocity Curve, MIDI Filter,
@@ -210,7 +210,7 @@ scaling velocity. Pitch-dependent nodes take their key from the node for now (se
 
 - Review round 1 (2026-11-03): an instrument chosen from the graph's Plugin… menu goes through the slot's
   loader (it waits for a hosted instrument to finish loading, then cables it), so its audio reaches Rack Out;
-  cabled on arrival, it replaces the empty rack's In → Out passthrough instead of summing with it.
+  cabled on arrival, it replaces an In → Out passthrough instead of summing with it.
 
 #### D59.3b — Articulation, range, CC and arpeggiator nodes
 
@@ -331,7 +331,7 @@ Interview (2026-11-05). Mockup: board 13 of the D59 canvas ("D59.5", proposal 20
   first. One undo step. Dropped on the graph of an empty rack, a template or preset fills that rack
   instead of adding one (board 13 review, 2026-11-05).
 - **New rack** (board 13 review, 2026-11-05): the "+ New rack" box at the end of the row reads only
-  "New rack", with no choices under it and no menu. A click adds an empty rack (In → Out) at the end of
+  "New rack", with no choices under it and no menu. A click adds an empty, uncabled rack at the end of
   the chain at once and focuses it, one undo step (command FX Racks: New rack). What goes in it is
   decided later: a template or preset dragged onto its graph, whose empty state reads "Drag a template
   or preset here, or right-click to add a node", or nodes added by hand.

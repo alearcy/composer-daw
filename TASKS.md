@@ -19,7 +19,12 @@ Done.
 
 **5 Automation.** Done.
 
-**UI pass.** Done.
+**UI pass.**
+- [UI11 — Interface fixes](Specs/UI11-Interface-Fixes.md) — all items built, manual checks confirmed; CI open
+- [UI12 — Raised segmented control](Specs/UI12-Raised-Segmented-Control.md) — implemented, manual checks confirmed; CI open
+
+**Templates and presets.**
+- [D110 — Project templates and track preset recall](Specs/D110-Project-Templates-And-Track-Presets.md) — implemented, GUI acceptance confirmed; CI open
 
 **6 Recording and takes.** Done.
 

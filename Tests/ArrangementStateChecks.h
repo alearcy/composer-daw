@@ -425,8 +425,9 @@ struct ArrangementStateChecks
             stream.setPosition(0); stream.truncate();
             require(png.writeImageToStream(main.createComponentSnapshot(main.getLocalBounds()), stream), "Render the panel");
         }
-        panel.closeButton.triggerClick();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        panel.closeButton.triggerClick(); // JUCE posts the click, so wait for it rather than one fixed pause
+        for (int i = 0; i < 100 && (panel.isVisible() || lane->playlistShown); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
         require(!panel.isVisible() && !lane->playlistShown, "The close button hides the panel and unlights LIST");
     }
 
@@ -482,8 +483,8 @@ struct ArrangementStateChecks
         fx.movePluginTo(studio, 0, panel.dropIndexAt(studio, lastSlot->bounds.getBottom() - 2));
         require(fx.chain(studio)->slots.back().description.name == "Room correction", "Dragging reorders the slots");
         // The glyph switches Monitor on and off; MONITOR follows it.
-        main.monitorBypassButton.triggerClick();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        main.monitorBypassButton.triggerClick(); // asynchronous: wait for the click to be delivered
+        for (int i = 0; i < 100 && (!fx.enabled()); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
         require(fx.enabled() && main.monitorFxButton.getToggleState() && main.monitorBypassButton.getToggleState(), "The glyph switches Monitor on");
         require(main.monitorBypassButton.getTooltip().contains(main.commands.shortcut(command::bypassMonitorFx)), "The glyph names its live binding");
         require(!main.session.isModified() && main.session.canUndo() == couldUndo, "Monitor FX stays out of the document and its history");
@@ -496,11 +497,11 @@ struct ArrangementStateChecks
             require(png.writeImageToStream(main.createComponentSnapshot(main.getLocalBounds()), stream), "Render the Monitor FX panel");
         }
         main.monitorBypassButton.triggerClick();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        for (int i = 0; i < 100 && (fx.enabled()); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
         for (int i = 0; i < 3; ++i) fx.removePlugin(studio, 0);
         fx.setPairName(studio, {}); fx.setPairName(booth, {});
         panel.closeButton.triggerClick();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        for (int i = 0; i < 100 && (panel.isVisible()); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
         require(!panel.isVisible() && !fx.enabled() && fx.chain(studio) == nullptr, "Close hides the panel; Monitor off and the chains gone");
     }
     static void run(const juce::File& directory, const juce::File& renders = {})

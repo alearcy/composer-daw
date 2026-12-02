@@ -4,7 +4,7 @@ kind: component
 kit: composer::style::SegmentedControl
 status: mixed
 source: [Source/AutomationControls.cpp (Region | Track), Source/RackEditor* (node modes)]
-tokens: [field, peacock, text, secondary, controlEdge]
+tokens: [field, peacock, text, controlEdge, accent, divider]
 used-in: [side-drawers, settings, track-lanes, fx-rack]
 snapshot: snapshots/shared-controls.png
 ---
@@ -16,14 +16,14 @@ An exclusive choice among two to four options shown at once: Tracks | Racks | Pl
 Track, Show chooser | Reopen last | Start empty, LFO shapes, Arpeggiator modes.
 
 ## Anatomy
-A `field` well holding touching segments; the lit segment is `peacock` with a `foregroundFor`
-label, the others `secondary` text. Segments may be glyphs (LFO shapes) with the name in the tooltip.
+Raised [text buttons](text-button.md) side by side, no well: the chosen one `peacock` with a `foregroundFor`
+label, the others `field` with a `text` label. Segments may be glyphs (LFO shapes) with the name in the tooltip.
 
 ## Metrics
-Row height of its context (22–24). Equal-width segments unless labels differ a lot.
+Row height of its context (22–24). Equal-width segments, `segmentGap` (4) apart.
 
 ## States
-hover lifts the label to `text`; disabled segments dim and are skipped by the keyboard; a segment
+hover adds the `controlEdge` edge, keyboard focus the `accent` edge; disabled segments are flat `panel` with a `divider` edge and are skipped by the keyboard; a segment
 that applies only in another mode stays in place, dimmed, with a hint ("Notes mode only").
 
 ## Behaviour
@@ -31,6 +31,8 @@ Each segment is a registry command or a session edit with undo, as its owner def
 
 ## Do / Don't
 - Don't use more than four segments; use a [menu button](menu-button.md).
+- Don't paint a recessed well: the composer decided on 2026-12-02 that choices are raised buttons side by
+  side, as in the [MIDI functions drawer](../views/midi-functions.md) ([UI12](../../../Specs/UI12-Raised-Segmented-Control.md)).
 
 ## Adoption
 The Browser segments and Settings › Startup use the kit control since UI10.3 (Startup used to light `field` instead of peacock). The automation lane's Region | Track pair and the rack node mode rows still lay out their own TextButtons, painted by the same kit LookAndFeel colours; they move with their surfaces.
@@ -41,5 +43,3 @@ composer::style::SegmentedControl segments { { "Tracks", "Racks", "Plugins" } };
 segments.onSelect = [this](int i) { commands.invoke(segmentCommands[i]); };
 segments.setSelected(shown); // the host reports the value back
 ```
-
-Recessed (UI10 Fix 7): the track has the same body height as a raised button; the lit segment is a flat `peacock` fill inside it with an inner top shadow and a 1-pixel bottom light (`ControlDepth::recessed`); hover adds the `controlEdge` edge, focus the `accent` edge. See control depth in [foundations](../foundations.md).

@@ -69,6 +69,12 @@ void MainComponent::initialiseAssistant(const juce::File& settingsDirectory)
         renderStatus.reset();
         return result;
     };
+    toolLayer.newDocumentRunner = [this](const juce::File& package)
+    {
+        // The tool asked the composer first, so the discard question is already answered.
+        createFromTemplate(package);
+        return juce::Result::ok();
+    };
     toolLayer.bounceRunner = [this](const ProjectSession::BounceSettings& settings, const ProjectSession::BounceSource& source)
     {
         const auto plan = session.bouncePlan(settings, source);
@@ -221,22 +227,17 @@ void MainComponent::showModelMenu(juce::Component& anchor)
 void MainComponent::askApiKey()
 {
     const auto provider = providerSettings().provider;
-    auto window = std::make_shared<juce::AlertWindow>(assistant::providerName(provider) + " API key",
-        "Kept in the system credential store, never in the project or in settings files.", juce::MessageBoxIconType::NoIcon);
-    window->addTextEditor("key", {}, "API key", true);
-    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    window->setLookAndFeel(&look);
     juce::Component::SafePointer<MainComponent> safe(this);
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, provider](int result)
-    {
-        const auto key = window->getTextEditorContents("key").trim();
-        window->setLookAndFeel(nullptr);
-        window->setVisible(false);
-        if (!safe || result != 1 || key.isEmpty()) return;
-        if (safe->showResult(credentials::store(provider, key))) safe->showStatus("API key saved.");
-        safe->apiKeyChanged();
-    }), false);
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(assistant::providerName(provider) + " API key")
+        .withMessage("Kept in the system credential store, never in the project or in settings files.").withAssociatedComponent(this)
+        .withTextField("key", "API key", {}, true).withButton("Save", 1).withButton("Cancel", 0),
+        [safe, provider](const style::Dialog::Answer& answer)
+        {
+            const auto key = answer.text("key").trim();
+            if (!safe || answer.result != 1 || key.isEmpty()) return;
+            if (safe->showResult(credentials::store(provider, key))) safe->showStatus("API key saved.");
+            safe->apiKeyChanged();
+        });
 }
 void MainComponent::apiKeyChanged()
 {

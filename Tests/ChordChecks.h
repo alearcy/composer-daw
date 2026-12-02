@@ -499,10 +499,10 @@ struct ChordChecks
         require(panel != nullptr && panel->outcome().startsWith("Writes into"), "The second dialog names the part it writes into");
         panel->onWrite();
         juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
-        if (auto* alert = dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0)))
+        if (auto* alert = style::Dialog::frontmost())
         {
             require(s.notes(partStarting(s, 16)).size() == 13, "Nothing is written before the answer");
-            alert->exitModalState(2);
+            alert->answer(2);
             juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
             require(s.notes(partStarting(s, 16)).size() == 26, "Add writes the chords on top");
             require(s.undo() && s.notes(partStarting(s, 16)).size() == 13, "One undo removes the added chords");
@@ -902,9 +902,9 @@ struct ChordChecks
         const auto written = s.chords().size();
         main.commands.invoke(command::chordTrackFromSelection);
         juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
-        if (auto* alert = dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0)))
+        if (auto* alert = style::Dialog::frontmost())
         {
-            alert->exitModalState(0);
+            alert->answer(0);
             juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
             require(s.chords().size() == written && s.edit->getUndoManager().getUndoDescription() == "Chord track from selection",
                     "Cancel leaves the lane as it was");

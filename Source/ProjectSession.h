@@ -632,14 +632,16 @@ public:
     // A composer's new document is empty (no track, no part); the starter Piano track with one
     // empty part is the fixture the session starts on before a document is chosen.
     juce::Result newComposition(bool starterPianoPart = true);
-    juce::Result open(const juce::File&);
+    juce::Result open(const juce::File&, bool untitled = false); // untitled: see openAsync
     // D97 revision (2026-11-11): the same open with Tracktion's Edit built on its EditLoader thread, so
     // the message thread keeps running (the loading screen animates). Each plugin still instantiates on
     // the message thread, one at a time. The file is read and validated here; `done` runs later on the
     // message thread with the result of the open, unless the session is gone by then. A document that
     // fails to read calls `done` before this returns and gives no handle. Keep the handle for the whole
     // load: releasing it cancels the load and waits for the loader thread.
-    std::shared_ptr<tracktion::EditLoader::Handle> openAsync(const juce::File&, std::function<void(juce::Result)> done, juce::File recoveredFrom = {});
+    // `untitled`: a work copy of a template (D110): the document has no file and its media is that folder.
+    std::shared_ptr<tracktion::EditLoader::Handle> openAsync(const juce::File&, std::function<void(juce::Result)> done, juce::File recoveredFrom = {},
+                                                             bool untitled = false);
     juce::Result save(const juce::File&);
     std::vector<PartInfo> parts() const;
     juce::StringArray trackNames() const;
@@ -748,9 +750,9 @@ public:
     std::optional<Rack> rack(const juce::String& rackID) const;
     // D59.4: the rack's instance, for the D58 sidechain calls that feed Rack In's SC pin.
     juce::ValueTree rackPluginState(const juce::String& rackID) const;
-    // Appends an empty, transparent rack as the last insert.
+    // Appends an empty, uncabled rack as the last insert.
     juce::Result addRack(const juce::ValueTree& track);
-    // D59.3a: an instrument rack in the Plugin slot: a new transparent one on an empty slot, or the
+    // D59.3a: an instrument rack in the Plugin slot: a new uncabled one on an empty slot, or the
     // slot's instrument moved (same instance) into a new rack, cabled MIDI In -> it -> Out.
     juce::Result addInstrumentRack(const juce::ValueTree& track);
     juce::Result wrapInstrumentInRack(const juce::ValueTree& track);
@@ -1016,6 +1018,27 @@ public:
     static juce::String trackPresetCaption(const juce::String& kind, int count);
     juce::File trackLibraryRoot() const;
     void setTrackLibraryRoot(const juce::File&);
+
+    // D110 project templates. A template is a `.cleftemplate` package in a category of the template library.
+    enum class TemplateClash { fail, overwrite, keepBoth };
+    juce::File templateLibraryRoot() const;
+    void setTemplateLibraryRoot(const juce::File&);
+    // Saves the open document as a template without touching it. Without parts the tracks, racks, routing,
+    // maps, markers and settings stay and the parts, takes, chords and automation points go; with parts the
+    // audio they use is copied into the package. `written` receives the package (a "Keep both" renames it).
+    juce::Result saveAsTemplate(const juce::String& category, const juce::String& name, bool includeParts,
+                                TemplateClash onClash, juce::File* written = nullptr);
+    // A work copy of a template, to open as an untitled document (openAsync with untitled = true). Never the
+    // template itself, so the new document is not linked to it and its audio is copied on the first save.
+    juce::Result stageTemplate(const juce::File& package, juce::File& work) const;
+    // Same as stageTemplate and open, at once.
+    juce::Result newFromTemplate(const juce::File& package);
+    // The default template, one per user. Invalid means Empty; `missing` tells a set default that is gone.
+    juce::File defaultTemplate(bool* missing = nullptr) const;
+    juce::Result setDefaultTemplate(const juce::File& package);
+    // The document is a template opened for editing: Save writes back into it, Save As leaves the mode.
+    bool isTemplateDocument() const;
+    bool documentHasParts() const;
     // D94: a new MIDI track named after the instrument at the drop point (one undo step), then the
     // instrument through the asynchronous loader.
     juce::Result addInstrumentTrack(const juce::PluginDescription&, int beforeTrackIndex, const juce::String& folder = {});
@@ -1519,6 +1542,9 @@ public:
     juce::String lamePath() const;
     // The rate the project plays at (the device's, 48 kHz without one): a render's "project rate".
     double engineSampleRate() const;
+    // UI11: the open audio device's rate and bit depth; zeros without one.
+    struct DeviceFormat { double sampleRate = 0; int bitDepth = 0; };
+    DeviceFormat deviceFormat() const;
     void setLamePath(const juce::String&);
     BouncePlan bouncePlan(const BounceSettings&, const BounceSource&) const;
     // One undo step "Bounce in Place"; cancel or a failure leaves no file and no history. `progress` runs on the
@@ -1598,7 +1624,9 @@ private:
     // D97 revision: open's halves around Tracktion's Edit construction. The first reads and validates the
     // file, the second validates the built Edit and makes it the session's document.
     juce::Result readDocument(const juce::File&, juce::ValueTree& state);
-    juce::Result adoptOpened(std::unique_ptr<tracktion::Edit>, const juce::File&, const juce::File& recoveredFrom = {});
+    juce::Result adoptOpened(std::unique_ptr<tracktion::Edit>, const juce::File&, const juce::File& recoveredFrom = {}, bool untitled = false);
+    // What save does before writing: ends gestures, holds and solos, stops, and flushes plugin and view state.
+    void flushForSave();
     // Expires with the session, so a load that completes after it is dropped.
     std::shared_ptr<int> lifetime = std::make_shared<int>(0);
     // The Edit an async open built, parked until the message thread adopts it. The session's destructor
@@ -1767,7 +1795,7 @@ private:
     void releaseMacroListeners();
     juce::String mapRack, mapMacroID;
     int macroRevision = 0;
-    juce::File rackLibrary, trackLibrary; // D59.5, D94: empty for the default libraries
+    juce::File rackLibrary, trackLibrary, templateLibrary; // D59.5, D94, D110: empty for the default libraries
     void syncMacroMidi();
     // Undo restores a macro's stored value, not Tracktion's live one: this rejoins them.
     void syncMacrosFromState();

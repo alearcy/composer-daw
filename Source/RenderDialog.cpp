@@ -440,17 +440,16 @@ void RenderDialog::showPresets()
 
 void RenderDialog::askPresetName()
 {
-    auto* window = new juce::AlertWindow("Save render preset", "Name this preset. A preset with the same name is replaced.", juce::MessageBoxIconType::NoIcon, this);
     juce::String suggestion = "Preset " + juce::String(static_cast<int>(session.renderPresets().size()) + 1);
     for (const auto& [name, preset] : session.renderPresets()) if (preset == current) suggestion = name;
-    window->addTextEditor("name", suggestion, "Name");
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<RenderDialog>(this), window](int result) {
-        if (!safe || result != 1) return;
-        const auto name = window->getTextEditorContents("name");
-        if (safe->session.saveRenderPreset(name, safe->current).wasOk()) safe->refresh();
-    }), true);
+    presetName = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Save render preset")
+        .withMessage("Name this preset. A preset with the same name is replaced.").withAssociatedComponent(this)
+        .withTextField("name", "Name", suggestion).withButton("Save", 1).withButton("Cancel", 0),
+        [safe = juce::Component::SafePointer<RenderDialog>(this)](const style::Dialog::Answer& answer)
+        {
+            if (!safe || answer.result != 1) return;
+            if (safe->session.saveRenderPreset(answer.text("name"), safe->current).wasOk()) safe->refresh();
+        });
 }
 
 void RenderDialog::layoutRow(juce::Rectangle<int>& area, int h, std::function<void(juce::Rectangle<int>)> place)

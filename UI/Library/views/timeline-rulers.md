@@ -20,9 +20,12 @@ Shared by the arrangement and the piano roll.
   `accent` left edge and "name · numeral" in 10 px `text`; read-only, a click locates to its start.
   Caption "Chords" in the column.
 - **Locator band** (D90): three 10-pixel rows, Loop, Punch, Project, with 9-px `secondary` names.
-  Loop `accent`, Punch `danger`: 60 % while their toggle is on, 25 % off, 2-pixel edges. Project is a
+  Loop `solo` yellow (2026-12-02), Punch `danger`: 60 % while their toggle is on, 25 % off, 2-pixel edges. Project is a
   faint `secondary` span with 2-pixel `text` grips (`secondary` when following content). Drag empty
   space to draw, the body to move, within 5 pixels of an edge to resize; snap, Alt free, Escape
   cancels. The band never scrubs.
+- **Playhead**: one unbroken `accent` line with a white edge and a single triangle at the top of the visible
+  ruler, drawn over every lane below it (global lanes, track band, track rows, pinned tracks) and never over the
+  header column. Lanes draw none of their own.
 - Grid tiers are suppressed, not aliased: bars always; beats above 7 px per beat; subdivision above
   7 px per subdivision (`minimumGridPixels`).

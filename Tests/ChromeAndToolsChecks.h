@@ -1,6 +1,7 @@
 #pragma once
 #include "MainComponent.h"
 #include "AudioSettingsPanel.h"
+#include "TemplateUIChecks.h"
 
 namespace composer
 {
@@ -970,8 +971,8 @@ struct ChromeChecks
         const auto tracks = items(main.menuModel->getMenuForIndex(2, "Tracks"));
         const std::vector<int> trackIDs { command::addTrack, command::addAudioTrack, command::addFxTrack, command::addBusTrack,
                                           command::addMultipleTracks, command::routeSelectionToNewBus,
-                                          command::sendSelectionToNewFx, command::saveTrackPreset };
-        require(tracks.size() == trackIDs.size(), "D93, D94, D100: Tracks menu holds the seven creation commands and Save track as preset");
+                                          command::sendSelectionToNewFx, command::newFromTrackPreset, command::saveTrackPreset };
+        require(tracks.size() == trackIDs.size(), "D93, D94, D100: Tracks menu holds the seven creation commands, New from Track Preset (D110) and Save track as preset");
         require(tracks[0].second.text == "New MIDI Track" && tracks[1].second.text == "New Audio Track",
                 "D100: New MIDI Track and New Audio Track replace New Audio/MIDI Track");
         for (size_t i = 0; i < trackIDs.size(); ++i)
@@ -993,9 +994,11 @@ struct ChromeChecks
                 else if (it.getItem().itemID < 0)
                     require(it.getItem().action != nullptr, "D98: an Open Recent file row opens its file");
         }
-        const std::vector<int> fileIDs { command::newDocument, command::openDocument,
+        const std::vector<int> fileIDs { command::newDocument,
+                                         0, // D110: the New from Template submenu
+                                         command::newFromDefaultTemplate, command::openDocument,
                                          0, // D98: the Open Recent submenu
-                                         command::save, command::saveAs, command::closeDocument, // D99
+                                         command::save, command::saveAs, command::saveAsTemplate, command::editTemplate, command::closeDocument, // D99, D110
                                          command::importAudio, command::relinkMissingAudio, // D05
                                          command::renderDialog, command::renderAgain, command::cancelRender, // D80
                                          command::importMidi, command::exportMidi,
@@ -1026,7 +1029,9 @@ struct ChromeChecks
             if (fileIDs[i] == 0)
             {
                 // D98's Open Recent after Open composition; D75's Project Stretch Mode closes the menu.
-                const auto submenuName = i + 1 == file.size() ? juce::String("Project Stretch Mode") : juce::String("Open Recent");
+                // D110: New from Template follows New….
+                const auto submenuName = i + 1 == file.size() ? juce::String("Project Stretch Mode")
+                                       : i == 1 ? juce::String("New from Template") : juce::String("Open Recent");
                 require(file[i].second.text == submenuName && file[i].second.subMenu != nullptr,
                         "D98: File holds the Open Recent submenu after Open composition (D75: and Project Stretch Mode last)");
                 continue;
@@ -1146,8 +1151,8 @@ struct ChromeChecks
         require(main.playButton.getActiveColour() == composer::style::colours::accent
                 && main.recordButton.getActiveColour() == composer::style::colours::danger
                 && main.stopButton.getActiveColour() == composer::style::colours::accent
-                && main.loopButton.getActiveColour() == composer::style::colours::accent,
-                "Play is the green lamp, record the red lamp, and nothing else claims a colour");
+                && main.loopButton.getActiveColour() == composer::style::colours::solo,
+                "Play is the green lamp, record the red lamp, loop the yellow one while on, and nothing else claims a colour");
         main.loopButton.onClick();
         require(main.session.isLooping() && main.loopButton.getToggleState(), "Loop glyph toggles the transport loop");
         main.loopButton.onClick();
@@ -1302,6 +1307,15 @@ struct ChromeChecks
             require(main.secondaryPosition.isVisible() == (width >= 1240) && main.positionField.isVisible()
                 && (!main.secondaryPosition.isVisible() || main.secondaryPosition.getRight() <= main.monitorFxButton.getX()),
                 "D65 the time counter hides at the 1024 px minimum and returns when it fits");
+           #if JUCE_MAC
+            require(main.positionField.getRight() <= main.commandsButton.getX(), "UI11 the bars counter clears the search glyph");
+            const int formatWidth = width >= 1440 ? style::FormatDisplay::wideWidth : width >= 1240 ? style::FormatDisplay::compactWidth : 0;
+            require(main.formatDisplay.isVisible() == (formatWidth > 0)
+                    && (formatWidth == 0 || (main.formatDisplay.getWidth() == formatWidth
+                        && main.formatDisplay.getX() > main.secondaryPosition.getRight()
+                        && main.formatDisplay.getRight() <= main.commandsButton.getX())),
+                    "UI11 the device format is wide, compact or hidden as the row allows");
+           #endif
         }
         main.setSize(1240, 864);
         if (renders != juce::File())
@@ -1331,6 +1345,167 @@ struct ChromeChecks
             }
         }
     }
+    // UI11: the kit's dialog replaces every stock JUCE box. It covers its window, answers with the button's number,
+    // runs the primary on Return and cancels on Escape, and a second box over the same window is refused.
+    static void checkDialog(const juce::File& directory, const juce::File& renders)
+    {
+        MainComponent main(directory.getChildFile("DialogBox"));
+        main.setSize(1240, 864);
+        const auto save = [&](const juce::String& name)
+        {
+            if (renders == juce::File()) return;
+            require(renders.createDirectory().wasOk(), "Create dialog render directory");
+            juce::MemoryOutputStream stream;
+            require(juce::PNGImageFormat().writeImageToStream(main.createComponentSnapshot(main.getLocalBounds()), stream)
+                && renders.getChildFile(name).replaceWithData(stream.getData(), stream.getDataSize()), "Render the dialog");
+        };
+        const auto utf8 = [](const char* text) { return juce::String::fromUTF8(text); };
+        using Dialog = style::Dialog;
+        int answered = -1;
+        auto three = Dialog::showScopedAsync(Dialog::Options().withTitle(utf8("Save changes to \xe2\x80\x9c" "Adagio" "\xe2\x80\x9d?"))
+            .withMessage(utf8("If you don\xe2\x80\x99t save, the changes since the last save are lost.")).withAssociatedComponent(&main)
+            .withButton("Save", 1).withButton(utf8("Don\xe2\x80\x99t save"), 2, true).withButton("Cancel", 0),
+            [&](const Dialog::Answer& answer) { answered = answer.result; });
+        auto* box = Dialog::frontmost();
+        require(box != nullptr && box->getParentComponent() == &main && box->getBounds() == main.getLocalBounds() && static_cast<bool>(three),
+                "UI11 the dialog covers its window");
+        require(box->box().getWidth() == Dialog::width && box->box().getCentre().getDistanceFrom(main.getLocalBounds().getCentre()) <= 1,
+                "UI11 the box is 480 wide and centred");
+        require(box->button(0)->getX() < box->button(2)->getX() && box->button(2)->getX() < box->button(1)->getX()
+                && box->button(1)->getButtonText().endsWith(utf8(" \xe2\x86\xa9")) && !box->button(0)->getButtonText().endsWith(utf8("\xe2\x86\xa9"))
+                && box->button(2)->findColour(juce::TextButton::textColourOffId) == style::colours::danger
+                && box->button(1)->findColour(juce::TextButton::buttonColourId) == style::colours::peacock,
+                "UI11 Cancel left, the others between, the primary rightmost with the return glyph, Don't save in danger");
+        int refused = -1;
+        auto second = Dialog::showScopedAsync(Dialog::Options().withTitle("Second").withAssociatedComponent(&main).withButton("Yes", 1).withButton("No", 0),
+                                              [&](const Dialog::Answer& answer) { refused = answer.result; });
+        require(refused == 0 && !second && Dialog::frontmost() == box, "UI11 a second box over the same window is answered as cancelled");
+        save("dialog-save.png");
+        require(box->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)) && answered == 1 && !three && Dialog::frontmost() == nullptr
+                && box->getParentComponent() == nullptr, "UI11 Return runs the primary button and closes the box");
+        three.reset();
+
+        auto cancelled = Dialog::showScopedAsync(Dialog::Options().withTitle("Escape").withAssociatedComponent(&main)
+            .withButton("Replace", 1).withButton("Cancel", 0), [&](const Dialog::Answer& answer) { answered = answer.result; });
+        require(Dialog::frontmost()->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)) && answered == 0 && !cancelled,
+                "UI11 Escape runs the cancelling button");
+        cancelled = Dialog::showScopedAsync(Dialog::Options().withTitle("Outside").withAssociatedComponent(&main)
+            .withButton("Replace", 1).withButton("Cancel", 0), [&](const Dialog::Answer& answer) { answered = answer.result; });
+        answered = -1;
+        Dialog::frontmost()->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), { 4.0f, 4.0f }, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                         &main, Dialog::frontmost(), {}, { 4.0f, 4.0f }, {}, 1, false));
+        require(answered == 0, "UI11 a click outside the box cancels it");
+
+        auto destructive = Dialog::showScopedAsync(Dialog::Options().withTitle("Delete 3 tracks?").withAssociatedComponent(&main)
+            .withMessage("Violas, Celli and Basses go with their parts. One Undo step brings them back.")
+            .withButton("Delete", 1).withButton("Cancel", 0), nullptr);
+        save("dialog-delete.png");
+        require(Dialog::frontmost()->answer(1) && !Dialog::frontmost(), "UI11 answer() runs a button as a click does");
+
+        juce::String typed;
+        int picked = -1;
+        auto prompt = Dialog::showScopedAsync(Dialog::Options().withTitle("Save view preset 1").withMessage("Name this view.")
+            .withAssociatedComponent(&main).withTextField("name", "Name", "Strings only").withButton("Save", 1).withButton("Cancel", 0),
+            [&](const Dialog::Answer& answer) { typed = answer.text("name"); answered = answer.result; });
+        require(Dialog::frontmost()->editor("name") != nullptr && Dialog::frontmost()->editor("name")->getText() == "Strings only",
+                "UI11 a text field starts with its text");
+        save("dialog-prompt.png");
+        Dialog::frontmost()->editor("name")->setText("Tutti", false);
+        require(Dialog::frontmost()->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)) && typed == "Tutti" && answered == 1,
+                "UI11 the answer carries what the field holds");
+
+        auto two = Dialog::showScopedAsync(Dialog::Options().withTitle("Timecode settings")
+            .withMessage("Frame rate and the timecode at project start. Time and Samples always count from project zero.")
+            .withAssociatedComponent(&main).withChoice("rate", "Frame rate", juce::StringArray { "24 fps", "25 fps", "30 fps" }, 1)
+            .withTextField("start", "Start timecode (hh:mm:ss:ff)", "01:00:00:00").withButton("Apply", 1).withButton("Cancel", 0),
+            [&](const Dialog::Answer& answer) { picked = answer.index("rate"); typed = answer.text("start"); });
+        require(Dialog::frontmost()->choice("rate") != nullptr && Dialog::frontmost()->choice("rate")->getSelectedItemIndex() == 1,
+                "UI11 a choice starts on its selection");
+        save("dialog-two-inputs.png");
+        require(Dialog::frontmost()->answer(1) && picked == 1 && typed == "01:00:00:00", "UI11 the answer carries a choice's index and the text");
+
+        Dialog::notify(&main, "Session recovery", "The recovery copy could not be written. The project on disk is unchanged.");
+        require(Dialog::frontmost() != nullptr && Dialog::frontmost()->button(1) != nullptr && Dialog::frontmost()->button(0) == nullptr,
+                "UI11 a notice has one OK button");
+        save("dialog-warning.png");
+        require(Dialog::frontmost()->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)) && Dialog::frontmost() == nullptr,
+                "UI11 Escape closes a notice");
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        // The owner dropping its handle closes a box nobody answered, without calling back.
+        int calls = 0;
+        {
+            auto dropped = Dialog::showScopedAsync(Dialog::Options().withTitle("Dropped").withAssociatedComponent(&main).withButton("OK", 1),
+                                                   [&](const Dialog::Answer&) { ++calls; });
+            require(Dialog::frontmost() != nullptr, "UI11 a box is open");
+        }
+        require(Dialog::frontmost() == nullptr && calls == 0 && main.getNumChildComponents() > 0, "UI11 dropping the handle closes the box without an answer");
+    }
+
+    // UI11: a note scrolled out of view leaves a 3-pixel tick in its track colour on that edge of the grid.
+    static void checkHiddenNoteTicks(const juce::File& directory, const juce::File& renders)
+    {
+        ProjectSession session(directory.getChildFile("RollTicks"));
+        require(session.addPart(0, 0).wasOk(), "Tick part");
+        PianoRoll roll(session);
+        roll.setSize(900, 520);
+        roll.refresh();
+        juce::Viewport* viewport = nullptr;
+        for (auto* child : roll.getChildren())
+            if (auto* v = dynamic_cast<juce::Viewport*>(child)) viewport = v;
+        require(viewport != nullptr, "Tick viewport");
+        auto* canvas = viewport->getViewedComponent();
+        const float row = static_cast<float>((127 - 72) * 18 + 6);
+        roll.setTool(PianoRoll::Tool::draw);
+        canvas->mouseDown(event(*canvas, { 300.0f, row }));
+        canvas->mouseUp(event(*canvas, { 300.0f, row }));
+        require(session.notes().size() == 1, "Tick note");
+        const auto colour = session.trackColour(session.selectedPart().getParent());
+        const auto framed = [&](int x, int y)
+        {
+            viewport->setViewPosition(x, y);
+            return roll.createComponentSnapshot(roll.getLocalBounds());
+        };
+        // How many pixels of the track colour lie on a line of the grid's edge.
+        const auto count = [&](const juce::Image& image, juce::Rectangle<int> line)
+        {
+            int found = 0;
+            for (int y = line.getY(); y < line.getBottom(); ++y)
+                for (int x = line.getX(); x < line.getRight(); ++x) found += image.getPixelAt(x, y) == colour ? 1 : 0;
+            return found;
+        };
+        const auto area = viewport->getBounds();
+        const auto top = area.withHeight(3), bottom = area.withTop(area.getBottom() - 3), left = area.withWidth(3).withTrimmedBottom(0);
+        // The note sits at pitch 72 (row 55): visible in the middle of the rows, below when scrolled to the top.
+        auto image = framed(0, 55 * 18 - 100);
+        require(count(image, top) == 0 && count(image, bottom) == 0 && count(image, left) == 0, "UI11 a visible note leaves no tick");
+        image = framed(0, 0);
+        require(count(image, bottom) > 20 && count(image, top) == 0, "UI11 a note below the view ticks the bottom edge");
+        if (renders != juce::File())
+        {
+            juce::MemoryOutputStream stream;
+            require(renders.createDirectory().wasOk() && juce::PNGImageFormat().writeImageToStream(image, stream)
+                && renders.getChildFile("roll-ticks-bottom.png").replaceWithData(stream.getData(), stream.getDataSize()), "Render the bottom tick");
+        }
+        image = framed(0, 127 * 18);
+        require(count(image, top) > 20 && count(image, bottom) == 0, "UI11 a note above the view ticks the top edge");
+        if (renders != juce::File())
+        {
+            juce::MemoryOutputStream stream;
+            require(juce::PNGImageFormat().writeImageToStream(image, stream)
+                && renders.getChildFile("roll-ticks-top.png").replaceWithData(stream.getData(), stream.getDataSize()), "Render the top tick");
+        }
+        roll.zoom(8.0);
+        viewport->setViewPosition(0, 55 * 18 - 100);
+        const auto before = count(roll.createComponentSnapshot(roll.getLocalBounds()), left);
+        image = framed(viewport->getMaximumVisibleWidth() * 6, 55 * 18 - 100);
+        require(before == 0 && count(image, left) > 6, "UI11 a note left of the view ticks the left edge at its row");
+        if (renders != juce::File())
+        {
+            juce::MemoryOutputStream stream;
+            require(juce::PNGImageFormat().writeImageToStream(image, stream)
+                && renders.getChildFile("roll-ticks-left.png").replaceWithData(stream.getData(), stream.getDataSize()), "Render the left tick");
+        }
+    }
     static void checkSegmentCounter()
     {
         const std::uint8_t digits[] { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
@@ -1357,6 +1532,7 @@ struct ChromeChecks
     static void run(const juce::File& directory, const juce::File& renders = {})
     {
         checkStartup(directory);
+        TemplateUIChecks::check(directory); // D110
         checkLoop(directory);
         checkMetronome(directory);
         checkPartBatches(directory);
@@ -1371,6 +1547,8 @@ struct ChromeChecks
         checkPianoRollPartResize(directory);
         checkToolCursors(directory, renders);
         checkChrome(directory, renders);
+        checkDialog(directory, renders);
+        checkHiddenNoteTicks(directory, renders);
         checkSegmentCounter();
         std::cout << "PASS: chrome, menus, transport loop and four tools\n";
     }

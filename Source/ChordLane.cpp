@@ -1,7 +1,6 @@
 #include "ChordLane.h"
 #include "ChordEditor.h"
 #include "Commands.h"
-#include "Playhead.h"
 
 namespace composer
 {
@@ -396,7 +395,6 @@ void ChordLane::paint(juce::Graphics& g)
                 g.drawText(second, label.withTrimmedTop(15).withHeight(12), juce::Justification::centredLeft, true);
             }
         }
-        drawPlayhead(g, xOf(playheadBeat), 0.0f, static_cast<float>(height), palette::accent);
     }
     // Header in the track column, painted last so chords never show through it.
     style::paintGlobalHeader(g, { viewX, 0, labelWidth, height }, style::Icon::chord, "Chords");

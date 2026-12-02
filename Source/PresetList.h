@@ -88,7 +88,7 @@ private:
     int selected = -1, hovered = -1, dropRow = -1;
     std::unique_ptr<juce::TextEditor> editor;
     int editing = -1;
-    juce::ScopedMessageBox confirmation;
+    style::ScopedDialog confirmation;
 };
 
 // D59.5, D94: "Save … as preset": a name and a category (an existing one, or New category… named next),
@@ -103,15 +103,15 @@ public:
         std::function<juce::ValueTree()> make; // the preset, built when it is written
     };
     void open(juce::Component& host, Request);
-    bool dialogOpen() const { return dialog != nullptr; }
+    bool dialogOpen() const { return static_cast<bool>(dialog); }
     bool questionOpen() const { return asking; }
     std::function<void(const juce::Result&)> onResult; // failures only
     std::function<void()> onSaved;
 
 private:
     void write(juce::Component& host, const Request&, const juce::String& category, const juce::String& name);
-    juce::Component::SafePointer<juce::Component> dialog;
-    juce::ScopedMessageBox question;
+    style::ScopedDialog dialog;
+    style::ScopedDialog question;
     bool asking = false;
 };
 }

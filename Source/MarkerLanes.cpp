@@ -1,6 +1,5 @@
 #include "MarkerLanes.h"
 #include "Commands.h"
-#include "Playhead.h"
 
 namespace composer
 {
@@ -243,7 +242,6 @@ void MarkerLanes::paint(juce::Graphics& g)
                     g.drawRect(label, 1.0f);
                 }
             }
-            drawPlayhead(g, xOf(playheadBeat), static_cast<float>(row.top), static_cast<float>(row.top + row.height), palette::accent);
         }
         // Header in the track column, painted last so markers never show through it. Like a track
         // header (D22): a colour strip, and a light wash when the lane has a colour of its own.

@@ -110,12 +110,12 @@ inline void paint(juce::Graphics& g, const ProjectSession& session, juce::Rectan
             g.fillRect(area.withLeft(area.getRight() - 2.0f));
         }
     };
-    range(locator::Kind::loop, palette::accent, session.isLooping());
+    range(locator::Kind::loop, style::colours::solo, session.isLooping());
     // The automatic loop (no locators) is outlined only while it plays.
     if (!shown(locator::Kind::loop) && session.isLooping())
     {
         const auto automatic = session.loopRangeInBeats();
-        g.setColour(palette::accent.withAlpha(0.6f));
+        g.setColour(style::colours::solo.withAlpha(0.6f));
         g.drawRect(row(locator::Kind::loop, automatic.startBeats, automatic.endBeats), 1.0f);
     }
     range(locator::Kind::punch, palette::danger, session.punchEnabled());

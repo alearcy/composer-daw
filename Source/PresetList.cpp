@@ -404,8 +404,7 @@ void PresetList::showRowMenu(int index)
             }
             else if (choice == 4 && row.kind == Row::Kind::category && row.count > 0)
             {
-                safe->confirmation = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-                    .withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("Move " + row.name + " to the Trash?")
+                safe->confirmation = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Move " + row.name + " to the Trash?")
                     .withMessage("Its " + juce::String(row.count) + (row.count == 1 ? " preset goes" : " presets go") + " to the Trash with it.")
                     .withAssociatedComponent(safe.getComponent()).withButton("Cancel", 0).withButton("Move to Trash", 1),
                     [safe, row](int answer)
@@ -491,34 +490,28 @@ void PresetList::itemDropped(const SourceDetails& details)
 void PresetSaver::open(juce::Component& host, Request request)
 {
     const auto categories = presetLibrary::categories(request.root);
-    auto* window = new juce::AlertWindow(request.title, request.message, juce::MessageBoxIconType::NoIcon, &host);
-    window->addTextEditor("name", request.name, "Name");
     auto choices = categories;
     choices.add(juce::String::fromUTF8("New category…"));
-    window->addComboBox("category", choices, "Category");
-    if (auto* box = window->getComboBoxComponent("category")) box->setSelectedItemIndex(0, juce::dontSendNotification);
-    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog = window;
     juce::Component::SafePointer<juce::Component> safe(&host);
-    window->enterModalState(true, juce::ModalCallbackFunction::create([this, safe, window, request, categories](int answer)
-    {
-        if (safe == nullptr || answer != 1) return;
-        const auto name = window->getTextEditorContents("name");
-        const int index = window->getComboBoxComponent("category")->getSelectedItemIndex();
-        if (juce::isPositiveAndBelow(index, categories.size())) { write(*safe, request, categories[index], name); return; }
-        // A new category is named first, then the preset goes in it.
-        auto* ask = new juce::AlertWindow("New category", "Name the category: a folder of the library.", juce::MessageBoxIconType::NoIcon, safe.getComponent());
-        ask->addTextEditor("category", "", "Category");
-        ask->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-        ask->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        dialog = ask;
-        ask->enterModalState(true, juce::ModalCallbackFunction::create([this, safe, ask, request, name](int confirmed)
+    dialog = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(request.title).withMessage(request.message)
+        .withAssociatedComponent(&host).withTextField("name", "Name", request.name).withChoice("category", "Category", choices, 0)
+        .withButton("Save", 1).withButton("Cancel", 0),
+        [this, safe, request, categories](const style::Dialog::Answer& answer)
         {
-            if (safe == nullptr || confirmed != 1) return;
-            write(*safe, request, ask->getTextEditorContents("category"), name);
-        }), true);
-    }), true);
+            if (safe == nullptr || answer.result != 1) return;
+            const auto name = answer.text("name");
+            const int index = answer.index("category");
+            if (juce::isPositiveAndBelow(index, categories.size())) { write(*safe, request, categories[index], name); return; }
+            // A new category is named first, then the preset goes in it.
+            dialog = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("New category")
+                .withMessage("Name the category: a folder of the library.").withAssociatedComponent(safe.getComponent())
+                .withTextField("category", "Category", {}).withButton("Save", 1).withButton("Cancel", 0),
+                [this, safe, request, name](const style::Dialog::Answer& confirmed)
+                {
+                    if (safe == nullptr || confirmed.result != 1) return;
+                    write(*safe, request, confirmed.text("category"), name);
+                });
+        });
 }
 
 void PresetSaver::write(juce::Component& host, const Request& request, const juce::String& category, const juce::String& name)
@@ -535,8 +528,7 @@ void PresetSaver::write(juce::Component& host, const Request& request, const juc
     if (!file.existsAsFile() || presetLibrary::legal(name).isEmpty()) { save(name); return; }
     const auto other = presetLibrary::freeName(request.root, category, name, request.extension);
     asking = true;
-    question = juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+    question = style::Dialog::showScopedAsync(style::Dialog::Options()
         .withTitle(juce::String::fromUTF8("“") + name.trim() + juce::String::fromUTF8("” already exists in ") + category.trim())
         .withMessage(juce::String::fromUTF8("Keep both saves “") + other + juce::String::fromUTF8("”. Overwrite moves the old file to the Trash."))
         .withAssociatedComponent(&host).withButton("Cancel", 0).withButton("Overwrite", 1).withButton("Keep both", 2),
