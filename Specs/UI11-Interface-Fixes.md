@@ -1,6 +1,6 @@
 # UI11 — Interface fixes
 
-Status: all nine items implemented; manual checks confirmed by the composer (2026-12-02); CI on the pull request open. History: [Evidence/UI11-Interface-Fixes.md](../Evidence/UI11-Interface-Fixes.md).
+Status: done. All nine items implemented; confirmed by the composer (2026-12-02); merged in #21 with CI green on main. History: [Evidence/UI11-Interface-Fixes.md](../Evidence/UI11-Interface-Fixes.md).
 
 Mockup: [Clef UI11](https://claude.ai/artifact/B4RmwurzW2sChNyH87d6Yt); items 1 and 5 approved, item 3 as variant A
 with C when narrow.
