@@ -327,7 +327,11 @@ int main(int argc, char** argv)
         segments.segment(2).onClick();
         check(segments.segment(1).getToggleState() && !segments.segment(0).getToggleState() && picked == 2
               && segments.getSelected() == 1, "Segments light only the selected value and report clicks to the host");
-        check(count(render(segments, 240, 24), colours::peacock) > 500, "The lit segment is peacock");
+        const auto row = render(segments, 240, 24);
+        check(count(row, colours::peacock) > 500, "The lit segment is peacock");
+        check(segments.segment(1).getX() - segments.segment(0).getRight() == SegmentedControl::segmentGap
+              && count(row, colours::field) > 500 && row.getPixelAt(segments.segment(1).getX() - 2, 12) == colours::panel,
+              "Segments are raised field buttons with a gap, not a well");
         TextToggle editor("EDITOR", colours::secondary, metrics::small);
         const auto rest = render(editor, 70, 24);
         editor.setToggleState(true, juce::dontSendNotification);

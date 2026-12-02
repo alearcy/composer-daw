@@ -351,8 +351,8 @@ private:
     Icon icon;
 };
 
-// Two to four exclusive choices on one recessed field well: the lit segment is peacock, the others
-// secondary text. The host maps a click (onSelect) to its command or session edit and reports the
+// UI12: two to four exclusive choices as raised text buttons side by side (`segmentGap` apart, equal
+// widths), the chosen one peacock. No recessed well. The host maps a click (onSelect) to its command or session edit and reports the
 // value back with setSelected; segments stay real TextButtons for titles, tooltips and focus.
 class SegmentedControl : public juce::Component
 {
@@ -363,8 +363,8 @@ public:
     int getSelected() const { return selected; }
     int size() const { return static_cast<int>(segments.size()); }
     juce::TextButton& segment(int index) { return *segments[static_cast<size_t>(index)]; }
-    void paint(juce::Graphics&) override;
     void resized() override;
+    static constexpr int segmentGap = 4;
 private:
     std::vector<std::unique_ptr<juce::TextButton>> segments;
     int selected = -1;

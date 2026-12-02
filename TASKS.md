@@ -21,6 +21,7 @@ Done.
 
 **UI pass.**
 - [UI11 — Interface fixes](Specs/UI11-Interface-Fixes.md) — all items built; manual checks open
+- [UI12 — Raised segmented control](Specs/UI12-Raised-Segmented-Control.md) — implemented, kit test passes; manual checks, snapshots and CI open
 
 **Templates and presets.**
 - [D110 — Project templates and track preset recall](Specs/D110-Project-Templates-And-Track-Presets.md) — implemented, automatic checks pass; GUI acceptance and CI open

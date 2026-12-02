@@ -1171,11 +1171,8 @@ SegmentedControl::SegmentedControl(const juce::StringArray& labels)
         auto button = std::make_unique<juce::TextButton>(labels[i]);
         button->setTitle(labels[i]);
         button->setClickingTogglesState(false);
-        button->setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
         button->setColour(juce::TextButton::buttonOnColourId, colours::peacock);
-        button->setColour(juce::TextButton::textColourOffId, colours::secondary);
         button->setColour(juce::TextButton::textColourOnId, foregroundFor(colours::peacock));
-        button->setConnectedEdges((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < count - 1 ? juce::Button::ConnectedOnRight : 0));
         button->onClick = [this, i] { if (onSelect) onSelect(i); };
         addAndMakeVisible(*button);
         segments.push_back(std::move(button));
@@ -1186,19 +1183,17 @@ void SegmentedControl::setSelected(int index)
     selected = index;
     for (int i = 0; i < size(); ++i) segments[static_cast<size_t>(i)]->setToggleState(i == index, juce::dontSendNotification);
 }
-void SegmentedControl::paint(juce::Graphics& g)
-{
-    // The track the segments sit in is recessed; the lit segment is a flat peacock fill inside it.
-    paintControlBody(g, getLocalBounds(), colours::field, ControlDepth::recessed, isEnabled(), false);
-}
 void SegmentedControl::resized()
 {
-    // The segments sit inside the recessed track's body, which matches a button's body height.
-    auto area = controlBody(getLocalBounds(), ControlDepth::recessed).reduced(1);
+    // UI12: raised text buttons side by side, equal widths, `segmentGap` apart; no well.
     if (segments.empty()) return;
-    const int each = area.getWidth() / size();
+    auto area = getLocalBounds();
+    const int each = (area.getWidth() - segmentGap * (size() - 1)) / size();
     for (int i = 0; i < size(); ++i)
+    {
         segments[static_cast<size_t>(i)]->setBounds(i < size() - 1 ? area.removeFromLeft(each) : area);
+        area.removeFromLeft(segmentGap);
+    }
 }
 
 WidthKnob::WidthKnob() : juce::Slider(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox) {}

@@ -168,7 +168,7 @@ carries a control's shape; soft depth does, painted by the kit (`paintControlBod
   rest, combo boxes, menu buttons, mode chips, text fields, value boxes and editable values (the
   user moved fields from recessed to raised, variant B, on 2026-11-11). A 1-pixel top light (white
   9 %, 1.54:1 on panel) and a 2-pixel soft shadow under the body (black 18 % fading out; lightened from 55 % on 2026-12-02, variant B "Whisper").
-- **Recessed** — only travels and tracks other controls sit in: fader grooves and segment tracks.
+- **Recessed** — only travels and tracks other controls sit in: fader grooves.
   An inner top shadow (black 50 % over 3 px) and a 1-pixel bottom light (white 7 %).
 - **One body height.** Raised and recessed controls share `controlBody`, 2 px shorter than the
   bounds, in every state; the strip under a raised body holds its shadow and stays empty under a
