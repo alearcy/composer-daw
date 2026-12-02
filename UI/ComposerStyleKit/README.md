@@ -6,7 +6,7 @@ Importable C++/JUCE rendering kit for the Clef dark direction developed on 2026-
 
 - `Source/ComposerStyle.h/.cpp`: semantic colours, muted track palette, exact layout metrics, vector icons (tools, transport and settings), tool-glyph mouse cursors, borderless glyph buttons (Select/Draw/Paint/Erase and back-to-start/play/stop/record/loop), a drawn transport bar, a flat in-window menu bar in the custom LookAndFeel, tactile faders and pan knobs, track/folder/note/channel/meter painters.
 - UI10 shared controls in the same files: `PowerButton`, `TapButton`, `SlotButton`, `TrackStateButton` (glyph lamps), `MuteSoloButton`, `ModChip`, `DetachButton`, `TextToggle`, `SegmentedControl` and `WidthKnob`; the `LookAndFeel` honours a button's own text colour. D05 adds `NoticeBox` (the once-on-open notice of D88 and of missing audio). UI11 adds `Dialog` / `ScopedDialog` (`ComposerStyleDialog.h`): every question, prompt and warning, in place of the stock JUCE boxes. See `../Library/`.
-- Piano-roll pack in the same files: semitone keybed, tiered grid and ruler, playhead, six note states, velocity lane, user-addable MIDI controller lanes with continuous/switch shapes, lane headers and lane-stack geometry.
+- Piano-roll pack, declared in `ComposerStyle.h` and implemented in `Source/ComposerStyleRoll.cpp`: semitone keybed, tiered grid and ruler, playhead, six note states, velocity lane, user-addable MIDI controller lanes with continuous/switch shapes, lane headers and lane-stack geometry.
 - `tokens.json`: portable palette and metrics, checked against compiled C++.
 - The UI library lives one level up, in `../Library/`; the kit is not a second copy of it.
 - `INTEGRATION.md`: project-specific JUCE/Tracktion/command integration.
@@ -26,7 +26,7 @@ add_subdirectory(UI/ComposerStyleKit)
 target_link_libraries(ClefApp PRIVATE Composer::Style)
 ```
 
-The preview/tests default to off when imported as a subdirectory. The kit downloads nothing and does not modify JUCE or Tracktion. For Projucer/manual projects add `Source/ComposerStyle.cpp`, its header include path, and the standard `juce_gui_basics` module. C++20 is required.
+The preview/tests default to off when imported as a subdirectory. The kit downloads nothing and does not modify JUCE or Tracktion. For Projucer/manual projects add `Source/ComposerStyle.cpp`, `Source/ComposerStyleRoll.cpp`, `Source/ComposerStyleDialog.cpp`, their header include path, and the standard `juce_gui_basics` module. C++20 is required.
 
 ```cpp
 #include <ComposerStyle.h>

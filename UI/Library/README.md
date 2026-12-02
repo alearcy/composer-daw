@@ -17,7 +17,7 @@ component and view files your change touches.
 
 ## Authority, in order
 
-1. `UI/ComposerStyleKit/Source/ComposerStyle.h/.cpp` — the C++ that actually paints. Constants and
+1. `UI/ComposerStyleKit/Source/ComposerStyle*.h/.cpp` — the C++ that actually paints. Constants and
    painters there win over any prose.
 2. `UI/ComposerStyleKit/tokens.json` — machine-readable copy of colours and metrics, checked against
    the C++ by the kit tests.
@@ -126,7 +126,7 @@ Code. Omit a section only when it would be empty.
 | [range-overlay](components/range-overlay.md) | Marquee and range selection | kit |
 | [selection-edge](components/selection-edge.md) | The one selected-row/strip cue | kit |
 | [shadows](components/shadows.md) | Lift and region shadows | kit |
-| [sweep-bar](components/sweep-bar.md) | Indeterminate progress bar (loading screen, ARA render) |
+| [sweep-bar](components/sweep-bar.md) | Indeterminate progress bar (loading screen, ARA render) | kit |
 | [hierarchy-rail](components/hierarchy-rail.md) | Folder rails in the header gutter | kit |
 | [caption-and-heading](components/caption-and-heading.md) | Section heading, caption, readout text | app-local |
 
