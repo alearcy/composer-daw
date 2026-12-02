@@ -734,6 +734,12 @@ void MainComponent::initialiseCommands()
         [movePoint] { movePoint(1); }, [canMovePoint] { return canMovePoint(1); });
     add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); });
     add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
+    add(command::importDawProject, juce::String::fromUTF8("Import DAWproject\xe2\x80\xa6"), "File",
+        "Open a .dawproject file from another DAW as a new untitled project, with a report of what did not carry", {},
+        [this] { dawProjectDocument(false); }, [this, editable] { return editable() && chooserView == nullptr && loadingView == nullptr; });
+    add(command::exportDawProject, juce::String::fromUTF8("Export DAWproject\xe2\x80\xa6"), "File",
+        "Write the project as a .dawproject file for another DAW, with a report of what was converted or left out", {},
+        [this] { dawProjectDocument(true); }, [this, editable] { return editable() && chooserView == nullptr && loadingView == nullptr; });
     add(command::addTrack, "New MIDI Track", "Track", "Create a MIDI track: an instrument slot, a MIDI input, MIDI parts and audio parts beside the instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
     add(command::addAudioTrack, "New Audio Track", "Track", "Create an audio track: a physical audio input and audio parts only", {}, arrange(command::addAudioTrack), editable);
     add(command::addFxTrack, "New FX Track", "Track", "Create an FX return channel that receives sends", {}, [this]

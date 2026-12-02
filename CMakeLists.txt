@@ -46,7 +46,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     endif()
     add_subdirectory(Research/TracktionProbe)
     include(cmake/TracktionMidiSafety.cmake)
-    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionDocument.cpp Source/ProjectSessionTemplates.cpp Source/ProjectSessionEditing.cpp Source/ProjectSessionTransport.cpp Source/ProjectSessionDevices.cpp Source/ProjectSessionMixer.cpp Source/ProjectSessionFolders.cpp Source/ProjectSessionMarkers.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionMacros.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionAudioTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionTransposition.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionGainCurve.cpp Source/GainCurve.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp Source/AudioQuantise.cpp Source/ProjectSessionQuantise.cpp Source/ProjectSessionGlue.cpp Source/ProjectSessionRender.cpp Source/RenderExport.cpp Source/ProjectSessionFreeze.cpp Source/ProjectSessionBounce.cpp Source/ProjectSessionDisable.cpp)
+    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/ProjectSessionDocument.cpp Source/ProjectSessionTemplates.cpp Source/ProjectSessionEditing.cpp Source/ProjectSessionTransport.cpp Source/ProjectSessionDevices.cpp Source/ProjectSessionMixer.cpp Source/ProjectSessionFolders.cpp Source/ProjectSessionMarkers.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionMacros.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionAudioTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionTransposition.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionGainCurve.cpp Source/GainCurve.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp Source/AudioQuantise.cpp Source/ProjectSessionQuantise.cpp Source/ProjectSessionGlue.cpp Source/ProjectSessionRender.cpp Source/RenderExport.cpp Source/ProjectSessionFreeze.cpp Source/ProjectSessionBounce.cpp Source/ProjectSessionDisable.cpp Source/DawProject.cpp Source/ProjectSessionDawProject.cpp)
     if(APPLE)
         target_sources(ComposerSession PRIVATE Source/AudioInputPermission.mm)
         target_link_libraries(ComposerSession PUBLIC "-framework AVFoundation")
@@ -56,6 +56,8 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     # D73: the warp renderer instantiates Signalsmith Stretch's inline templates; the linker keeps one copy for the
     # whole program, so this file is built optimised like Tracktion's stretcher (D71), or D71 renders slow too.
     set_source_files_properties(Source/AudioQuantise.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+    # D85: the DAWproject export names the application version, as the app does.
+    set_source_files_properties(Source/ProjectSessionDawProject.cpp PROPERTIES COMPILE_DEFINITIONS "CLEF_VERSION=\"${PROJECT_VERSION}\"")
     target_compile_definitions(ComposerSession PUBLIC
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 TRACKTION_LOG_ENABLED=0
         # D80: MP3 renders through an installed LAME executable (juce::LAMEEncoderAudioFormat).
@@ -154,6 +156,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         add_test(NAME AudioEditingUI COMMAND ProjectSessionTests --audio-editing-ui)
         set_tests_properties(AudioEditingUI PROPERTIES TIMEOUT 90)
         # D70: fades and crossfades; the session checks fail on any assertion, the window checks share the app's.
+        # D85: DAWproject export, schema validation (the pinned bitwig/dawproject checkout), import and refusals.
+        add_test(NAME DawProject COMMAND ProjectSessionTests --dawproject ${CMAKE_SOURCE_DIR}/.dependencies/dawproject)
+        set_tests_properties(DawProject PROPERTIES TIMEOUT 90 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         add_test(NAME AudioFadesSession COMMAND ProjectSessionTests --audio-fades)
         set_tests_properties(AudioFadesSession PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         add_test(NAME AudioFadesUI COMMAND ProjectSessionTests --audio-fades-ui)

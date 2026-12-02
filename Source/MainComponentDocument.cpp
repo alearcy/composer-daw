@@ -448,6 +448,60 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
             else save();
         });
 }
+// D85: File › Import DAWproject… opens the file as a new untitled project; Export DAWproject… writes the open
+// one. Whatever did not carry as it was is shown in a report the composer can copy.
+void MainComponent::dawProjectDocument(bool exporting)
+{
+    roll.cancelGesture();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto documents = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    const auto initial = exporting ? documents.getChildFile((session.file() == juce::File() ? juce::String("Untitled")
+                                                              : session.file().getFileNameWithoutExtension()) + dawproject::extension)
+                                   : juce::File();
+    chooser = std::make_unique<juce::FileChooser>(exporting ? "Export DAWproject" : "Import DAWproject as a new project", initial,
+                                                  dawproject::wildcard, true, false, this);
+    const auto flags = juce::FileBrowserComponent::canSelectFiles | (exporting
+        ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
+        : juce::FileBrowserComponent::openMode);
+    chooser->launchAsync(flags, [safe, exporting](const juce::FileChooser& chosen)
+    {
+        if (!safe) return;
+        const auto original = chosen.getResult();
+        if (original == juce::File()) return;
+        const auto file = exporting && !original.hasFileExtension(dawproject::extension) ? original.withFileExtension(dawproject::extension) : original;
+        const auto report = [safe](const juce::String& title, const dawproject::Report& found, const juce::String& done)
+        {
+            if (!safe) return;
+            if (found.empty()) { safe->showStatus(done); return; }
+            safe->showStatus(done + " " + juce::String(found.count(true)) + " not carried, " + juce::String(found.count(false)) + " converted.");
+            const auto text = found.text();
+            safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(title).withMessage(text)
+                .withAssociatedComponent(safe.getComponent()).withButton("Copy Report", 2).withButton("Close", 1),
+                [text](int answer) { if (answer == 2) juce::SystemClipboard::copyTextToClipboard(text); });
+        };
+        auto perform = [safe, exporting, file, report]
+        {
+            if (!safe) return;
+            dawproject::Report found;
+            if (exporting)
+            {
+                if (!safe->showResult(safe->session.exportDawProject(file, found))) return;
+                report("DAWproject export: " + file.getFileName(), found, "Exported " + file.getFileName() + ".");
+                return;
+            }
+            if (!safe->showResult(safe->session.importDawProject(file, found))) return;
+            safe->documentOpened();
+            report("DAWproject import: " + file.getFileName(), found, "Imported " + file.getFileName() + " as a new project. Save asks where to keep it.");
+        };
+        if (!exporting) safe->confirmDiscard(perform);
+        else if (file != original && file.existsAsFile())
+            safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Replace the DAWproject file?")
+                .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
+                .withButton("Replace", 1).withButton("Cancel", 0),
+                [perform](int result) { if (result == 1) perform(); });
+        else perform();
+    });
+}
 void MainComponent::midiDocument(bool exporting)
 {
     roll.cancelGesture();

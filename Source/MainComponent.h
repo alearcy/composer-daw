@@ -233,6 +233,7 @@ friend struct TemplateUIChecks;
     void clearRecentSessions();
     juce::PopupMenu recentMenu();
     void midiDocument(bool exporting);
+    void dawProjectDocument(bool exporting); // D85
     void showAudioSettings();
     // D96: the one Settings window, on a category; the legacy settings commands open their page.
     enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup, settingsGeneral, settingsRender, settingsAssistant };

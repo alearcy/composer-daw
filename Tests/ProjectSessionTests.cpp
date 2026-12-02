@@ -71,6 +71,7 @@ void require(bool condition, const char* message)
 #include "TempoTrackChecks.h"
 #include "TimecodeChecks.h"
 #include "MarkerChecks.h"
+#include "DawProjectChecks.h"
 #include "ChordChecks.h"
 #include "TranspositionChecks.h"
 #include "LocatorChecks.h"
@@ -126,6 +127,13 @@ int main(int argc, char** argv)
             composer::checkTemplateTools(directory);
             directory.deleteRecursively();
             std::cout << "PASS: D110 project templates and tools\n";
+            return 0;
+        }
+        if (argc > 2 && juce::String(argv[1]) == "--dawproject")
+        {
+            composer::DawProjectChecks::run(directory, juce::File(argv[2]));
+            directory.deleteRecursively();
+            std::cout << "PASS: D85 DAWproject import and export\n";
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--file-imports")

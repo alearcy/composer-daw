@@ -211,7 +211,9 @@ enum ID
     // D109: the second channel strip cycles the output and the sends.
     nextStripDestination,
     // D110: project templates (New… itself is newDocument) and recalling a track preset from the track menu.
-    newFromDefaultTemplate, saveAsTemplate, editTemplate, setDefaultTemplate, clearDefaultTemplate, newFromTrackPreset
+    newFromDefaultTemplate, saveAsTemplate, editTemplate, setDefaultTemplate, clearDefaultTemplate, newFromTrackPreset,
+    // D85: DAWproject interchange.
+    importDawProject, exportDawProject
 };
 }
 

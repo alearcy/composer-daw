@@ -1,5 +1,6 @@
 #pragma once
 #include "ProjectSessionTypes.h"
+#include "DawProject.h"
 
 namespace composer
 {
@@ -1482,6 +1483,10 @@ public:
     juce::String partName(const juce::ValueTree&) const;
     juce::Result importMidi(const juce::File&);
     juce::Result exportMidi(const juce::File&);
+    // D85: DAWproject interchange. Export writes the open document without changing it; import opens the file as
+    // a new untitled document (a failure keeps the open one). The report lists what was flattened or not carried.
+    juce::Result exportDawProject(const juce::File&, dawproject::Report&);
+    juce::Result importDawProject(const juce::File&, dawproject::Report&);
     std::vector<NoteEdit> notes() const;
     std::vector<NoteEdit> notes(const juce::ValueTree& part) const;
     // D28 controller lanes. Points live in the part's MidiList; lane membership, height and collapse
