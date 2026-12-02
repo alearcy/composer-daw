@@ -131,6 +131,9 @@ struct TemplateUIChecks
                 && main.chooserView->primaryButton().getButtonText().contains("Edit"), "D110 UI: Edit Template shows the panel with Edit as primary");
         main.chooserView->activateNew();
         pump(main);
+        // The title is refreshed by the 30 Hz status poll (every 6 ticks), so wait for it instead of one fixed pause.
+        for (int i = 0; i < 100 && !main.subtitle.getText().startsWith("Template: Sketch 2"); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
         require(session.isTemplateDocument() && session.file() == second && main.subtitle.getText().startsWith("Template: Sketch 2"),
                 "D110 UI: the template opens for editing and the title says so");
         const auto recents = session.recentDocuments();
