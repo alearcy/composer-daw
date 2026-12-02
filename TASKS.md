@@ -38,8 +38,7 @@ Done.
 - D84 — Virtual rack shared across projects
 
 **10 Interop, notation, infrastructure** — each needs its probe first
-- E05 — Probe: DAWproject coverage
-- D85 — DAWproject import/export
+- [D85 — DAWproject import/export](Specs/D85-DAWproject-Import-Export.md) — includes the E05 coverage probe
 - E06 — Probe: notation scope
 - D86 — Score / notation view
 - E03 — Probe: out-of-process plugin hosting
