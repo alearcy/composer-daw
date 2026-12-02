@@ -1,6 +1,6 @@
 # UI12 — Raised segmented control
 
-Status: implemented in the kit; manual checks open. History: [Evidence/UI12-Raised-Segmented-Control.md](../Evidence/UI12-Raised-Segmented-Control.md).
+Status: implemented in the kit; manual checks confirmed by the composer (2026-12-02); CI on the pull request open. History: [Evidence/UI12-Raised-Segmented-Control.md](../Evidence/UI12-Raised-Segmented-Control.md).
 
 Mockup: [Clef UI12](https://claude.ai/artifact/576ZYUB13jx4ckNey7gM1L), approved.
 

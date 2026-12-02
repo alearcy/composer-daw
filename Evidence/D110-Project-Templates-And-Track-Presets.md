@@ -36,3 +36,4 @@ Not done: GUI acceptance by hand, comparison with the approved boards, CI on the
 Claude Design canvas https://claude.ai/artifact/AEz5toWviPFUykjMZVBp8M, six boards (chooser Templates, Cmd-N
 panel, Save as Template dialog, File menu, "+" preset submenu, template editing). Track count left out of the
 details (the D97 reader cannot count tracks). User: "Approvo ma non implementare ancora".
+- 2026-12-02: the composer tested it in the running app and confirmed it; CI on the pull request still open.

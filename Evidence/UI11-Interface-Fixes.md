@@ -35,3 +35,4 @@
   any pump, as the real flow does.
 - Not done: manual checks in the running app (counters in playback, sticky part names, truncated-label tooltip,
   the format display's click and a device change, each dialog by hand); CI on a pull request.
+- 2026-12-02: the composer tested UI11 in the running app and confirmed it (manual checks closed). CI on a pull request still open.
