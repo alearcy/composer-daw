@@ -1,7 +1,7 @@
 # D110 — Project templates and track preset recall
 
 Status: spec and mockup approved 2026-12-02 ([Clef D110 canvas](https://claude.ai/artifact/AEz5toWviPFUykjMZVBp8M),
-boards 1–6). Implemented 2026-12-02; automatic checks pass, GUI acceptance confirmed by the composer (2026-12-02), CI on the pull request open. Extends [D94](D94-Browser.md) (track presets, library rules, Tracks segment),
+boards 1–6). Implemented 2026-12-02; automatic checks pass, GUI acceptance confirmed by the composer (2026-12-02); done, merged in #21 with CI green on main. Extends [D94](D94-Browser.md) (track presets, library rules, Tracks segment),
 [D98](D98-Startup-Chooser.md) (startup chooser), [D100](D100-MIDI-And-Audio-Tracks.md)/[D101](D101-Track-Search-Band.md)
 (track creation menu and the band's "+") and [D89](D89-AI-Assistant-MCP.md) (tool layer, MCP, confirmations).
 
