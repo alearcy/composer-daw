@@ -23,6 +23,12 @@ snapshot: snapshots/startup-chooser.png
   close glyph; missing files `disabled` "(Not found)"); right of it the selected session's details
   and plugins; bottom right `field` buttons Audio/MIDI settings…, Open…, New session with live
   bindings.
+- **Templates** (D110, approved 2026-12-02, [canvas](https://claude.ai/artifact/AEz5toWviPFUykjMZVBp8M)): the list caption
+  becomes a [segmented control](../components/segmented-control.md) **Recent | Templates**. Templates lists Empty, then
+  each category as a 12 bold `secondary` heading with its templates (name 14, "Structure only" or "Includes parts"
+  12 `secondary`, "Default" right); the details show name, category, parts and the active plugins. The same panel is
+  the Cmd-N panel (Cancel Esc, New session) and the Edit Template panel (Cancel Esc, **Edit ↩**). Context menus manage
+  the library. Snapshot of the real component: `snapshots/startup-templates.png`.
 - **Session recovery** (D108, [approved proposal](../../../Specs/D108-Session-Recovery.md#ui-proposal)):
   the same panel and list show recovery copies before the configured startup mode. Rows carry the session name,
   original path when available and local checkpoint time. The details show interrupted recording, unavailable

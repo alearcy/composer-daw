@@ -82,12 +82,13 @@ void MainComponent::showTrackRouting(bool input, juce::Component* clicked)
 // D100: the empty-space menu of the sequencer track column and the mixer bank, at the pointer.
 void MainComponent::showTrackCreationMenu(juce::Point<int> screen)
 {
+    const auto presets = trackPresetMenu();
     auto menu = trackCreationMenu::build([this](int id) { return commands.shortcut(id); }, true,
-                                         [this](int id) { return commands.enabled(id); });
+                                         [this](int id) { return commands.enabled(id); }, &presets);
     menu.setLookAndFeel(&look);
     juce::Component::SafePointer<MainComponent> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screen.x, screen.y, 1, 1 }),
-        [safe](int id) { if (safe && id != 0) safe->commands.invoke(id); });
+        [safe](int id) { if (safe && id > 0) safe->commands.invoke(id); });
 }
 void MainComponent::showBusOutputMenu(juce::Component* clicked, const juce::ValueTree& channel)
 {

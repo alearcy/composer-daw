@@ -1,6 +1,7 @@
 #pragma once
 #include "MainComponent.h"
 #include "AudioSettingsPanel.h"
+#include "TemplateUIChecks.h"
 
 namespace composer
 {
@@ -970,8 +971,8 @@ struct ChromeChecks
         const auto tracks = items(main.menuModel->getMenuForIndex(2, "Tracks"));
         const std::vector<int> trackIDs { command::addTrack, command::addAudioTrack, command::addFxTrack, command::addBusTrack,
                                           command::addMultipleTracks, command::routeSelectionToNewBus,
-                                          command::sendSelectionToNewFx, command::saveTrackPreset };
-        require(tracks.size() == trackIDs.size(), "D93, D94, D100: Tracks menu holds the seven creation commands and Save track as preset");
+                                          command::sendSelectionToNewFx, command::newFromTrackPreset, command::saveTrackPreset };
+        require(tracks.size() == trackIDs.size(), "D93, D94, D100: Tracks menu holds the seven creation commands, New from Track Preset (D110) and Save track as preset");
         require(tracks[0].second.text == "New MIDI Track" && tracks[1].second.text == "New Audio Track",
                 "D100: New MIDI Track and New Audio Track replace New Audio/MIDI Track");
         for (size_t i = 0; i < trackIDs.size(); ++i)
@@ -993,9 +994,11 @@ struct ChromeChecks
                 else if (it.getItem().itemID < 0)
                     require(it.getItem().action != nullptr, "D98: an Open Recent file row opens its file");
         }
-        const std::vector<int> fileIDs { command::newDocument, command::openDocument,
+        const std::vector<int> fileIDs { command::newDocument,
+                                         0, // D110: the New from Template submenu
+                                         command::newFromDefaultTemplate, command::openDocument,
                                          0, // D98: the Open Recent submenu
-                                         command::save, command::saveAs, command::closeDocument, // D99
+                                         command::save, command::saveAs, command::saveAsTemplate, command::editTemplate, command::closeDocument, // D99, D110
                                          command::importAudio, command::relinkMissingAudio, // D05
                                          command::renderDialog, command::renderAgain, command::cancelRender, // D80
                                          command::importMidi, command::exportMidi,
@@ -1026,7 +1029,9 @@ struct ChromeChecks
             if (fileIDs[i] == 0)
             {
                 // D98's Open Recent after Open composition; D75's Project Stretch Mode closes the menu.
-                const auto submenuName = i + 1 == file.size() ? juce::String("Project Stretch Mode") : juce::String("Open Recent");
+                // D110: New from Template follows New….
+                const auto submenuName = i + 1 == file.size() ? juce::String("Project Stretch Mode")
+                                       : i == 1 ? juce::String("New from Template") : juce::String("Open Recent");
                 require(file[i].second.text == submenuName && file[i].second.subMenu != nullptr,
                         "D98: File holds the Open Recent submenu after Open composition (D75: and Project Stretch Mode last)");
                 continue;
@@ -1527,6 +1532,7 @@ struct ChromeChecks
     static void run(const juce::File& directory, const juce::File& renders = {})
     {
         checkStartup(directory);
+        TemplateUIChecks::check(directory); // D110
         checkLoop(directory);
         checkMetronome(directory);
         checkPartBatches(directory);

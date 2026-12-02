@@ -46,6 +46,8 @@ public:
     // The app shows its render card around these; without them the session renders directly.
     std::function<juce::Result(const renderExport::Settings&, const std::vector<ProjectSession::RenderFile>&)> renderRunner;
     std::function<juce::Result(const ProjectSession::BounceSettings&, const ProjectSession::BounceSource&)> bounceRunner;
+    // D110: the app starts the new document behind its loading screen (an invalid file is Empty); without it the session opens it.
+    std::function<juce::Result(const juce::File& templatePackage)> newDocumentRunner;
     // Commands the AI may never run (recording, devices, plugin scan, its own switches and keys).
     static bool commandHidden(int id);
     static bool commandWritesFiles(int id);

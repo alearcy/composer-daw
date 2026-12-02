@@ -45,6 +45,7 @@ public:
 
 private:
     friend struct AudioEditingUIChecks;
+friend struct TemplateUIChecks;
     friend struct AudioFadeUIChecks;
     friend struct AudioTakesUIChecks;
     friend struct UIPerformanceChecks;
@@ -203,9 +204,25 @@ private:
     void addAudioFolder();
     void addQuarantineItems(juce::PopupMenu&, const juce::String& pluginIdentifier, int firstItemID);
     void newDocument();
+    // D110: project templates. The New… panel and the Edit Template… panel are the startup chooser on Templates.
+    void showTemplateChooser(StartupChooser::Purpose);
+    std::vector<TemplateRow> templateRows() const;
+    void refreshTemplateChooser();
+    void createFromTemplate(const juce::File& package); // an invalid file is Empty; the discard question is already answered
+    void newFromDefaultTemplate();
+    void editTemplate();
+    void editTemplateFile(const juce::File& package);
+    void saveAsTemplate();
+    void writeTemplate(const juce::String& category, const juce::String& name, bool includeParts);
+    void handleTemplateAction(TemplateAction, const TemplateRow&);
+    void setDefaultTemplate(const juce::File& package);
+    juce::PopupMenu newFromTemplateMenu();
+    // D110: the track presets by category, as items that create the track below the selection (D94).
+    juce::PopupMenu trackPresetMenu();
     // D98: the chooser, opening a document through the D97 loading screen, and the recent list's menu.
     void showStartupChooser(const juce::File& crashed);
-    void openWithLoadingScreen(const juce::File&, bool fromChooser, const juce::File& recoveredFrom = {});
+    // templateOrigin: `file` is the work copy of that template, opened untitled (D110).
+    void openWithLoadingScreen(const juce::File&, bool fromChooser, const juce::File& recoveredFrom = {}, const juce::File& templateOrigin = {});
     bool showRecoveryChooser(const juce::File& crashed);
     void continueStartup(const juce::File& crashed);
     void openRecoveryCopy();
@@ -439,6 +456,7 @@ private:
     style::TextToggle browserButton { "BROWSER", palette::text, style::metrics::body };
     PresetSaver trackSaver;
     style::ScopedDialog instrumentQuestion;
+    style::ScopedDialog templateDialog; // D110: Save as Template, rename, new category and their questions
     void updateMonitorFx();
     bool inspectorVisible = true;
     juce::Label subtitle, selectedCount, inspectorTitle, status, help, snapLabel, lengthLabel;

@@ -69,6 +69,12 @@ void MainComponent::initialiseAssistant(const juce::File& settingsDirectory)
         renderStatus.reset();
         return result;
     };
+    toolLayer.newDocumentRunner = [this](const juce::File& package)
+    {
+        // The tool asked the composer first, so the discard question is already answered.
+        createFromTemplate(package);
+        return juce::Result::ok();
+    };
     toolLayer.bounceRunner = [this](const ProjectSession::BounceSettings& settings, const ProjectSession::BounceSource& source)
     {
         const auto plan = session.bouncePlan(settings, source);

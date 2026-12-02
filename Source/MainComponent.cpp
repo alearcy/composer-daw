@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "TrackDisable.h"
 #include "ProjectPackage.h"
+#include "ProjectTemplates.h"
 #include "AudioImportViews.h"
 #include "GridControls.h"
 #include "AudioInputPermission.h"
@@ -373,6 +374,7 @@ MainComponent::MainComponent(const juce::File& settingsDirectory)
     // D44: both rulers open the same registry menu of timeline rows.
     arrangement.rulerRowsMenu = [this] { return rulerRowsMenu(); };
     arrangement.onCommand = [this](int id) { commands.invoke(id); };
+    arrangement.trackPresetMenu = [this] { return trackPresetMenu(); }; // D110
     arrangement.onEmptySpaceMenu = [this](juce::Point<int> screen) { showTrackCreationMenu(screen); };
     arrangement.onTrackPresetDropped = [this](const juce::ValueTree& preset, int index, const juce::String& folder) { insertTrackPreset(preset, index, folder); };
     arrangement.onInstrumentDropped = [this](const juce::ValueTree& track, const juce::PluginDescription& plugin) { dropInstrument(track, plugin); };
@@ -761,10 +763,15 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
     };
     if (index == 0)
     {
-        add(command::newDocument); add(command::openDocument);
+        add(command::newDocument);
+        // D110: Empty, then one submenu per category; the default carries a check.
+        menu.addSubMenu("New from Template", owner.newFromTemplateMenu());
+        add(command::newFromDefaultTemplate);
+        add(command::openDocument);
         // D98: the recent sessions, newest first; a missing file is listed but cannot be opened.
         menu.addSubMenu("Open Recent", owner.recentMenu());
         add(command::save); add(command::saveAs);
+        add(command::saveAsTemplate); add(command::editTemplate);
         add(command::closeDocument, true);
         add(command::importAudio, true); add(command::relinkMissingAudio); // D05
         add(command::renderDialog, true); add(command::renderAgain); add(command::cancelRender); // D80
@@ -796,7 +803,8 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::addTrack); add(command::addAudioTrack); add(command::addFxTrack); add(command::addBusTrack);
         add(command::addMultipleTracks, true);
         add(command::routeSelectionToNewBus, true); add(command::sendSelectionToNewFx);
-        add(command::saveTrackPreset, true);
+        add(command::newFromTrackPreset, true);
+        add(command::saveTrackPreset);
     }
     else if (index == 3)
     {
@@ -2011,7 +2019,8 @@ void MainComponent::timerCallback()
         if (status.isNotEmpty()) showStatus(status, status.startsWith("Failed"));
     }
     // Poll document dirtiness without cancelling in-progress piano-roll or arrangement gestures.
-    const auto name = session.file() == juce::File() ? "Senza titolo" : session.file().getFileName();
+    const auto name = session.file() == juce::File() ? juce::String("Senza titolo")
+        : session.isTemplateDocument() ? "Template: " + projectTemplate::identify(session.file()).second : session.file().getFileName();
     subtitle.setText(name + (session.isModified() ? " *" : ""), juce::dontSendNotification);
     if (onTitleChanged) onTitleChanged(name + (session.isModified() ? " *" : "") + " - Clef");
     updateTransport();

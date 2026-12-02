@@ -194,18 +194,27 @@ void Arrangement::setTrackSearchText(const juce::String& text)
 void Arrangement::showAddTrackMenu()
 {
     // D101: the Tracks menu's creation commands, in its order, with their live bindings.
-    auto menu = trackCreationMenu::build(commandShortcut, false);
+    const auto presets = trackPresetMenu ? trackPresetMenu() : juce::PopupMenu();
+    auto menu = trackCreationMenu::build(commandShortcut, false, {}, trackPresetMenu ? &presets : nullptr);
     auto& anchor = timeline->addButton;
     menu.showMenuAsync(menuAnchor::options(menuAnchor::onScreen(anchor) ? &anchor : nullptr),
         [safe = juce::Component::SafePointer<Arrangement>(this)](int id)
         {
-            if (safe == nullptr || id == 0) return;
+            if (safe == nullptr || id <= 0) return; // a preset item runs its own action
             // A new track always shows: an active search would hide it. The timeline takes focus so the
             // creation command (unavailable while a text field has focus) runs.
             safe->setTrackSearchText({});
             safe->focusTimeline();
             if (safe->onCommand) safe->onCommand(id);
         });
+}
+// D110: the track presets by category under the "+", for the command that recalls one by keystroke.
+void Arrangement::showTrackPresetMenu()
+{
+    if (!trackPresetMenu) return;
+    auto menu = trackPresetMenu();
+    auto& anchor = timeline->addButton;
+    menu.showMenuAsync(menuAnchor::options(menuAnchor::onScreen(anchor) ? &anchor : nullptr));
 }
 void Arrangement::updateCommandHints()
 {
