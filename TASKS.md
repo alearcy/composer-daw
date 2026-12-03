@@ -34,7 +34,6 @@ Done.
 **8 Audio** — needs its own `UI/` pass before implementation
 
 **9 Render and resources**
-- [D111 — Project tabs](Specs/D111-Project-Tabs.md) — several projects in one window; prerequisite of E04 and D84
 - E04 — Probe: shared plugin instances across documents
 - D84 — Virtual rack shared across projects
 

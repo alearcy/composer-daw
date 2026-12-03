@@ -1,8 +1,7 @@
 # D111 — Project tabs
 
 Status: spec and [mockup](https://claude.ai/artifact/42h2x9p3n97szLSPj5vjLZ) (boards "Window · project tabs above
-the transport" and "Tab states and flows") approved 2026-12-03. Implemented; GUI, listening and CI
-acceptance open. History and results: [Evidence](../Evidence/D111-Project-Tabs.md).
+the transport" and "Tab states and flows") approved 2026-12-03. Done and accepted. History and results: [Evidence](../Evidence/D111-Project-Tabs.md).
 Builds on [D97](D97-Startup-Session.md) and [D98](D98-Startup-Chooser.md) (startup), [D108](D108-Session-Recovery.md)
 (recovery per document), [D110](D110-Project-Templates-And-Track-Presets.md) (untitled documents),
 [D85](D85-DAWproject-Import-Export.md) (import) and [D17](D17-Commands-And-Keybindings.md) (commands).
@@ -21,18 +20,19 @@ with a tab bar above the transport bar. Opening, creating or importing a project
 - The window title is the front project's name. The row is always shown, even with one tab.
 - When the tabs do not fit, they shrink to 120 pixels, then a ▾ at the right of the row lists every tab.
 - `+` at the end of the row (New project tab) opens a tab with the startup chooser on Recent. ⌘N keeps opening the
-  D110 template panel. A tab showing a chooser closes with its ✕ or ⌘W.
+  D110 template panel. A tab showing a chooser closes with its ✕ or ⌘W; Escape also closes a tab opened for New….
 
 ### What opens a tab
 - Open…, Open Recent, the startup chooser, New session, a template and Import DAWproject open the project in a new
   tab and bring it to the front. Import no longer asks to discard the open project's changes (D85 changes).
 - A file that is already open brings its tab to the front instead of opening a second copy.
-- A front tab holding an empty, untouched untitled session is replaced instead of kept.
-- A recovery copy (D108) opens in its own tab.
+- A front tab holding an empty, untouched untitled session is replaced instead of kept; a template never is.
+- The assistant's "new project" opens a new tab and does not warn about replacing.
+- A recovery copy (D108) opens in its own tab; the remaining ones are then offered in a new tab.
 
 ### One project plays at a time
 - Transport, audio device, MIDI and audio inputs, the metronome, monitoring, TAP and external controllers act on
-  the front project only.
+  the front project only. One MCP server serves the front tab; Monitor FX belongs to the application.
 - Switching away from a tab stops its transport (as Stop does) and releases its playback graph; its playhead,
   selection, view, lower panel, editors and undo history are kept and return with the tab.
 - Background projects keep their plugins loaded (instant switch; memory grows with each project). They use no
@@ -42,11 +42,13 @@ with a tab bar above the transport bar. Opening, creating or importing a project
   it.
 
 ### Copy and paste across projects
-- The clipboards become application-wide: parts (MIDI and audio, with their ARA state), notes, automation points,
-  chord events, transposition events and articulation directions copied in one project paste into another with the
-  existing paste rules.
+- The clipboards become application-wide: parts (MIDI and audio, with their ARA state), controller points, automation
+  points, chord events, transposition events and articulation directions copied in one project paste into another with the
+  existing paste rules. Automation pasted into another project finds its tracks by name. There is no note copy and
+  paste.
 - Pasting an audio part copies its media into the target project's `Audio/` (or the untitled document's media
-  folder) and rewrites its reference, as audio import does; the source project is unchanged.
+  folder) and rewrites its reference, as audio import does; the source project is unchanged. The copy runs on the message
+  thread.
 - Times paste in beats, so a pasted part follows the target project's tempo map.
 - A pasted part keeps its track's target; plugins are never copied by part paste.
 
@@ -93,8 +95,8 @@ All in the shared registry, Actions list and Commands search, with assignable ke
 ## Acceptance
 
 1. Automated (`Tests/`): two `ProjectSession`s on one engine open, edit, save and undo independently; switching
-   frees and restores the playback context; a file already open is not opened twice; paste of MIDI and audio parts,
-   notes and automation across sessions (audio media copied, source unchanged); remembered tab list and reopen
+   frees and restores the playback context; a file already open is not opened twice; paste of MIDI and audio parts
+   and automation across sessions (audio media copied, source unchanged); remembered tab list and reopen
    order; crash guard over a multi-project reopen.
 2. GUI: open two projects and import a DAWproject with unsaved changes in the front tab — three tabs, nothing lost;
    switch during playback (the left tab stops, state kept); recording blocks switching; ⌘W, Quit with two unsaved

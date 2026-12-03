@@ -38,3 +38,10 @@ test now opens a project from the launch chooser after playback has settled.
 Second round: "+ should open on the recent sessions, not the templates" and "the creation tab cannot be closed
 from its ✕, only from 'Cancel Esc'; just 'Cancel'". Done: `+` is the New project tab command (startup chooser on
 Recent), chooser tabs close from ✕ and ⌘W, and the panel button reads Cancel.
+
+## 2026-12-03 — acceptance
+
+Merged into `main` as `d38bcca` without a pull request, at the composer's request. CI on that commit (run
+47123686823) passed on the third attempt; the first two never got a macOS runner. The composer then answered yes to
+closing D111 after being asked whether the GUI and listening checks had been done in the app. The differences listed
+above are now written into the spec.
