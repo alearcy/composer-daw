@@ -104,8 +104,8 @@ Name.composer/            package (LSTypeIsPackage; exported UTI conforming to c
 - **Split** uses the D92 scissors and the existing split command. Both halves keep their file positions, so
   the result plays sample-identically to the unsplit part.
 - **Copy, paste, duplicate, delete and rename** reuse the existing part commands, and their behaviour does
-  not change. An audio part pastes only into the project it was copied from: elsewhere its `Audio/` reference
-  would name another file (the refusal says to import the file there instead).
+  not change. An audio part pasted into another project takes a copy of its media into that project's `Audio/`
+  ([D111](D111-Project-Tabs.md)).
 - **Time lock.** An audio part keeps its start time in seconds through tempo-track and meter edits. Tracktion's
   tempo edits remap every clip onto its beats (`EditTimecodeRemapperSnapshot`, `TempoSetting::setBpm`); the
   session restores audio parts' positions and offsets inside the same undo step (`AudioTimeLock`) in every
@@ -212,7 +212,6 @@ two channels, cleaning up unused media, and exporting the project as a single-fi
 - The drag badge ("N files · bar B") shows with several files only.
 - The Browser's folders start folded; a search opens the folders holding a match.
 - In the File menu, Import Audio… and Relink Missing Audio… follow Close (the board's File menu had no Close).
-- The paste refusal across projects is a rule found during implementation (see above).
 
 ## Refinement: smooth waveform (2026-11-14)
 

@@ -12,6 +12,9 @@ public:
     McpServer(ToolLayer&, juce::File supportDirectory);
     ~McpServer();
     static juce::File endpointFile(const juce::File& supportDirectory) { return supportDirectory.getChildFile("mcp.json"); }
+    // D111: one server for the application; it serves the front project's tools.
+    void use(ToolLayer& layer) { tools = &layer; }
+    bool serves(const ToolLayer& layer) const { return tools == &layer; }
     juce::Result start(); // a new port and token each time
     void stop();
     bool running() const { return listener != nullptr; }
@@ -23,7 +26,7 @@ public:
 private:
     struct Connection;
     struct Listener;
-    ToolLayer& tools;
+    ToolLayer* tools;
     juce::File directory;
     juce::String token;
     std::unique_ptr<Listener> listener;

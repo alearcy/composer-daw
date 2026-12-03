@@ -132,7 +132,7 @@ struct McpServer::Connection final : juce::Thread
         juce::MessageManager::callAsync([pending, tool, arguments, guard = std::weak_ptr<int>(alive), owner = &server, client = clientName()]
         {
             if (guard.expired()) return;
-            owner->tools.call(tool, arguments, juce::String::fromUTF8("MCP \xc2\xb7 ") + client, [pending, tool, guard, owner, client](ToolLayer::Outcome outcome)
+            owner->tools->call(tool, arguments, juce::String::fromUTF8("MCP \xc2\xb7 ") + client, [pending, tool, guard, owner, client](ToolLayer::Outcome outcome)
             {
                 if (!guard.expired() && owner->onCall) owner->onCall(client, tool, outcome);
                 {
@@ -191,7 +191,7 @@ struct McpServer::Listener final : juce::Thread
     std::vector<std::unique_ptr<Connection>> connections;
 };
 
-McpServer::McpServer(ToolLayer& layer, juce::File supportDirectory) : tools(layer), directory(std::move(supportDirectory)) {}
+McpServer::McpServer(ToolLayer& layer, juce::File supportDirectory) : tools(&layer), directory(std::move(supportDirectory)) {}
 McpServer::~McpServer() { stop(); }
 juce::Result McpServer::start()
 {

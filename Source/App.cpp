@@ -1,4 +1,4 @@
-#include "MainComponent.h"
+#include "ProjectTabs.h"
 #include "ProjectPackage.h"
 #include <algorithm>
 
@@ -63,7 +63,7 @@ private:
             options.filenameSuffix = "settings";
             options.folderName = "ComposerDAW";
             options.osxLibrarySubFolder = "Application Support";
-            auto* content = new MainComponent(options.getDefaultFile().getParentDirectory());
+            auto* content = new ProjectTabs(options.getDefaultFile().getParentDirectory());
             editor = content;
             setContentOwned(content, true);
             content->onTitleChanged = [this](const auto& title) { setName(title); };
@@ -71,16 +71,16 @@ private:
             // The project opens at the usable size of the screen without entering a fullscreen
             // space: the native title bar stays and the composer can resize freely afterwards.
             const auto area = launchArea();
-            setResizeLimits(1040, 740, std::max(4096, area.getWidth()), std::max(2160, area.getHeight()));
+            setResizeLimits(1040, 740 + style::ProjectTabRow::height, std::max(4096, area.getWidth()), std::max(2160, area.getHeight()));
             setBounds(area);
             setVisible(true);
-            content->refresh();
-            content->focusEditor();
+            content->front().refresh();
+            content->front().focusEditor();
             content->startup(); // D97
         }
         void closeButtonPressed() override { requestClose(); }
-        void requestClose() { editor->requestClose([] { juce::JUCEApplication::quit(); }); }
-        MainComponent* editor = nullptr;
+        void requestClose() { editor->requestQuit([] { juce::JUCEApplication::quit(); }); }
+        ProjectTabs* editor = nullptr;
     };
     std::unique_ptr<Window> window;
 };

@@ -26,7 +26,7 @@ if(NOT TARGET melatonin_blur)
     add_subdirectory("${COMPOSER_STYLE_MELATONIN_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/melatonin_blur" EXCLUDE_FROM_ALL)
 endif()
 
-add_library(ComposerStyle STATIC Source/ComposerStyle.cpp Source/ComposerStyleRoll.cpp Source/ComposerStyleDialog.cpp)
+add_library(ComposerStyle STATIC Source/ComposerStyle.cpp Source/ComposerStyleRoll.cpp Source/ComposerStyleDialog.cpp Source/ComposerStyleTabs.cpp)
 add_library(Composer::Style ALIAS ComposerStyle)
 target_compile_features(ComposerStyle PUBLIC cxx_std_20)
 target_include_directories(ComposerStyle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")

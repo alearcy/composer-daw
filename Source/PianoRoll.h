@@ -349,8 +349,6 @@ private:
     void focusRegionLane(int index);
     static int regionHeight(const ProjectSession::AutomationLane&);
     // Controller points travel like notes do, relative to their first point.
-    struct ControllerClip { int type = 1; std::vector<controller::Point> points; };
-    std::optional<ControllerClip> controllerClip;
 
     std::vector<chord::Event> chordDrop; // project beats; empty outside a chord drag
     ProjectSession& session;

@@ -291,6 +291,7 @@ transpose::PitchCurve ProjectSession::pitchCurveOf(const te::WaveAudioClip& wave
 
 void ProjectSession::refreshTransposition()
 {
+    if (!isFront()) return; // D111
     auto& registry = transpose::Registry::instance();
     if (!edit) { registry.clear(); return; }
     const auto events = transpositions();

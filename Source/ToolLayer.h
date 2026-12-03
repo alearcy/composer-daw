@@ -48,6 +48,7 @@ public:
     std::function<juce::Result(const ProjectSession::BounceSettings&, const ProjectSession::BounceSource&)> bounceRunner;
     // D110: the app starts the new document behind its loading screen (an invalid file is Empty); without it the session opens it.
     std::function<juce::Result(const juce::File& templatePackage)> newDocumentRunner;
+    bool newDocumentKeepsProject = false; // D111: the app opens it in a new tab
     // Commands the AI may never run (recording, devices, plugin scan, its own switches and keys).
     static bool commandHidden(int id);
     static bool commandWritesFiles(int id);

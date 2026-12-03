@@ -59,7 +59,7 @@ void MainComponent::showTemplateChooser(StartupChooser::Purpose purpose)
     const auto later = [safe](std::function<void(MainComponent&)> run)
     { juce::MessageManager::callAsync([safe, run] { if (safe) run(*safe); }); };
     StartupChooser::Actions actions;
-    actions.cancel = [later] { later([](MainComponent& main) { main.chooserView.reset(); main.menuModel->menuItemsChanged(); main.focusEditor(); }); };
+    actions.cancel = [later] { later([](MainComponent& main) { main.dismissChooserPanel(); }); };
     actions.templateAction = [later](TemplateAction action, const TemplateRow& row)
     { later([action, row](MainComponent& main) { main.handleTemplateAction(action, row); }); };
     chooserView = std::make_unique<StartupChooser>(std::vector<ProjectSession::RecentDocument> {}, juce::File(), std::move(actions));
@@ -75,12 +75,20 @@ void MainComponent::showTemplateChooser(StartupChooser::Purpose purpose)
     menuModel->menuItemsChanged();
 }
 
+void MainComponent::dismissChooserPanel()
+{
+    chooserView.reset();
+    // D111: dismissing the panel of a tab opened for it closes that tab again.
+    if (tabs && madeForNewProject && isBlank() && tabs->tabCount() > 1) { tabs->closeTab(*this); return; }
+    menuModel->menuItemsChanged();
+    focusEditor();
+}
+
 // File › New… (Cmd-N): the discard question as before, then the panel on Templates with the default selected.
 void MainComponent::newDocument()
 {
     if (chooserView && !chooserView->isRecovery()) { chooserView->activateNew(); return; }
-    juce::Component::SafePointer<MainComponent> safe(this);
-    confirmDiscard([safe] { if (safe) safe->showTemplateChooser(StartupChooser::Purpose::newDocument); });
+    inNewTab([](MainComponent& target) { target.showTemplateChooser(StartupChooser::Purpose::newDocument); });
 }
 
 void MainComponent::createFromTemplate(const juce::File& package)
@@ -91,6 +99,7 @@ void MainComponent::createFromTemplate(const juce::File& package)
         const bool launch = chooserView && chooserView->purpose() == StartupChooser::Purpose::launch;
         if (!launch && !showResult(session.newComposition(false))) return;
         chooserView.reset();
+        madeForNewProject = false;
         roll.resetProposedNoteLength();
         clearTrackSearches();
         refresh();
@@ -106,14 +115,12 @@ void MainComponent::createFromTemplate(const juce::File& package)
 
 void MainComponent::newFromDefaultTemplate()
 {
-    juce::Component::SafePointer<MainComponent> safe(this);
-    confirmDiscard([safe]
+    inNewTab([](MainComponent& target)
     {
-        if (!safe) return;
         bool missing = false;
-        const auto standing = safe->session.defaultTemplate(&missing);
-        if (missing) safe->refreshTemplateChooser(); // clears the setting and says so
-        safe->createFromTemplate(standing);
+        const auto standing = target.session.defaultTemplate(&missing);
+        if (missing) target.refreshTemplateChooser(); // clears the setting and says so
+        target.createFromTemplate(standing);
     });
 }
 
@@ -131,8 +138,8 @@ void MainComponent::editTemplate()
 void MainComponent::editTemplateFile(const juce::File& package)
 {
     if (!projectPackage::exists(package)) { showStatus("The template is no longer in the library.", true); refreshTemplateChooser(); return; }
-    juce::Component::SafePointer<MainComponent> safe(this);
-    confirmDiscard([safe, package] { if (safe) safe->openWithLoadingScreen(package, true); });
+    if (tabs && tabs->bringForward(package)) return;
+    inNewTab([package](MainComponent& target) { target.openWithLoadingScreen(package, true); });
 }
 
 void MainComponent::setDefaultTemplate(const juce::File& package)
@@ -155,7 +162,7 @@ juce::PopupMenu MainComponent::newFromTemplateMenu()
         item.itemID = -1; // JUCE: an action item needs no ID; templates are data, not registry commands
         item.isEnabled = available;
         item.isTicked = ticked;
-        item.action = [safe, package] { if (safe) safe->confirmDiscard([safe, package] { if (safe) safe->createFromTemplate(package); }); };
+        item.action = [safe, package] { if (safe) safe->inNewTab([package](MainComponent& target) { target.createFromTemplate(package); }); };
         target.addItem(std::move(item));
     };
     add(menu, "Empty", {}, standing == juce::File());

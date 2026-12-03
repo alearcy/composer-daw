@@ -1,6 +1,7 @@
 #pragma once
 #include "ProjectSessionTypes.h"
 #include "DawProject.h"
+#include "EngineHost.h"
 
 namespace composer
 {
@@ -22,8 +23,16 @@ inline juce::Array<tracktion::AudioTrack*> channelTracks(const tracktion::Edit& 
 class ProjectSession : public ProjectSessionTypes, private juce::Timer, private juce::ChangeListener
 {
 public:
-    explicit ProjectSession(const juce::File& settingsDirectory);
+    explicit ProjectSession(const juce::File& settingsDirectory); // its own engine host
+    explicit ProjectSession(std::shared_ptr<EngineHost>);
     ~ProjectSession();
+    // D111: one project of a host is the front one: it owns playback, devices, monitoring and plugin windows.
+    // activate() puts the previous front behind; deactivate() stops and frees the playback graph.
+    void activate();
+    void deactivate();
+    bool isFront() const;
+    EngineHost& engineHost() const { return *host; }
+    std::function<void()> onMonitorFxChanged;
     juce::Result initialisePlayback();
     std::unique_ptr<juce::AudioDeviceSelectorComponent> createAudioSettings();
     juce::Result selectAllAudioChannels(bool inputs);
@@ -540,6 +549,12 @@ public:
     juce::Result removeRecentDocument(const juce::File&);
     juce::Result clearRecentDocuments();
     juce::File lastDocument() const;
+    // D111: the saved documents of the open tabs, in order, and which one was in front.
+    struct OpenTabs { std::vector<juce::File> files; int front = 0; };
+    OpenTabs openTabs() const;
+    void rememberOpenTabs(const OpenTabs&);
+    bool isUntouchedUntitled() const; // the application's own empty session, not yet changed
+    juce::File recoverySlotDirectory() const { return recoverySlot; }
     StartupMode startupMode() const;
     juce::Result setStartupMode(StartupMode);
     // D97/D98: marks a launch load with the document it loads; a mark left by a crash names it next launch.
@@ -707,7 +722,7 @@ public:
     // Master monitoring fold: post-fader, pre-meter, saved with the document and undoable.
     bool masterMono() const;
     // D60: listening-only chains per output pair; machine state, never in the document.
-    MonitorFx& monitorFx() { return *monitor; }
+    MonitorFx& monitorFx() { return host->monitorFx(); }
     // The output pair the master feeds on the current device, -1 when it has none.
     int masterOutputPair() const;
     juce::Result setMasterMono(bool);
@@ -1232,7 +1247,7 @@ public:
     // D34: move only the end; notes keep their musical positions and may never be cut off.
     juce::Result resizePart(const juce::ValueTree&, double length);
     juce::Result copyPart(const juce::ValueTree&);
-    bool canPastePart() const { return partClipboard.has_value(); }
+    bool canPastePart() const;
     juce::Result pastePart(int track, double start);
     juce::Result duplicatePart(const juce::ValueTree&);
     juce::Result deletePart(const juce::ValueTree&);
@@ -1645,10 +1660,7 @@ private:
     std::unique_ptr<tracktion::Edit::UndoTransactionInhibitor> trackStateGesture;
     bool channelGesture = false;
     std::optional<bool> gestureSolo;
-    std::optional<tracktion::ClipCopy> partClipboard;
-    std::optional<directions::Part> articulationClipboard;
     std::set<juce::String> unavailableArticulationsReported;
-    double clipboardLength = 0;
     struct LiveNote { NoteValue value; int channel; bool held; };
     std::vector<LiveNote> liveNotes;
     double recordingStartBeat = 0;
@@ -2095,10 +2107,14 @@ private:
     void restoreDocumentViewState();
     void setActiveTrack(const juce::ValueTree&);
     static juce::Result validate(const NoteValue&, double clipLength);
-    std::shared_ptr<class PluginQuarantine> quarantine; // D88: before the engine, whose behaviour points at it
-    std::unique_ptr<tracktion::Engine> engine;
+    std::shared_ptr<EngineHost> host; // before `edit`: the engine outlives it
+    std::shared_ptr<class PluginQuarantine> quarantine; // the host's
+    tracktion::Engine* engine = nullptr; // the host's
+    void allocatePlayback(); // the playback graph, for the front project only
+    friend class EngineHost;
+    friend struct ProjectTabChecks; // D111
+    bool emptyDocument = false; // D111: made by newComposition, neither loaded nor from a template
     std::unique_ptr<tracktion::Edit> edit;
-    std::unique_ptr<MonitorFx> monitor;
     tracktion::MidiClip::Ptr clip;
     // D46: stale entries are dropped on read; a selection that lost the active clip reads as {clip}.
     std::vector<juce::ValueTree> partSelection;
@@ -2113,6 +2129,8 @@ private:
     void installMediaResolver(tracktion::Edit&);
     void adoptMediaRoot(const juce::File& previousRoot);
     void forgetUntitledMedia();
+    // D111: copies another project's audio file into this one's Audio/ and gives the stored reference.
+    juce::Result adoptMediaFile(const juce::File&, juce::String& reference);
     // parts() runs on every paint and pointer move: whether a stored reference has a file is checked at most
     // twice a second per reference, and at once after an import, a relink or a change of media root.
     bool mediaMissing(const juce::String& reference, double now = 0) const; // now: a list asks once (ms counter)
@@ -2124,7 +2142,6 @@ private:
         void clear() { entries.clear(); ++epoch; }
     };
     mutable MediaPresence mediaPresence;
-    juce::File audioClipboardFile; // D05: the file the copied audio part plays, so a paste never picks another
     std::unique_ptr<audioMedia::ImportJob> audioImportJob;
     // D73: warp renders and transient detections in flight; polled on the message thread.
     struct AudioQuantiseJobs;
@@ -2277,7 +2294,7 @@ private:
         tracktion::Edit& edit;
         std::vector<std::pair<tracktion::Clip::Ptr, tracktion::ClipPosition>> positions;
     };
-    bool modified = false, playbackInitialised = false;
+    bool modified = false;
     // Plugins whose editor window was created since the last save, open or new document: only their flushed
     // state can differ because of the composer.
     juce::Array<tracktion::EditItemID> pluginsShownSinceSave;

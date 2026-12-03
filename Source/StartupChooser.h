@@ -202,7 +202,7 @@ public:
         if (isRecovery()) return;
         const auto caption = [](const juce::String& name, const juce::String& key) { return key.isEmpty() ? name : name + "  " + key; };
         const bool launch = purpose_ == Purpose::launch;
-        audioButton.setButtonText(launch ? caption(juce::String::fromUTF8("Audio/MIDI settings…"), keys[0]) : juce::String("Cancel  Esc"));
+        audioButton.setButtonText(launch ? caption(juce::String::fromUTF8("Audio/MIDI settings…"), keys[0]) : juce::String("Cancel"));
         openOtherButton.setButtonText(caption(juce::String::fromUTF8("Open…"), keys[1]));
         newButton.setButtonText(purpose_ == Purpose::editTemplate ? juce::String::fromUTF8("Edit ↩") : caption("New session", keys[2]));
         const auto* selected = selectedTemplate();

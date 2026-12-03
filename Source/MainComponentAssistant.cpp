@@ -35,12 +35,15 @@ assistant::ProviderSettings MainComponent::providerSettings() const
 
 void MainComponent::initialiseAssistant(const juce::File& settingsDirectory)
 {
-    mcp = std::make_unique<McpServer>(toolLayer, settingsDirectory);
+    mcp = tabs ? tabs->mcpServer() : nullptr;
+    const bool shared = mcp != nullptr;
+    if (!shared) mcp = std::make_shared<McpServer>(toolLayer, settingsDirectory);
     juce::Component::SafePointer<MainComponent> safe(this);
     toolLayer.onChanged = [safe] { if (safe) safe->refresh(); };
     toolLayer.unavailable = [this]() -> juce::String
     {
         if (chooserView || loadingView) return "Clef has no session open yet.";
+        if (!session.isFront()) return "Clef is showing another project.";
         if (rendering || araRendering || glueRendering) return "Clef is rendering.";
         if (settingsWindow) return "The Settings window is open in Clef.";
         if (session.isRecording()) return "Clef is recording.";
@@ -69,10 +72,16 @@ void MainComponent::initialiseAssistant(const juce::File& settingsDirectory)
         renderStatus.reset();
         return result;
     };
+    toolLayer.newDocumentKeepsProject = tabs != nullptr;
     toolLayer.newDocumentRunner = [this](const juce::File& package)
     {
-        // The tool asked the composer first, so the discard question is already answered.
-        createFromTemplate(package);
+        // The tool asked the composer first, so the discard question is already answered. D111: the new tab
+        // takes the front once this call has returned.
+        if (tabs == nullptr) createFromTemplate(package);
+        else juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this), package]
+        {
+            if (safe) safe->inNewTab([package](MainComponent& target) { target.createFromTemplate(package); });
+        });
         return juce::Result::ok();
     };
     toolLayer.bounceRunner = [this](const ProjectSession::BounceSettings& settings, const ProjectSession::BounceSource& source)
@@ -103,9 +112,7 @@ void MainComponent::initialiseAssistant(const juce::File& settingsDirectory)
 
     chat.onChanged = [this] { refreshAssistant(); };
     chat.onStop = [this] { withdrawQuestions("ASSISTANT"); }; // so the turn can end
-    mcp->onClientsChanged = [this] { refreshAssistant(); };
-    mcp->onCall = [this](const juce::String& client, const juce::String& tool, const ToolLayer::Outcome& outcome)
-    { chat.addExternalCall(client, tool, outcome.data, outcome.ok, outcome.summary, outcome.undoName); };
+    bindMcp();
 
     addChildComponent(assistantPanel);
     assistantPanel.onClose = [this] { commands.invoke(command::toggleAssistant); };
@@ -129,14 +136,21 @@ void MainComponent::initialiseAssistant(const juce::File& settingsDirectory)
     hasApiKey = false;
     if (aiSetting("ai.chat")) readKeyState();
     configureAssistant();
-    if (aiSetting("ai.mcp"))
+    if (aiSetting("ai.mcp") && !mcp->running())
         if (const auto result = mcp->start(); result.failed()) showStatus(result.getErrorMessage(), true);
+}
+void MainComponent::bindMcp()
+{
+    mcp->use(toolLayer);
+    mcp->onClientsChanged = [this] { refreshAssistant(); };
+    mcp->onCall = [this](const juce::String& client, const juce::String& tool, const ToolLayer::Outcome& outcome)
+    { chat.addExternalCall(client, tool, outcome.data, outcome.ok, outcome.summary, outcome.undoName); };
 }
 void MainComponent::shutdownAssistant()
 {
     chat.onChanged = nullptr;
     chat.onStop = nullptr;
-    if (mcp) { mcp->onClientsChanged = nullptr; mcp->onCall = nullptr; }
+    if (mcp && mcp->serves(toolLayer)) { mcp->onClientsChanged = nullptr; mcp->onCall = nullptr; }
     mcp.reset();
     questions.clear();
     assistantQuestion.reset();

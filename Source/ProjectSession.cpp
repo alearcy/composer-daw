@@ -35,156 +35,6 @@
 namespace te = tracktion;
 namespace composer
 {
-namespace
-{
-struct EditorStorage : te::PropertyStorage
-{
-    explicit EditorStorage(juce::File directory) : PropertyStorage("ComposerDAW"), root(std::move(directory))
-    {
-        const auto result = root.createDirectory();
-        if (result.failed())
-            throw std::runtime_error(result.getErrorMessage().toStdString());
-    }
-    juce::File getAppPrefsFolder() override { return root; }
-    juce::File getAppCacheFolder() override { return root; }
-    juce::File root;
-};
-
-// D58: a host header bar above the plugin's untouched editor; the content follows the editor's size.
-class HeaderedEditor final : public juce::Component, private juce::ComponentListener
-{
-public:
-    HeaderedEditor(std::unique_ptr<juce::Component> top, std::unique_ptr<juce::Component> body)
-        : header(std::move(top)), editor(std::move(body))
-    {
-        addAndMakeVisible(*header);
-        addAndMakeVisible(*editor);
-        editor->addComponentListener(this);
-        follow();
-    }
-    ~HeaderedEditor() override { editor->removeComponentListener(this); }
-    void resized() override
-    {
-        header->setBounds(getLocalBounds().removeFromTop(height));
-        editor->setTopLeftPosition(0, height);
-    }
-    static constexpr int height = 28;
-    std::unique_ptr<juce::Component> header, editor;
-private:
-    void follow() { setSize(juce::jmax(editor->getWidth(), 320), editor->getHeight() + height); }
-    void componentMovedOrResized(juce::Component&, bool, bool resizedNow) override { if (resizedNow) follow(); }
-};
-
-class InstrumentWindow : public PluginWindow
-{
-public:
-    InstrumentWindow(te::Plugin& p, std::function<bool(const juce::KeyPress&)> forwardKey,
-                     std::unique_ptr<juce::Component> header)
-        : PluginWindow(p.getName(), style::colours::background, std::move(forwardKey)), plugin(p)
-    {
-        std::unique_ptr<juce::Component> editor = p.createEditor();
-        if (!editor)
-            if (auto* external = dynamic_cast<te::ExternalPlugin*>(&p))
-                if (auto* instance = external->getAudioPluginInstance())
-                    editor = std::make_unique<juce::GenericAudioProcessorEditor>(*instance);
-        if (editor && header) setContentOwned(new HeaderedEditor(std::move(header), std::move(editor)), true);
-        else if (editor) setContentOwned(editor.release(), true);
-        centreWithSize(getWidth(), getHeight());
-        setVisible(true);
-    }
-    ~InstrumentWindow() override { clearContentComponent(); }
-    void closeButtonPressed() override { plugin.windowState->closeWindowExplicitly(); }
-    // The header learns it is frontmost, so "Plugin: Sidechain…" commands act on this window.
-    void activeWindowStatusChanged() override
-    {
-        if (isActiveWindow())
-            if (auto* content = dynamic_cast<HeaderedEditor*>(getContentComponent()))
-                content->header->postCommandMessage(1);
-    }
-
-private:
-    te::Plugin& plugin;
-};
-struct EditorUI : te::UIBehaviour
-{
-    // Shared with the windows it creates, so a plugin window outliving a hook reset never dangles.
-    std::shared_ptr<std::function<bool(const juce::KeyPress&)>> key
-        = std::make_shared<std::function<bool(const juce::KeyPress&)>>();
-    std::function<std::unique_ptr<juce::Component>(const juce::ValueTree&)> header;
-    std::function<void(te::Plugin&)> shown;
-    std::function<std::unique_ptr<juce::Component>(te::Plugin&)> embed; // D87: the ARA editor panel
-    std::unique_ptr<juce::Component> createPluginWindow(te::PluginWindowState& state) override
-    {
-        if (auto* window = dynamic_cast<te::Plugin::WindowState*>(&state))
-        {
-            if (shown) shown(window->plugin);
-            if (embed) if (auto embedded = embed(window->plugin)) return embedded;
-            const auto forward = key;
-            return std::make_unique<InstrumentWindow>(window->plugin,
-                [forward](const juce::KeyPress& press) { return *forward && (*forward)(press); },
-                header ? header(window->plugin.state) : nullptr);
-        }
-        return {};
-    }
-};
-
-struct EditorBehaviour : te::EngineBehaviour
-{
-    bool autoInitialiseDeviceManager() override { return false; }
-    bool addSystemAudioIODeviceTypes() override { return true; }
-    bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
-    bool shouldOpenAudioInputByDefault() override { return false; }
-    // VST/AU scans run in App.cpp's --PluginScan child: a plugin that crashes or tears down off the
-    // message thread (Magic7 VST3) takes down the child, not the composer's session.
-    bool canScanPluginsOutOfProcess() override { return true; }
-    // D88: a quarantined plugin is Tracktion's disabled plugin (no instance, state kept, its graph
-    // node passes its input on); every other load goes through the load guard.
-    PluginQuarantine* quarantine = nullptr;
-    bool isPluginDisabled(const juce::String& id) override { return quarantine != nullptr && quarantine->contains(id); }
-    bool shouldLoadPlugin(te::ExternalPlugin& plugin) override
-    {
-        if (!te::EngineBehaviour::shouldLoadPlugin(plugin)) return false;
-        if (quarantine != nullptr && !quarantine->contains(plugin.getIdentifierString())) quarantine->willLoad(plugin);
-        return true;
-    }
-    void doAdditionalInitialisation(te::ExternalPlugin& plugin) override { if (quarantine != nullptr) quarantine->didCreate(plugin); }
-    // D106: a recorded take's file, in the package's Audio/ folder (the session decides the name).
-    std::function<juce::File(te::Track&, const juce::String&)> recordingFile;
-    juce::File getFileForNewAudioRecording(te::Track& track, const juce::String& extension) override
-    {
-        return recordingFile ? recordingFile(track, extension) : juce::File();
-    }
-    // D58: a muted source keeps feeding its sidechains; every other send stays silent while muted.
-    bool shouldProcessAuxSendWhenTrackIsMuted(te::AuxSendPlugin& send) override { return sidechain::tagged(send.state); }
-    // D28: controller segments ramp (and bend) in every sequence Tracktion builds to play or export a clip.
-    juce::MidiMessageSequence createPlaybackMidiSequence(const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase timeBase, bool mpe) override
-    {
-        return controller::withRamps(list, clip, timeBase, te::MidiList::createDefaultPlaybackMidiSequence(list, clip, timeBase, mpe));
-    }
-    // D25 input trim is a project-local channel stage, not a bundled effect: Tracktion asks the
-    // host behaviour for the plugin type it does not know, and the saved state round-trips.
-    te::Plugin::Ptr createCustomPlugin(te::PluginCreationInfo info) override
-    {
-        const auto type = info.state[te::IDs::type].toString();
-        if (type == inputTrim::xmlTypeName)
-            return new inputTrim::InputTrimPlugin(std::move(info));
-        if (type == stereoWidth::xmlTypeName)
-            return new stereoWidth::StereoWidthPlugin(std::move(info));
-        if (type == partGain::xmlTypeName)
-            return new partGain::PartGainPlugin(std::move(info));
-        if (type == channelMute::xmlTypeName)
-            return new channelMute::ChannelMutePlugin(std::move(info));
-        if (type == masterMono::xmlTypeName)
-            return new masterMono::MasterMonoPlugin(std::move(info));
-        if (rackNode::isModulatorType(type) || type == rackNode::morphType)
-            return rackNode::createModulator(type, std::move(info));
-        if (rackNode::isNativeType(type))
-            return rackNode::create(type, std::move(info));
-        return {};
-    }
-};
-}
-
 juce::String midiRoute(te::AudioTrack& track)
 {
     if (auto* device = dynamic_cast<te::MidiOutputDevice*>(track.getOutput().getOutputDevice(false)))
@@ -226,59 +76,124 @@ te::AuxReturnPlugin* findAuxReturn(te::AudioTrack& track)
 int auxBusOf(te::AuxReturnPlugin& ret) { return ret.busNumber.get(); }
 
 ProjectSession::ProjectSession(const juce::File& settingsDirectory)
-    : engine(std::make_unique<te::Engine>(std::make_unique<EditorStorage>(settingsDirectory), std::make_unique<EditorUI>(),
-                                         std::make_unique<EditorBehaviour>()))
+    : ProjectSession(std::make_shared<EngineHost>(settingsDirectory)) {}
+
+ProjectSession::ProjectSession(std::shared_ptr<EngineHost> shared)
+    : host(std::move(shared)), quarantine(host->quarantine), engine(host->engine.get())
 {
-    // D88: in place before any Edit exists. A marker left by the last launch has just quarantined the
-    // plugin it names, so the session that was loading may be reopened (D97).
-    quarantine = std::make_shared<PluginQuarantine>(engine->getPropertyStorage().getPropertiesFile(),
-        engine->getPropertyStorage().getAppCacheFolder().getChildFile("PluginLoadGuard"));
-    static_cast<EditorBehaviour&>(engine->getEngineBehaviour()).quarantine = quarantine.get();
-    static_cast<EditorBehaviour&>(engine->getEngineBehaviour()).recordingFile
-        = [this](te::Track& track, const juce::String& extension) { return newRecordingFile(track, extension); };
-    quarantine->onFailure = [this](const PluginQuarantine::Entry& entry)
-    { if (onPluginQuarantined) onPluginQuarantined(entry.name + " is quarantined: " + entry.reason.toLowerCase() + ". Its slots keep their settings."); };
-    if (quarantine->adoptedAtLaunch() && !interruptedStartupDocument().isAChildOf(recoveryDirectory())) markStartupLoad({});
     morphFollower.startTimerHz(20);
     gainStageFollower.startTimerHz(20);
+    // D111: the new project is the front one from here, so building it publishes to nobody else's graph.
+    activate();
+    if (!std::exchange(host->launchChecked, true)
+        && quarantine->adoptedAtLaunch() && !interruptedStartupDocument().isAChildOf(recoveryDirectory())) markStartupLoad({});
+    const auto result = newComposition();
+    if (result.failed())
+    {
+        deactivate();
+        throw std::runtime_error(result.getErrorMessage().toStdString());
+    }
+    host->monitorFx(); // D60: once a master route exists
+}
+
+// D111: engine-wide state belongs to the front project: device listeners, plugin editor hooks, the TAP
+// surface, Monitor FX's master route and the application preferences this project caches.
+void ProjectSession::activate()
+{
+    if (isFront()) return;
+    if (host->front != nullptr) host->front->deactivate();
+    host->front = this;
+    auto& hooks = *host->hooks;
+    // F03: the windows Tracktion creates for plugin editors hand unconsumed keys to the project.
+    hooks.key = [this](const juce::KeyPress& key) { return onPluginWindowKey && onPluginWindowKey(key); };
+    hooks.header = [this](const juce::ValueTree& plugin) -> std::unique_ptr<juce::Component>
+    { return pluginWindowHeader && canSidechain(plugin) ? pluginWindowHeader(plugin) : nullptr; };
+    hooks.shown = [this](te::Plugin& plugin) { pluginsShownSinceSave.addIfNotAlreadyThere(plugin.itemID); };
+    hooks.embed = [this](te::Plugin& plugin) { return embeddedPluginEditor ? embeddedPluginEditor(plugin) : nullptr; };
+    hooks.recordingFile = [this](te::Track& track, const juce::String& extension) { return newRecordingFile(track, extension); };
+    hooks.quarantined = [this](const juce::String& notice) { if (onPluginQuarantined) onPluginQuarantined(notice); };
+    hooks.masterOutputPair = [this] { return masterOutputPair(); };
+    hooks.monitorChanged = [this] { if (onMonitorFxChanged) onMonitorFxChanged(); };
+
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
     // The click level is an application setting kept by the engine's property storage, so a new
     // session starts where the composer left it.
     metronomeGain = juce::jlimit(0.2f, 1.0f, static_cast<float>(static_cast<double>(
         engine->getPropertyStorage().getProperty(te::SettingID::lastClickTrackLevel,
             juce::Decibels::decibelsToGain(metronomeDefaultDb)))));
     // D31: chase is on until the composer turns it off; the preference belongs to the application.
-    midiChaseEnabledState = engine->getPropertyStorage().getPropertiesFile()
-        .getBoolValue("chaseMidiStateOnLocate", true);
+    midiChaseEnabledState = properties.getBoolValue("chaseMidiStateOnLocate", true);
     // D70: the anti-click edge fades, an application preference read when the playback graph is built.
-    audioFades::antiClick = engine->getPropertyStorage().getPropertiesFile().getBoolValue(audioFades::settingKey, false);
+    audioFades::antiClick = properties.getBoolValue(audioFades::settingKey, false);
     // D67: the automatic monitoring mode is an application preference, default On arm or selection.
-    autoMonitoringState = static_cast<AutoMonitoring>(juce::jlimit(0, 3, engine->getPropertyStorage().getPropertiesFile()
-        .getIntValue("autoMidiMonitoring", static_cast<int>(AutoMonitoring::onArmOrSelection))));
+    autoMonitoringState = static_cast<AutoMonitoring>(juce::jlimit(0, 3,
+        properties.getIntValue("autoMidiMonitoring", static_cast<int>(AutoMonitoring::onArmOrSelection))));
     loadLatencySettings();
     {
         auto* surface = new TapSurface(engine->getExternalControllerManager(), *this);
         tapSurface = surface;
         tapController = engine->getExternalControllerManager().addController(surface);
-        setTapTrigger(tap::Trigger::fromString(engine->getPropertyStorage().getPropertiesFile()
-            .getValue("tapTempoMidiTrigger")));
-    }
-    const auto result = newComposition();
-    if (result.failed())
-        throw std::runtime_error(result.getErrorMessage().toStdString());
-    // F03: the windows Tracktion creates for plugin editors hand unconsumed keys to the project.
-    if (auto* ui = dynamic_cast<EditorUI*>(&engine->getUIBehaviour()))
-    {
-        *ui->key = [this](const juce::KeyPress& key) { return onPluginWindowKey && onPluginWindowKey(key); };
-        ui->header = [this](const juce::ValueTree& plugin) -> std::unique_ptr<juce::Component>
-        { return pluginWindowHeader && canSidechain(plugin) ? pluginWindowHeader(plugin) : nullptr; };
-        ui->shown = [this](te::Plugin& plugin) { pluginsShownSinceSave.addIfNotAlreadyThere(plugin.itemID); };
-        ui->embed = [this](te::Plugin& plugin) { return embeddedPluginEditor ? embeddedPluginEditor(plugin) : nullptr; };
+        setTapTrigger(tap::Trigger::fromString(properties.getValue("tapTempoMidiTrigger")));
     }
     engine->getDeviceManager().addChangeListener(this);
     engine->getDeviceManager().deviceManager.addChangeListener(this);
     engine->getPluginManager().knownPluginList.addChangeListener(this); // D87: a scan can bring an ARA plugin back
-    monitor = std::make_unique<MonitorFx>(*engine, [this] { return masterOutputPair(); });
-    monitor->forwardKey = [this](const juce::KeyPress& key) { return onPluginWindowKey && onPluginWindowKey(key); };
+    if (edit == nullptr) return; // still being constructed
+
+    chase::Registry::instance().clear();
+    chordPlayback::Registry::instance().clear();
+    transpose::Registry::instance().clear();
+    audioInputCacheDirty = true;
+    const bool wasClean = !isModified();
+    edit->setClickTrackVolume(metronomeGain);
+    if (wasClean) edit->resetChangedStatus();
+    // The device may have changed while this project was behind.
+    reconcileAra();
+    reconcileRouting();
+    refreshMidiChase();
+    refreshTransposition();
+    updateLowLatency();
+    updateAudioInputs();
+    edit->dispatchPendingUpdatesSynchronously();
+    allocatePlayback();
+    host->monitorFx().publish();
+}
+
+void ProjectSession::deactivate()
+{
+    if (!isFront()) return;
+    endTrackStateGesture();
+    stop();
+    stopStepListening(); // D103: no device may keep calling a listener of a project that is behind
+    tapLearn.reset();
+    armMacroMap({}, {});
+    detachLiveInputFeedback();
+    resetMeterClient();
+    if (edit != nullptr)
+        for (auto* plugin : te::getAllPlugins(*edit, false))
+            if (plugin->windowState != nullptr) plugin->windowState->closeWindowExplicitly();
+    engine->getPluginManager().knownPluginList.removeChangeListener(this);
+    engine->getDeviceManager().removeChangeListener(this);
+    engine->getDeviceManager().deviceManager.removeChangeListener(this);
+    if (tapController) engine->getExternalControllerManager().deleteController(tapController);
+    tapController = nullptr;
+    tapSurface = nullptr;
+    // The device's normal buffer comes back; the preference is reloaded on return.
+    const bool manual = std::exchange(lowLatencyManual, false);
+    const bool automatic = std::exchange(lowLatencyAuto, false);
+    updateLowLatency();
+    lowLatencyManual = manual;
+    lowLatencyAuto = automatic;
+    if (edit != nullptr) edit->getTransport().freePlaybackContext();
+    *host->hooks = {};
+    host->front = nullptr;
+}
+
+bool ProjectSession::isFront() const { return host->front == this; }
+
+void ProjectSession::allocatePlayback()
+{
+    if (isFront()) edit->getTransport().ensureContextAllocated();
 }
 
 ProjectSession::~ProjectSession()
@@ -289,10 +204,6 @@ ProjectSession::~ProjectSession()
     if (pendingOpen) { const std::scoped_lock hold(pendingOpen->lock); pendingOpen->edit.reset(); }
     cancelAudioImport(); // D05: the job's thread stops and removes what it wrote
     quantiseJobs.reset(); // D73: render and detection threads stop
-    monitor.reset();
-    engine->getPluginManager().knownPluginList.removeChangeListener(this);
-    engine->getDeviceManager().removeChangeListener(this);
-    engine->getDeviceManager().deviceManager.removeChangeListener(this);
     resetMeterClient();
     endTrackStateGesture(); cancelInstrumentLoad(); detachLiveInputFeedback(); stop();
     tapInhibitor.reset(); // declared before `edit`, so it would outlive it
@@ -301,8 +212,7 @@ ProjectSession::~ProjectSession()
     tapLearn.reset();
     releaseMacroListeners();
     automationTouch.reset();
-    if (tapController) engine->getExternalControllerManager().deleteController(tapController);
-    lowLatencyAuto = false; lowLatencyManual = false; updateLowLatency();
+    deactivate();
     // The edit is destroyed after the members declared below it, and resolves its clips' files while it goes:
     // from here it resolves against the root as it is now, and reads no member that is already gone.
     if (edit) edit->filePathResolver = [root = mediaRoot()](const juce::String& stored) { return projectPackage::resolve(root, stored); };
@@ -321,13 +231,13 @@ void ProjectSession::changeListenerCallback(juce::ChangeBroadcaster* source)
 juce::Result ProjectSession::initialisePlayback()
 {
     auto& devices = engine->getDeviceManager();
-    if (!playbackInitialised)
+    if (!host->playbackInitialised)
     {
         // D65: every MIDI input keeps the last minute for Capture MIDI.
         engine->getPropertyStorage().setProperty(te::SettingID::retrospectiveRecord, capture::windowSeconds);
         devices.initialise(0, 2);
         devices.setMidiDeviceScanIntervalSeconds(1);
-        playbackInitialised = true;
+        host->playbackInitialised = true;
     }
     // Device start/reconfiguration defers Tracktion's clock and graph setup.
     // Finish it on the message thread before a caller allocates/starts a context.
@@ -638,7 +548,7 @@ juce::Result ProjectSession::setFollowPlayhead(bool follow)
 }
 void ProjectSession::showOnLoad(te::Plugin& plugin)
 {
-    if (!openPluginOnLoad()) return;
+    if (!isFront() || !openPluginOnLoad()) return;
     if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin); external && external->getAudioPluginInstance())
         external->showWindowExplicitly();
 }
@@ -703,6 +613,7 @@ juce::Result ProjectSession::setMidiChaseEnabled (bool enabled)
 }
 void ProjectSession::refreshMidiChase()
 {
+    if (!isFront()) return; // D111: the playback registries describe the front project only
     auto& registry = chase::Registry::instance();
     if (edit == nullptr) { registry.clear(); refreshChordPlayback(); return; }
     for (auto* track : channelTracks(*edit))
@@ -750,9 +661,12 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     stop();
     resetMeterClient();
     clip = nullptr;
-    chase::Registry::instance().clear();
-    chordPlayback::Registry::instance().clear();
-    transpose::Registry::instance().clear();
+    if (isFront()) // D111: a project loading behind leaves the front one's registries alone
+    {
+        chase::Registry::instance().clear();
+        chordPlayback::Registry::instance().clear();
+        transpose::Registry::instance().clear();
+    }
     chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
@@ -761,6 +675,7 @@ juce::Result ProjectSession::newComposition(bool starterPianoPart)
     cancelAudioImport(); // D05: an import belongs to the old document
     forgetUntitledMedia();
     edit = std::move(candidate);
+    emptyDocument = true;
     ++openedDocuments;
     documentFile = juce::File();
     installMediaResolver(*edit);

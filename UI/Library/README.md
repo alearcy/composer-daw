@@ -118,6 +118,7 @@ Code. Omit a section only when it would be empty.
 | [dialog](components/dialog.md) | Questions, text prompts and warnings, in app | kit |
 | [colour-picker](components/colour-picker.md) | The one colour chooser | app-local |
 | [scroll-zoom-bars](components/scroll-zoom-bars.md) | Scroll bars with zoom buttons | mixed |
+| [project-tabs](components/project-tabs.md) | Open-project tab row | kit |
 | [tabs](components/tabs.md) | Tab buttons | kit |
 | [level-meter](components/level-meter.md) | Peak / hold / clip meter | kit |
 | [segment-display](components/segment-display.md) | Seven-segment counter | kit |

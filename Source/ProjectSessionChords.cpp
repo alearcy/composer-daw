@@ -458,6 +458,7 @@ juce::Result ProjectSession::setChordPlayVia(const juce::ValueTree& track)
 // other track gets nothing. The audio thread only ever reads the published snapshot.
 void ProjectSession::refreshChordPlayback()
 {
+    if (!isFront()) return; // D111
     auto& registry = chordPlayback::Registry::instance();
     if (!edit) { registry.clear(); return; }
     auto* target = chordPlayViaTrack();
@@ -482,7 +483,7 @@ void ProjectSession::auditionChord(const chord::Chord& value)
     if (transport.getCurrentPlaybackContext() == nullptr)
     {
         if (initialisePlayback().failed()) return;
-        transport.ensureContextAllocated();
+        allocatePlayback();
     }
     const auto voiced = chord::voiceProgression({ { 0, 0.0, 1.0, value } }, chordWrite);
     if (voiced.empty()) return;

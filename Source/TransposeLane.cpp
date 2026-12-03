@@ -1,8 +1,10 @@
 #include "TransposeLane.h"
+#include "AppClipboard.h"
 #include "Commands.h"
 
 namespace composer
 {
+bool TransposeLane::canPaste() const { return !session.engineHost().clipboard->transpositions.empty(); }
 namespace
 {
 // Local menu actions; registry commands use their own IDs, which never collide with these.
@@ -471,7 +473,7 @@ void TransposeLane::copySelection(bool cut)
     if (chosen.empty()) { if (onError) onError("Select a transposition event first."); return; }
     const auto first = chosen.front().start;
     for (auto& e : chosen) e.start -= first;
-    clipboard = chosen;
+    session.engineHost().clipboard->transpositions = chosen;
     if (cut) deleteSelection();
 }
 void TransposeLane::duplicateSelection()
@@ -492,6 +494,7 @@ void TransposeLane::duplicateSelection()
 }
 void TransposeLane::pasteAtPlayhead()
 {
+    const auto& clipboard = session.engineHost().clipboard->transpositions;
     if (clipboard.empty()) return;
     int next = 1;
     for (const auto& e : session.transpositions()) next = std::max(next, e.id + 1);

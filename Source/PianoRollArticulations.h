@@ -20,7 +20,7 @@ struct PianoRoll::Articulations : juce::Component, juce::SettableTooltipClient, 
     juce::ValueTree part;
     std::optional<directions::Part> descriptor;
     std::vector<Row> rows;
-    std::vector<directions::Direction> changes, clipboard;
+    std::vector<directions::Direction> changes;
     std::vector<Mark> marks;
     std::vector<juce::String> selected;
     std::optional<directions::Direction> preview;
@@ -330,6 +330,7 @@ struct PianoRoll::Articulations : juce::Component, juce::SettableTooltipClient, 
         }
         if (id == command::copy || id == command::cutSelection || id == command::duplicate)
         {
+            auto& clipboard = owner.session.engineHost().clipboard->articulations;
             clipboard.clear(); for (const auto& d : changes) if (isSelected(d.id)) clipboard.push_back(d);
             if (id == command::copy) return;
         }
@@ -343,6 +344,7 @@ struct PianoRoll::Articulations : juce::Component, juce::SettableTooltipClient, 
         }
         if (id == command::paste || id == command::duplicate)
         {
+            const auto& clipboard = owner.session.engineHost().clipboard->articulations;
             if (clipboard.empty()) return;
             auto proposal = clipboard;
             const auto step = std::max(1.0 / 960.0, owner.gridStep());
@@ -375,7 +377,7 @@ bool PianoRoll::articulationsFolded() const { return articulations && articulati
 bool PianoRoll::articulationFocus() const { return articulations && articulations->focused && articulationsShown() && !articulationsFolded(); }
 bool PianoRoll::canEditArticulations() const { return articulations && articulations->editable(); }
 bool PianoRoll::hasArticulationSelection() const { return articulationFocus() && !articulations->selected.empty(); }
-bool PianoRoll::canPasteArticulations() const { return articulationFocus() && !articulations->clipboard.empty() && canEditArticulations(); }
+bool PianoRoll::canPasteArticulations() const { return articulationFocus() && !session.engineHost().clipboard->articulations.empty() && canEditArticulations(); }
 void PianoRoll::articulationCommand(int id) { articulations->command(id); }
 int PianoRoll::articulationHeight() const { return articulations ? articulations->height() : 0; }
 int PianoRoll::noteTop() const { return rulerHeight() + transposeRowExtent() + articulationHeight(); }

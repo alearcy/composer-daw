@@ -373,12 +373,12 @@ juce::Result ProjectSession::setAudioInputChannels(const juce::String& id, int c
 }
 void ProjectSession::updateAudioInputs()
 {
-    if (!playbackInitialised) return;
+    if (!host->playbackInitialised || !isFront()) return;
     const bool wasClean = !isModified();
     auto& devices = engine->getDeviceManager();
     devices.deviceManager.dispatchPendingMessages();
     devices.dispatchPendingUpdates();
-    edit->getTransport().ensureContextAllocated();
+    allocatePlayback();
     const auto available = audioInputs();
     // Only audio tracks take physical audio input (D100); a MIDI track keeps an older saved route inactive.
     juce::Array<te::AudioTrack*> tracks;
@@ -624,7 +624,7 @@ void ProjectSession::cycleMonitorMode(const juce::ValueTree& target)
 bool ProjectSession::isRecording() const { return edit->getTransport().isRecording() || chordTakeOnly; }
 void ProjectSession::updateMidiInputs()
 {
-    if (!playbackInitialised) return;
+    if (!host->playbackInitialised || !isFront()) return;
     if (recordingTrack.isValid()
         && (recordingInputs != juce::MidiInput::getAvailableDevices()
             || recordingOutputs != juce::MidiOutput::getAvailableDevices()))
@@ -659,7 +659,7 @@ void ProjectSession::updateMidiInputs()
                 device->updateRetrospectiveBufferLength(capture::windowSeconds); // D65
             }
         }
-    edit->getTransport().ensureContextAllocated();
+    allocatePlayback();
     for (auto* input : edit->getAllInputDevices())
     {
         if (!selectableMidiInput(input->owner)) continue;
@@ -733,7 +733,7 @@ juce::Result ProjectSession::setMidiOutput(const juce::String& id, const juce::V
 }
 bool ProjectSession::checkMidiConnection()
 {
-    if (!playbackInitialised) return true;
+    if (!host->playbackInitialised || !isFront()) return true;
     bool connected = true;
     for (auto* track : channelTracks(*edit))
     {

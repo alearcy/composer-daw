@@ -327,13 +327,14 @@ struct AudioEditingChecks
         require(reopened.missingAudio().empty() && found.getChildFile("Temp mix.wav").existsAsFile()
                 && moved.getChildFile("Audio/Temp mix.wav").existsAsFile(), "D05 relinked files are copied into the project");
 
-        // ---- An audio part pastes only into the project it was copied from ----
+        // ---- An audio part pasted into another project takes its media with it (D111) ----
         {
             juce::ValueTree any;
             for (const auto& part : audioParts(reopened)) any = part.identity;
             require(reopened.copyPart(any).wasOk() && reopened.pastePart(0, 40.0).wasOk(), "D05 paste in the same project");
-            require(reopened.newComposition().wasOk() && reopened.pastePart(0, 0).getErrorMessage().contains("copied from"),
-                    "D05 a paste into another project is refused: its file belongs to the first one");
+            require(reopened.newComposition().wasOk() && reopened.pastePart(0, 0).wasOk()
+                    && audioParts(reopened).size() == 1 && reopened.missingAudio().empty(),
+                    "D05/D111 a paste into another project brings its media");
         }
 
         // ---- Legacy flat document: opens, saves as a package with a -legacy backup ----

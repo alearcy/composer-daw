@@ -664,17 +664,25 @@ juce::Result Editor::deleteSelection(ProjectSession& session, const juce::String
 
 namespace
 {
-// Tracks by their Tracktion ID: the clipboard outlives a document's trees.
-struct ClipLane { juce::String track, key; bool steps = false; std::vector<Point> points; };
+// Tracks by their Tracktion ID: the clipboard outlives a document's trees. Another document (D111: another
+// project tab) matches them by name, since its IDs mean other tracks.
+struct ClipLane
+{
+    juce::String track, key; bool steps = false; std::vector<Point> points;
+    juce::String name;
+    const ProjectSession* source = nullptr;
+    unsigned document = 0;
+};
 std::vector<ClipLane>& clipboard()
 {
     static std::vector<ClipLane> lanes;
     return lanes;
 }
-int trackIndex(const ProjectSession& session, const juce::String& id)
+int trackIndex(const ProjectSession& session, const ClipLane& lane)
 {
+    if (lane.source != &session || lane.document != session.documentNumber()) return session.trackNames().indexOf(lane.name);
     for (int i = 0; i < session.trackNames().size(); ++i)
-        if (session.trackIdentity(i)[tracktion::IDs::id].toString() == id) return i;
+        if (session.trackIdentity(i)[tracktion::IDs::id].toString() == lane.track) return i;
     return -1;
 }
 double partStart(const ProjectSession& session, const juce::ValueTree& part)
@@ -702,7 +710,8 @@ double Editor::copySelection(const ProjectSession& session)
         auto same = std::find_if(lanes.begin(), lanes.end(), [&](const ClipLane& c) { return c.track == id && c.key == lane.key; });
         if (same == lanes.end())
         {
-            lanes.push_back({ id, lane.key, discreteLane(session, lane.track, lane.key), {} });
+            lanes.push_back({ id, lane.key, discreteLane(session, lane.track, lane.key), {},
+                              session.trackName(lane.track), &session, session.documentNumber() });
             same = std::prev(lanes.end());
         }
         for (const auto i : lane.indices)
@@ -738,7 +747,7 @@ juce::Result Editor::paste(ProjectSession& session, std::optional<std::pair<juce
     for (const auto& lane : lanes)
     {
         const bool intoFocus = lanes.size() == 1 && focused.has_value();
-        const auto index = intoFocus ? -1 : trackIndex(session, lane.track);
+        const auto index = intoFocus ? -1 : trackIndex(session, lane);
         const auto track = intoFocus ? focused->first : index >= 0 ? session.trackIdentity(index) : juce::ValueTree();
         const auto key = intoFocus ? focused->second : lane.key;
         if (!track.isValid()) continue;
