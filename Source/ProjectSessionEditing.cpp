@@ -1,4 +1,6 @@
 #include "ProjectSession.h"
+#include "AppClipboard.h"
+#include "AudioMedia.h"
 #include "TrackDisable.h"
 #include "AudioRecordQueue.h"
 #include "SessionRecovery.h"
@@ -172,45 +174,74 @@ juce::Result ProjectSession::resizePart(const juce::ValueTree& identity, double 
     modified = true;
     return juce::Result::ok();
 }
+bool ProjectSession::canPastePart() const { return host->clipboard->part.has_value(); }
+juce::Result ProjectSession::adoptMediaFile(const juce::File& source, juce::String& reference)
+{
+    if (!source.existsAsFile()) return juce::Result::fail("The copied part's audio file is no longer available: " + source.getFileName());
+    const auto folder = mediaRoot().getChildFile(projectPackage::audioFolder);
+    if (const auto made = folder.createDirectory(); made.failed()) return made;
+    auto target = folder.getChildFile(source.getFileName());
+    // The same content under the same name is reused, as import reuses it.
+    if (target.existsAsFile() && !target.hasIdenticalContentTo(source))
+        target = folder.getChildFile(audioMedia::uniqueName(folder, source.getFileName()));
+    if (!target.existsAsFile())
+    {
+        juce::TemporaryFile temporary(target);
+        if (!source.copyFileTo(temporary.getFile()) || !temporary.overwriteTargetFileWithTemporary())
+            return juce::Result::fail("The audio file could not be copied into this project.");
+    }
+    mediaPresence.clear();
+    reference = projectPackage::reference(target.getFileName());
+    return juce::Result::ok();
+}
 juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
 {
+    auto& clipboard = *host->clipboard;
     if (auto* audio = findAudioPart(identity))
     {
-        partClipboard = te::ClipCopy::fromClipboardState(araCopyState(*audio), false); // D87: with its ARA edits
-        audioClipboardFile = projectPackage::resolve(mediaRoot(), audio->state[te::IDs::source].toString());
-        articulationClipboard.reset();
-        clipboardLength = clipBeats(*audio);
+        clipboard.part = te::ClipCopy::fromClipboardState(araCopyState(*audio), false); // D87: with its ARA edits
+        clipboard.partAudioFile = projectPackage::resolve(mediaRoot(), audio->state[te::IDs::source].toString());
+        clipboard.partArticulations.reset();
+        clipboard.partLength = clipBeats(*audio);
         return juce::Result::ok();
     }
     auto* source = findPart(identity);
     if (!source) return juce::Result::fail("Part no longer exists.");
-    partClipboard = te::ClipCopy::fromClip(*source);
-    articulationClipboard = directions::describe(*source);
-    clipboardLength = clipBeats(*source);
+    clipboard.part = te::ClipCopy::fromClip(*source);
+    clipboard.partArticulations = directions::describe(*source);
+    clipboard.partLength = clipBeats(*source);
     return juce::Result::ok();
 }
 juce::Result ProjectSession::pastePart(int trackIndex, double start)
 {
+    auto& clipboard = *host->clipboard;
     const auto tracks = channelTracks(*edit);
-    if (!partClipboard || trackIndex < 0 || trackIndex >= tracks.size()
-        || !validPartRange(*edit, start, clipboardLength))
+    if (!clipboard.part || trackIndex < 0 || trackIndex >= tracks.size()
+        || !validPartRange(*edit, start, clipboard.partLength))
         return juce::Result::fail("Copy a part and choose a valid track and position.");
     if (static_cast<bool>(tracks[trackIndex]->state["composerFrozen"])) return juce::Result::fail(frozenMessage); // D81
     if (!trackRole::acceptsClips(trackRole::read(tracks[trackIndex]->state)))
         return juce::Result::fail("Routing channels and the master cannot hold MIDI or audio parts.");
     // D05: an audio part pastes with its length in seconds, onto audio and MIDI tracks alike.
-    const bool audioCopy = partClipboard->getState().hasType(te::IDs::AUDIOCLIP);
+    const bool audioCopy = clipboard.part->getState().hasType(te::IDs::AUDIOCLIP);
     if (!audioCopy && trackKind::isAudio(tracks[trackIndex]->state)) return juce::Result::fail(trackKind::midiPartRefusal);
     if (audioCopy)
     {
-        // The copy names its file relative to its own project: another document would resolve it elsewhere.
-        if (projectPackage::resolve(mediaRoot(), partClipboard->getState()[te::IDs::source].toString()) != audioClipboardFile)
-            return juce::Result::fail("Paste an audio part in the project it was copied from; import its file here instead.");
+        // D111: the copy names its file relative to its own project. Another project gets its own copy of the
+        // media in its Audio/ folder; the source project is not touched.
+        auto state = clipboard.part->getState().createCopy();
+        const auto stored = state[te::IDs::source].toString();
+        if (projectPackage::resolve(mediaRoot(), stored) != clipboard.partAudioFile)
+        {
+            juce::String reference;
+            if (const auto result = adoptMediaFile(clipboard.partAudioFile, reference); result.failed()) return result;
+            state.setProperty(te::IDs::source, reference, nullptr);
+        }
         edit->getUndoManager().beginNewTransaction("Paste audio part");
-        const auto copied = partClipboard->withNewItemID(*edit);
+        const auto copied = te::ClipCopy::fromClipboardState(state, clipboard.part->wasInLauncher()).withNewItemID(*edit);
         auto* added = te::insertClipCopy(*tracks[trackIndex], te::ClipCopy::fromClipboardState(copied.getState().createCopy(), copied.wasInLauncher()));
         if (!added) return juce::Result::fail("Unable to paste the part.");
-        const auto seconds = te::TimeDuration::fromSeconds(static_cast<double>(partClipboard->getState()[te::IDs::length]));
+        const auto seconds = te::TimeDuration::fromSeconds(static_cast<double>(clipboard.part->getState()[te::IDs::length]));
         const auto at = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(start));
         added->setPosition({ { at, at + seconds }, added->getPosition().offset });
         added->state.removeProperty(audioTakes::groupID, &edit->getUndoManager()); // D76: a copy comps on its own
@@ -222,21 +253,21 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
         modified = true;
         return juce::Result::ok();
     }
-    if (articulationClipboard)
+    if (clipboard.partArticulations)
     {
-        auto p = *articulationClipboard;
-        p.identity = {}; p.track = tracks[trackIndex]->state; p.start = start; p.end = start + clipboardLength;
+        auto p = *clipboard.partArticulations;
+        p.identity = {}; p.track = tracks[trackIndex]->state; p.start = start; p.end = start + clipboard.partLength;
         if (auto result = directions::preflight(*edit, { p }); result.failed()) return result;
     }
     edit->getUndoManager().beginNewTransaction("Paste MIDI part");
-    const auto copied = partClipboard->withNewItemID(*edit);
+    const auto copied = clipboard.part->withNewItemID(*edit);
     auto independent = copied.getState().createCopy();
     independent.removeProperty(te::IDs::linkID, nullptr); independent.removeProperty(te::IDs::groupID, nullptr);
     auto* added = dynamic_cast<te::MidiClip*>(te::insertClipCopy(*tracks[trackIndex], te::ClipCopy::fromClipboardState(independent, copied.wasInLauncher())));
     if (!added) return juce::Result::fail("Unable to paste the part.");
     added->setPosition({ edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start),
-        te::BeatPosition::fromBeats(start + clipboardLength) }), added->getPosition().offset });
-    if (articulationClipboard) directions::write(added->state, articulationClipboard->changes, &edit->getUndoManager(), true);
+        te::BeatPosition::fromBeats(start + clipboard.partLength) }), added->getPosition().offset });
+    if (clipboard.partArticulations) directions::write(added->state, clipboard.partArticulations->changes, &edit->getUndoManager(), true);
     clip = added;
     setActiveTrack(clip->getTrack()->state);
     modified = true;

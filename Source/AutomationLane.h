@@ -7,6 +7,8 @@
 // D61: an automation lane's curve band in the arrangement: geometry, painting and the editing
 // gestures of the five tools. The session owns the curve; a gesture edits a working copy of the
 // points and commits it once, on release, as one undo step.
+namespace composer { struct ProjectTabChecks; }
+
 namespace composer::automationLane
 {
 using Point = ProjectSession::AutomationPoint;
@@ -171,5 +173,6 @@ private:
     // The context lane's selection; other lanes keep theirs only with keep.
     void select(const std::set<size_t>&, bool keep = false);
     std::vector<Point> shapePoints() const;
+    friend struct composer::ProjectTabChecks; // D111
 };
 }

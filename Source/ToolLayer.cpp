@@ -336,7 +336,7 @@ std::vector<Definition> makeDefinitions()
         { "list_project_templates", "List project templates", "The template library: categories, templates, whether each includes parts, and the default.", schema({}) },
         { "save_project_as_template", "Save project as template", "Save the open project as a template. The composer confirms first.",
           schema({ "name:s!", "category:s!", "include_parts:b keep MIDI and audio parts (default false)", "on_clash:s overwrite, keep_both or fail (default)" }) },
-        { "new_project_from_template", "New project from template", "Replace the open project with a new untitled one from a template; empty or no arguments use Empty or the default. The composer confirms first.",
+        { "new_project_from_template", "New project from template", "Open a new untitled project from a template in its own tab; empty or no arguments use Empty or the default. The composer confirms first.",
           schema({ "category:s", "name:s", "empty:b start with Empty" }) },
         { "set_default_template", "Set default template", "Choose the template New starts from, or Empty.", schema({ "category:s", "name:s", "empty:b make Empty the default" }) },
         { "render", "Render", "Render the mix or stems to files. The composer confirms the folder first.",
@@ -464,7 +464,7 @@ bool ToolLayer::commandWritesFiles(int id)
     using namespace command;
     static const std::set<int> files { save, saveAs, importMidi, exportMidi, importAudio, relinkMissingAudio, renderDialog, renderAgain,
         bounceInPlace, bounceAgain, rackSavePreset, saveTrackPreset, browserAddAudioFolder, glueParts, freezeTrack, toggleFreeze,
-        refreezeStale, openRecoveryCopy, saveAsTemplate };
+        refreezeStale, openRecoveryCopy, saveAsTemplate, importDawProject, exportDawProject };
     return files.count(id) > 0;
 }
 bool ToolLayer::commandDestroys(int id, const juce::String& name)
@@ -575,9 +575,10 @@ juce::Result ToolLayer::ask(Call& call, std::optional<Question>& question)
         {
             const auto package = templateFrom(session, a, true);
             q.heading = "Start a new project?";
-            q.body = "It wants to replace the open project with " + (package == juce::File() ? juce::String("an empty one") : "one from the template "
-                     + projectTemplate::identify(package).second) + (session.isModified() ? ". The project has unsaved changes." : ".");
-            q.destructive = true;
+            const auto wanted = package == juce::File() ? juce::String("an empty one") : "one from the template " + projectTemplate::identify(package).second;
+            q.body = newDocumentKeepsProject ? "It wants to open a new tab with " + wanted + "."
+                     : "It wants to replace the open project with " + wanted + (session.isModified() ? ". The project has unsaved changes." : ".");
+            q.destructive = !newDocumentKeepsProject;
         }
         else if (call.name == "run_command")
         {

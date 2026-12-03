@@ -310,6 +310,30 @@ juce::Result ProjectSession::clearRecentDocuments()
 {
     return storeRecents(engine->getPropertyStorage().getPropertiesFile(), {});
 }
+ProjectSession::OpenTabs ProjectSession::openTabs() const
+{
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
+    OpenTabs result;
+    for (const auto& path : juce::StringArray::fromLines(properties.getValue("openTabs")))
+        if (juce::File::isAbsolutePath(path)) result.files.emplace_back(path);
+    result.front = properties.getIntValue("openTabsFront", 0);
+    return result;
+}
+void ProjectSession::rememberOpenTabs(const OpenTabs& open)
+{
+    auto& properties = engine->getPropertyStorage().getPropertiesFile();
+    juce::StringArray paths;
+    for (const auto& file : open.files) paths.add(file.getFullPathName());
+    // The properties file writes only when a value really changes.
+    properties.setValue("openTabs", paths.joinIntoString("\n"));
+    properties.setValue("openTabsFront", open.front);
+    properties.saveIfNeeded();
+}
+bool ProjectSession::isUntouchedUntitled() const
+{
+    // Not canUndo(): allocating playback adds the input devices to the history a moment after the launch.
+    return emptyDocument && documentFile == juce::File() && !isModified();
+}
 juce::File ProjectSession::lastDocument() const
 {
     const auto recents = recentDocuments();
@@ -582,9 +606,12 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     stop();
     resetMeterClient();
     clip = nullptr;
-    chase::Registry::instance().clear();
-    chordPlayback::Registry::instance().clear();
-    transpose::Registry::instance().clear();
+    if (isFront()) // D111: a project loading behind leaves the front one's registries alone
+    {
+        chase::Registry::instance().clear();
+        chordPlayback::Registry::instance().clear();
+        transpose::Registry::instance().clear();
+    }
     chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
@@ -594,6 +621,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     retireRecovery();
     forgetUntitledMedia();
     edit = std::move(candidate);
+    emptyDocument = false;
     ++openedDocuments;
     // A recovery copy and a template's work copy have no document file: their media is the folder opened.
     documentFile = recoveredFrom == juce::File() && !untitled ? file : juce::File();
@@ -666,7 +694,7 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     // Build the playback graph now (plugins prepared, sample libraries loading) instead of on Tracktion's
     // deferred restart timer, so the whole cost lands inside the open and not after the window appears.
     edit->dispatchPendingUpdatesSynchronously();
-    edit->getTransport().ensureContextAllocated();
+    allocatePlayback();
     return juce::Result::ok();
 }
 
@@ -822,9 +850,12 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     cancelInstrumentLoad();
     stop();
     clip = nullptr;
-    chase::Registry::instance().clear();
-    chordPlayback::Registry::instance().clear();
-    transpose::Registry::instance().clear();
+    if (isFront()) // D111: a project loading behind leaves the front one's registries alone
+    {
+        chase::Registry::instance().clear();
+        chordPlayback::Registry::instance().clear();
+        transpose::Registry::instance().clear();
+    }
     chordAuditioned.clear();
     armMacroMap({}, {}); // D59.2: map mode listens to the old edit's parameters
     automationTouch.reset(); lastTouched = nullptr; // D61: the touch watcher listens to the old edit
@@ -834,6 +865,7 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     retireRecovery();
     forgetUntitledMedia();
     edit = std::move(candidate);
+    emptyDocument = false;
     ++openedDocuments;
     documentFile = juce::File();
     installMediaResolver(*edit);

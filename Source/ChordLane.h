@@ -36,7 +36,7 @@ public:
     void copySelection(bool cut);
     void duplicateSelection();
     void pasteAtPlayhead();
-    bool canPaste() const { return !clipboard.empty(); }
+    bool canPaste() const;
     // Opens the chord editor on a chord; drawing never opens it.
     void openEditor(int chordId);
     // Writes a new chord over the range (the chord played now, else the tonic) and selects it.
@@ -133,8 +133,6 @@ private:
     juce::String played; // the name on the Played display, refreshed by the timer
     std::optional<std::vector<chord::Event>> recordingShown; // the take last drawn
     // Copied chords relative to the earliest start, and the span they cover.
-    std::vector<chord::Event> clipboard;
-    double clipboardLength = 0;
     juce::Component::SafePointer<juce::CallOutBox> callout;
     void launchEditor(const chord::Chord&, double start, juce::String heading, std::function<void(const chord::Chord&)> commitChord);
 };

@@ -1,4 +1,5 @@
 #include "PianoRoll.h"
+#include "AppClipboard.h"
 #include "ChordLane.h"
 #include "VelocityEntry.h"
 #include "Playhead.h"
@@ -520,6 +521,7 @@ bool PianoRoll::hasControllerSelection() const
 }
 bool PianoRoll::canPasteControllerPoints() const
 {
+    const auto& controllerClip = session.engineHost().clipboard->controllerPoints;
     return controllerClip.has_value() && ! controllerClip->points.empty();
 }
 void PianoRoll::selectAllControllerPoints()
@@ -555,11 +557,12 @@ void PianoRoll::copyControllerSelection()
     if (points.empty()) return;
     const auto first = points.front().beat;
     for (auto& point : points) point.beat -= first;
-    controllerClip = ControllerClip { lane->lane.type, points };
+    session.engineHost().clipboard->controllerPoints = AppClipboard::ControllerPoints { lane->lane.type, points };
     if (onStatus) onStatus(juce::String(points.size()) + " controller points copied");
 }
 void PianoRoll::pasteControllerPoints()
 {
+    const auto controllerClip = session.engineHost().clipboard->controllerPoints;
     if (! controllerClip.has_value() || controllerClip->points.empty()) return;
     auto part = session.selectedPart();
     if (! part.isValid()) return;

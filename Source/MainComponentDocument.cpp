@@ -54,7 +54,13 @@ void MainComponent::requestClose(std::function<void()> continuation)
 }
 void MainComponent::closeDocument()
 {
+    if (chooserView && chooserView->purpose() != StartupChooser::Purpose::launch) { dismissChooserPanel(); return; }
     juce::Component::SafePointer<MainComponent> safe(this);
+    if (tabs && tabs->tabCount() > 1)
+    {
+        requestClose([safe] { if (safe) safe->tabs->closeTab(*safe); });
+        return;
+    }
     confirmDiscard([safe]
     {
         if (!safe || !safe->showResult(safe->session.newComposition(false))) return;
@@ -73,6 +79,7 @@ void MainComponent::openDocument()
         {
             const auto file = chosen.getResult();
             if (!safe || file == juce::File()) return;
+            if (safe->tabs) { safe->openProject(file); return; }
             safe->confirmDiscard([safe, file]
             {
                 if (safe && safe->showResult(safe->session.open(file))) safe->documentOpened();
@@ -87,6 +94,7 @@ void MainComponent::clearTrackSearches()
 }
 void MainComponent::documentOpened()
 {
+    madeForNewProject = false;
     if (chooserView) juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe) safe->chooserView.reset(); });
     // F03: the document reopens with its own editor panel and selection.
     editorOpen = session.documentEditorOpen();
@@ -178,6 +186,7 @@ struct StartupLoadingView final : juce::Component, private juce::Timer
 }
 void MainComponent::startup()
 {
+    // Once per launch, before any tab opens a work copy.
     recovery::clearInterruptedWork(session.recoveryDirectory());
     const auto crashed = session.interruptedStartupDocument();
     if (crashed != juce::File()) session.markStartupLoad({});
@@ -188,9 +197,12 @@ void MainComponent::continueStartup(const juce::File& interrupted)
     using Mode = ProjectSession::StartupMode;
     chooserView.reset();
     menuModel->menuItemsChanged();
+    // D111: Continue in a tab that only offered the other recovery copies closes it.
+    if (tabs && madeForNewProject && tabs->tabCount() > 1) { tabs->closeTab(*this); return; }
     const auto crashed = interrupted.isAChildOf(session.recoveryDirectory()) ? juce::File() : interrupted;
     const auto mode = session.startupMode();
     const auto last = session.lastDocument();
+    if (mode == Mode::reopenLast && crashed == juce::File() && tabs && tabs->reopenTabs()) return;
     if (mode == Mode::reopenLast && crashed == juce::File() && projectPackage::exists(last))
     {
         openWithLoadingScreen(last, false);
@@ -213,6 +225,8 @@ void MainComponent::continueStartup(const juce::File& interrupted)
 bool MainComponent::showRecoveryChooser(const juce::File& crashed)
 {
     auto entries = recovery::available(session.recoveryDirectory());
+    if (tabs)
+        std::erase_if(entries, [this](const auto& entry) { return tabs->holdsRecovery(entry.checkpoint.getParentDirectory()); });
     if (entries.empty()) return false;
     recoveryInterrupted = crashed;
     const auto later = [safe = juce::Component::SafePointer<MainComponent>(this)](int command)
@@ -307,11 +321,15 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
     juce::Component::SafePointer<MainComponent> safe(this);
     // The Edit builds on Tracktion's loader thread, so the screen keeps painting its sweeping bar;
     // plugins still instantiate on the message thread one at a time, where the bar pauses.
-    session.markStartupLoad(recovering ? recoveredFrom : fromTemplate ? templateOrigin : file);
+    openingFile = recovering || fromTemplate ? juce::File() : file;
+    // D111: while the remembered tabs reopen, the crash guard covers the whole reopen and is the host's.
+    if (!loadFinished) session.markStartupLoad(recovering ? recoveredFrom : fromTemplate ? templateOrigin : file);
     loadHandle = session.openAsync(file, [safe, file, fromChooser, recoveredFrom, templateOrigin, fromTemplate](juce::Result result)
     {
         if (!safe) return;
-        safe->session.markStartupLoad({});
+        const auto reopened = std::exchange(safe->loadFinished, nullptr);
+        if (!reopened) safe->session.markStartupLoad({});
+        safe->openingFile = juce::File();
         safe->loadingView.reset();
         safe->menuModel->menuItemsChanged();
         // Release the finished loader later: this callback may run before openAsync has returned it.
@@ -319,8 +337,13 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
         if (result.wasOk())
         {
             safe->documentOpened();
+            if (reopened) reopened(true);
             if (recoveredFrom != juce::File())
+            {
                 safe->showStatus("Recovery copy opened. Use Save As to keep it." + safe->session.takeRecoveryNotice());
+                // D111: the copies still waiting are offered in their own tab.
+                if (safe->tabs) safe->tabs->showRemainingRecoveries();
+            }
             else if (fromTemplate)
                 safe->showStatus("New session from the template " + projectTemplate::identify(templateOrigin).second + ". Save asks where to keep it.");
             else if (safe->session.isTemplateDocument())
@@ -333,6 +356,13 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
             file.deleteRecursively();
             if (!safe->showRecoveryChooser(safe->recoveryInterrupted)) safe->continueStartup(safe->recoveryInterrupted);
             style::Dialog::notify(safe.getComponent(), "Session recovery", result.getErrorMessage());
+            return;
+        }
+        if (reopened) { reopened(false); return; }
+        // D111: a tab made for this document goes with its failure.
+        if (safe->tabs && safe->madeForNewProject && safe->isBlank())
+        {
+            safe->tabs->closeTab(*safe, "The session could not be opened: " + result.getErrorMessage());
             return;
         }
         if (!fromChooser)
@@ -351,6 +381,7 @@ void MainComponent::openWithLoadingScreen(const juce::File& file, bool fromChoos
 void MainComponent::openRecent(const juce::File& file)
 {
     if (!projectPackage::exists(file)) { showStatus("Not found: " + file.getFullPathName(), true); return; }
+    if (tabs) { openProject(file); return; }
     // From the chooser the session behind is the empty launch one; from the menu it may hold work.
     if (chooserView) { openWithLoadingScreen(file, true); return; }
     juce::Component::SafePointer<MainComponent> safe(this);
@@ -448,6 +479,67 @@ void MainComponent::saveDocument(bool saveAs, std::function<void(bool)> completi
             else save();
         });
 }
+// D85: File › Import DAWproject… opens the file as a new untitled project; Export DAWproject… writes the open
+// one. Whatever did not carry as it was is shown in a report the composer can copy.
+void MainComponent::dawProjectDocument(bool exporting)
+{
+    roll.cancelGesture();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto documents = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    const auto initial = exporting ? documents.getChildFile((session.file() == juce::File() ? juce::String("Untitled")
+                                                              : session.file().getFileNameWithoutExtension()) + dawproject::extension)
+                                   : juce::File();
+    chooser = std::make_unique<juce::FileChooser>(exporting ? "Export DAWproject" : "Import DAWproject as a new project", initial,
+                                                  dawproject::wildcard, true, false, this);
+    const auto flags = juce::FileBrowserComponent::canSelectFiles | (exporting
+        ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
+        : juce::FileBrowserComponent::openMode);
+    chooser->launchAsync(flags, [safe, exporting](const juce::FileChooser& chosen)
+    {
+        if (!safe) return;
+        const auto original = chosen.getResult();
+        if (original == juce::File()) return;
+        const auto file = exporting && !original.hasFileExtension(dawproject::extension) ? original.withFileExtension(dawproject::extension) : original;
+        const auto report = [safe](const juce::String& title, const dawproject::Report& found, const juce::String& done)
+        {
+            if (!safe) return;
+            if (found.empty()) { safe->showStatus(done); return; }
+            safe->showStatus(done + " " + juce::String(found.count(true)) + " not carried, " + juce::String(found.count(false)) + " converted.");
+            const auto text = found.text();
+            safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(title).withMessage(text)
+                .withAssociatedComponent(safe.getComponent()).withButton("Copy Report", 2).withButton("Close", 1),
+                [text](int answer) { if (answer == 2) juce::SystemClipboard::copyTextToClipboard(text); });
+        };
+        auto perform = [safe, exporting, file, report]
+        {
+            if (!safe) return;
+            dawproject::Report found;
+            if (exporting)
+            {
+                if (!safe->showResult(safe->session.exportDawProject(file, found))) return;
+                report("DAWproject export: " + file.getFileName(), found, "Exported " + file.getFileName() + ".");
+                return;
+            }
+            if (!safe->showResult(safe->session.importDawProject(file, found))) return;
+            safe->importedFrom = file.getFileName();
+            safe->importedDocument = safe->session.documentNumber();
+            safe->documentOpened();
+            report("DAWproject import: " + file.getFileName(), found, "Imported " + file.getFileName() + " as a new project. Save asks where to keep it.");
+        };
+        if (!exporting && safe->tabs)
+        {
+            safe->inNewTab([file](MainComponent& target) { target.importInto(file, false); });
+            return;
+        }
+        if (!exporting) safe->confirmDiscard(perform);
+        else if (file != original && file.existsAsFile())
+            safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Replace the DAWproject file?")
+                .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
+                .withButton("Replace", 1).withButton("Cancel", 0),
+                [perform](int result) { if (result == 1) perform(); });
+        else perform();
+    });
+}
 void MainComponent::midiDocument(bool exporting)
 {
     roll.cancelGesture();
@@ -475,6 +567,11 @@ void MainComponent::midiDocument(bool exporting)
                 safe->showStatus(exporting ? "MIDI arrangement exported." : "MIDI imported as a new project. Save it as a .clefproject document.");
             }
         };
+        if (!exporting && safe->tabs)
+        {
+            safe->inNewTab([file](MainComponent& target) { target.importInto(file, true); });
+            return;
+        }
         if (!exporting) safe->confirmDiscard(perform);
         else if (file != original && file.existsAsFile())
             safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Replace the MIDI file?")

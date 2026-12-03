@@ -24,10 +24,32 @@
 namespace composer
 {
 class AudioSettingsPanel;
+class MainComponent;
+
+// D111: what a project's window asks of the tab row that holds it.
+class ProjectTabHost
+{
+public:
+    virtual ~ProjectTabHost() = default;
+    virtual bool canSwitch() const = 0; // false while recording, loading, rendering or asking
+    virtual int tabCount() const = 0;
+    virtual void selectTab(int) = 0;
+    virtual void stepTab(int delta) = 0;
+    virtual MainComponent& addTab() = 0; // a new front tab with an empty session
+    // The front tab when it holds nothing, else a new front tab.
+    virtual MainComponent& tabForNewProject() = 0;
+    virtual bool bringForward(const juce::File&) = 0; // the tab that already has this document
+    virtual void closeTab(MainComponent&, const juce::String& status = {}) = 0; // later: the caller may be on the stack
+    virtual bool reopenTabs() = 0; // D97: the tabs remembered at the last quit
+    virtual bool showRemainingRecoveries() = 0;
+    virtual std::shared_ptr<McpServer> mcpServer() = 0;
+    virtual bool holdsRecovery(const juce::File& slot) const = 0;
+};
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::KeyListener, private juce::Timer
 {
 public:
-    explicit MainComponent(const juce::File& settingsDirectory);
+    explicit MainComponent(const juce::File& settingsDirectory); // a window of its own
+    MainComponent(std::shared_ptr<EngineHost>, const juce::File& settingsDirectory, ProjectTabHost*);
     ~MainComponent() override;
     void paint(juce::Graphics&) override;
     void paintOverChildren(juce::Graphics&) override;
@@ -40,6 +62,29 @@ public:
     void refresh();
     // The piano roll when it shows, else the arrangement timeline: never left on whichever control JUCE picks.
     void focusEditor() { if (roll.isShowing()) roll.focusEditor(); else arrangement.focusTimeline(); }
+    // D111: the front tab owns playback, devices, the menu bar and the keyboard.
+    void setActive(bool);
+    bool canLeave() const;
+    bool isBlank() const; // an empty, untouched untitled session
+    juce::String tabName() const;
+    bool hasUnsavedChanges(); // reads plugin state first
+    bool isRecordingNow() const { return session.isRecording(); }
+    bool isLoading() const { return loadingView != nullptr; }
+    juce::File documentFile() const { return loadingView ? openingFile : session.file(); }
+    ProjectSession& projectSession() { return session; }
+    void saveForQuit(std::function<void(bool)> done) { saveDocument(false, std::move(done)); }
+    void askToDiscard(std::function<void()> then) { confirmDiscard(std::move(then)); }
+    void retireRecovery() { session.retireRecovery(); }
+    void report(const juce::String& text, bool error) { showStatus(text, error); }
+    // D97: one remembered tab; `done` says whether it opened.
+    void reopen(const juce::File&, std::function<void(bool)> done);
+    void showLaunchChooser() { showStartupChooser({}); }
+    void showRecoveries() { showRecoveryChooser({}); }
+    void closeProject() { commands.invoke(command::closeDocument); }
+    void newProject() { commands.invoke(command::newProjectTab); }
+    juce::String shortcutText(int id) const { return commands.shortcut(id); }
+    // Set by the tab row on a tab it opens for a project: it closes again if none arrives.
+    bool madeForNewProject = false;
     // D05: a document Finder asks to open (double-click, Open With), after the unsaved-changes prompt.
     void openFromFinder(const juce::File&);
 
@@ -87,6 +132,8 @@ friend struct TemplateUIChecks;
     friend struct FreezeUIChecks; // D81
     friend struct DisableUIChecks; // D83
     friend struct BounceUIChecks; // D82
+    friend struct ProjectTabChecks; // D111
+    friend class ProjectTabs;
     // inlineNotes: the arrangement's inline parts (D49) edit the shared note selection.
     enum class CommandContext { parts, tracks, notes, inlineNotes, tempo, markers, chords, text, racks };
     CommandContext commandContext() const;
@@ -182,6 +229,13 @@ friend struct TemplateUIChecks;
     bool showResult(const juce::Result&);
     void confirmDiscard(std::function<void()>);
     void closeDocument();
+    void newTab(); // D111: a tab with the startup chooser, on Recent
+    void dismissChooserPanel(); // the New… and Edit Template… panels
+    // D111: runs `action` on the tab a new project goes to; without tabs, here after the discard question.
+    void inNewTab(std::function<void(MainComponent&)> action);
+    void openProject(const juce::File&);
+    void importInto(const juce::File&, bool midi); // this tab, already cleared for it
+    void addTabCommands(std::vector<Commands::Entry>&);
     void saveDocument(bool saveAs, std::function<void(bool)> completion = {});
     void openDocument();
     void documentOpened();
@@ -228,11 +282,17 @@ friend struct TemplateUIChecks;
     void openRecoveryCopy();
     void discardRecoveryCopy();
     juce::File recoveryInterrupted;
+    ProjectTabHost* tabs = nullptr;
+    juce::File openingFile;       // the document behind the loading screen
+    juce::String importedFrom;    // D85/D111: names an untitled imported project's tab
+    std::uint64_t importedDocument = 0;
+    std::function<void(bool)> loadFinished; // set while reopening the remembered tabs
     void openRecent(const juce::File&);
     void removeRecent(const juce::File&);
     void clearRecentSessions();
     juce::PopupMenu recentMenu();
     void midiDocument(bool exporting);
+    void dawProjectDocument(bool exporting); // D85
     void showAudioSettings();
     // D96: the one Settings window, on a category; the legacy settings commands open their page.
     enum SettingsCategory { settingsAudio, settingsMidi, settingsPlugins, settingsEditing, settingsAutomation, settingsKeys, settingsStartup, settingsGeneral, settingsRender, settingsAssistant };
@@ -551,7 +611,7 @@ friend struct TemplateUIChecks;
     bool awaitingDecision = false;
     // D89 (MainComponentAssistant.cpp). The tool layer outlives the chat and the MCP server that call it.
     ToolLayer toolLayer { session, &commands };
-    std::unique_ptr<McpServer> mcp;
+    std::shared_ptr<McpServer> mcp;
     assistant::Assistant chat { toolLayer };
     AssistantPanel assistantPanel { chat };
     style::TextToggle assistantButton { "ASSISTANT", palette::text, style::metrics::body };
@@ -563,6 +623,7 @@ friend struct TemplateUIChecks;
     unsigned conversationDocument = 0;
     void initialiseAssistant(const juce::File& settingsDirectory);
     void shutdownAssistant();
+    void bindMcp();
     void addAssistantCommands(std::vector<Commands::Entry>&);
     bool aiSetting(const char* key) const;
     void storeAiSetting(const char* key, const juce::var&);

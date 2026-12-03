@@ -1,9 +1,11 @@
 #include "ChordLane.h"
+#include "AppClipboard.h"
 #include "ChordEditor.h"
 #include "Commands.h"
 
 namespace composer
 {
+bool ChordLane::canPaste() const { return !session.engineHost().clipboard->chords.empty(); }
 namespace
 {
 // Local menu actions; registry commands use their own IDs, which never collide with these.
@@ -862,6 +864,8 @@ void ChordLane::toggleCollapsed()
 }
 void ChordLane::copySelection(bool cut)
 {
+    auto& clipboard = session.engineHost().clipboard->chords;
+    auto& clipboardLength = session.engineHost().clipboard->chordLength;
     std::vector<chord::Event> chosen;
     for (const auto& c : session.chords()) if (holds(selection, c.id)) chosen.push_back(c);
     if (chosen.empty()) { if (onError) onError("Select a chord first."); return; }
@@ -903,6 +907,8 @@ void ChordLane::duplicateSelection()
 }
 void ChordLane::pasteAtPlayhead()
 {
+    const auto& clipboard = session.engineHost().clipboard->chords;
+    [[maybe_unused]] const double clipboardLength = session.engineHost().clipboard->chordLength;
     if (clipboard.empty()) { if (onError) onError("Copy a chord first."); return; }
     const auto at = std::max(0.0, session.snapToGrid(session.positionInBeats(), scale, grid::Rounding::down));
     std::vector<int> used;

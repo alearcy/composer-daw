@@ -112,7 +112,7 @@ juce::Result ProjectSession::setLowLatencyBufferSize(int samples)
 }
 juce::Result ProjectSession::updateLowLatency()
 {
-    if (changingLatencyBuffer || !edit) return juce::Result::ok();
+    if (changingLatencyBuffer || !edit || !isFront()) return juce::Result::ok();
     auto& manager = engine->getDeviceManager().deviceManager;
     auto* device = manager.getCurrentAudioDevice();
     if (!device || !device->isOpen())

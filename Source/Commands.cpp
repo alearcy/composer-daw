@@ -19,7 +19,12 @@ void Commands::initialise(std::vector<Entry> list)
 {
     entries = std::move(list);
     manager.registerAllCommandsForTarget(this);
+    reload();
+}
+void Commands::reload()
+{
     auto& mappings = *manager.getKeyMappings();
+    mappings.removeChangeListener(this);
     mappings.resetToDefaultMappings();
     if (file.existsAsFile())
     {

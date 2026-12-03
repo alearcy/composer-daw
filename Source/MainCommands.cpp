@@ -77,26 +77,34 @@ void MainComponent::initialiseCommands()
         add(command::stepLength1 + i, "Step input: length 1/" + juce::String(value), "Piano Roll", "Set the step length to 1/" + juce::String(value),
             {key('1' + i)}, [this, value] { auto s = stepInput.settings; s.value = value; setStepSettings(s); }, stepOn);
     }
+    // D111: another project cannot be opened while this one records.
+    const auto unrecorded = [this] { return !tabs || !session.isRecording(); };
     add(command::palette, "Search actions", "Application", "Quick command palette Spotlight search", {key('P', cmd | shift)}, [this] { showCommandPalette(); });
     add(command::keybindings, "Configure keyboard shortcuts", "Application", "Edit keybindings and reset defaults", {key('K', cmd | alt)}, [this] { showKeybindings(); });
-    add(command::newDocument, juce::String::fromUTF8("New…"), "File", "Choose a template (the default is selected) and create a document", {key('N', cmd)}, [this] { this->newDocument(); });
+    add(command::newDocument, juce::String::fromUTF8("New…"), "File", "Choose a template (the default is selected) and create a document", {key('N', cmd)}, [this] { this->newDocument(); }, unrecorded);
     add(command::newFromDefaultTemplate, "New from Default Template", "File", "Create a document from the default template, without the chooser", {},
-        [this] { newFromDefaultTemplate(); }, [this] { return loadingView == nullptr && !(chooserView && chooserView->isRecovery()); });
+        [this] { newFromDefaultTemplate(); }, [this, unrecorded] { return unrecorded() && loadingView == nullptr && !(chooserView && chooserView->isRecovery()); });
     add(command::saveAsTemplate, juce::String::fromUTF8("Save as Template…"), "File", "Save the open document as a project template", {},
         [this] { saveAsTemplate(); }, [this, editable] { return editable() && chooserView == nullptr && loadingView == nullptr; });
     add(command::editTemplate, juce::String::fromUTF8("Edit Template…"), "File", "Choose a template and open it for editing; Save writes it back", {},
-        [this] { editTemplate(); }, [this, editable] { return editable() && chooserView == nullptr && loadingView == nullptr; });
+        [this] { editTemplate(); }, [this, editable, unrecorded] { return unrecorded() && editable() && chooserView == nullptr && loadingView == nullptr; });
     const auto templatesShown = [this] { return chooserView && !chooserView->isRecovery() && chooserView->segment() == StartupChooser::Segment::templates; };
     add(command::setDefaultTemplate, "Templates: Set Selected as Default", "File", "Make the template selected in the chooser the default; Empty makes New start empty", {},
         [this] { if (const auto* row = chooserView->selectedTemplate()) handleTemplateAction(TemplateAction::setDefault, *row); },
         [this, templatesShown] { const auto* row = templatesShown() ? chooserView->selectedTemplate() : nullptr; return row != nullptr && row->kind != TemplateRow::Kind::category; });
     add(command::clearDefaultTemplate, "Templates: Clear Default", "File", "New starts empty again", {},
         [this] { setDefaultTemplate({}); }, [this] { return session.defaultTemplate() != juce::File(); });
-    add(command::openDocument, "Open", "File", "Load a saved project", {key('O', cmd)}, [this] { this->openDocument(); });
+    add(command::openDocument, "Open", "File", "Load a saved project", {key('O', cmd)}, [this] { this->openDocument(); }, unrecorded);
     add(command::save, "Save", "File", "Save project", {key('S', cmd)}, [this] { saveDocument(false); });
     add(command::saveAs, "Save as", "File", "Save project to another file", {key('S', cmd | shift)}, [this] { saveDocument(true); });
     add(command::closeDocument, "Close", "File", "Close the document and return to the startup chooser", {key('W', cmd)},
-        [this] { this->closeDocument(); }, [this] { return chooserView == nullptr && loadingView == nullptr; });
+        [this] { this->closeDocument(); }, [this]
+        {
+            // D111: a tab showing a chooser closes too, unless it is the only tab with nothing behind it.
+            const bool closable = chooserView == nullptr || (!chooserView->isRecovery()
+                && (chooserView->purpose() != StartupChooser::Purpose::launch || (tabs && tabs->tabCount() > 1)));
+            return closable && loadingView == nullptr && !session.isRecording();
+        });
     const auto recoveryShown = [this]
     { return chooserView && chooserView->isRecovery() && !chooserView->hasDiscardQuestion(); };
     add(command::openRecoveryCopy, "Open recovery copy", "File", "Open the selected recovery as an unsaved session", {},
@@ -732,8 +740,14 @@ void MainComponent::initialiseCommands()
         [movePoint] { movePoint(-1); }, [canMovePoint] { return canMovePoint(-1); });
     add(command::freezePointLater, "Move Freeze Point Later", "Track", "The selected track's freeze point moves one insert down: one insert more is frozen", {},
         [movePoint] { movePoint(1); }, [canMovePoint] { return canMovePoint(1); });
-    add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); });
+    add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); }, unrecorded);
     add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
+    add(command::importDawProject, juce::String::fromUTF8("Import DAWproject\xe2\x80\xa6"), "File",
+        "Open a .dawproject file from another DAW as a new untitled project, with a report of what did not carry", {},
+        [this] { dawProjectDocument(false); }, [this, editable, unrecorded] { return unrecorded() && editable() && chooserView == nullptr && loadingView == nullptr; });
+    add(command::exportDawProject, juce::String::fromUTF8("Export DAWproject\xe2\x80\xa6"), "File",
+        "Write the project as a .dawproject file for another DAW, with a report of what was converted or left out", {},
+        [this] { dawProjectDocument(true); }, [this, editable] { return editable() && chooserView == nullptr && loadingView == nullptr; });
     add(command::addTrack, "New MIDI Track", "Track", "Create a MIDI track: an instrument slot, a MIDI input, MIDI parts and audio parts beside the instrument", {key('T', cmd | shift)}, arrange(command::addTrack), editable);
     add(command::addAudioTrack, "New Audio Track", "Track", "Create an audio track: a physical audio input and audio parts only", {}, arrange(command::addAudioTrack), editable);
     add(command::addFxTrack, "New FX Track", "Track", "Create an FX return channel that receives sends", {}, [this]
@@ -1629,11 +1643,13 @@ void MainComponent::initialiseCommands()
                 || id == command::continueStartup || id == command::palette || id == command::keybindings;
         if (modalPanel())
             return id == command::newDocument || id == command::setDefaultTemplate || id == command::clearDefaultTemplate
+                || id == command::closeDocument || (id >= command::nextProjectTab && id <= command::newProjectTab)
                 || id == command::palette || id == command::keybindings;
         return false;
     };
     commands.onMappingsChanged = [this] { updateCommandHints(); installMacMenu(); };
     addAssistantCommands(entries); // D89
+    addTabCommands(entries); // D111
     commands.initialise(std::move(entries));
     installMacMenu();
     arrangement.onCommandKey = [this](const auto& k, bool part)

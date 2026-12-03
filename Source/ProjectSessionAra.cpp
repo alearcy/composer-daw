@@ -53,7 +53,7 @@ ProjectSession::AraGraphRelease::AraGraphRelease(ProjectSession& owner) : sessio
 ProjectSession::AraGraphRelease::~AraGraphRelease()
 {
     if (!active) return;
-    session.edit->getTransport().ensureContextAllocated();
+    session.allocatePlayback();
     session.edit->restartPlayback();
 }
 

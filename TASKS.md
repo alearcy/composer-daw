@@ -34,12 +34,12 @@ Done.
 **8 Audio** — needs its own `UI/` pass before implementation
 
 **9 Render and resources**
+- [D111 — Project tabs](Specs/D111-Project-Tabs.md) — several projects in one window; prerequisite of E04 and D84
 - E04 — Probe: shared plugin instances across documents
 - D84 — Virtual rack shared across projects
 
 **10 Interop, notation, infrastructure** — each needs its probe first
-- E05 — Probe: DAWproject coverage
-- D85 — DAWproject import/export
+- [D85 — DAWproject import/export](Specs/D85-DAWproject-Import-Export.md) — includes the E05 coverage probe
 - E06 — Probe: notation scope
 - D86 — Score / notation view
 - E03 — Probe: out-of-process plugin hosting

@@ -38,3 +38,6 @@ verify "$root/ARA_SDK/ARA_API" 65ec5c43b943a48cb5446f448a0492db6af8534b
 verify "$root/ARA_SDK/ARA_Library" d18a6a5e489816316be84a9de0eaf7307bc1abe4
 
 fetch "$root/melatonin_blur" https://github.com/sudara/melatonin_blur.git fcc18578d9db3f9400c74ee1bb2eb1070ee959f9
+
+# D85: the DAWproject schema (Project.xsd, MetaData.xsd) the DawProject test validates exports against. Not built.
+fetch "$root/dawproject" https://github.com/bitwig/dawproject.git ee4dcdde75940f30e14e55401a26955a58b8322b

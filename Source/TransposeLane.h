@@ -36,7 +36,7 @@ public:
     void copySelection(bool cut);
     void duplicateSelection();
     void pasteAtPlayhead();
-    bool canPaste() const { return !clipboard.empty(); }
+    bool canPaste() const;
     void openEditor(int id);
     // Board 2's call-out content for one event (also rendered for the UI library).
     static std::unique_ptr<juce::Component> makeEditor(ProjectSession&, const transpose::Event&, int bar);
@@ -95,7 +95,6 @@ private:
     int grabbed = 0, resizeOriginal = transpose::defaultHeight;
     int outOfRange = 0;
     // Copied events relative to the earliest start.
-    std::vector<transpose::Event> clipboard;
     juce::Component::SafePointer<juce::CallOutBox> callout;
 };
 }

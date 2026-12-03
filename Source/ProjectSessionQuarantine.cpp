@@ -115,7 +115,7 @@ juce::Result ProjectSession::quarantinePlugin(const juce::String& pluginIdentifi
     for (auto& plugin : slots)
         if (!plugin->baseClassNeedsInitialising())
         {
-            edit->getTransport().ensureContextAllocated();
+            allocatePlayback();
             return juce::Result::fail("The plugin is in use by a render; try again when it has finished.");
         }
     // The slots keep what the plugin holds now.
@@ -136,7 +136,7 @@ juce::Result ProjectSession::quarantinePlugin(const juce::String& pluginIdentifi
         plugin->setProcessingEnabled(true); // disabled now: no instance is created
     }
     reconcileAra(); // D87: its ARA parts play their original file
-    edit->getTransport().ensureContextAllocated();
+    allocatePlayback();
     edit->restartPlayback();
     return juce::Result::ok();
 }

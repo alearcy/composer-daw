@@ -92,7 +92,7 @@ juce::Result ProjectSession::auditionKeyDown(int pitch, int velocity)
     if (transport.getCurrentPlaybackContext() == nullptr)
     {
         if (const auto result = initialisePlayback(); result.failed()) return result;
-        transport.ensureContextAllocated();
+        allocatePlayback();
     }
     // One key at a time: a glissando releases the previous key before the new one starts, so a press
     // can never leave a note hanging on the instrument.
@@ -279,7 +279,7 @@ juce::Result ProjectSession::record()
 {
     if (isRecording()) return juce::Result::ok();
     cancelMidiPreview(); // D102: recording ends a pending MIDI function preview
-    monitor->applyCompensation(); // D60: the master's route may have changed since the last publish.
+    host->monitorFx().applyCompensation(); // D60: the master's route may have changed since the last publish.
     // D106: the armed audio tracks record with the armed MIDI track. With nothing armed, the selected track
     // records (D15), whichever kind it is.
     auto audioTargets = armedAudioTracks();
@@ -355,7 +355,7 @@ juce::Result ProjectSession::record()
     updateMidiInputs();
     // Recreate instances from their state before capture so pending route updates cannot stop a new take.
     edit->getTransport().freePlaybackContext();
-    edit->getTransport().ensureContextAllocated();
+    allocatePlayback();
     edit->getUndoManager().beginNewTransaction(track && audioTargets.empty() ? "Record MIDI" : "Record");
     // A take starts by locating too: the instrument needs the state in force at that position.
     refreshMidiChase();
@@ -559,7 +559,7 @@ juce::Result ProjectSession::preparePlayback()
         }
     }
     edit->dispatchPendingUpdatesSynchronously();
-    edit->getTransport().ensureContextAllocated();
+    allocatePlayback();
     for (auto* p : te::getAllPlugins(*edit, false)) p->midiPanic();
     // Looping is view state: keep the composer's choice instead of switching it off on every play.
     if (loopEnabled) applyLoopRange();
@@ -647,7 +647,7 @@ double ProjectSession::positionInBeats() const
 }
 double ProjectSession::displayPositionInBeats() const
 {
-    const auto latency = monitor != nullptr && isPlaying() ? monitor->compensationSeconds() : 0.0;
+    const auto latency = isPlaying() ? host->monitorFx().compensationSeconds() : 0.0;
     if (latency <= 0) return positionInBeats();
     const auto heard = std::max(0.0, edit->getTransport().getPosition().inSeconds() - latency);
     return edit->tempoSequence.toBeats(te::TimePosition::fromSeconds(heard)).inBeats();

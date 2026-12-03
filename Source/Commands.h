@@ -211,7 +211,11 @@ enum ID
     // D109: the second channel strip cycles the output and the sends.
     nextStripDestination,
     // D110: project templates (New… itself is newDocument) and recalling a track preset from the track menu.
-    newFromDefaultTemplate, saveAsTemplate, editTemplate, setDefaultTemplate, clearDefaultTemplate, newFromTrackPreset
+    newFromDefaultTemplate, saveAsTemplate, editTemplate, setDefaultTemplate, clearDefaultTemplate, newFromTrackPreset,
+    // D85: DAWproject interchange.
+    importDawProject, exportDawProject,
+    // D111: project tabs. goToProjectTab1 … goToProjectTab1 + 8.
+    nextProjectTab, previousProjectTab, goToProjectTab1, goToProjectTab9 = goToProjectTab1 + 8, newProjectTab
 };
 }
 
@@ -232,6 +236,7 @@ public:
     };
     explicit Commands(juce::File settingsFile);
     ~Commands() override;
+    void reload(); // D111: another project tab may have saved new keys
     void initialise(std::vector<Entry>);
     bool invoke(int id);
     bool dispatch(const juce::KeyPress&);
