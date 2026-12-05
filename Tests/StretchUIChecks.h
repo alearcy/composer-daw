@@ -4,7 +4,7 @@
 namespace composer
 {
 // D71 in the real window: Control over an edge band (the stretch cursor's target and the lifted band), Control-
-// click without moving (the part menu, no stretch), a MIDI right-edge stretch on the grid and with Alt, Escape, an
+// click without moving (no stretch, and since D112 no menu), a MIDI right-edge stretch on the grid and with Alt, Escape, an
 // audio left-edge stretch (free, Cmd on the grid) with its readout, the 400 % limit, a multi-selection, the ratio
 // badge and the preparing bar, Reset Stretch in the part menu, Commands search and a live binding; and the
 // real-component snapshots compared with the approved D71 boards.
@@ -97,11 +97,11 @@ struct StretchUIChecks
         timeline.mouseMove(UI::event(timeline, violinEnd, {}));
         require(!main.arrangement.stretchHoverShown(), "D71 UI: without Control the band is a plain resize again");
 
-        // ---- Control-click without moving: the part menu, nothing stretched ----
+        // ---- Control-click without moving: no menu (D112), nothing stretched ----
         timeline.mouseDown(UI::event(timeline, violinEnd, mods(ctrl)));
         timeline.mouseUp(UI::event(timeline, violinEnd, juce::ModifierKeys(ctrl)));
-        require(std::abs(partInfo(violinPart).length - 8) < 1.0e-9 && juce::PopupMenu::dismissAllActiveMenus(),
-                "D71 UI: Control-click without a drag opens the part menu and stretches nothing");
+        require(std::abs(partInfo(violinPart).length - 8) < 1.0e-9 && !juce::PopupMenu::dismissAllActiveMenus(),
+                "D71 UI: Control-click without a drag stretches nothing and opens no menu (D112)");
 
         // ---- MIDI right edge: snapped to the grid, the readout, one undo step ----
         auto hornRect = rectOf(hornPart);

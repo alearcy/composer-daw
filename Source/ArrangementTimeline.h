@@ -1874,6 +1874,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     std::optional<ShapeChip> shapeChip() const;
     void paintFadeOverlay(juce::Graphics& g);
     std::optional<PartInfo> partStartAt(juce::Point<float> position) const;
+    // D112: range gestures and drawing (ArrangementTimelineRange.cpp).
+    struct RangeDrag { juce::Point<float> down; double anchor = 0; int row = 0; bool moved = false; };
+    std::optional<RangeDrag> rangeDrag;
+    bool rangeRow(int row) const;
+    bool partZoneAt(juce::Point<float> position) const;
+    bool rangeGestureAt(juce::Point<float> position, juce::ModifierKeys mods) const;
+    void beginRange(const juce::MouseEvent& e);
+    void dragRange(const juce::MouseEvent& e);
+    void finishRange();
+    juce::String rangeReadout(const range::Selection&) const;
+    void paintRange(juce::Graphics& g);
+    void paintRangeRuler(juce::Graphics& g);
 
     // Drops: the files and their lengths, the target row (or empty space), the start and any refusal.
     struct AudioDrop

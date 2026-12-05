@@ -10,13 +10,15 @@ snapshot: snapshots/tool-row.png, snapshots/step-input.png, snapshots/glue-tool-
 
 # Tool row
 
-The 28-pixel row above the arrangement and above the piano roll. Left: Select, Draw, Paint, Erase,
+The 28-pixel row above the arrangement and above the piano roll. Left: Select, in the arrangement only Range (D112,
+the `range` glyph, `X`), Draw, Paint, Erase,
 Scissors (D92), in the arrangement only Glue (D79, the `glue` glyph, `J`), Shape (sine glyph, `peacock` while armed) and the "Shape: Sine · Grid ▾" menu button. Then the snap
 controls: the arrangement shows the project grid after a `secondary` "Snap" label; the roll its value
 and feel boxes. Right end: `fitWidth` and `fitHeight` glyphs (lit `accent` while pressing again
 returns to the previous view); in the lower panel also the close glyph. The arrangement's row adds, after the snap
 tools, right after Paint, the D77 **Show Gain Lines** toggle (the `gainLine` glyph, lit `accent` while on). Arrangement and roll tool
-states are independent; both rows keep the same order.
+states are independent; both rows keep the same order. After Snap the arrangement adds the D112 Tab target: a
+`secondary` "Tab to" label and a combo box (Zero crossing, Transient or part edge).
 
 **Heights** (composer, 2026-11-12): every bodied control of a tool row — menu buttons, combo boxes,
 toggle and text buttons, chips, fields, the readout well — is `metrics::controlHeight` (24) tall,

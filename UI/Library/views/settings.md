@@ -33,6 +33,10 @@ Below Chord gestures, **Anti-click fades** is a [checkbox](../components/checkbo
 11-px caption; it runs the Anti-click Fades command (its tooltip shows the live binding). Snapshot:
 `snapshots/settings-anti-click.png`.
 
+## Editing page: part zones (D112)
+**Part zones** is a [checkbox](../components/checkbox.md) labelled "Upper half selects a range", off by default; an
+application setting.
+
 ## Render page (D80)
 A **Render** category with one row, **MP3 encoder (LAME)**: a native text field for the executable's path (empty
 looks in /opt/homebrew/bin, /usr/local/bin and /usr/bin), committed on Return or focus loss, and an 11-px caption

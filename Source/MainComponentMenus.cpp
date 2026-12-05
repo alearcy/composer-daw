@@ -880,9 +880,11 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
     else
     {
         add(command::undo); add(command::redo, true);
-        add(command::copy, true); add(command::paste);
-        add(command::duplicate); add(command::deleteSelection);
+        add(command::cutSelection, true); add(command::rangeCutCloseGap); // D112
+        add(command::copy); add(command::paste);
+        add(command::duplicate); add(command::deleteSelection); add(command::rangeDeleteCloseGap);
         add(command::splitAtPlayhead, true); add(command::glueParts); // D79
+        add(command::arrangementRange); add(command::tabTargetNext);
         add(command::bounceInPlace, true); add(command::bounceAgain); // D82
         add(command::legato, true);
         // D87: ARA on the selected audio parts.
