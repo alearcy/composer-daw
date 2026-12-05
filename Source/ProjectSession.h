@@ -1,6 +1,7 @@
 #pragma once
 #include "ProjectSessionTypes.h"
 #include "DawProject.h"
+#include "RangeSelection.h"
 #include "EngineHost.h"
 
 namespace composer
@@ -364,6 +365,11 @@ public:
     // D06.3: the modifier that builds a chord from a note (with Option it strums): Control, else Command.
     // An application setting (Settings › Editing), never part of a document.
     bool chordGesturesUseCommand() const;
+    // D112 application settings: Select's upper part half makes a range; what Tab looks for.
+    bool partZones() const;
+    void setPartZones(bool);
+    range::Target tabTargetMode() const;
+    void setTabTargetMode(range::Target);
     void setChordGesturesUseCommand(bool);
     // Shown, height, collapsed and armed are document view state, saved with it. A new document
     // hides the lane, like the arrangement track; arming it shows it.
@@ -1188,6 +1194,27 @@ public:
     int playlistCurrentEntry() const { return playlistOn ? playlistEntry : -1; }
     void followPlaylist();
     juce::Result flattenPlaylist();
+    // D112: range selection in the arrangement. Selection state, never saved; active while no part is selected.
+    // Every edit is one undo step; a refused one leaves no history.
+    std::optional<range::Selection> rangeSelection() const;
+    void selectRange(const std::vector<juce::ValueTree>& tracks, double start, double end);
+    void clearRange() { rangeSelected.reset(); }
+    // The D92 question: whether a note crosses an edge the edit would cut.
+    bool rangeCrossesNotes() const;
+    bool pasteCrossesNotes(const std::vector<juce::ValueTree>& tracks, double at) const;
+    // The next target from `beat` on a track, in either direction; empty when there is none further.
+    std::optional<double> tabTarget(const juce::ValueTree& track, double beat, bool forward, range::Target) const;
+    // Tab moves the cursor to the first range track's next target; `extend` moves that end of the range instead.
+    bool moveRangeCursor(bool forward, bool extend, range::Target);
+    juce::Result splitRange(bool cutNotes);
+    juce::Result deleteRange(bool cutNotes);
+    juce::Result deleteRangeAndCloseGap(bool cutNotes);
+    juce::Result duplicateRange(bool cutNotes);
+    // Copy leaves the project alone.
+    juce::Result copyRange(bool cutNotes);
+    bool canPasteRange() const;
+    // `tracks`: the channels from the destination downward, as the arrangement shows them.
+    juce::Result pasteRange(const std::vector<juce::ValueTree>& tracks, double at, bool cutNotes);
     // D54: hidden channels leave the arrangement rows but keep playing; saved and undoable.
     bool trackHidden(const juce::ValueTree&) const;
     juce::Result setTracksHidden(const std::vector<juce::ValueTree>&, bool hidden);
@@ -1253,11 +1280,13 @@ public:
     juce::Result deletePart(const juce::ValueTree&);
     juce::Result renamePart(const juce::ValueTree&, const juce::String&);
     std::optional<AudioPartView> audioPart(const juce::ValueTree&) const;
-    // D70: an audio part's view as moving `moving` by trackOffset tracks and beatOffset beats would leave it: its
-    // start and the crossfades the move forms, changes or ends, as the move's reconciliation will write them. A
-    // drag preview: the move itself is not validated.
-    std::optional<AudioPartView> audioPartMoved(const juce::ValueTree& part, const std::vector<juce::ValueTree>& moving,
-                                                int trackOffset, double beatOffset) const;
+    // D70: the views as moving `moving` by trackOffset tracks and beatOffset beats would leave them, by part id:
+    // their starts and the crossfades the move forms, changes or ends, as its reconciliation will write them. Only
+    // parts on a track the move leaves or enters are listed; the others keep audioPart's view. A drag preview asks
+    // once per paint, for all parts together: asking part by part grows with the square of the part count. The
+    // move itself is not validated.
+    std::unordered_map<juce::String, AudioPartView> audioPartsMoved(const std::vector<juce::ValueTree>& moving,
+                                                                    int trackOffset, double beatOffset) const;
     bool isAudioPart(const juce::ValueTree& identity) const { return audioPart(identity).has_value(); }
     // Every selected part, MIDI and audio, in arrangement order. selectedParts() keeps the MIDI ones.
     std::vector<juce::ValueTree> selectedArrangementParts() const;
@@ -1908,6 +1937,16 @@ private:
     void placeClip(tracktion::Clip&, double startBeat, double lengthBeats);
     tracktion::Clip* copyClip(tracktion::Clip&, double startBeat);
     int nextBlockId() const;
+    // D112 helpers (ProjectSessionRange.cpp).
+    std::optional<range::Selection> rangeSelected;
+    // Attacks found for Tab in parts never analysed, by file and direction.
+    mutable std::map<std::pair<juce::String, bool>, std::vector<double>> tabAttacks;
+    std::vector<double> tabTransients(const tracktion::WaveAudioClip&) const; // source seconds
+    juce::Result rangeRefusal(const std::vector<juce::ValueTree>& tracks) const;
+    std::vector<tracktion::Clip*> partsAcross(const std::vector<juce::ValueTree>& tracks, double from, double to) const;
+    juce::Result splitAcross(const std::vector<juce::ValueTree>& tracks, const std::vector<double>& beats, bool cutNotes);
+    juce::Result clearAcross(const std::vector<juce::ValueTree>& tracks, double from, double to, bool cutNotes);
+    void shiftTime(const std::vector<juce::ValueTree>& tracks, const range::TimeEdit&);
     bool playlistOn = false, playlistStarted = false, playlistPosted = false;
     int playlistEntry = -1, playlistIdleTicks = 0;
     // The follower's copy of the playlist and blocks, re-read only after a change under the arrangement list.
@@ -2067,6 +2106,7 @@ private:
     mutable std::vector<std::pair<juce::String, juce::String>> cachedAudioInputKeys;
     void cancelInstrumentLoad();
     void rememberDocument(const juce::File&);
+    friend struct RangeSelectionChecks; // D112: reads the history around an ARA plugin that does not open
     friend struct ChordChecks; // D06.1: writes damaged chord items straight into the edit state
     friend struct TakesChecks; // D66: drives the Stop placement without a MIDI device
     friend struct StartupStorageChecks; // D98: seeds D97-era application properties

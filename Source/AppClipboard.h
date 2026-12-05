@@ -17,6 +17,21 @@ struct AppClipboard
     std::optional<directions::Part> partArticulations;
     double partLength = 0;
     juce::File partAudioFile; // D05: the file the copied audio part plays, so a paste never picks another
+    // D112: the content of a copied range. Each part keeps its whole source and the window the range cut from it.
+    struct RangePart
+    {
+        int track = 0;                  // below the range's first track
+        juce::ValueTree state;
+        bool audio = false;
+        juce::File file;
+        std::vector<directions::Direction> directions;
+        double offset = 0;              // beats from the range start
+        double sourceLength = 0;        // beats of the whole source part
+        double from = 0, to = 0;        // the window, beats from the source part's start
+        double fromSeconds = 0, seconds = 0; // the same window of an audio part, which keeps its real time
+    };
+    struct Range { std::vector<RangePart> parts; double length = 0; int tracks = 0; bool cutNotes = true; };
+    std::optional<Range> range; // D112: replaces `part`, and a copied part replaces it
     std::vector<directions::Direction> articulations;
     std::vector<chord::Event> chords;
     double chordLength = 0;

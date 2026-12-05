@@ -48,9 +48,16 @@ void MainComponent::initialiseCommands()
         const auto context = commandContext();
         return hasPart() && ((editorOpen && context == CommandContext::notes) || context == CommandContext::inlineNotes);
     };
-    const auto selection = [this, hasArrangementPart, notes]
+    // D112: a range of the arrangement that holds time, while the arrangement has the keys.
+    const auto hasRange = [this, editable]
     {
-        return notes() ? !roll.selectedNotes().empty() : hasArrangementPart() && commandContext() == CommandContext::parts;
+        if (!editable() || commandContext() != CommandContext::parts) return false;
+        const auto range = session.rangeSelection();
+        return range && !range->cursor();
+    };
+    const auto selection = [this, hasArrangementPart, notes, hasRange]
+    {
+        return notes() ? !roll.selectedNotes().empty() : hasRange() || (hasArrangementPart() && commandContext() == CommandContext::parts);
     };
     const auto arrange = [this](int id) { return [this, id] { arrangement.performCommand(id); }; };
     std::vector<Commands::Entry> entries;
@@ -904,9 +911,9 @@ void MainComponent::initialiseCommands()
         else if (rollAutomation()) roll.automationClipboard(command::copy);
         else if (commandContext() == CommandContext::notes && roll.hasControllerSelection()) roll.copyControllerSelection();
         else arrangement.performCommand(command::copy);
-    }, [this, hasPart, rollAutomation, laneAutomation] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
+    }, [this, hasPart, rollAutomation, laneAutomation, hasRange] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
         if (commandContext() == CommandContext::chords) return arrangement.chordHasSelection();
-        return rollAutomation() || laneAutomation()
+        return hasRange() || rollAutomation() || laneAutomation()
         || (hasPart() && (commandContext() == CommandContext::parts
                           || (commandContext() == CommandContext::notes && roll.hasControllerSelection()))); });
     add(command::cutSelection, "Cut selection", "Edit", "Copy the selected controller or automation points and remove them in one undo step",
@@ -920,9 +927,9 @@ void MainComponent::initialiseCommands()
             roll.deleteControllerSelection();
         }
         else arrangement.performCommand(command::cutSelection);
-    }, [this, rollAutomation, laneAutomation] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
+    }, [this, rollAutomation, laneAutomation, hasRange] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.hasArticulationSelection();
         if (commandContext() == CommandContext::chords) return arrangement.chordHasSelection();
-        return rollAutomation() || laneAutomation()
+        return hasRange() || rollAutomation() || laneAutomation()
         || (commandContext() == CommandContext::notes && roll.hasControllerSelection()); });
     add(command::openPart, "Open part in Piano Roll", "Arrangement", "Open the editor for the selected part: the piano roll, or an ARA part's plugin", {key(juce::KeyPress::returnKey)},
         [this] { if (araEditorPart().isValid() || audioEditorPart().isValid()) { session.setMixerShown(false); session.setRacksShown(false); setEditorOpen(true); } else arrangement.performCommand(command::openPart); },
@@ -976,6 +983,8 @@ void MainComponent::initialiseCommands()
     }, [this, midiTrack] { if (commandContext() == CommandContext::notes && roll.articulationFocus()) return roll.canPasteArticulations();
         if (commandContext() == CommandContext::chords) return arrangement.chordCanPaste();
         return (midiTrack() && session.canPastePart() && commandContext() != CommandContext::notes)
+                             // D112: a copied range pastes from any track downward.
+                             || (session.canPasteRange() && (commandContext() == CommandContext::parts || commandContext() == CommandContext::tracks))
                              || (commandContext() != CommandContext::notes && arrangement.canPasteAutomation())
                              || (commandContext() == CommandContext::notes && (roll.canPasteAutomation() || roll.canPasteControllerPoints())); });
     add(command::selectAll, "Select all", "Piano Roll", "Select every note in the part, or every point of the focused controller lane", {key('A', cmd)}, [this]
@@ -1277,6 +1286,18 @@ void MainComponent::initialiseCommands()
     // has focus, and the roll keys never fire from the arrangement.
     const auto arrangementTools = [this, editable] { return editable() && commandContext() != CommandContext::notes; };
     const auto rollTools = [this, hasPart] { return hasPart() && editorOpen && commandContext() == CommandContext::notes; };
+    add(command::arrangementRange, "Arrangement: Range tool", "Arrangement", "Drag a time range over parts and gaps; click places a cursor", {key('X')}, arrange(command::arrangementRange), arrangementTools);
+    // D112: Tab and the two edits that remove time act on the arrangement's range.
+    const auto rangeKeys = [this, editable]
+    { return editable() && (commandContext() == CommandContext::parts || commandContext() == CommandContext::tracks) && session.rangeSelection().has_value(); };
+    add(command::tabTargetNext, "Tab target: next mode", "Arrangement", "Switch what Tab looks for: zero crossing, or transient or part edge", {}, arrange(command::tabTargetNext), editable);
+    add(command::tabForward, "Move cursor to next target", "Arrangement", "Move the arrangement cursor forward to the next Tab target", {key(juce::KeyPress::tabKey)}, arrange(command::tabForward), rangeKeys);
+    add(command::tabBack, "Move cursor to previous target", "Arrangement", "Move the arrangement cursor back to the previous Tab target", {key(juce::KeyPress::tabKey, shift)}, arrange(command::tabBack), rangeKeys);
+    add(command::tabExtendForward, "Extend range to next target", "Arrangement", "Move the end of the range forward to the next Tab target", {key(juce::KeyPress::tabKey, alt)}, arrange(command::tabExtendForward), rangeKeys);
+    add(command::tabExtendBack, "Extend range to previous target", "Arrangement", "Move the start of the range back to the previous Tab target", {key(juce::KeyPress::tabKey, alt | shift)}, arrange(command::tabExtendBack), rangeKeys);
+    add(command::rangeDeleteCloseGap, "Delete and close gap", "Edit", "Remove the range's time from its tracks: their later material moves earlier",
+        {key(juce::KeyPress::backspaceKey, alt), key(juce::KeyPress::deleteKey, alt)}, arrange(command::rangeDeleteCloseGap), hasRange);
+    add(command::rangeCutCloseGap, "Cut and close gap", "Edit", "Copy the range, then remove its time from its tracks", {key('X', cmd | alt)}, arrange(command::rangeCutCloseGap), hasRange);
     add(command::arrangementSelect, "Arrangement: Select tool", "Arrangement", "Select and move parts", {key('V')}, arrange(command::arrangementSelect), arrangementTools);
     add(command::arrangementDraw, "Arrangement: Draw tool", "Arrangement", "Draw one new MIDI part per click", {key('B')}, arrange(command::arrangementDraw), arrangementTools);
     add(command::arrangementPaint, "Arrangement: Paint tool", "Arrangement", "Paint consecutive MIDI parts while dragging", {key('P')}, arrange(command::arrangementPaint), arrangementTools);

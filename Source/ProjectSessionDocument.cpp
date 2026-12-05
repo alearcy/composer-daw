@@ -152,6 +152,7 @@ void ProjectSession::resetDocumentViewState()
     transportFormats = { timecode::Format::bars, timecode::Format::time };
     playAnchor.reset();
     partSelection.clear();
+    rangeSelected.reset();
 }
 void ProjectSession::restoreDocumentViewState()
 {
@@ -229,6 +230,7 @@ void ProjectSession::restoreDocumentViewState()
     // The composer's selection reopens with the document, so the MIDI editor shows the same music.
     // D46: the whole part selection, when there was more than one part.
     partSelection.clear();
+    rangeSelected.reset();
     for (const auto& id : juce::StringArray::fromTokens(edit->state["composerSelectedParts"].toString(), " ", {}))
         for (auto* track : channelTracks(*edit))
             for (auto* item : track->getClips())

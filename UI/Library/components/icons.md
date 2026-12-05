@@ -27,6 +27,7 @@ bar, the reversed audio part's name-row badge in the part's ink at 75 %, 11 px),
 crossed out, after a muted part's name), layers (D106: two stacked parts, the "N muted below" badge of a
 part that covers muted pieces) and glue (D79: a glue tube tilted 45°, nozzle down-left, one solid drop at its tip; the
 arrangement's Glue tool, its cursor hotspot on the drop).
+range (D112: two upright bars with a double arrow between them over a 22 % fill, the Range tool).
 `drawIcon(g, icon, area, colour)` strokes the glyph into `area`.
 
 ## Metrics
@@ -38,7 +39,7 @@ Colour is the only state: `text` normal, a lifted tone on hover, `accent` (or la
 `disabled` disabled.
 
 ## Behaviour
-`toolCursor(icon)` returns the cached cursor for draw, paint and erase; select returns the platform
+`toolCursor(icon)` returns the cached cursor for draw, paint, erase, scissors, shape, glue and range; select returns the platform
 arrow. `toolCursorImage` gives the same artwork for documentation.
 `stretchCursor()` (D71) is the part-edge stretch pointer shown while Control is held over a part's edge band:
 a horizontal double arrow with a compressed zigzag in the middle, black (1.6 px) on a white halo (3.6 px) like

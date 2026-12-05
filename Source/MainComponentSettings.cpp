@@ -241,6 +241,7 @@ void MainComponent::showSettings(int category)
         Setting { "Chord gestures", "Control or Command builds a chord from a note; with Option it strums",
                   "keyboard gestures chord build strum modifier control command" },
         Setting { "Anti-click fades", "5 ms on every audio part edge that has no fade", "anti click fade audio edge declick" },
+        Setting { "Part zones", "With Select, the upper half of a part selects a range", "part zones range selection upper half select" },
         Setting { "Comp crossfade", "ms at every audio comp cut, saved with the project", "comp crossfade takes cut audio playlist" } },
         [safe]() -> std::unique_ptr<juce::Component>
         {
@@ -281,6 +282,14 @@ void MainComponent::showSettings(int category)
             antiClick->onClick = [safe, toggle] { if (safe) { safe->commands.invoke(command::antiClickFades); toggle->setToggleState(safe->session.antiClickFades(), juce::dontSendNotification); } };
             rows->add("Anti-click fades", std::move(antiClick),
                       "Adds a 5 ms fade to every audio part edge that has no fade. Not drawn; playback and render follow it at once.");
+            // D112: off by default.
+            auto zones = std::make_unique<juce::ToggleButton>("Upper half selects a range");
+            zones->setTitle("Part zones");
+            zones->setToggleState(safe->session.partZones(), juce::dontSendNotification);
+            auto* zonesToggle = zones.get();
+            zones->onClick = [safe, zonesToggle] { if (safe) safe->session.setPartZones(zonesToggle->getToggleState()); };
+            rows->add("Part zones", std::move(zones),
+                      "With Select, drag the upper half of a part for a range, the lower half to move it. Off by default.");
             // D76 board F: the project's comp crossfade, a value slider; cuts given their own length keep it.
             auto compFade = std::make_unique<juce::Slider>();
             compFade->setRange(0, audioTakes::maximumFade * 1000.0, 1);

@@ -471,7 +471,7 @@ bool ToolLayer::commandDestroys(int id, const juce::String& name)
 {
     using namespace command;
     static const std::set<int> destroying { newDocument, newFromDefaultTemplate, openDocument, openRecentSession, closeDocument, cutSelection, arrangementCut,
-        noteCut, takeFlatten, flattenPlaylist, araRender, stripSilence, folderToBus, folderToVisual };
+        noteCut, takeFlatten, flattenPlaylist, araRender, stripSilence, folderToBus, folderToVisual, rangeCutCloseGap };
     if (destroying.count(id) > 0) return true;
     // A command added later that removes something asks without being listed here.
     for (const auto* word : { "Delete", "Remove", "Clear", "Discard", "Flatten", "Reset" })

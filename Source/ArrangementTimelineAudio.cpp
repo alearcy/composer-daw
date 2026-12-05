@@ -498,7 +498,7 @@ void Arrangement::Timeline::finishStretch()
     const auto s = *stretchDrag;
     stretchDrag.reset();
     repaint();
-    if (!s.started) { owner.showPartMenu(s.grabbed, s.track, s.start, s.screen); return; }
+    if (!s.started) return; // D112: Control-click no longer opens the part menu
     if (s.limits.refusal.isNotEmpty() || std::abs(s.ratio - 1.0) < 1.0e-6) return;
     const auto result = owner.session.stretchParts(s.parts, s.ratio, s.fromLeft);
     owner.apply(result);

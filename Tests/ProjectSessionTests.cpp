@@ -91,6 +91,8 @@ void require(bool condition, const char* message)
 #include "AudioFadeUIChecks.h"
 #include "AudioTakesUIChecks.h"
 #include "StretchChecks.h"
+#include "RangeSelectionChecks.h"
+#include "RangeSelectionUIChecks.h"
 #include "AudioQuantiseChecks.h"
 #include "AudioQuantiseUIChecks.h"
 #include "StretchUIChecks.h"
@@ -277,6 +279,12 @@ int main(int argc, char** argv)
             directory.deleteRecursively();
             return 0;
         }
+        if (argc > 1 && juce::String(argv[1]) == "--range")
+        {
+            composer::RangeSelectionChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
         if (argc > 1 && juce::String(argv[1]) == "--stretch")
         {
             composer::StretchChecks::run(directory);
@@ -358,6 +366,12 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--audio-quantise-ui")
         {
             composer::AudioQuantiseUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--range-ui")
+        {
+            composer::RangeSelectionUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }
@@ -579,7 +593,7 @@ int main(int argc, char** argv)
                     if (b->getTitle() == "Draw tool") draw = b;
                 }
             }
-            require(viewport && draw && tools == 7, "Arrangement carries the seven independent tools (D61.3 Shape, D79 Glue)");
+            require(viewport && draw && tools == 8, "Arrangement carries the eight independent tools (D61.3 Shape, D79 Glue, D112 Range)");
             int opens = 0;
             arrangement.onOpenEditor = [&] { ++opens; };
             arrangement.onChanged = [&] { arrangement.refresh(); };

@@ -848,6 +848,7 @@ bool ProjectSession::selectPart(const juce::ValueTree& identity)
     takeInEditor.reset(); // D66: selecting a part returns the editor to the comp
     if (auto* found = findPart(identity))
     {
+        rangeSelected.reset();
         clip = found;
         partSelection = { identity };
         setActiveTrack(found->getTrack()->state);
@@ -856,6 +857,7 @@ bool ProjectSession::selectPart(const juce::ValueTree& identity)
     // D05: an audio part is selected in the arrangement only; the MIDI editor shows no part.
     if (auto* audio = findAudioPart(identity))
     {
+        rangeSelected.reset();
         clip = nullptr;
         partSelection = { identity };
         setActiveTrack(audio->getTrack()->state);
@@ -887,6 +889,7 @@ bool ProjectSession::selectParts(const std::vector<juce::ValueTree>& identities,
             valid.push_back(identity);
     if (valid.empty()) return false;
     takeInEditor.reset();
+    rangeSelected.reset();
     partSelection = valid;
     const auto chosen = std::find(valid.begin(), valid.end(), active) != valid.end() ? active : valid.front();
     activeAudioPart = chosen;

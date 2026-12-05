@@ -50,6 +50,7 @@ juce::Result ProjectSession::addPart(int trackIndex, double start, double length
     auto added = te::insertMIDIClip(*tracks[trackIndex], "Part " + juce::String(static_cast<int>(parts().size()) + 1),
         edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(start + length) }));
     if (!added) return juce::Result::fail("Could not create the part.");
+    rangeSelected.reset();
     clip = added;
     setActiveTrack(clip->getTrack()->state);
     modified = true;
@@ -78,6 +79,7 @@ juce::Result ProjectSession::addParts(const std::vector<PartSpec>& specs)
             edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(spec.start),
                                                       te::BeatPosition::fromBeats(spec.start + spec.length) }));
         if (!added) return juce::Result::fail("Could not create the part.");
+        rangeSelected.reset();
         clip = added;
         setActiveTrack(clip->getTrack()->state);
     }
@@ -199,6 +201,7 @@ juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
     auto& clipboard = *host->clipboard;
     if (auto* audio = findAudioPart(identity))
     {
+        clipboard.range.reset();
         clipboard.part = te::ClipCopy::fromClipboardState(araCopyState(*audio), false); // D87: with its ARA edits
         clipboard.partAudioFile = projectPackage::resolve(mediaRoot(), audio->state[te::IDs::source].toString());
         clipboard.partArticulations.reset();
@@ -207,6 +210,7 @@ juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
     }
     auto* source = findPart(identity);
     if (!source) return juce::Result::fail("Part no longer exists.");
+    clipboard.range.reset();
     clipboard.part = te::ClipCopy::fromClip(*source);
     clipboard.partArticulations = directions::describe(*source);
     clipboard.partLength = clipBeats(*source);
@@ -268,6 +272,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
     added->setPosition({ edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start),
         te::BeatPosition::fromBeats(start + clipboard.partLength) }), added->getPosition().offset });
     if (clipboard.partArticulations) directions::write(added->state, clipboard.partArticulations->changes, &edit->getUndoManager(), true);
+    rangeSelected.reset();
     clip = added;
     setActiveTrack(clip->getTrack()->state);
     modified = true;
@@ -314,6 +319,7 @@ juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
     added->setName(source->getName() + " copy");
     added->setPosition({ edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(start + length) }), added->getPosition().offset });
     directions::write(added->state, articulationCopy.changes, &edit->getUndoManager(), true);
+    rangeSelected.reset();
     clip = added;
     setActiveTrack(clip->getTrack()->state);
     modified = true;
@@ -1126,6 +1132,41 @@ void waitForNewMillisecond()
     const auto now = juce::Time::currentTimeMillis();
     while (juce::Time::currentTimeMillis() <= now) juce::Thread::sleep(1);
 }
+// Tracktion's own order of a track's children (tracktion_ClipOwner.cpp), applied by it on a later message-loop turn
+// after parts are added or moved, through the same UndoManager.
+struct ClipOrder
+{
+    static int priority(const juce::Identifier& type)
+    {
+        if (type == tracktion::IDs::AUTOMATIONTRACK) return 0;
+        if (tracktion::Clip::isClipState(type)) return 1;
+        if (type == tracktion::IDs::PLUGIN) return 2;
+        if (type == tracktion::IDs::OUTPUTDEVICES) return 3;
+        return type == tracktion::IDs::LFOS ? 4 : -1;
+    }
+    int compareElements(const juce::ValueTree& first, const juce::ValueTree& second) const noexcept
+    {
+        if (const auto difference = priority(first.getType()) - priority(second.getType())) return difference;
+        if (!tracktion::Clip::isClipState(first)) return 0;
+        const double a = first[tracktion::IDs::start], b = second[tracktion::IDs::start];
+        return a < b ? -1 : (b < a ? 1 : 0);
+    }
+};
+// The tracks Tracktion will reorder: those that gain or lose a part, or have one moved or resized.
+struct ClipChanges : juce::ValueTree::Listener
+{
+    std::vector<juce::ValueTree> tracks;
+    void note(const juce::ValueTree& track, const juce::ValueTree& clip)
+    {
+        if (tracktion::Clip::isClipState(clip) && std::find(tracks.begin(), tracks.end(), track) == tracks.end()) tracks.push_back(track);
+    }
+    void valueTreeChildAdded(juce::ValueTree& parent, juce::ValueTree& child) override { note(parent, child); }
+    void valueTreeChildRemoved(juce::ValueTree& parent, juce::ValueTree& child, int) override { note(parent, child); }
+    void valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& id) override
+    {
+        if (id == tracktion::IDs::start || id == tracktion::IDs::length) note(tree.getParent(), tree);
+    }
+};
 }
 bool ProjectSession::runUndoStep(const juce::String& name, const std::function<bool()>& change)
 {
@@ -1136,9 +1177,17 @@ bool ProjectSession::runUndoStep(const juce::String& name, const std::function<b
     waitForNewMillisecond();
     history->beginNewTransaction(name);
     const int before = history->getUndoDescriptions().size();
+    ClipChanges clips;
+    auto state = document->state;
+    state.addListener(&clips);
     const bool ok = change();
+    state.removeListener(&clips);
     waitForNewMillisecond();
     if (edit.get() != document) return ok; // the change opened another document, with its own history
+    // Sorted here, or Tracktion's later sort becomes a step of its own that Undo undoes and Tracktion redoes.
+    ClipOrder order;
+    for (auto& track : clips.tracks)
+        if (track.getParent().isValid()) track.sort(order, history, true);
     history->beginNewTransaction();
     const int made = history->getUndoDescriptions().size() - before;
     if (made <= 0) return ok;

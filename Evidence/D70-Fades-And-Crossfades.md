@@ -78,3 +78,13 @@
   written inside the edit's undo step; a document opened in another Tracktion host plays the same fades.
 - `parts()` and painting ask each audio part for its overlaps (linear in the track's audio parts), so a track
   with very many audio parts costs quadratic work per paint.
+
+## 2026-12-05 — Drag preview slowed down large projects
+
+Composer, on `Examples/Audio.composer` (24 tracks, 750 parts): audio parts drag very slowly, the app had to be
+force quit. While parts were dragged, every painted audio part asked for its moved view separately, and each
+answer walked every part of the project. The preview is now computed once per paint
+(`ProjectSession::audioPartsMoved`). Measured headless on a copy (Debug, all tracks in view): about 1.0–1.2 s per
+dragged frame before, 0.1–0.2 s after; not moving, a paint takes about 50 ms. Not yet confirmed by the composer.
+Still slow and unchanged: the first paint after a drop (0.6–0.9 s), the drop itself (0.25 s), and about 17 % of the
+message thread spent idle refreshing track headers.

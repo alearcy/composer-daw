@@ -2,7 +2,7 @@
 
 ## Scope
 
-Right-click (or macOS Control-click) a MIDI part to select it without opening or moving it and show **Copy**, **Open in Piano Roll**, **Duplicate**, and **Delete**. Preserve existing double-click, track-header and tool gestures, colours, and Tracktion project/history ownership.
+Right-click a MIDI part (Control-click no longer does this on the arrangement timeline, [D112](D112-Range-Selection.md)) to select it without opening or moving it and show **Copy**, **Open in Piano Roll**, **Duplicate**, and **Delete**. Preserve existing double-click, track-header and tool gestures, colours, and Tracktion project/history ownership.
 
 - Copy stores an app-local, independent Tracktion clip snapshot; it does not dirty the project or alter undo/redo. It is not a system clipboard/SMF export.
 - Open in Piano Roll explicitly opens the existing editor for the captured part.

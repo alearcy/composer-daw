@@ -47,8 +47,8 @@ played at half time, a director's temp audio fitted to a scene — without editi
   D34/D05, below the D70 fade handles. A MIDI part, which has no left trim band today, gets one for Control only.
 - **Control + drag** on the right edge stretches with the start fixed; on the left edge, with the end fixed.
   Releasing Control during the drag does not switch to trim: the gesture keeps the mode it started in.
-- **Control + click without moving** opens the part's context menu on release, as Control-click does today on
-  macOS. The stretch starts only once the pointer moves past the drag threshold.
+- **Control + click without moving** does nothing: since [D112](D112-Range-Selection.md) the right button alone opens
+  the part menu on the arrangement timeline. The stretch starts only once the pointer moves past the drag threshold.
 - While dragging, the part's content redraws scaled (notes, waveform, fades) and a **readout chip** shows the
   ratio and the new length: `125 % · 4.2.000` for MIDI (bars.beats.ticks length), `125 % · 3.240 s` for audio,
   in the D70 readout's style. Escape cancels; release commits one undo step (*Stretch MIDI part*, *Stretch audio
@@ -120,7 +120,7 @@ played at half time, a director's temp audio fitted to a scene — without editi
   (Cmd snaps); its fades scale; crossfades follow the overlap; the ratio is shown on the part and stays within
   25–400 %; one undo step. Reset Stretch returns it to 100 %.
 - A multi-selection stretches by one ratio in one undo step.
-- Control-click without a drag still opens the part menu; plain drag on the edge still trims or resizes.
+- Control-click without a drag stretches nothing and opens no menu (D112); plain drag on the edge still trims or resizes.
 - Save and reopen keep every ratio; a render of a stretched part matches its playback.
 - Reset Stretch is in the registry, the Actions list, Commands search and accepts a user keystroke; the menu
   shows the live binding.

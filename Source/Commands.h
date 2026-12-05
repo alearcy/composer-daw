@@ -215,7 +215,9 @@ enum ID
     // D85: DAWproject interchange.
     importDawProject, exportDawProject,
     // D111: project tabs. goToProjectTab1 … goToProjectTab1 + 8.
-    nextProjectTab, previousProjectTab, goToProjectTab1, goToProjectTab9 = goToProjectTab1 + 8, newProjectTab
+    nextProjectTab, previousProjectTab, goToProjectTab1, goToProjectTab9 = goToProjectTab1 + 8, newProjectTab,
+    // D112: the Range tool, the Tab target mode and moves, and the two edits that remove time.
+    arrangementRange, tabTargetNext, tabForward, tabBack, tabExtendForward, tabExtendBack, rangeDeleteCloseGap, rangeCutCloseGap
 };
 }
 

@@ -813,7 +813,7 @@ struct ChromeChecks
         using style::Icon;
         require(style::toolCursor(Icon::select) == juce::MouseCursor::NormalCursor,
                 "Select keeps the platform arrow");
-        for (const auto icon : { Icon::draw, Icon::paint, Icon::erase })
+        for (const auto icon : { Icon::draw, Icon::paint, Icon::erase, Icon::range })
         {
             const auto cursor = style::toolCursor(icon);
             require(cursor != juce::MouseCursor::NormalCursor,
@@ -1005,9 +1005,11 @@ struct ChromeChecks
                                          command::importDawProject, command::exportDawProject, // D85
                                          0 }; // D75: the Project Stretch Mode submenu
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.
-        const std::vector<int> editIDs { command::undo, command::redo, command::copy, command::paste,
-                                        command::duplicate, command::deleteSelection,
+        const std::vector<int> editIDs { command::undo, command::redo, command::cutSelection, command::rangeCutCloseGap, // D112
+                                        command::copy, command::paste,
+                                        command::duplicate, command::deleteSelection, command::rangeDeleteCloseGap,
                                         command::splitAtPlayhead, command::glueParts, // D79
+                                        command::arrangementRange, command::tabTargetNext,
                                         command::bounceInPlace, command::bounceAgain, // D82
                                         command::legato, // D47
                                         command::araEdit, command::araRender, command::araRemove, // D87

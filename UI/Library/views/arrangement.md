@@ -35,6 +35,19 @@ status message. Folder stripes carry members' parts as dimmed miniatures (45 %),
 member, clipped to the stripe, never editable. A Select drag from empty space draws the
 [range overlay](../components/range-overlay.md). Parts lift with a shadow while dragged.
 
+## Range selection (D112)
+Approved boards: [Range Selection (D112)](https://claude.ai/artifact/55M3QaNcCScFYE5vXdboAP). Snapshots:
+`snapshots/range-selection.png`, `range-cursor.png`.
+- **Range**: the [range overlay](../components/range-overlay.md) (focused) on every row of its contiguous tracks, gaps
+  included, and its stretch of the ruler in `accent` at 22 %. A `peacock` readout chip (the D70 fade chip) at the
+  foot of the last row, left-aligned to the start: "3 tracks · 2.1.000 → 3.1.000 · 1.0.000".
+- **Cursor** (zero length): a 1-pixel `accent` line on one row with 7-pixel caps; the chip at the top of the row
+  reads position · clock time · the Tab target.
+- **Status bar**: for a range, "Range N tracks", then Delete, Delete and close gap, Cut, Copy and Duplicate with
+  their live bindings, and "Esc Clear". A cursor clears it.
+- **Gestures**: the Range tool; with Select, Control + drag, or the upper half of a part when the part-zones setting
+  is on (the Range glyph above, hand below). The Range tool's pointer is its glyph; Control keeps the arrow. Edge bands and fade handles keep trim, stretch and fade.
+
 ## Audio parts (D05)
 Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYYRVLAejvM). Snapshots:
 `snapshots/audio-parts.png`, `audio-trim.png`, `audio-drop.png`, `audio-import-progress.png`, `audio-refused.png`,
@@ -139,7 +152,8 @@ Approved boards: [D71 Part-Edge Stretch](https://claude.ai/artifact/MunZusFeJH89
 - **Target**: with Control held, a part's left and right 6-pixel edge bands (MIDI parts too, which have no left
   trim band) show the kit [stretch cursor](../components/icons.md) and the band lifts with the part's ink at
   18 %. A D70 fade handle keeps its place in the band. Without Control the band trims or resizes as before.
-- **Drag**: Control + drag past 3 px stretches; Control-click without moving opens the part menu on release.
+- **Drag**: Control + drag past 3 px stretches; Control-click without moving does nothing (D112: only the right
+  button opens a menu on the arrangement timeline).
   The preview scales the content into the new bounds (notes drawn from the unstretched length, the waveform
   over the same file range, the fades scaled), a dashed 1-px ink line at 50 % marks where the dragged edge was,
   and a `peacock` readout chip (the D70 fade chip, 10 px, 18 high, 21 px above the part, inside its top on the
