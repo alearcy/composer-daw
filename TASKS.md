@@ -11,7 +11,8 @@ Done.
 
 **1 Foundations.** PDC first: it gates the mixer, sidechain, freeze, bounce and render. Done.
 
-**2 Editing surface.** Done.
+**2 Editing surface.**
+- [D112 — Range selection in the arrangement](Specs/D112-Range-Selection.md)
 
 **3 Arrangement and track state.** Done.
 

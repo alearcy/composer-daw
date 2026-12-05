@@ -47,6 +47,20 @@ void Arrangement::Timeline::mouseMove(const juce::MouseEvent& e)
         repaint();
     }
     if (hoverCut) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
+    // D112: the pointer shows where a drag makes a range.
+    if (!partEnd && !noteEdge && edgeAt(e.position) < 0 && rangeRow(rowAt(e.position.y)))
+    {
+        if (owner.tool != Arrangement::Tool::range && rangeGestureAt(e.position, e.mods))
+        {
+            setMouseCursor(juce::MouseCursor::IBeamCursor);
+            return;
+        }
+        if (owner.tool == Arrangement::Tool::select && owner.session.partZones() && partAt(e.position))
+        {
+            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+            return;
+        }
+    }
     setMouseCursor(edgeAt(e.position) >= 0 || laneEdgeAt(e.position) >= 0 || takeEdgeAt(e.position) >= 0 || inlineLaneEdgeAt(e.position) ? juce::MouseCursor::UpDownResizeCursor
                   : noteEdge             ? juce::MouseCursor::LeftRightResizeCursor
                   : inRuler(e.position)  ? juce::MouseCursor::PointingHandCursor
@@ -339,7 +353,7 @@ void Arrangement::Timeline::mouseDown(const juce::MouseEvent& e)
     {
         const auto& row = rows[static_cast<size_t>(popupRow)];
         focusTake(owner.session.trackIdentity(row.laneOf), row.take);
-        if (e.mods.isPopupMenu()) { owner.showTakeLaneMenu(e.getScreenPosition()); return; }
+        if (e.mods.isRightButtonDown()) { owner.showTakeLaneMenu(e.getScreenPosition()); return; }
         focusedTakePart = {};
         for (const auto& part : partsOn(row.laneOf))
             if (const double beat = beatAt(e.position.x); beat >= part.start && beat < part.start + part.length
@@ -367,7 +381,9 @@ void Arrangement::Timeline::mouseDown(const juce::MouseEvent& e)
     // D104: Cmd + Option on a part's body arms a slip; released without moving, it toggles the part as Cmd does.
     if (slipModifiers(e.mods) && e.mods.isLeftButtonDown() && !inHeader && stretchTool())
         if (const auto part = slipBodyAt(e.position)) { armSlip(*part, e); return; }
-    if (e.mods.isPopupMenu())
+    // D112: on the timeline Control belongs to the gestures; its menus open with the right button only.
+    const bool timeline = !inHeader && e.position.y >= bodyTop() && !inRuler(e.position) && !inLocatorBand(e.position);
+    if (e.mods.isRightButtonDown() || (e.mods.isPopupMenu() && !timeline))
     {
         const auto row = trackAt(e.position.y);
         // D43: right-clicking the bars row sets the meter of the bar under the pointer; D44: every
@@ -543,7 +559,7 @@ void Arrangement::Timeline::mouseDown(const juce::MouseEvent& e)
         return;
     }
     // D49: an inline part's note area edits notes; its label strip keeps part behaviour below.
-    if (const auto part = inlineAreaAt(e.position))
+    if (const auto part = inlineAreaAt(e.position); part && owner.tool != Arrangement::Tool::range)
     {
         beginNoteGesture(*part, e);
         return;
@@ -602,6 +618,8 @@ void Arrangement::Timeline::mouseDown(const juce::MouseEvent& e)
         setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
         return;
     }
+    // D112: after the edge and fade handles, which keep their gestures in every range gesture.
+    if (rangeGestureAt(e.position, e.mods)) { beginRange(e); return; }
     const auto parts = owner.session.parts();
     for (auto it = parts.rbegin(); it != parts.rend(); ++it)
         if (bounds(*it).contains(e.position))
@@ -693,6 +711,14 @@ bool Arrangement::Timeline::keyPressed(const juce::KeyPress& key)
         owner.refresh();
         return true;
     }
+    if (key == juce::KeyPress(juce::KeyPress::escapeKey) && owner.session.rangeSelection())
+    {
+        rangeDrag.reset();
+        owner.session.clearRange();
+        if (owner.onChanged) owner.onChanged();
+        repaint();
+        return true;
+    }
     if (owner.onCommandKey) return owner.onCommandKey(key, partKeyboardTarget);
     for (int action = 1; action <= 5; ++action)
     {
@@ -716,6 +742,7 @@ bool Arrangement::Timeline::keyPressed(const juce::KeyPress& key)
 
 void Arrangement::Timeline::mouseDrag(const juce::MouseEvent& e)
 {
+    if (rangeDrag) { dragRange(e); return; } // D112
     if (stretchDrag) { dragStretch(e); return; } // D71
     if (slipDrag) { dragSlip(e); return; } // D104
     if (gainDrag) { dragGain(e); return; } // D77
@@ -861,6 +888,7 @@ void Arrangement::Timeline::mouseDrag(const juce::MouseEvent& e)
 
 void Arrangement::Timeline::mouseUp(const juce::MouseEvent&)
 {
+    if (rangeDrag) { finishRange(); return; } // D112
     if (stretchDrag) { finishStretch(); return; } // D71
     if (slipDrag) { finishSlip(); return; } // D104
     if (draggingFade)
@@ -1076,6 +1104,7 @@ void Arrangement::Timeline::cancel()
 {
     automationEditor.cancel();
     gainDrag.reset();
+    if (rangeDrag) { rangeDrag.reset(); repaint(); } // D112
     if (compRow >= 0) { compRow = -1; repaint(); }
     if (draggingCut) { draggingCut.reset(); repaint(); }
     if (draggingFade || takeSlip) { draggingFade.reset(); takeSlip.reset(); repaint(); } // D76

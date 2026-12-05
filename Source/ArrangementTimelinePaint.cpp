@@ -183,6 +183,7 @@ void Arrangement::Timeline::paintTimeline(juce::Graphics& g, juce::Rectangle<int
         // The lanes' live preview is drawn, so a line follows the marker while it is dragged.
         paintMarkerLines(g, static_cast<float>(headerHeight()), static_cast<float>(getHeight()));
     }
+    paintRange(g); // D112
     if (marqueeArmed && !marqueeRect.isEmpty()) style::paintRangeOverlay(g, marqueeRect, true);
     const int left = owner.viewport.getViewPositionX();
 }
@@ -543,6 +544,7 @@ void Arrangement::Timeline::paintRuler(juce::Graphics& g)
             g.drawText(label, juce::roundToInt(x) + 3, row.top, 90, row.height, juce::Justification::centredLeft);
         }
     }
+    paintRangeRuler(g); // D112
     // D44: Timecode, Time and Samples stack under the first row with their names in the header column.
     timelineRows::paintExtraRows(g, owner.session, rulerBase, { left + labelWidth, 0, std::max(0, getWidth() - left - labelWidth), band },
                                  fromBeat, toBeat, [this](double beat) { return static_cast<float>(xOfBeatExact(beat)); });

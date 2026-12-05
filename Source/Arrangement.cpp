@@ -9,7 +9,7 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
 {
     chordWrites = std::make_unique<ChordWriter>(session, *this);
     chordWrites->onDone = [this](const juce::Result& result) { apply(result); };
-    for (auto* button : { &selectButton, &drawButton, &paintButton, &eraseButton, &cutButton, &glueButton, &shapeButton })
+    for (auto* button : { &selectButton, &rangeButton, &drawButton, &paintButton, &eraseButton, &cutButton, &glueButton, &shapeButton })
     {
         // Icon-only tools: the active tool is a glyph colour, never a filled tile or underline.
         addAndMakeVisible(button);
@@ -29,6 +29,7 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
         if (onNoteLength && noteLengthBox.getSelectedItemIndex() >= 0) onNoteLength(values[noteLengthBox.getSelectedItemIndex()]);
     };
     selectButton.onClick = [this] { setTool(Tool::select); };
+    rangeButton.onClick = [this] { setTool(Tool::range); };
     drawButton.onClick = [this] { setTool(Tool::draw); };
     paintButton.onClick = [this] { setTool(Tool::paint); };
     eraseButton.onClick = [this] { setTool(Tool::erase); };
@@ -49,6 +50,20 @@ Arrangement::Arrangement(ProjectSession& s) : session(s), timeline(std::make_uni
     addAndMakeVisible(snapLabel);
     snapLabel.setColour(juce::Label::textColourId, palette::secondary);
     snapLabel.setFont(style::font(12.0f));
+    addAndMakeVisible(tabTargetLabel);
+    tabTargetLabel.setColour(juce::Label::textColourId, palette::secondary);
+    tabTargetLabel.setFont(style::font(12.0f));
+    addAndMakeVisible(tabTargetBox);
+    tabTargetBox.setTitle("Tab target");
+    tabTargetBox.setWantsKeyboardFocus(false);
+    tabTargetBox.addItem("Zero crossing", 1);
+    tabTargetBox.addItem("Transient or part edge", 2);
+    tabTargetBox.onChange = [this]
+    {
+        session.setTabTargetMode(tabTargetBox.getSelectedId() == 2 ? range::Target::transient : range::Target::zeroCrossing);
+        timeline->repaint();
+        focusTimeline();
+    };
     for (auto* button : { &fitWidthButton, &fitHeightButton })
     {
         addAndMakeVisible(button);
@@ -105,6 +120,7 @@ style::Icon Arrangement::currentToolIcon() const
         case Tool::cut: return style::Icon::scissors;
         case Tool::glue: return style::Icon::glue;
         case Tool::shape: return style::Icon::shape;
+        case Tool::range: return style::Icon::range;
         case Tool::select: break;
     }
     return style::Icon::select;
@@ -115,7 +131,7 @@ void Arrangement::setTool(Tool value)
     tool = value;
     // The pointer follows the tool immediately, even before the mouse moves again.
     timeline->setMouseCursor(style::toolCursor(currentToolIcon()));
-    const bool selects = tool == Tool::select || tool == Tool::cut || tool == Tool::glue || tool == Tool::shape;
+    const bool selects = tool == Tool::select || tool == Tool::range || tool == Tool::cut || tool == Tool::glue || tool == Tool::shape;
     timeline->lane.setTool(tool == Tool::erase ? TempoLane::Tool::erase : selects ? TempoLane::Tool::select : TempoLane::Tool::draw);
     timeline->markers.setTool(tool == Tool::erase ? MarkerLanes::Tool::erase : selects ? MarkerLanes::Tool::select : MarkerLanes::Tool::draw);
     timeline->lane.setToolCursor(style::toolCursor(currentToolIcon()));
@@ -126,13 +142,14 @@ void Arrangement::setTool(Tool value)
     timeline->transposition.setToolCursor(style::toolCursor(currentToolIcon()));
     timeline->blocks.setToolCursor(style::toolCursor(currentToolIcon()));
     selectButton.setToggleState(tool == Tool::select, juce::dontSendNotification);
+    rangeButton.setToggleState(tool == Tool::range, juce::dontSendNotification);
     drawButton.setToggleState(tool == Tool::draw, juce::dontSendNotification);
     paintButton.setToggleState(tool == Tool::paint, juce::dontSendNotification);
     eraseButton.setToggleState(tool == Tool::erase, juce::dontSendNotification);
     cutButton.setToggleState(tool == Tool::cut, juce::dontSendNotification);
     glueButton.setToggleState(tool == Tool::glue, juce::dontSendNotification);
     shapeButton.setToggleState(tool == Tool::shape, juce::dontSendNotification);
-    if (tool == Tool::select || tool == Tool::draw) timeline->partKeyboardTarget = true;
+    if (tool == Tool::select || tool == Tool::range || tool == Tool::draw) timeline->partKeyboardTarget = true;
     timeline->repaint();
 }
 void Arrangement::cutParts(std::vector<juce::ValueTree> parts, std::vector<double> beats)
@@ -152,6 +169,7 @@ void Arrangement::cutParts(std::vector<juce::ValueTree> parts, std::vector<doubl
 }
 void Arrangement::splitAtPlayhead()
 {
+    if (timeline->partKeyboardTarget && performRangeCommand(command::splitAtPlayhead)) return;
     auto targets = session.selectedArrangementParts();
     if (targets.empty())
         for (const auto& part : session.parts())
@@ -228,7 +246,7 @@ void Arrangement::updateCommandHints()
     if (!commandShortcut) return;
     const auto hint = [this](juce::Button& button, int id)
     { button.setTooltip(withShortcut(button.getTitle(), commandShortcut(id), "  (")); };
-    hint(selectButton, command::arrangementSelect); hint(drawButton, command::arrangementDraw);
+    hint(selectButton, command::arrangementSelect); hint(rangeButton, command::arrangementRange); hint(drawButton, command::arrangementDraw);
     hint(paintButton, command::arrangementPaint); hint(eraseButton, command::arrangementErase); hint(cutButton, command::arrangementCut);
     hint(glueButton, command::arrangementGlue);
     hint(shapeButton, command::arrangementShape);
@@ -555,6 +573,7 @@ void Arrangement::showTakeLaneMenu(juce::Point<int> position)
 void Arrangement::performCommand(int id)
 {
     timeline->endStatePaint();
+    if (performRangeCommand(id)) return;
     // D61: a lane pressed last takes the track height presets and steps, exactly like a track.
     if (id >= command::trackMicro && id <= command::trackHeightDecrease && timeline->laneKeyboardTarget)
         if (const auto lane = focusedAutomationLane())
@@ -664,6 +683,7 @@ void Arrangement::performCommand(int id)
         case command::arrangementErase: setTool(Tool::erase); break;
         case command::arrangementCut: setTool(Tool::cut); break;
         case command::arrangementGlue: setTool(Tool::glue); break;
+        case command::arrangementRange: setTool(Tool::range); break;
         case command::arrangementShape: setTool(Tool::shape); break;
         case command::insertTempoPoint: timeline->lane.insertAtPlayhead(); break;
         case command::editTempoPoint: timeline->lane.editSelected(); break;
@@ -1224,6 +1244,7 @@ void Arrangement::refresh()
     updateWaveformZoomButton();
     gainLinesButton.setToggleState(session.showGainLines(), juce::dontSendNotification);
     syncGrid();
+    tabTargetBox.setSelectedId(session.tabTargetMode() == range::Target::transient ? 2 : 1, juce::dontSendNotification);
     setPlayhead(session.positionInBeats());
     timeline->cancel();
     timeline->lane.refresh();
@@ -1450,7 +1471,7 @@ void Arrangement::resized()
     auto row = getLocalBounds().removeFromTop(28);
     int x = 0;
     // D77: the Show Gain Lines toggle right after Paint (composer, 2026-11-19).
-    for (auto* button : std::initializer_list<juce::Button*> { &selectButton, &drawButton, &paintButton, &gainLinesButton, &eraseButton, &cutButton, &glueButton, &shapeButton })
+    for (auto* button : std::initializer_list<juce::Button*> { &selectButton, &rangeButton, &drawButton, &paintButton, &gainLinesButton, &eraseButton, &cutButton, &glueButton, &shapeButton })
     { button->setBounds(row.getX() + x, row.getY(), 28, 28); x += 32; }
     // The board: the shape menu right beside the Shape tool, then the project grid.
     shapeMenu.setBounds(row.getX() + x + 2, row.getY() + 2, 150, 24);
@@ -1460,6 +1481,9 @@ void Arrangement::resized()
     gridBox.setBounds(row.getX() + x, row.getY() + 2, 112, 24);
     gridFeelBox.setBounds(row.getX() + x + 118, row.getY() + 2, 92, 24);
     x += 216;
+    tabTargetLabel.setBounds(row.getX() + x + 4, row.getY() + 2, 48, 24);
+    tabTargetBox.setBounds(row.getX() + x + 52, row.getY() + 2, 168, 24);
+    x += 224;
     noteLengthBox.setBounds(row.getX() + x + 8, row.getY() + 2, 96, style::metrics::controlHeight);
     fitHeightButton.setBounds(row.removeFromRight(28));
     row.removeFromRight(4);

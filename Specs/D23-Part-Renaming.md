@@ -21,7 +21,7 @@ Register **Rename Part** in D17's shared registry, Actions/keyboard configuratio
 ## Validation required
 
 - Automated: clicked-versus-selected and stale target, prefill, trim/blank rejection, confirm/cancel, isolation from track/other-part names and content, undo/redo, persistence, existing context-menu actions and command discovery/remapping.
-- GUI launch and gestures: right-click/Control-click rename, keyboard invocation, editing focus, cancellation, long names, compact track layouts and accessibility.
+- GUI launch and gestures: right-click rename, keyboard invocation, editing focus, cancellation, long names, compact track layouts and accessibility.
 - Listening/hardware: not applicable. No audio behavior changes.
 
 ## Evidence

@@ -50,6 +50,7 @@ juce::Result ProjectSession::addPart(int trackIndex, double start, double length
     auto added = te::insertMIDIClip(*tracks[trackIndex], "Part " + juce::String(static_cast<int>(parts().size()) + 1),
         edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(start + length) }));
     if (!added) return juce::Result::fail("Could not create the part.");
+    rangeSelected.reset();
     clip = added;
     setActiveTrack(clip->getTrack()->state);
     modified = true;
@@ -78,7 +79,8 @@ juce::Result ProjectSession::addParts(const std::vector<PartSpec>& specs)
             edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(spec.start),
                                                       te::BeatPosition::fromBeats(spec.start + spec.length) }));
         if (!added) return juce::Result::fail("Could not create the part.");
-        clip = added;
+        rangeSelected.reset();
+    clip = added;
         setActiveTrack(clip->getTrack()->state);
     }
     modified = true;
@@ -199,6 +201,7 @@ juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
     auto& clipboard = *host->clipboard;
     if (auto* audio = findAudioPart(identity))
     {
+        clipboard.range.reset();
         clipboard.part = te::ClipCopy::fromClipboardState(araCopyState(*audio), false); // D87: with its ARA edits
         clipboard.partAudioFile = projectPackage::resolve(mediaRoot(), audio->state[te::IDs::source].toString());
         clipboard.partArticulations.reset();
@@ -207,6 +210,7 @@ juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
     }
     auto* source = findPart(identity);
     if (!source) return juce::Result::fail("Part no longer exists.");
+    clipboard.range.reset();
     clipboard.part = te::ClipCopy::fromClip(*source);
     clipboard.partArticulations = directions::describe(*source);
     clipboard.partLength = clipBeats(*source);
@@ -268,6 +272,7 @@ juce::Result ProjectSession::pastePart(int trackIndex, double start)
     added->setPosition({ edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start),
         te::BeatPosition::fromBeats(start + clipboard.partLength) }), added->getPosition().offset });
     if (clipboard.partArticulations) directions::write(added->state, clipboard.partArticulations->changes, &edit->getUndoManager(), true);
+    rangeSelected.reset();
     clip = added;
     setActiveTrack(clip->getTrack()->state);
     modified = true;
@@ -314,6 +319,7 @@ juce::Result ProjectSession::duplicatePart(const juce::ValueTree& identity)
     added->setName(source->getName() + " copy");
     added->setPosition({ edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(start + length) }), added->getPosition().offset });
     directions::write(added->state, articulationCopy.changes, &edit->getUndoManager(), true);
+    rangeSelected.reset();
     clip = added;
     setActiveTrack(clip->getTrack()->state);
     modified = true;

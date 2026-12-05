@@ -72,9 +72,10 @@ public:
     // D11 track menu; the D56 mixer opens the same one from a strip's name.
     void showTrackMenu(const juce::ValueTree&, juce::Point<int>);
     // The four editing tools; the same set and order as the piano roll, with independent state.
+    // D112: Range, arrangement only, drags a range over parts and gaps.
     // D61.3: Shape edits automation lanes only; elsewhere it acts as Select.
     // D79: Glue drags through parts; each track's crossed parts become one on release (onGlue).
-    enum class Tool { select, draw, paint, erase, cut, shape, glue };
+    enum class Tool { select, draw, paint, erase, cut, shape, glue, range };
     // D92: cut the selected parts (the selected track's parts when none) at the playhead.
     void splitAtPlayhead();
     void setTool(Tool);
@@ -232,6 +233,7 @@ private:
     friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
     friend struct AudioTakesUIChecks; // D76: take lanes, cut crossfades and slip
     friend struct AudioQuantiseUIChecks; // D73: the audio part menu rows
+    friend struct RangeSelectionUIChecks; // D112: the range gestures and its snapshot
     friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
     friend struct SlipUIChecks; // D104: the Cmd + Option slip, its ghosts, readout and snapshots
     friend struct SampleZoomChecks; // D105: the axis window, sample drawing and sample snap
@@ -338,6 +340,11 @@ private:
     void confirmColour(const juce::Colour&);
     void cancelColour();
     void confirmDeleteTracks(const std::vector<juce::ValueTree>&);
+    // D112 (ArrangementTimelineRange.cpp): the commands that act on a range; false leaves them to the parts.
+    bool performRangeCommand(int id);
+    void askRangeNotes(bool crosses, std::function<void(bool cutNotes)>);
+    // The channels from the selected one downward, as shown: where a copied range goes.
+    std::vector<juce::ValueTree> rangePasteTracks() const;
     void confirmDisconnectAndDelete(const std::vector<juce::ValueTree>&, juce::String);
     ProjectSession& session;
     std::unique_ptr<juce::DialogWindow> colourDialog;
@@ -345,6 +352,7 @@ private:
     std::function<void(juce::Colour)> colourApply;
     Tool tool = Tool::select;
     style::ToolButton selectButton { style::Icon::select, "Select tool" },
+        rangeButton { style::Icon::range, "Range tool" },
         drawButton { style::Icon::draw, "Draw tool" },
         paintButton { style::Icon::paint, "Paint tool" },
         eraseButton { style::Icon::erase, "Erase tool" },
@@ -363,6 +371,9 @@ private:
     juce::ComboBox noteLengthBox;
     ShapeMenuButton shapeMenu;
     juce::Label snapLabel { {}, "Snap" };
+    // D112: what Tab looks for, beside the snap grid.
+    juce::Label tabTargetLabel { {}, "Tab to" };
+    juce::ComboBox tabTargetBox;
     void updateFitButtons();
     struct ScrollingViewport : juce::Viewport
     {
