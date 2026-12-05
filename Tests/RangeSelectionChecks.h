@@ -3,8 +3,9 @@
 
 namespace composer
 {
-// D112: range selection in the session model. The whole-project time maps; Delete, Copy, Cut and Paste on MIDI,
-// audio and mixed ranges; close gap and Duplicate moving every time-axis item; refusals leaving no history.
+// D112: range selection in the session model. The automation time map; Delete, Copy, Cut and Paste on MIDI,
+// audio and mixed ranges; close gap and Duplicate on the range tracks only; one undo per command once Tracktion's
+// deferred work has run; refusals leaving no history.
 struct RangeSelectionChecks
 {
     static bool near(double a, double b, double tolerance = 1.0e-5) { return std::abs(a - b) <= tolerance; }
@@ -33,40 +34,19 @@ struct RangeSelectionChecks
     static void run(const juce::File& directory)
     {
         directory.createDirectory();
-        timeMaps();
+        automationTime();
         midi(directory);
         audio(directory);
-        wholeProject(directory);
+        rangeTracks(directory);
+        undoAfterSort(directory);
+        undoWithUnopenableAra(directory);
         tab(directory);
         std::cout << "PASS: D112 range selection (session)\n";
     }
 
-    static void timeMaps()
+    static void automationTime()
     {
-        const range::TimeEdit cut { 4, 4, false }, insert { 8, 4, true };
-        require(near(cut.moved(2), 2) && near(cut.moved(6), 4) && near(cut.moved(10), 6) && near(insert.moved(8), 12), "D112 points move");
-        require(range::span(2, 6, cut) == std::pair { 2.0, 4.0 } && !range::span(4, 8, cut) && range::span(6, 10, insert) == std::pair { 6.0, 14.0 },
-                "D112 spans shorten, disappear and stretch");
-
-        const std::vector<conductor::Point> tempo { { 0, 100, 1 }, { 6, 140, 1 }, { 12, 80, 1 } };
-        const auto removed = range::tempoMap(tempo, cut);
-        require(removed.size() == 3 && near(conductor::bpmAt(removed, 3), 100) && near(conductor::bpmAt(removed, 4), 140)
-                && near(conductor::bpmAt(removed, 8), 80), "D112 the tempo after removed time is the tempo that was there");
-        const auto inserted = range::tempoMap(tempo, insert);
-        require(near(conductor::bpmAt(inserted, 9), 140) && near(conductor::bpmAt(inserted, 15), 140) && near(conductor::bpmAt(inserted, 16), 80),
-                "D112 inserted time holds the tempo in force");
-        const std::vector<conductor::Point> ramp { { 0, 100, 0 }, { 16, 180, 1 } };
-        for (const auto& edit : { cut, insert })
-        {
-            const auto map = range::tempoMap(ramp, edit);
-            require(near(conductor::bpmAt(map, 2), conductor::bpmAt(ramp, 2), 1.0e-3), "D112 a ramp keeps its slope before the edit");
-            require(near(conductor::bpmAt(map, edit.insert ? 14 : 8), conductor::bpmAt(ramp, edit.insert ? 10 : 12), 1.0e-3),
-                    "D112 and after it");
-        }
-
-        const auto meters = range::meters({ { 0, 4, 4 }, { 16, 3, 4 } }, { 4, 6, false });
-        require(meters.size() == 2 && near(meters[1].startBeat, 12), "D112 a meter change inside a bar moves to the next bar line");
-
+        const range::TimeEdit cut { 4, 4, false };
         const std::vector<range::CurvePoint> points { { 0, 0.2f, 0 }, { 6, 0.8f, 0 }, { 12, 0.4f, 0 } };
         const auto valueAt = [](double beat) { return beat <= 6 ? 0.2f + static_cast<float>(beat) * 0.1f : 0.8f - static_cast<float>(beat - 6) / 15.0f; };
         const auto curve = range::curve(points, valueAt, cut);
@@ -91,7 +71,7 @@ struct RangeSelectionChecks
         auto selection = session.rangeSelection();
         require(selection && near(selection->start, 4) && near(selection->end, 8) && selection->tracks.size() == 2, "D112 a range, either way round");
         require(session.selectedArrangementParts().empty(), "D112 a range replaces the part selection");
-        require(session.rangeCrossesNotes(range::Cut::tracks), "D112 a note crosses the left edge");
+        require(session.rangeCrossesNotes(), "D112 a note crosses the left edge");
 
         const auto before = session.undoDescription();
         require(session.deleteRange(true).wasOk(), "D112 delete the range");
@@ -159,7 +139,7 @@ struct RangeSelectionChecks
         const auto view = [&](size_t i) { return *session.audioPart(partsOn(session, index)[i].identity); };
 
         session.selectRange({ track }, 2 * second, 4 * second);
-        require(!session.rangeCrossesNotes(range::Cut::tracks), "D112 audio asks no notes question");
+        require(!session.rangeCrossesNotes(), "D112 audio asks no notes question");
         require(session.copyRange(true).wasOk() && session.deleteRange(true).wasOk(), "D112 cut an audio range");
         require(partsOn(session, index).size() == 2 && near(view(0).lengthSeconds, 2) && near(view(1).startSeconds, 4)
                 && near(view(1).offsetSeconds, 4), "D112 the audio pieces play the same file times");
@@ -262,7 +242,7 @@ struct RangeSelectionChecks
         require(!session.moveRangeCursor(true, false, Target::transient), "D112 nothing beyond the last edge");
     }
 
-    static void wholeProject(const juce::File& directory)
+    static void rangeTracks(const juce::File& directory)
     {
         ProjectSession session(directory.getChildFile("RangeTime"));
         std::vector<juce::ValueTree> existing;
@@ -271,16 +251,9 @@ struct RangeSelectionChecks
         const auto first = session.trackIdentity(0), second = session.trackIdentity(1);
         require(session.addPart(0, 0, 32).wasOk() && session.addPart(1, 8, 8).wasOk(), "D112 two parts");
         const juce::String volume { "channel/volume" };
-        require(session.setAutomationPoints(first, volume, { { 0, 0.5, 0 }, { 24, 0.8, 0 } }, "Volume").wasOk(), "D112 automation");
-        require(session.addMarker({}, 20, 20, false).wasOk() && session.addMarker({}, 5, 5, false).wasOk(), "D112 two markers");
-        int locked = 0;
-        require(session.addMarker({}, 24, 24, false, &locked).wasOk(), "D112 a third marker");
-        {
-            auto m = *session.markerById(locked);
-            m.locked = true;
-            require(session.updateMarker(locked, m, "Lock").wasOk(), "D112 locked to timecode");
-        }
-        const auto lockedSeconds = session.secondsAtBeat(24);
+        require(session.setAutomationPoints(first, volume, { { 0, 0.5, 0 }, { 24, 0.8, 0 } }, "Volume").wasOk()
+                && session.setAutomationPoints(second, volume, { { 0, 0.3, 0 }, { 20, 0.9, 0 } }, "Volume").wasOk(), "D112 automation");
+        require(session.addMarker({}, 20, 20, false).wasOk(), "D112 a marker");
         chord::Chord c;
         require(session.addChord(12, 16, c).wasOk() && session.addScaleChange(16, { 2, chord::Mode {} }).wasOk()
                 && session.addTransposition(16, 3).wasOk(), "D112 chord, scale and transposition");
@@ -289,43 +262,121 @@ struct RangeSelectionChecks
         require(session.addArrangementBlock(16, 24, "Verse").wasOk() && session.setLocators(locator::Kind::loop, locator::Range { 12, 20 }).wasOk(),
                 "D112 a block and a loop");
 
-        const auto check = [&](double shift, const char* what)
+        const auto conductorStays = [&](const char* what)
         {
-            const auto markers = session.markers();
-            const auto at = [&](double beat) { return std::any_of(markers.begin(), markers.end(), [&](const auto& m) { return near(m.start, beat); }); };
-            require(at(20 + shift) && at(5), what);
-            require(near(session.secondsAtBeat(session.markerById(locked)->start), lockedSeconds, 1.0e-3), what);
-            require(near(session.chords().at(0).start, 12 + shift) && near(session.scaleChanges().at(0).start, 16 + shift)
-                    && near(session.transpositions().at(0).start, 16 + shift), what);
-            require(near(session.tempoPoints().back().beat, 24 + shift) && near(session.timeSignatures().back().startBeat, 24 + shift), what);
-            require(near(session.arrangementBlocks().at(0).start, 16 + shift) && near(session.loopLocators()->start, 12 + shift)
-                    && near(session.automationPoints(first, volume).back().beat, 24 + shift), what);
+            require(near(session.markers().at(0).start, 20) && near(session.chords().at(0).start, 12)
+                    && near(session.scaleChanges().at(0).start, 16) && near(session.transpositions().at(0).start, 16)
+                    && near(session.tempoPoints().back().beat, 24) && near(session.timeSignatures().back().startBeat, 24)
+                    && near(session.arrangementBlocks().at(0).start, 16) && near(session.loopLocators()->start, 12), what);
         };
-        check(0, "D112 the starting positions");
+        const auto curveEnd = [&](const juce::ValueTree& track) { return session.automationPoints(track, volume).back().beat; };
         const auto history = session.undoDescription();
 
         session.selectRange({ first }, 4, 4);
         require(session.deleteRangeAndCloseGap(true).failed() && session.undoDescription() == history, "D112 a cursor closes nothing");
 
         session.selectRange({ second }, 8, 12);
-        // Not the second marker's bar: 8..12 holds nothing but the parts.
         require(session.deleteRangeAndCloseGap(true).wasOk(), "D112 delete and close gap");
-        check(-4, "D112 close gap moves every time-axis item");
-        expectRow(session, 0, "0.00+8.00 8.00+20.00", "D112 and removes the time from tracks outside the range");
-        expectRow(session, 1, "8.00+4.00", "D112 the range track too");
+        conductorStays("D112 close gap leaves the conductor and the loop");
+        expectRow(session, 0, "0.00+32.00", "D112 and every track outside the range");
+        expectRow(session, 1, "8.00+4.00", "D112 the range track closes up");
+        require(near(curveEnd(first), 24) && near(curveEnd(second), 16), "D112 only the range track's automation moves");
         require(session.rangeSelection() && session.rangeSelection()->cursor(), "D112 a cursor is left");
         require(session.undo() && session.undoDescription() == history, "D112 one undo step");
-        check(0, "D112 undo restores every item");
-        expectRow(session, 0, "0.00+32.00", "D112 and the parts");
+        expectRow(session, 1, "8.00+8.00", "D112 undo restores the part");
+        require(near(curveEnd(second), 20), "D112 and the automation");
 
         session.selectRange({ second }, 8, 12);
         require(session.duplicateRange(true).wasOk(), "D112 duplicate");
-        check(4, "D112 Duplicate moves every time-axis item");
+        conductorStays("D112 Duplicate leaves the conductor and the loop");
+        expectRow(session, 0, "0.00+32.00", "D112 and every track outside the range");
         expectRow(session, 1, "8.00+4.00 12.00+4.00 16.00+4.00", "D112 the copy sits in the inserted time");
-        expectRow(session, 0, "0.00+12.00 16.00+20.00", "D112 other tracks get silence");
+        require(near(curveEnd(first), 24) && near(curveEnd(second), 24), "D112 only the range track's automation moves");
         require(session.undo(), "D112 undo");
-        check(0, "D112 and one undo restores");
-        expectRow(session, 1, "8.00+8.00", "D112 the parts too");
+        expectRow(session, 1, "8.00+8.00", "D112 one undo restores");
+
+        session.selectRange({ first, second }, 8, 12);
+        require(session.deleteRangeAndCloseGap(true).wasOk(), "D112 close a gap on two tracks");
+        conductorStays("D112 even with every track selected");
+        expectRow(session, 0, "0.00+8.00 8.00+20.00", "D112 the first track closes up");
+        expectRow(session, 1, "8.00+4.00", "D112 and the second");
+        require(near(curveEnd(first), 20) && near(curveEnd(second), 16), "D112 with their automation");
+        require(session.undo(), "D112 undo");
+        expectRow(session, 0, "0.00+32.00", "D112 one step for both");
+    }
+
+    // Tracktion reorders a track's clips on a later message-loop turn; that must not become a step of its own.
+    static void undoAfterSort(const juce::File& directory)
+    {
+        ProjectSession session(directory.getChildFile("RangeUndo"));
+        std::vector<juce::ValueTree> existing;
+        for (const auto& p : session.parts()) existing.push_back(p.identity);
+        require(session.deleteParts(existing).wasOk() && session.addPart(0, 0, 16).wasOk() && session.addPart(0, 20, 4).wasOk(),
+                "D112 two parts on one track");
+        const auto track = session.trackIdentity(0);
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(100); };
+        settle();
+        const auto history = session.undoDescription();
+        const auto untouched = row(session, 0);
+        const std::vector<std::pair<const char*, std::function<juce::Result()>>> edits {
+            { "D112 undo Delete", [&] { return session.deleteRange(true); } },
+            { "D112 undo Split", [&] { return session.splitRange(true); } },
+            { "D112 undo Duplicate", [&] { return session.duplicateRange(true); } },
+            { "D112 undo close gap", [&] { return session.deleteRangeAndCloseGap(true); } },
+            { "D112 undo Paste", [&] { if (auto r = session.copyRange(true); r.failed()) return r; return session.pasteRange({ track }, 2, true); } },
+        };
+        for (const auto& [what, edit] : edits)
+        {
+            session.selectRange({ track }, 4, 8);
+            require(edit().wasOk() && row(session, 0) != untouched, what);
+            settle();
+            require(session.undo(), what);
+            settle();
+            expectRow(session, 0, untouched, what);
+            require(session.undoDescription() == history, what);
+        }
+    }
+
+    // D87: a dormant part whose ARA plugin does not open is retried by every edit and undo, which must change nothing else.
+    static void undoWithUnopenableAra(const juce::File& directory)
+    {
+        const auto sources = directory.getChildFile("AraSources");
+        sources.createDirectory();
+        const auto wave = AudioEditingChecks::writeWave(sources.getChildFile("Voice.wav"), 48000, 2, 8.0);
+        ProjectSession session(directory.getChildFile("RangeAra"));
+        require(session.newComposition().wasOk() && session.addAudioTrack().wasOk(), "D112 ARA fixture");
+        const auto track = session.selectedTrackIdentity();
+        require(session.importAudio({ wave }, track, 0.0).wasOk(), "D112 ARA import");
+        AudioEditingChecks::finish(session);
+        int index = 0;
+        while (session.trackIdentity(index) != track) ++index;
+        juce::PluginDescription missing;
+        missing.name = "Unopenable ARA";
+        missing.pluginFormatName = "VST3";
+        missing.fileOrIdentifier = directory.getChildFile("Unopenable.vst3").getFullPathName();
+        missing.uniqueId = missing.deprecatedUid = 112;
+        missing.hasARAExtension = true;
+        auto& known = tracktion::Engine::getEngines()[0]->getPluginManager().knownPluginList;
+        known.addType(missing);
+        auto* part = session.findAudioPart(partsOn(session, index)[0].identity);
+        part->araPluginDescription = missing;
+        part->state.setProperty("composerAraDormant", true, nullptr);
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(100); };
+        settle();
+        session.edit->getTransport().ensureContextAllocated();
+        const auto untouched = row(session, index);
+        // A dead proxy kept after the failed setup makes dropping it stop playback, which in the app also writes
+        // the loaded plugins' state into the history, where Undo took that instead of the edit.
+        session.play();
+        settle();
+        require(session.isPlaying(), "D112 playing beside the ARA part");
+        session.selectRange({ track }, session.beatAtSeconds(2.0), session.beatAtSeconds(4.0));
+        require(session.deleteRange(true).wasOk(), "D112 delete beside an ARA plugin that does not open");
+        require(session.isPlaying(), "D112 the failed ARA setup leaves playback alone");
+        session.stop();
+        require(session.undo(), "D112 undo");
+        expectRow(session, index, untouched, "D112 one undo restores the part");
+        known.removeType(missing);
     }
 };
 }

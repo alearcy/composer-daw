@@ -84,37 +84,6 @@ std::vector<int> ProjectSession::chordInputPitches() const
     return result;
 }
 
-static void storeChords(juce::ValueTree list, const std::vector<chord::Event>& events, juce::UndoManager& undo)
-{
-    for (int i = list.getNumChildren(); --i >= 0;)
-        if (list.getChild(i).hasType(chordItem)) list.removeChild(i, &undo);
-    for (const auto& e : events) list.appendChild(chordTree(e), &undo);
-}
-
-// D112: chords and scale changes move with whole-project time.
-void ProjectSession::shiftChordTime(const range::TimeEdit& time)
-{
-    auto list = chordList(false);
-    if (!list.isValid()) return;
-    auto& undo = edit->getUndoManager();
-    std::vector<chord::Event> kept;
-    for (auto event : chords())
-        if (const auto moved = range::span(event.start, event.end, time))
-        {
-            std::tie(event.start, event.end) = *moved;
-            kept.push_back(event);
-        }
-    if (kept != chords()) storeChords(list, kept, undo);
-    const auto scales = scaleChanges();
-    const auto moved = range::events(scales, &chord::ScaleEvent::start, time);
-    if (moved == scales) return;
-    for (int i = list.getNumChildren(); --i >= 0;)
-        if (list.getChild(i).hasType(scaleItem)) list.removeChild(i, &undo);
-    for (const auto& s : moved)
-        list.appendChild(juce::ValueTree(scaleItem, { { idProperty, s.id }, { startProperty, s.start },
-            { keyProperty, s.scale.key }, { modeProperty, static_cast<int>(s.scale.mode) } }), &undo);
-}
-
 juce::ValueTree ProjectSession::chordList(bool create)
 {
     if (!edit) return {};
@@ -173,6 +142,13 @@ std::vector<int> chordIds(const std::vector<chord::Event>& events)
 }
 
 // Writes the whole lane in place of the stored chords, keeping the scale changes.
+static void storeChords(juce::ValueTree list, const std::vector<chord::Event>& events, juce::UndoManager& undo)
+{
+    for (int i = list.getNumChildren(); --i >= 0;)
+        if (list.getChild(i).hasType(chordItem)) list.removeChild(i, &undo);
+    for (const auto& e : events) list.appendChild(chordTree(e), &undo);
+}
+
 juce::Result ProjectSession::addChord(double start, double end, const chord::Chord& value, int* createdId)
 {
     if (!edit) return juce::Result::fail("No composition is open.");

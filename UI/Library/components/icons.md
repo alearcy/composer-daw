@@ -39,7 +39,7 @@ Colour is the only state: `text` normal, a lifted tone on hover, `accent` (or la
 `disabled` disabled.
 
 ## Behaviour
-`toolCursor(icon)` returns the cached cursor for draw, paint and erase; select returns the platform
+`toolCursor(icon)` returns the cached cursor for draw, paint, erase, scissors, shape, glue and range; select returns the platform
 arrow. `toolCursorImage` gives the same artwork for documentation.
 `stretchCursor()` (D71) is the part-edge stretch pointer shown while Control is held over a part's edge band:
 a horizontal double arrow with a compressed zigzag in the middle, black (1.6 px) on a white halo (3.6 px) like

@@ -47,19 +47,13 @@ void Arrangement::Timeline::mouseMove(const juce::MouseEvent& e)
         repaint();
     }
     if (hoverCut) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
-    // D112: the pointer shows where a drag makes a range.
-    if (!partEnd && !noteEdge && edgeAt(e.position) < 0 && rangeRow(rowAt(e.position.y)))
+    // D112: with Select's part zones the pointer shows which half does what. The Range tool keeps its own glyph, and
+    // Control-drag the arrow.
+    if (owner.tool == Arrangement::Tool::select && !e.mods.isCtrlDown() && !partEnd && !noteEdge && edgeAt(e.position) < 0
+        && rangeRow(rowAt(e.position.y)))
     {
-        if (owner.tool != Arrangement::Tool::range && rangeGestureAt(e.position, e.mods))
-        {
-            setMouseCursor(juce::MouseCursor::IBeamCursor);
-            return;
-        }
-        if (owner.tool == Arrangement::Tool::select && owner.session.partZones() && partAt(e.position))
-        {
-            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
-            return;
-        }
+        if (rangeGestureAt(e.position, e.mods)) { setMouseCursor(style::toolCursor(style::Icon::range)); return; }
+        if (owner.session.partZones() && partAt(e.position)) { setMouseCursor(juce::MouseCursor::DraggingHandCursor); return; }
     }
     setMouseCursor(edgeAt(e.position) >= 0 || laneEdgeAt(e.position) >= 0 || takeEdgeAt(e.position) >= 0 || inlineLaneEdgeAt(e.position) ? juce::MouseCursor::UpDownResizeCursor
                   : noteEdge             ? juce::MouseCursor::LeftRightResizeCursor

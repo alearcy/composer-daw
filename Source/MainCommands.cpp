@@ -1295,9 +1295,9 @@ void MainComponent::initialiseCommands()
     add(command::tabBack, "Move cursor to previous target", "Arrangement", "Move the arrangement cursor back to the previous Tab target", {key(juce::KeyPress::tabKey, shift)}, arrange(command::tabBack), rangeKeys);
     add(command::tabExtendForward, "Extend range to next target", "Arrangement", "Move the end of the range forward to the next Tab target", {key(juce::KeyPress::tabKey, alt)}, arrange(command::tabExtendForward), rangeKeys);
     add(command::tabExtendBack, "Extend range to previous target", "Arrangement", "Move the start of the range back to the previous Tab target", {key(juce::KeyPress::tabKey, alt | shift)}, arrange(command::tabExtendBack), rangeKeys);
-    add(command::rangeDeleteCloseGap, "Delete and close gap", "Edit", "Remove the range's time from the whole project: later material moves earlier",
+    add(command::rangeDeleteCloseGap, "Delete and close gap", "Edit", "Remove the range's time from its tracks: their later material moves earlier",
         {key(juce::KeyPress::backspaceKey, alt), key(juce::KeyPress::deleteKey, alt)}, arrange(command::rangeDeleteCloseGap), hasRange);
-    add(command::rangeCutCloseGap, "Cut and close gap", "Edit", "Copy the range, then remove its time from the whole project", {key('X', cmd | alt)}, arrange(command::rangeCutCloseGap), hasRange);
+    add(command::rangeCutCloseGap, "Cut and close gap", "Edit", "Copy the range, then remove its time from its tracks", {key('X', cmd | alt)}, arrange(command::rangeCutCloseGap), hasRange);
     add(command::arrangementSelect, "Arrangement: Select tool", "Arrangement", "Select and move parts", {key('V')}, arrange(command::arrangementSelect), arrangementTools);
     add(command::arrangementDraw, "Arrangement: Draw tool", "Arrangement", "Draw one new MIDI part per click", {key('B')}, arrange(command::arrangementDraw), arrangementTools);
     add(command::arrangementPaint, "Arrangement: Paint tool", "Arrangement", "Paint consecutive MIDI parts while dragging", {key('P')}, arrange(command::arrangementPaint), arrangementTools);

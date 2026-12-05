@@ -19,3 +19,30 @@
   range end; after Delete and close gap a cursor remains; the first Tab to transients on a never-analysed file
   analyses it on the message thread.
 - Not done: app launched and driven by hand, listening to the cut edges, CI on a pull request.
+- 2026-12-05, first trial by the composer: Undo did nothing after Copy-type edits; the Range tool showed no pointer;
+  Duplicate and close gap should act on the range tracks only (replaces the approved "whole project" ripple).
+  - Undo: Tracktion sorts a track's clips on a later message-loop turn through the UndoManager, which became a step
+    of its own above the edit. `runUndoStep` now sorts inside the step; `RangeSelectionSession` pumps the loop.
+  - Pointer: `toolCursor` had no entry for the Range icon.
+  - Found on a copy of the composer's project: close gap failed with "Part no longer exists." because D76 comp
+    segments were treated as parts. `partsAcross` now skips them.
+  - The whole-project time maps (tempo, meter, chords, markers, blocks, locators) were removed.
+  - Checked with a temporary probe on a copy of that project (24 tracks, takes): close gap and Duplicate, then one
+    Undo, on every track with parts: 42 runs, all restored (two differ by 6e-14 beats). The undo test fails
+    without the sort in `runUndoStep`.
+  - Sorting every track broke `Assistant` ("one undo, one user step"); `runUndoStep` sorts only the tracks whose parts
+    changed. Final run: full `ctest` 68/68, the project-copy probe 42/42; `ClefApp` rebuilt in
+    `build-tracktion-matched` and `build-release`. Not yet tried by hand in the app.
+- 2026-12-05: the composer keeps both Tab modes and makes Transient the default. The setting key changed (the
+  feature is unmerged), so a value stored during the first trial does not override the new default.
+- 2026-12-05, second trial: "Undo still does not work", after a restart on the composer's project. Reproduced on a
+  copy of it with the composer's plugin list: its 11 dormant Melodyne parts fail to open on every ARA
+  reconciliation. `setUpAra` kept the dead proxy, dropping it stopped playback, and with the project's plugins
+  loaded that stop wrote their state into the history, so Undo took that step instead of the edit (the split
+  stayed). A D87 defect, present before D112. Fixed in `setUpAra`: a proxy that did not open is discarded at once.
+  On the copy, one Undo, Redo and Undo then worked over three rounds. Regression test in `RangeSelectionChecks`
+  (fails without the fix: playback stops). `ctest` 68/68.
+- Same trial: the range staying highlighted after Delete is the specified behaviour; not changed.
+- 2026-12-05: the composer confirms Undo works and asks to close D112. The failing Melodyne is attributed by the
+  composer to the quarantine left by the plugin-quarantine trials (the app settings do list a quarantined
+  Melodyne VST3); no separate diagnosis.

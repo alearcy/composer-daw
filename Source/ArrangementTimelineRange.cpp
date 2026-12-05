@@ -201,16 +201,16 @@ bool Arrangement::performRangeCommand(int id)
     if (!selection || !timeline->partKeyboardTarget) return false;
     const bool cursor = selection->cursor();
     if (id == command::splitAtPlayhead)
-        askRangeNotes(session.rangeCrossesNotes(range::Cut::tracks), [this](bool cutNotes) { apply(session.splitRange(cutNotes)); });
+        askRangeNotes(session.rangeCrossesNotes(), [this](bool cutNotes) { apply(session.splitRange(cutNotes)); });
     else if (id == command::copy)
     {
         if (!cursor)
-            askRangeNotes(session.rangeCrossesNotes(range::Cut::tracks), [this](bool cutNotes) { apply(session.copyRange(cutNotes)); });
+            askRangeNotes(session.rangeCrossesNotes(), [this](bool cutNotes) { apply(session.copyRange(cutNotes)); });
     }
     else if (id == command::deleteSelection || id == command::cutSelection)
     {
         if (!cursor)
-            askRangeNotes(session.rangeCrossesNotes(range::Cut::tracks), [this, cut = id == command::cutSelection](bool cutNotes)
+            askRangeNotes(session.rangeCrossesNotes(), [this, cut = id == command::cutSelection](bool cutNotes)
             {
                 if (cut)
                     if (const auto copied = session.copyRange(cutNotes); copied.failed()) { apply(copied); return; }
@@ -220,7 +220,7 @@ bool Arrangement::performRangeCommand(int id)
     else if (id == command::rangeDeleteCloseGap || id == command::rangeCutCloseGap)
     {
         if (!cursor)
-            askRangeNotes(session.rangeCrossesNotes(range::Cut::project), [this, cut = id == command::rangeCutCloseGap](bool cutNotes)
+            askRangeNotes(session.rangeCrossesNotes(), [this, cut = id == command::rangeCutCloseGap](bool cutNotes)
             {
                 if (cut)
                     if (const auto copied = session.copyRange(cutNotes); copied.failed()) { apply(copied); return; }
@@ -230,7 +230,7 @@ bool Arrangement::performRangeCommand(int id)
     else if (id == command::duplicate)
     {
         if (!cursor)
-            askRangeNotes(session.rangeCrossesNotes(range::Cut::duplicate), [this](bool cutNotes) { apply(session.duplicateRange(cutNotes)); });
+            askRangeNotes(session.rangeCrossesNotes(), [this](bool cutNotes) { apply(session.duplicateRange(cutNotes)); });
     }
     else return false;
     return true;

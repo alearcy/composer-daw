@@ -20,6 +20,7 @@ struct RangeSelectionUIChecks
         auto& session = main.session;
         const bool zonesBefore = session.partZones();
         const auto modeBefore = session.tabTargetMode();
+        require(modeBefore == range::Target::transient, "D112 UI: Tab goes to transients by default");
         session.setPartZones(false);
         session.setTabTargetMode(range::Target::zeroCrossing);
         require(session.newComposition().wasOk() && session.addTrack().wasOk() && session.addAudioTrack().wasOk(), "D112 UI fixture");
@@ -61,6 +62,8 @@ struct RangeSelectionUIChecks
         // ---- The three gestures ----
         const auto from = at(midiTrack, 4, 0.3f), to = at(audioTrack, 8, 0.3f);
         main.arrangement.performCommand(command::arrangementRange);
+        timeline.mouseMove(UI::event(timeline, from, {}));
+        require(timeline.getMouseCursor() == style::toolCursor(style::Icon::range), "D112 UI: the Range tool has its own pointer");
         drag(from, to, 0);
         require(isRange(4, 8, 3) && session.selectedArrangementParts().empty(), "D112 UI: the Range tool drags a range over MIDI, a gap and audio");
         session.clearRange();
@@ -69,6 +72,10 @@ struct RangeSelectionUIChecks
         require(isRange(4, 8, 3) && !juce::PopupMenu::dismissAllActiveMenus(), "D112 UI: Control-drag with Select makes the same range, with no menu");
         session.clearRange();
         session.setPartZones(true);
+        timeline.mouseMove(UI::event(timeline, from, {}));
+        require(timeline.getMouseCursor() == style::toolCursor(style::Icon::range), "D112 UI: the same pointer on the upper half");
+        timeline.mouseMove(UI::event(timeline, from, juce::ModifierKeys(juce::ModifierKeys::ctrlModifier)));
+        require(timeline.getMouseCursor() == juce::MouseCursor::NormalCursor, "D112 UI: Control keeps the arrow");
         drag(from, to, 0);
         require(isRange(4, 8, 3), "D112 UI: the upper half of a part makes the same range with part zones on");
         session.clearRange();

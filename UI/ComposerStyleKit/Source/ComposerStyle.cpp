@@ -287,10 +287,10 @@ juce::Image toolCursorImage(Icon icon)
 juce::MouseCursor toolCursor(Icon icon)
 {
     if (icon == Icon::select) return juce::MouseCursor::NormalCursor;
-    static const std::array<Icon, 6> tools { Icon::draw, Icon::paint, Icon::erase, Icon::scissors, Icon::shape, Icon::glue };
-    static const std::array<juce::MouseCursor, 6> cursors {
+    static const std::array<Icon, 7> tools { Icon::draw, Icon::paint, Icon::erase, Icon::scissors, Icon::shape, Icon::glue, Icon::range };
+    static const std::array<juce::MouseCursor, 7> cursors {
         makeToolCursor(Icon::draw), makeToolCursor(Icon::paint), makeToolCursor(Icon::erase), makeToolCursor(Icon::scissors),
-        makeToolCursor(Icon::shape), makeToolCursor(Icon::glue) };
+        makeToolCursor(Icon::shape), makeToolCursor(Icon::glue), makeToolCursor(Icon::range) };
     for (size_t i = 0; i < tools.size(); ++i)
         if (tools[i] == icon) return cursors[i];
     return juce::MouseCursor::NormalCursor;

@@ -813,7 +813,7 @@ struct ChromeChecks
         using style::Icon;
         require(style::toolCursor(Icon::select) == juce::MouseCursor::NormalCursor,
                 "Select keeps the platform arrow");
-        for (const auto icon : { Icon::draw, Icon::paint, Icon::erase })
+        for (const auto icon : { Icon::draw, Icon::paint, Icon::erase, Icon::range })
         {
             const auto cursor = style::toolCursor(icon);
             require(cursor != juce::MouseCursor::NormalCursor,

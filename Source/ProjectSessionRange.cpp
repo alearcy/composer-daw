@@ -199,13 +199,13 @@ void ProjectSession::setPartZones(bool on)
 }
 range::Target ProjectSession::tabTargetMode() const
 {
-    return engine->getPropertyStorage().getPropertiesFile().getBoolValue("rangeTabTransients", false)
-        ? range::Target::transient : range::Target::zeroCrossing;
+    return engine->getPropertyStorage().getPropertiesFile().getBoolValue("rangeTabZeroCrossing", false)
+        ? range::Target::zeroCrossing : range::Target::transient;
 }
 void ProjectSession::setTabTargetMode(range::Target target)
 {
     auto& properties = engine->getPropertyStorage().getPropertiesFile();
-    properties.setValue("rangeTabTransients", target == range::Target::transient);
+    properties.setValue("rangeTabZeroCrossing", target == range::Target::zeroCrossing);
     properties.saveIfNeeded();
 }
 
@@ -243,6 +243,8 @@ std::vector<te::Clip*> ProjectSession::partsAcross(const std::vector<juce::Value
         if (!tracks.empty() && std::find(tracks.begin(), tracks.end(), track->state) == tracks.end()) continue;
         for (auto* c : track->getClips())
         {
+            // D76: a host's comp segments are no parts; they follow their host.
+            if (c->state.hasProperty(audioTakes::segmentOfID)) continue;
             const auto [start, end] = beatsOf(*edit, *c);
             if (end > from + tick && start < to - tick) result.push_back(c);
         }
@@ -260,17 +262,12 @@ juce::Result ProjectSession::rangeRefusal(const std::vector<juce::ValueTree>& tr
     return juce::Result::ok();
 }
 
-bool ProjectSession::rangeCrossesNotes(range::Cut kind) const
+bool ProjectSession::rangeCrossesNotes() const
 {
     const auto selection = rangeSelection();
     if (!selection) return false;
     const auto& [tracks, start, end] = *selection;
-    const std::vector<double> edges { start, end };
-    const auto crosses = [&](const std::vector<juce::ValueTree>& on, const std::vector<double>& beats)
-    { return splitCrossesNotes(identities(partsAcross(on, start - 1.0, end + 1.0)), beats); };
-    if (kind == range::Cut::project) return crosses({}, edges);
-    if (kind == range::Cut::duplicate) return crosses(tracks, edges) || crosses({}, { end });
-    return crosses(tracks, edges);
+    return splitCrossesNotes(identities(partsAcross(tracks, start - 1.0, end + 1.0)), { start, end });
 }
 
 juce::Result ProjectSession::splitAcross(const std::vector<juce::ValueTree>& tracks, const std::vector<double>& beats, bool cutNotes)
@@ -322,11 +319,12 @@ juce::Result ProjectSession::deleteRangeAndCloseGap(bool cutNotes)
 {
     const auto selection = rangeSelection();
     if (!selection || selection->cursor()) return juce::Result::fail("Select a range first.");
-    if (auto refused = rangeRefusal({}); refused.failed()) return refused;
+    if (auto refused = rangeRefusal(selection->tracks); refused.failed()) return refused;
     const auto result = inOneStep(*this, "Delete range and close gap", [&]
     {
-        if (auto cleared = clearAcross({}, selection->start, selection->end, cutNotes); cleared.failed()) return cleared;
-        return shiftTime({ selection->start, selection->length(), false });
+        if (auto cleared = clearAcross(selection->tracks, selection->start, selection->end, cutNotes); cleared.failed()) return cleared;
+        shiftTime(selection->tracks, { selection->start, selection->length(), false });
+        return juce::Result::ok();
     });
     // The time is gone: what is left is a cursor where it was.
     if (result.wasOk()) selectRange({ selection->tracks.front() }, selection->start, selection->start);
@@ -337,17 +335,16 @@ juce::Result ProjectSession::duplicateRange(bool cutNotes)
 {
     const auto selection = rangeSelection();
     if (!selection || selection->cursor()) return juce::Result::fail("Select a range first.");
-    if (auto refused = rangeRefusal({}); refused.failed()) return refused;
+    if (auto refused = rangeRefusal(selection->tracks); refused.failed()) return refused;
     const auto start = selection->start, end = selection->end, length = selection->length();
     double contentEnd = end;
-    for (auto* c : partsAcross({}, 0.0, std::numeric_limits<double>::max())) contentEnd = std::max(contentEnd, beatsOf(*edit, *c).second);
+    for (auto* c : partsAcross(selection->tracks, 0.0, std::numeric_limits<double>::max())) contentEnd = std::max(contentEnd, beatsOf(*edit, *c).second);
     if (!beatIsReachable(contentEnd + length)) return juce::Result::fail("The copy exceeds the project limit.");
     const auto result = inOneStep(*this, "Duplicate range", [&]
     {
         if (auto split = splitAcross(selection->tracks, { start, end }, cutNotes); split.failed()) return split;
-        if (auto split = splitAcross({}, { end }, cutNotes); split.failed()) return split;
         const auto originals = partsAcross(selection->tracks, start, end);
-        if (auto shifted = shiftTime({ end, length, true }); shifted.failed()) return shifted;
+        shiftTime(selection->tracks, { end, length, true });
         for (auto* source : originals)
         {
             const auto at = beatsOf(*edit, *source).first + length;
@@ -372,138 +369,45 @@ juce::Result ProjectSession::duplicateRange(bool cutNotes)
     return result;
 }
 
-juce::Result ProjectSession::shiftTime(const range::TimeEdit& time)
+// Removes or inserts time on the range tracks: their later parts and their automation move. Other tracks, the tempo,
+// meter, markers, chords, transposition, arrangement blocks and locators stay.
+void ProjectSession::shiftTime(const std::vector<juce::ValueTree>& tracks, const range::TimeEdit& time)
 {
     auto& undo = edit->getUndoManager();
     auto& sequence = edit->tempoSequence;
-    // Everything is read in beats before the tempo map changes, then written against the new one.
-    struct Placed { te::Clip* clip; double start, end; te::ClipPosition position; bool audio; };
-    std::vector<Placed> clips;
-    for (auto* c : partsAcross({}, -1.0, std::numeric_limits<double>::max()))
-    {
-        const auto [start, end] = beatsOf(*edit, *c);
-        clips.push_back({ c, start, end, c->getPosition(), dynamic_cast<te::WaveAudioClip*>(c) != nullptr });
-    }
-    struct MarkerAt { marker::Marker marker; te::TimeRange time; };
-    std::vector<MarkerAt> keptMarkers;
-    for (const auto& m : markers())
-        if (auto* found = markerClip(m.id)) keptMarkers.push_back({ m, found->getPosition().time });
-    struct Curve { te::AutomatableParameter* parameter; std::vector<range::CurvePoint> points, moved; };
-    std::vector<Curve> curves;
-    for (auto* parameter : edit->getAllAutomatableParams(true))
-    {
-        if (!parameter->hasAutomationPoints()) continue;
-        auto& curve = parameter->getCurve();
-        Curve entry { parameter, {}, {} };
-        for (int i = 0; i < curve.getNumPoints(); ++i)
-            entry.points.push_back({ te::toBeats(curve.getPointPosition(i), sequence).inBeats(), curve.getPointValue(i), curve.getPointCurve(i) });
-        entry.moved = range::curve(entry.points, [&](double beat)
-        { return curve.getValueAt(te::EditPosition(timeOf(*edit, beat)), parameter->getCurrentBaseValue()); }, time);
-        curves.push_back(std::move(entry));
-    }
-    const auto loop = loopLocators(), punch = punchRange();
-    const auto project = projectRange();
-    const bool endFollows = projectEndFollowsContent();
-
-    const auto tempo = tempoPoints();
-    const auto newTempo = range::tempoMap(tempo, time);
-    const bool tempoChanged = newTempo != tempo;
-    if (tempoChanged) writeTempoMap(newTempo);
-    const auto meters = timeSignatures();
-    const auto newMeters = range::meters(meters, time);
-    if (!std::equal(meters.begin(), meters.end(), newMeters.begin(), newMeters.end(), [](const meter::Change& a, const meter::Change& b)
-        { return std::abs(a.startBeat - b.startBeat) < range::epsilon && a.numerator == b.numerator && a.denominator == b.denominator; }))
-    {
-        const AudioTimeLock audioLock(*edit); // D05
-        for (int i = sequence.getNumTimeSigs(); --i > 0;) sequence.removeTimeSig(i);
-        for (size_t i = 0; i < newMeters.size(); ++i)
-        {
-            auto setting = i == 0 ? te::TimeSigSetting::Ptr(sequence.getTimeSig(0))
-                                  : sequence.insertTimeSig(te::BeatPosition::fromBeats(std::ceil(newMeters[i].startBeat - range::epsilon)));
-            if (setting == nullptr) return juce::Result::fail("The time signatures could not be moved.");
-            setting->numerator = newMeters[i].numerator;
-            setting->denominator = newMeters[i].denominator;
-        }
-    }
-
     // Every part is wholly before or after the edit: the callers split what crossed it.
     const auto boundary = time.insert ? time.at : time.end();
     const auto delta = time.insert ? time.length : -time.length;
-    for (const auto& item : clips)
+    for (auto* c : partsAcross(tracks, boundary, std::numeric_limits<double>::max()))
     {
-        const bool moves = item.start >= boundary - tick;
-        const auto start = moves ? std::max(0.0, item.start + delta) : item.start;
-        const auto from = timeOf(*edit, start);
+        const auto [start, end] = beatsOf(*edit, *c);
+        if (start < boundary - tick) continue;
+        const auto position = c->getPosition();
+        const auto moved = std::max(0.0, start + delta);
+        const auto from = timeOf(*edit, moved);
         // D05: an audio part keeps its length in seconds, a MIDI part its length in beats.
-        const auto to = item.audio ? from + item.position.getLength() : timeOf(*edit, start + item.end - item.start);
-        const te::ClipPosition position { { from, to }, item.position.getOffset() };
-        if (item.clip->getPosition().time != position.time || item.clip->getPosition().offset != position.offset)
-            item.clip->setPosition(position);
+        const auto to = dynamic_cast<te::WaveAudioClip*>(c) != nullptr ? from + position.getLength() : timeOf(*edit, moved + end - start);
+        c->setPosition({ { from, to }, position.getOffset() });
     }
-    for (const auto& [m, was] : keptMarkers)
+    for (auto* parameter : edit->getAllAutomatableParams(true))
     {
-        auto* found = markerClip(m.id);
-        if (found == nullptr) continue;
-        te::TimeRange target = was; // timecode-locked markers keep their time
-        if (!m.locked)
-        {
-            std::optional<std::pair<double, double>> moved;
-            if (m.range) moved = range::span(m.start, m.end, time);
-            else if (!time.removes(m.start)) moved = std::pair { time.moved(m.start), time.moved(m.start) + 1.0 };
-            if (!moved) { found->removeFromParent(); continue; }
-            target = { timeOf(*edit, moved->first), timeOf(*edit, moved->second) };
-        }
-        if (found->getPosition().time != target) found->setPosition({ target, te::TimeDuration() });
-    }
-    for (const auto& entry : curves)
-    {
-        if (!tempoChanged && entry.moved == entry.points) continue;
-        auto& curve = entry.parameter->getCurve();
+        auto* owner = parameter->getTrack();
+        if (owner == nullptr || !parameter->hasAutomationPoints()
+            || std::find(tracks.begin(), tracks.end(), owner->state) == tracks.end()) continue;
+        auto& curve = parameter->getCurve();
+        std::vector<range::CurvePoint> points;
+        for (int i = 0; i < curve.getNumPoints(); ++i)
+            points.push_back({ te::toBeats(curve.getPointPosition(i), sequence).inBeats(), curve.getPointValue(i), curve.getPointCurve(i) });
+        const auto moved = range::curve(points, [&](double beat)
+        { return curve.getValueAt(te::EditPosition(timeOf(*edit, beat)), parameter->getCurrentBaseValue()); }, time);
+        if (moved == points) continue;
         curve.clear(&undo);
-        for (const auto& point : entry.moved)
-            curve.addPoint(te::EditPosition(timeOf(*edit, point.beat)), point.value, point.bend, &undo);
+        for (const auto& point : moved) curve.addPoint(te::EditPosition(timeOf(*edit, point.beat)), point.value, point.bend, &undo);
     }
-    shiftChordTime(time);
-    if (const auto events = transpositions(); !events.empty())
-        if (auto moved = range::events(events, &transpose::Event::start, time); moved != events) storeTranspositions(std::move(moved));
-    if (auto list = arrangementList(false); list.isValid())
-    {
-        for (int i = list.getNumChildren(); --i >= 0;)
-        {
-            auto block = list.getChild(i);
-            if (!block.hasType(arrangementTrack::block)) continue;
-            const auto moved = range::span(block[arrangementTrack::start], block[arrangementTrack::end], time);
-            if (!moved) { list.removeChild(i, &undo); continue; }
-            block.setProperty(arrangementTrack::start, moved->first, &undo);
-            block.setProperty(arrangementTrack::end, moved->second, &undo);
-        }
-        // A removed block leaves the playlist too: its id may be used again.
-        juce::StringArray entries;
-        for (const auto id : playlist()) entries.add(juce::String(id));
-        if (list.hasProperty(arrangementTrack::playlist))
-            list.setProperty(arrangementTrack::playlist, entries.joinIntoString(" "), &undo);
-    }
-    const auto locators = [&](locator::Kind kind, const std::optional<locator::Range>& was)
-    {
-        if (!was) return juce::Result::ok();
-        const auto moved = range::span(was->start, was->end, time);
-        return setLocators(kind, moved ? std::optional(locator::Range { moved->first, moved->second }) : std::nullopt);
-    };
-    if (auto result = locators(locator::Kind::loop, loop); result.failed()) return result;
-    if (auto result = locators(locator::Kind::punch, punch); result.failed()) return result;
-    if (!endFollows)
-    {
-        if (auto result = locators(locator::Kind::project, project); result.failed()) return result;
-    }
-    else if (const auto start = time.moved(project.start); start != project.start)
-        setProjectStart(start); // refused, and left as it is, when no content follows it
-    refreshChordPlayback();
-    if (loopEnabled) applyLoopRange();
     reconcileCrossfades(); // D70
     reconcileAra();
     restoreSelection();
     modified = true;
-    return juce::Result::ok();
 }
 
 juce::Result ProjectSession::copyRange(bool cutNotes)

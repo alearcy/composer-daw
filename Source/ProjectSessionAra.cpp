@@ -381,6 +381,8 @@ bool ProjectSession::setUpAra(te::WaveAudioClip& wave)
     auto& history = edit->getUndoManager();
     history.beginNewTransaction();
     const bool ready = wave.setupARA(true);
+    // A proxy that did not open goes here: dropping it later stops playback, which writes to the history.
+    if (!ready) wave.tearDownARA();
     history.undoCurrentTransactionOnly();
     quarantine->settle(); // D88: the load guard's marker goes once the instance exists
     return ready;

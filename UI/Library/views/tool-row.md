@@ -18,7 +18,7 @@ and feel boxes. Right end: `fitWidth` and `fitHeight` glyphs (lit `accent` while
 returns to the previous view); in the lower panel also the close glyph. The arrangement's row adds, after the snap
 tools, right after Paint, the D77 **Show Gain Lines** toggle (the `gainLine` glyph, lit `accent` while on). Arrangement and roll tool
 states are independent; both rows keep the same order. After Snap the arrangement adds the D112 Tab target: a
-`secondary` "Tab to" label and a combo box (Zero crossing, Transient or part edge).
+`secondary` "Tab to" label and a combo box (Zero crossing, Transient or part edge; the latter by default).
 
 **Heights** (composer, 2026-11-12): every bodied control of a tool row — menu buttons, combo boxes,
 toggle and text buttons, chips, fields, the readout well — is `metrics::controlHeight` (24) tall,

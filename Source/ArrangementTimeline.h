@@ -1175,6 +1175,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         // By part id: a sliced kit paints hundreds of parts, each asking several times.
         std::unordered_map<juce::String, std::optional<ProjectSession::AudioPartView>> audio;
         std::unordered_map<juce::String, std::optional<FadeTimes>> fades;
+        std::optional<std::unordered_map<juce::String, ProjectSession::AudioPartView>> moved; // while parts are dragged
     };
     mutable std::optional<PaintModel> paintModel; // set only while paint() runs
     juce::ValueTree trackAt(int index) const
@@ -1839,8 +1840,18 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     std::optional<ProjectSession::AudioPartView> readFadeView(const juce::ValueTree& identity) const
     {
         if (!dragging || (previewStart == moving.start && previewTrack == moving.track)) return stretchedView(identity, audioView(identity));
-        const auto moved = groupDrag ? owner.session.selectedArrangementParts() : std::vector<juce::ValueTree> { moving.identity };
-        return owner.session.audioPartMoved(identity, moved, previewTrack - moving.track, previewStart - moving.start);
+        // The whole preview is worked out once per paint, for every part it changes.
+        const auto preview = [this]
+        {
+            const auto moved = groupDrag ? owner.session.selectedArrangementParts() : std::vector<juce::ValueTree> { moving.identity };
+            return owner.session.audioPartsMoved(moved, previewTrack - moving.track, previewStart - moving.start);
+        };
+        std::unordered_map<juce::String, ProjectSession::AudioPartView> outsidePaint;
+        if (paintModel && !paintModel->moved) paintModel->moved = preview();
+        else if (!paintModel) outsidePaint = preview();
+        const auto& views = paintModel ? *paintModel->moved : outsidePaint;
+        const auto found = views.find(identity[tracktion::IDs::id].toString());
+        return found != views.end() ? std::optional(found->second) : audioView(identity);
     }
     std::optional<FadeLayout> fadeLayout(const PartInfo& part, juce::Rectangle<float> rect) const;
     // A fade's curve from x0 to x1 (rising: a fade in); closed over the top it is the dimmed area outside it.

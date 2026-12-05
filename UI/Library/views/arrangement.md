@@ -46,7 +46,7 @@ Approved boards: [Range Selection (D112)](https://claude.ai/artifact/55M3QaNcCSc
 - **Status bar**: for a range, "Range N tracks", then Delete, Delete and close gap, Cut, Copy and Duplicate with
   their live bindings, and "Esc Clear". A cursor clears it.
 - **Gestures**: the Range tool; with Select, Control + drag, or the upper half of a part when the part-zones setting
-  is on (I-beam above, hand below). Edge bands and fade handles keep trim, stretch and fade.
+  is on (the Range glyph above, hand below). The Range tool's pointer is its glyph; Control keeps the arrow. Edge bands and fade handles keep trim, stretch and fade.
 
 ## Audio parts (D05)
 Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYYRVLAejvM). Snapshots:

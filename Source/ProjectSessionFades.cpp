@@ -1,5 +1,7 @@
 #include "ProjectSession.h"
 #include "AudioFades.h"
+#include <map>
+#include <set>
 
 // D70 fades and crossfades on audio parts. A fade is Tracktion's own clip fade (seconds and curve), so playback,
 // render, copy, split and save carry it. A crossfade is the pair of fades two overlapping parts on one track
@@ -156,43 +158,56 @@ void ProjectSession::reconcileCrossfades()
     // D76: every host's segments follow its new place, length, fades and mute.
     reconcileAudioTakes(history);
 }
-std::optional<ProjectSession::AudioPartView> ProjectSession::audioPartMoved(const juce::ValueTree& identity, const std::vector<juce::ValueTree>& moving,
-                                                                           int trackOffset, double beatOffset) const
+std::unordered_map<juce::String, ProjectSession::AudioPartView> ProjectSession::audioPartsMoved(
+    const std::vector<juce::ValueTree>& moving, int trackOffset, double beatOffset) const
 {
-    auto view = audioPart(identity);
-    auto* part = findAudioPart(identity);
-    if (!view || !part) return view;
-    const auto tracks = channelTracks(*edit);
-    // Where a part would be: moved parts by the offsets (their length in seconds kept, as moveParts does).
-    const auto placed = [&](te::WaveAudioClip& clip)
+    // Where every part would be: moved parts by the offsets (their length in seconds kept, as moveParts does).
+    struct Placed
     {
-        auto track = tracks.indexOf(dynamic_cast<te::AudioTrack*>(clip.getTrack()));
-        auto start = clip.getPosition().getStart();
-        if (std::find(moving.begin(), moving.end(), clip.state) != moving.end())
-        {
-            track += trackOffset;
-            start = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(edit->tempoSequence.toBeats(start).inBeats() + beatOffset));
-        }
-        return std::make_pair(track, Span { &clip, start.inSeconds(), start.inSeconds() + clip.getPosition().getLength().inSeconds() });
+        int track;
+        Span span;
     };
-    const auto [track, self] = placed(*part);
-    std::vector<Span> spans;
-    for (auto* channel : tracks)
-        for (auto* item : channel->getClips())
-            if (auto* other = dynamic_cast<te::WaveAudioClip*>(item); other && (!other->isMuted() || other == part)
-                && !other->state.hasProperty(audioTakes::segmentOfID))
-                if (const auto [t, span] = placed(*other); t == track) spans.push_back(span);
-    const auto overlap = overlapAmong(spans, part, self.start, self.end);
-    const auto in = followOverlap(part->state.getProperty(crossfadeInID, 0.0), overlap.in, { view->fadeInSeconds, view->fadeInShape });
-    const auto out = followOverlap(part->state.getProperty(crossfadeOutID, 0.0), overlap.out, { view->fadeOutSeconds, view->fadeOutShape });
-    std::tie(view->fadeInSeconds, view->fadeOutSeconds) = (in.seconds != view->fadeInSeconds || out.seconds != view->fadeOutSeconds)
-        ? fitFades(view->lengthSeconds, in.seconds, out.seconds) : std::make_pair(view->fadeInSeconds, view->fadeOutSeconds);
-    view->fadeInShape = in.shape;
-    view->fadeOutShape = out.shape;
-    view->overlapInSeconds = overlap.in;
-    view->overlapOutSeconds = overlap.out;
-    view->startSeconds = self.start;
-    return view;
+    std::vector<Placed> placed;
+    std::map<int, std::vector<Span>> spans; // by destination track; a muted part crossfades with nothing
+    std::set<int> touched;
+    const auto tracks = channelTracks(*edit);
+    for (int index = 0; index < tracks.size(); ++index)
+        for (auto* item : tracks[index]->getClips())
+        {
+            auto* part = dynamic_cast<te::WaveAudioClip*>(item);
+            if (!part || part->state.hasProperty(audioTakes::segmentOfID)) continue;
+            int track = index;
+            auto start = part->getPosition().getStart();
+            if (std::find(moving.begin(), moving.end(), part->state) != moving.end())
+            {
+                track += trackOffset;
+                start = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(edit->tempoSequence.toBeats(start).inBeats() + beatOffset));
+                touched.insert(index);
+                touched.insert(track);
+            }
+            const Span span { part, start.inSeconds(), start.inSeconds() + part->getPosition().getLength().inSeconds() };
+            placed.push_back({ track, span });
+            if (!part->isMuted()) spans[track].push_back(span);
+        }
+    std::unordered_map<juce::String, AudioPartView> result;
+    for (const auto& [track, self] : placed)
+    {
+        if (!touched.count(track)) continue;
+        auto view = audioPart(self.part->state);
+        if (!view) continue;
+        const auto overlap = overlapAmong(spans[track], self.part, self.start, self.end);
+        const auto in = followOverlap(self.part->state.getProperty(crossfadeInID, 0.0), overlap.in, { view->fadeInSeconds, view->fadeInShape });
+        const auto out = followOverlap(self.part->state.getProperty(crossfadeOutID, 0.0), overlap.out, { view->fadeOutSeconds, view->fadeOutShape });
+        std::tie(view->fadeInSeconds, view->fadeOutSeconds) = (in.seconds != view->fadeInSeconds || out.seconds != view->fadeOutSeconds)
+            ? fitFades(view->lengthSeconds, in.seconds, out.seconds) : std::make_pair(view->fadeInSeconds, view->fadeOutSeconds);
+        view->fadeInShape = in.shape;
+        view->fadeOutShape = out.shape;
+        view->overlapInSeconds = overlap.in;
+        view->overlapOutSeconds = overlap.out;
+        view->startSeconds = self.start;
+        result.emplace(self.part->state[te::IDs::id].toString(), *view);
+    }
+    return result;
 }
 void ProjectSession::adoptCrossfades(te::Edit& target)
 {
