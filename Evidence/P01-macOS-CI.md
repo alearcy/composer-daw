@@ -28,3 +28,9 @@
 
 - Several UI and playback tests depend on wall-clock waits; those found were fixed, others may still fail
   intermittently on the runner.
+
+## 2026-12-05 — CI no longer runs on pull requests
+
+Composer: "vorrei che la CI giri solo quando bisogna mergiare su main, non a ogni PR altrimenti non finiamo più".
+Chosen: run by hand before the merge, keep the run on `main`. The `pull_request` trigger is replaced by
+`workflow_dispatch`. Not yet exercised: GitHub offers a manual run only once the workflow is on `main`.

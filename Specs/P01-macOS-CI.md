@@ -4,13 +4,17 @@ Status: done (2026-11-29). Approved by the composer.
 
 ## Goal
 
-Every pull request and every push to `main` is built and tested on a macOS arm64 runner, so the composer no
-longer has to check by hand that the project builds and that the automated tests pass.
+Every branch about to be merged into `main`, and every push to `main`, is built and tested on a macOS arm64
+runner, so the composer no longer has to check by hand that the project builds and that the automated tests pass.
 
 ## Design
 
-- `.github/workflows/ci.yml`, triggers `pull_request` and `push` to `main`, runner `macos-26` (arm64, as the
-  development Mac).
+- `.github/workflows/ci.yml`, triggers `workflow_dispatch` and `push` to `main`, runner `macos-26` (arm64, as the
+  development Mac). Opening or updating a pull request starts nothing.
+- When a branch is ready to merge: bring it up to date with `main` (the run tests the branch head, not a merge),
+  push, then `gh workflow run CI --ref <branch>`. Merge only if that run is green on the head commit being merged
+  (`gh run list --workflow CI --branch <branch>`). A later push needs a new run. Nothing on GitHub enforces this.
+- The run on `main` after the merge does not block anyone; it also saves the caches that branch runs restore.
 - `cmake/fetch-dependencies.sh` is the one place that pins and fetches `.dependencies/`:
   - Tracktion Engine `8032dfed601176ac3fbf25b4f08ca298c54835ce` with its JUCE submodule
     `7ff644f65d7daa1428c34b9738ebb5c449dc9172`;
@@ -48,16 +52,16 @@ Confirmed by the runs:
 
 ## Acceptance
 
-1. A trial pull request shows a green run.
-2. A deliberately broken test pushed to that pull request shows a red run; the break is then removed.
+1. A run on a trial branch is green.
+2. A deliberately broken test pushed to that branch shows a red run; the break is then removed.
 3. `ctest -N -L needs-` lists exactly the excluded tests.
-4. `AGENTS.md` says a task is closed only with green CI, in addition to the manual checks already required.
+4. `AGENTS.md` says a task is closed only with green CI before the merge, in addition to the manual checks already required.
 
 ## Metrics
 
 | | Before | After |
 | --- | --- | --- |
-| Automated build and test per PR | none (run by the agent on the Mac) | 11 min 19 s with caches (build 1 min 19 s, tests 8 min 42 s); about 23 to 29 min cold |
+| Automated build and test per run | none (run by the agent on the Mac) | 11 min 19 s with caches (build 1 min 19 s, tests 8 min 42 s); about 23 to 29 min cold |
 | Tests run automatically | 0 | 58 of 62 |
 | Local build (incremental, `--parallel 8`) | 12 s | unchanged |
 | Local `ctest`, serial | 61/61 passed, 296 s, Melodyne installed | 62/62 passed, 288 s, Melodyne installed |
