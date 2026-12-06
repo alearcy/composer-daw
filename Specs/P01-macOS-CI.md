@@ -13,7 +13,11 @@ runner, so the composer no longer has to check by hand that the project builds a
   development Mac). Opening or updating a pull request starts nothing.
 - When a branch is ready to merge: bring it up to date with `main` (the run tests the branch head, not a merge),
   push, then `gh workflow run CI --ref <branch>`. Merge only if that run is green on the head commit being merged
-  (`gh run list --workflow CI --branch <branch>`). A later push needs a new run. Nothing on GitHub enforces this.
+  (`gh run list --workflow CI --branch <branch>`). A later push needs a new run, except
+  one that changes only documentation (`TASKS.md`, `Specs/`, `Evidence/`, `UI/Library/**/*.md`): after a green run on the
+  last code commit it can be merged without a new run. Nothing on GitHub enforces this.
+- To limit waiting, one branch normally carries 2–3 related tasks and gets one run before the merge (`AGENTS.md`
+  says which changes go alone).
 - The run on `main` after the merge does not block anyone; it also saves the caches that branch runs restore.
 - `cmake/fetch-dependencies.sh` is the one place that pins and fetches `.dependencies/`:
   - Tracktion Engine `8032dfed601176ac3fbf25b4f08ca298c54835ce` with its JUCE submodule

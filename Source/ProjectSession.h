@@ -1,6 +1,7 @@
 #pragma once
 #include "ProjectSessionTypes.h"
 #include "DawProject.h"
+#include "AppClipboard.h"
 #include "RangeSelection.h"
 #include "EngineHost.h"
 
@@ -1199,6 +1200,21 @@ public:
     std::optional<range::Selection> rangeSelection() const;
     void selectRange(const std::vector<juce::ValueTree>& tracks, double start, double end);
     void clearRange() { rangeSelected.reset(); }
+    // D113: the whole timeline between two beats, instead of a run of tracks. It replaces a part selection or a range
+    // and they replace it; never saved. Commands are one undo step each; a refused one leaves no history.
+    std::optional<range::Selection> timelineSelection() const;
+    void selectTimeline(double start, double end);
+    // The D92 question: whether a note crosses an edge the edit would cut.
+    bool timelineCrossesNotes() const;
+    bool pasteTimelineCrossesNotes(double at) const;
+    juce::Result splitTimeline(bool cutNotes);
+    juce::Result copyTimeline(bool cutNotes);
+    juce::Result deleteTimeline(bool cutNotes);
+    juce::Result deleteTimelineAndCloseGap(bool cutNotes);
+    juce::Result duplicateTimeline(bool cutNotes);
+    bool canPasteTimeline() const;
+    // Inserts the copied time at `at`: everything later moves, nothing is overwritten.
+    juce::Result pasteTimeline(double at, bool cutNotes);
     // The D92 question: whether a note crosses an edge the edit would cut.
     bool rangeCrossesNotes() const;
     bool pasteCrossesNotes(const std::vector<juce::ValueTree>& tracks, double at) const;
@@ -1947,6 +1963,22 @@ private:
     juce::Result splitAcross(const std::vector<juce::ValueTree>& tracks, const std::vector<double>& beats, bool cutNotes);
     juce::Result clearAcross(const std::vector<juce::ValueTree>& tracks, double from, double to, bool cutNotes);
     void shiftTime(const std::vector<juce::ValueTree>& tracks, const range::TimeEdit&);
+    juce::Result inOneStep(const juce::String& name, const std::function<juce::Result()>& change);
+    AppClipboard::Range captureRange(const std::vector<juce::ValueTree>& tracks, double start, double end, bool cutNotes) const;
+    juce::Result placeRange(const AppClipboard::Range&, const std::vector<juce::ValueTree>& destinations, double at, bool cutNotes);
+    // D113 helpers (ProjectSessionTimeline.cpp). The slot, when given, is a copy written into the time an insert opens.
+    struct TimelineSlot { const AppClipboard::Timeline& copy; double at; };
+    juce::Result shiftProject(const range::TimeEdit&, const TimelineSlot* slot = nullptr);
+    std::vector<juce::ValueTree> clipTracks() const;
+    AppClipboard::Timeline captureTimeline(double start, double end, bool cutNotes) const;
+    juce::Result placeTimeline(const AppClipboard::Timeline&, double at, bool cutNotes);
+    juce::Result removeTimelineContent(double from, double to, bool cutNotes);
+    tracktion::MarkerClip* placeMarker(const marker::Marker&, double start, double end);
+    void shiftChordTime(const range::TimeEdit&);
+    void clearChordTime(double from, double to);
+    void reshapeBlocks(const std::function<std::vector<std::pair<double, double>>(double, double)>& pieces);
+    void placeChordTime(const std::vector<chord::Event>&, const std::vector<chord::ScaleEvent>&, double at, double length,
+                        const chord::Scale& scaleBefore);
     bool playlistOn = false, playlistStarted = false, playlistPosted = false;
     int playlistEntry = -1, playlistIdleTicks = 0;
     // The follower's copy of the playlist and blocks, re-read only after a change under the arrangement list.

@@ -12,7 +12,6 @@ Done.
 **1 Foundations.** PDC first: it gates the mixer, sidechain, freeze, bounce and render. Done.
 
 **2 Editing surface.**
-- [D113 — Timeline selection](Specs/D113-Timeline-Selection.md)
 
 **3 Arrangement and track state.** Done.
 
@@ -34,12 +33,9 @@ Done.
 
 **8 Audio** — needs its own `UI/` pass before implementation
 
-**9 Render and resources**
-- E04 — Probe: shared plugin instances across documents
-- D84 — Virtual rack shared across projects
+**9 Render and resources.** Done.
 
 **10 Interop, notation, infrastructure** — each needs its probe first
-- [D85 — DAWproject import/export](Specs/D85-DAWproject-Import-Export.md) — includes the E05 coverage probe
 - E06 — Probe: notation scope
 - D86 — Score / notation view
 - E03 — Probe: out-of-process plugin hosting
@@ -50,6 +46,8 @@ Done.
 - D107 — Groove: extract from audio or MIDI, apply to MIDI and audio, a groove library across projects (split from D73)
 - E07 — Probe: whisper.cpp word timestamps on sung vocals, local model
 - D95 — Lyric lane: words extracted from a vocal clip, edges snapped to transients, a word selects its range for editing
+- E04 — Probe: shared plugin instances across documents
+- D84 — Virtual rack shared across projects
 
 Working rules for this list:
 

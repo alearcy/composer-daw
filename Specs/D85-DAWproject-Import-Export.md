@@ -1,7 +1,7 @@
 # D85 — DAWproject import and export
 
-Status: approved 2026-12-02 (no mockup: the report reuses the kit dialog); implemented, manual checks in the target
-DAWs open. Includes the coverage probe planned as E05.
+Status: approved 2026-12-02 (no mockup: the report reuses the kit dialog); done 2026-12-04 (manual checks by the composer).
+ Includes the coverage probe planned as E05.
 Builds on [D05](D05-Audio-Editing.md) (project package and media), [D17](D17-Commands-And-Keybindings.md)
 (commands), [D108](D108-Session-Recovery.md) (untitled documents) and [D110](D110-Project-Templates-And-Track-Presets.md)
 (untitled document from foreign content, missing plugins as on open).
@@ -70,7 +70,7 @@ Clef's own reader and writer, not Tracktion's `project/dawproject` module (not u
 ## Coverage (the E05 probe)
 
 Measured by the DawProject test (Clef → file → Clef, and a hand-written file shaped like another DAW's); the
-"file → Clef" column per target DAW stays open until a file exported there is imported (evidence):
+"file → Clef" column rests on that fixture; no per-DAW measurement is recorded (evidence):
 
 | Content | Clef → file | file → Clef | Clef → Clef |
 |---|---|---|---|
@@ -85,8 +85,8 @@ Measured by the DawProject test (Clef → file → Clef, and a hand-written file
 | Track and plugin automation | volume, pan, mute, sends, numbered plugin parameters | not measured | pan kept |
 | VST3 / AU / CLAP instruments and effects with state | VST3 preset, AU state | a missing VST3 kept as missing (fixture) | not measured (no plugin on CI) |
 
-Each cell reads kept / changed (how) / lost. "file → Clef" needs one reference file exported by each target DAW
-that the composer has; until then the fixture column stands for it.
+Each cell reads kept / changed (how) / lost. A per-DAW "file → Clef" result needs a reference file exported by that DAW; none is recorded, so the fixture
+column stands for it.
 
 ## Commands
 

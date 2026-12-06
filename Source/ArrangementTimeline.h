@@ -1080,6 +1080,8 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         slipHover = false; // D104
     }
     void mouseMove(const juce::MouseEvent& e) override;
+    // The sticky track-header column, left of the beat axis.
+    bool inTrackColumn(juce::Point<float> point) const { return point.x < owner.viewport.getViewPositionX() + labelWidth; }
     bool inRuler(juce::Point<float> point) const
     {
         const int y = owner.viewport.getViewPositionY();
@@ -1897,6 +1899,15 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     juce::String rangeReadout(const range::Selection&) const;
     void paintRange(juce::Graphics& g);
     void paintRangeRuler(juce::Graphics& g);
+    // D113: a drag on the ruler selects timeline time; a click locates the playhead on release; within a few
+    // pixels of the playhead a drag scrubs it. Both are in ArrangementTimelineRange.cpp.
+    struct TimelineDrag { juce::Point<float> down; double anchor = 0; bool moved = false; };
+    std::optional<TimelineDrag> timelineDrag;
+    bool playheadGripAt(float x) const;
+    void beginTimeline(const juce::MouseEvent& e);
+    void dragTimeline(const juce::MouseEvent& e);
+    void finishTimeline(const juce::MouseEvent& e);
+    void paintTimeline(juce::Graphics& g);
 
     // Drops: the files and their lengths, the target row (or empty space), the start and any refusal.
     struct AudioDrop

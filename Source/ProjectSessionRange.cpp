@@ -211,7 +211,7 @@ void ProjectSession::setTabTargetMode(range::Target target)
 
 std::optional<range::Selection> ProjectSession::rangeSelection() const
 {
-    if (!rangeSelected || !partSelection.empty()) return std::nullopt;
+    if (!rangeSelected || rangeSelected->timeline || !partSelection.empty()) return std::nullopt;
     auto result = *rangeSelected;
     std::erase_if(result.tracks, [this](const juce::ValueTree& track) { return resolveTrack(track) == nullptr; });
     if (result.tracks.empty()) return std::nullopt;
@@ -266,8 +266,7 @@ bool ProjectSession::rangeCrossesNotes() const
 {
     const auto selection = rangeSelection();
     if (!selection) return false;
-    const auto& [tracks, start, end] = *selection;
-    return splitCrossesNotes(identities(partsAcross(tracks, start - 1.0, end + 1.0)), { start, end });
+    return splitCrossesNotes(identities(partsAcross(selection->tracks, selection->start - 1.0, selection->end + 1.0)), { selection->start, selection->end });
 }
 
 juce::Result ProjectSession::splitAcross(const std::vector<juce::ValueTree>& tracks, const std::vector<double>& beats, bool cutNotes)
@@ -295,16 +294,12 @@ juce::Result ProjectSession::splitRange(bool cutNotes)
     return splitAcross(selection->tracks, { selection->start, selection->end }, cutNotes);
 }
 
-namespace
-{
 // One undo step that is rolled back, leaving no history, when any part of it fails.
-template <class Session>
-juce::Result inOneStep(Session& session, const juce::String& name, const std::function<juce::Result()>& change)
+juce::Result ProjectSession::inOneStep(const juce::String& name, const std::function<juce::Result()>& change)
 {
     auto result = juce::Result::ok();
-    session.runUndoStep(name, [&] { result = change(); return result.wasOk(); });
+    runUndoStep(name, [&] { result = change(); return result.wasOk(); });
     return result;
-}
 }
 
 juce::Result ProjectSession::deleteRange(bool cutNotes)
@@ -312,7 +307,7 @@ juce::Result ProjectSession::deleteRange(bool cutNotes)
     const auto selection = rangeSelection();
     if (!selection || selection->cursor()) return juce::Result::fail("Select a range first.");
     if (auto refused = rangeRefusal(selection->tracks); refused.failed()) return refused;
-    return inOneStep(*this, "Delete range", [&] { return clearAcross(selection->tracks, selection->start, selection->end, cutNotes); });
+    return inOneStep("Delete range", [&] { return clearAcross(selection->tracks, selection->start, selection->end, cutNotes); });
 }
 
 juce::Result ProjectSession::deleteRangeAndCloseGap(bool cutNotes)
@@ -320,7 +315,7 @@ juce::Result ProjectSession::deleteRangeAndCloseGap(bool cutNotes)
     const auto selection = rangeSelection();
     if (!selection || selection->cursor()) return juce::Result::fail("Select a range first.");
     if (auto refused = rangeRefusal(selection->tracks); refused.failed()) return refused;
-    const auto result = inOneStep(*this, "Delete range and close gap", [&]
+    const auto result = inOneStep("Delete range and close gap", [&]
     {
         if (auto cleared = clearAcross(selection->tracks, selection->start, selection->end, cutNotes); cleared.failed()) return cleared;
         shiftTime(selection->tracks, { selection->start, selection->length(), false });
@@ -340,7 +335,7 @@ juce::Result ProjectSession::duplicateRange(bool cutNotes)
     double contentEnd = end;
     for (auto* c : partsAcross(selection->tracks, 0.0, std::numeric_limits<double>::max())) contentEnd = std::max(contentEnd, beatsOf(*edit, *c).second);
     if (!beatIsReachable(contentEnd + length)) return juce::Result::fail("The copy exceeds the project limit.");
-    const auto result = inOneStep(*this, "Duplicate range", [&]
+    const auto result = inOneStep("Duplicate range", [&]
     {
         if (auto split = splitAcross(selection->tracks, { start, end }, cutNotes); split.failed()) return split;
         const auto originals = partsAcross(selection->tracks, start, end);
@@ -410,19 +405,17 @@ void ProjectSession::shiftTime(const std::vector<juce::ValueTree>& tracks, const
     modified = true;
 }
 
-juce::Result ProjectSession::copyRange(bool cutNotes)
+AppClipboard::Range ProjectSession::captureRange(const std::vector<juce::ValueTree>& tracks, double start, double end, bool cutNotes) const
 {
-    const auto selection = rangeSelection();
-    if (!selection || selection->cursor()) return juce::Result::fail("Select a range first.");
     AppClipboard::Range copied;
-    copied.length = selection->length();
-    copied.tracks = static_cast<int>(selection->tracks.size());
+    copied.length = end - start;
+    copied.tracks = static_cast<int>(tracks.size());
     copied.cutNotes = cutNotes;
     for (int index = 0; index < copied.tracks; ++index)
-        for (auto* c : partsAcross({ selection->tracks[static_cast<size_t>(index)] }, selection->start, selection->end))
+        for (auto* c : partsAcross({ tracks[static_cast<size_t>(index)] }, start, end))
         {
-            const auto [start, end] = beatsOf(*edit, *c);
-            const auto a = std::max(selection->start, start), b = std::min(selection->end, end);
+            const auto [partStart, partEnd] = beatsOf(*edit, *c);
+            const auto a = std::max(start, partStart), b = std::min(end, partEnd);
             AppClipboard::RangePart part;
             part.track = index;
             if (auto* audio = dynamic_cast<te::WaveAudioClip*>(c))
@@ -437,17 +430,26 @@ juce::Result ProjectSession::copyRange(bool cutNotes)
                 part.directions = directions::describe(*midi).changes;
             }
             else continue;
-            part.offset = a - selection->start;
-            part.sourceLength = end - start;
-            part.from = a - start;
-            part.to = b - start;
-            part.fromSeconds = (timeOf(*edit, a) - timeOf(*edit, start)).inSeconds();
+            part.offset = a - start;
+            part.sourceLength = partEnd - partStart;
+            part.from = a - partStart;
+            part.to = b - partStart;
+            part.fromSeconds = (timeOf(*edit, a) - timeOf(*edit, partStart)).inSeconds();
             part.seconds = (timeOf(*edit, b) - timeOf(*edit, a)).inSeconds();
             copied.parts.push_back(std::move(part));
         }
+    return copied;
+}
+
+juce::Result ProjectSession::copyRange(bool cutNotes)
+{
+    const auto selection = rangeSelection();
+    if (!selection || selection->cursor()) return juce::Result::fail("Select a range first.");
+    auto copied = captureRange(selection->tracks, selection->start, selection->end, cutNotes);
     auto& clipboard = *host->clipboard;
     clipboard.part.reset();
     clipboard.partArticulations.reset();
+    clipboard.timeline.reset();
     clipboard.range = std::move(copied);
     return juce::Result::ok();
 }
@@ -462,18 +464,9 @@ bool ProjectSession::pasteCrossesNotes(const std::vector<juce::ValueTree>& track
     return splitCrossesNotes(identities(partsAcross(destinations, at, at + copied->length)), { at, at + copied->length });
 }
 
-juce::Result ProjectSession::pasteRange(const std::vector<juce::ValueTree>& tracks, double at, bool cutNotes)
+juce::Result ProjectSession::placeRange(const AppClipboard::Range& copiedRange, const std::vector<juce::ValueTree>& destinations, double at, bool cutNotes)
 {
-    const auto& copied = host->clipboard->range;
-    if (!copied) return juce::Result::fail("Copy a range first.");
-    auto* first = tracks.empty() ? nullptr : resolveTrack(tracks.front());
-    if (first == nullptr) return juce::Result::fail("Choose a track to paste on.");
-    if (static_cast<int>(tracks.size()) < copied->tracks)
-        return juce::Result::fail("The copy needs " + juce::String(copied->tracks) + " tracks; only " + juce::String(static_cast<int>(tracks.size()))
-            + (tracks.size() == 1 ? " is" : " are") + " there from \"" + first->getName() + "\" down.");
-    if (!beatIsReachable(at) || !beatIsReachable(at + copied->length)) return juce::Result::fail("The copy exceeds the project limit.");
-    const std::vector<juce::ValueTree> destinations(tracks.begin(), tracks.begin() + copied->tracks);
-    if (auto refused = rangeRefusal(destinations); refused.failed()) return refused;
+    const auto* copied = &copiedRange;
     std::vector<te::ClipTrack*> targets;
     for (const auto& identity : destinations)
     {
@@ -496,59 +489,71 @@ juce::Result ProjectSession::pasteRange(const std::vector<juce::ValueTree>& trac
         if (projectPackage::resolve(mediaRoot(), references[i]) != part.file)
             if (auto adopted = adoptMediaFile(part.file, references[i]); adopted.failed()) return adopted;
     }
-    return inOneStep(*this, "Paste range", [&]
+    if (auto cleared = clearAcross(destinations, at, at + copied->length, cutNotes); cleared.failed()) return cleared;
+    // A MIDI window is cut out of a whole copy placed past the content, with the Scissors' own split.
+    double scratch = at + copied->length;
+    for (auto* c : partsAcross({}, 0.0, std::numeric_limits<double>::max())) scratch = std::max(scratch, beatsOf(*edit, *c).second);
+    scratch = std::ceil(scratch) + 4.0;
+    for (size_t i = 0; i < copied->parts.size(); ++i)
     {
-        if (auto cleared = clearAcross(destinations, at, at + copied->length, cutNotes); cleared.failed()) return cleared;
-        // A MIDI window is cut out of a whole copy placed past the content, with the Scissors' own split.
-        double scratch = at + copied->length;
-        for (auto* c : partsAcross({}, 0.0, std::numeric_limits<double>::max())) scratch = std::max(scratch, beatsOf(*edit, *c).second);
-        scratch = std::ceil(scratch) + 4.0;
-        for (size_t i = 0; i < copied->parts.size(); ++i)
+        const auto& part = copied->parts[i];
+        auto& track = *targets[static_cast<size_t>(part.track)];
+        auto state = part.state.createCopy();
+        if (part.audio) state.setProperty(te::IDs::source, references[i], nullptr);
+        else { state.removeProperty(te::IDs::linkID, nullptr); state.removeProperty(te::IDs::groupID, nullptr); }
+        const auto fresh = te::ClipCopy::fromClipboardState(state, false).withNewItemID(*edit);
+        auto* added = te::insertClipCopy(track, te::ClipCopy::fromClipboardState(fresh.getState().createCopy(), fresh.wasInLauncher()));
+        if (added == nullptr) return juce::Result::fail("Unable to paste the range.");
+        const bool cutStart = part.from > tick, cutEnd = part.to < part.sourceLength - tick;
+        if (part.audio)
         {
-            const auto& part = copied->parts[i];
-            auto& track = *targets[static_cast<size_t>(part.track)];
-            auto state = part.state.createCopy();
-            if (part.audio) state.setProperty(te::IDs::source, references[i], nullptr);
-            else { state.removeProperty(te::IDs::linkID, nullptr); state.removeProperty(te::IDs::groupID, nullptr); }
-            const auto fresh = te::ClipCopy::fromClipboardState(state, false).withNewItemID(*edit);
-            auto* added = te::insertClipCopy(track, te::ClipCopy::fromClipboardState(fresh.getState().createCopy(), fresh.wasInLauncher()));
-            if (added == nullptr) return juce::Result::fail("Unable to paste the range.");
-            const bool cutStart = part.from > tick, cutEnd = part.to < part.sourceLength - tick;
-            if (part.audio)
+            const auto from = timeOf(*edit, at + part.offset);
+            added->setPosition({ { from, from + te::TimeDuration::fromSeconds(part.seconds) },
+                                 added->getPosition().offset + te::TimeDuration::fromSeconds(part.fromSeconds) });
+            if (auto* audio = dynamic_cast<te::AudioClipBase*>(added))
             {
-                const auto from = timeOf(*edit, at + part.offset);
-                added->setPosition({ { from, from + te::TimeDuration::fromSeconds(part.seconds) },
-                                     added->getPosition().offset + te::TimeDuration::fromSeconds(part.fromSeconds) });
-                if (auto* audio = dynamic_cast<te::AudioClipBase*>(added))
-                {
-                    // A cut edge takes the anti-click fade (D70), not the source's fade.
-                    if (cutStart) audio->setFadeIn({});
-                    if (cutEnd) audio->setFadeOut({});
-                }
-                added->state.removeProperty(audioTakes::groupID, &edit->getUndoManager()); // D76
-                continue;
+                // A cut edge takes the anti-click fade (D70), not the source's fade.
+                if (cutStart) audio->setFadeIn({});
+                if (cutEnd) audio->setFadeOut({});
             }
-            auto* midi = dynamic_cast<te::MidiClip*>(added);
-            if (midi == nullptr) return juce::Result::fail("Unable to paste the range.");
-            midi->setPosition({ { timeOf(*edit, scratch), timeOf(*edit, scratch + part.sourceLength) }, midi->getPosition().offset });
-            if (!part.directions.empty()) directions::write(midi->state, part.directions, &edit->getUndoManager(), true);
-            if (cutStart || cutEnd)
-                if (auto split = splitParts({ midi->state }, { scratch + part.from, scratch + part.to }, copied->cutNotes); split.failed()) return split;
-            te::Clip* window = nullptr;
-            std::vector<te::Clip*> rest;
-            for (auto* c : partsAcross({ track.state }, scratch, scratch + part.sourceLength))
-                if (std::abs(beatsOf(*edit, *c).first - (scratch + part.from)) < 2.0 * tick) window = c;
-                else rest.push_back(c);
-            if (window == nullptr) return juce::Result::fail("Unable to paste the range.");
-            for (auto* c : rest) c->removeFromParent();
-            window->setPosition({ { timeOf(*edit, at + part.offset), timeOf(*edit, at + part.offset + part.to - part.from) },
-                                  window->getPosition().offset });
+            added->state.removeProperty(audioTakes::groupID, &edit->getUndoManager()); // D76
+            continue;
         }
-        reconcileCrossfades(); // D70
-        reconcileAra();
-        restoreSelection();
-        modified = true;
-        return juce::Result::ok();
-    });
+        auto* midi = dynamic_cast<te::MidiClip*>(added);
+        if (midi == nullptr) return juce::Result::fail("Unable to paste the range.");
+        midi->setPosition({ { timeOf(*edit, scratch), timeOf(*edit, scratch + part.sourceLength) }, midi->getPosition().offset });
+        if (!part.directions.empty()) directions::write(midi->state, part.directions, &edit->getUndoManager(), true);
+        if (cutStart || cutEnd)
+            if (auto split = splitParts({ midi->state }, { scratch + part.from, scratch + part.to }, copied->cutNotes); split.failed()) return split;
+        te::Clip* window = nullptr;
+        std::vector<te::Clip*> rest;
+        for (auto* c : partsAcross({ track.state }, scratch, scratch + part.sourceLength))
+            if (std::abs(beatsOf(*edit, *c).first - (scratch + part.from)) < 2.0 * tick) window = c;
+            else rest.push_back(c);
+        if (window == nullptr) return juce::Result::fail("Unable to paste the range.");
+        for (auto* c : rest) c->removeFromParent();
+        window->setPosition({ { timeOf(*edit, at + part.offset), timeOf(*edit, at + part.offset + part.to - part.from) },
+                              window->getPosition().offset });
+    }
+    reconcileCrossfades(); // D70
+    reconcileAra();
+    restoreSelection();
+    modified = true;
+    return juce::Result::ok();
+}
+
+juce::Result ProjectSession::pasteRange(const std::vector<juce::ValueTree>& tracks, double at, bool cutNotes)
+{
+    const auto& copied = host->clipboard->range;
+    if (!copied) return juce::Result::fail("Copy a range first.");
+    auto* first = tracks.empty() ? nullptr : resolveTrack(tracks.front());
+    if (first == nullptr) return juce::Result::fail("Choose a track to paste on.");
+    if (static_cast<int>(tracks.size()) < copied->tracks)
+        return juce::Result::fail("The copy needs " + juce::String(copied->tracks) + " tracks; only " + juce::String(static_cast<int>(tracks.size()))
+            + (tracks.size() == 1 ? " is" : " are") + " there from \"" + first->getName() + "\" down.");
+    if (!beatIsReachable(at) || !beatIsReachable(at + copied->length)) return juce::Result::fail("The copy exceeds the project limit.");
+    const std::vector<juce::ValueTree> destinations(tracks.begin(), tracks.begin() + copied->tracks);
+    if (auto refused = rangeRefusal(destinations); refused.failed()) return refused;
+    return inOneStep("Paste range", [&] { return placeRange(*copied, destinations, at, cutNotes); });
 }
 }

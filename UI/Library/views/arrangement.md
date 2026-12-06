@@ -48,6 +48,16 @@ Approved boards: [Range Selection (D112)](https://claude.ai/artifact/55M3QaNcCSc
 - **Gestures**: the Range tool; with Select, Control + drag, or the upper half of a part when the part-zones setting
   is on (the Range glyph above, hand below). The Range tool's pointer is its glyph; Control keeps the arrow. Edge bands and fade handles keep trim, stretch and fade.
 
+## Timeline selection (D113)
+Approved boards: [Timeline Selection (D113)](https://claude.ai/artifact/MymSN641W82wXUy4i6uFmV). Snapshot:
+`snapshots/timeline-selection.png`.
+- **Selection**: one [range overlay](../components/range-overlay.md) (focused) from the top of the ruler to the foot of the
+  rows, over the ruler, the global lanes and every row, from the label column rightwards, under the playhead. A `peacock`
+  readout chip (the D70 fade chip) at the top of the rows, left-aligned to the start: "Timeline · 2.1.000 → 3.3.000 · 1.2.000".
+- **Gesture**: a drag on the ruler. The pointer over the ruler is the Range glyph; within 5 pixels of the playhead it is
+  the pointing hand, and a drag from there scrubs. A click without a drag locates the playhead on release.
+- **Status bar**: "Timeline", then Delete, Delete and close gap, Cut, Copy and Duplicate with their live bindings, and "Esc Clear".
+
 ## Audio parts (D05)
 Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYYRVLAejvM). Snapshots:
 `snapshots/audio-parts.png`, `audio-trim.png`, `audio-drop.png`, `audio-import-progress.png`, `audio-refused.png`,

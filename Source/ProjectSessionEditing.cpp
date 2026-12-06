@@ -202,6 +202,7 @@ juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
     if (auto* audio = findAudioPart(identity))
     {
         clipboard.range.reset();
+        clipboard.timeline.reset();
         clipboard.part = te::ClipCopy::fromClipboardState(araCopyState(*audio), false); // D87: with its ARA edits
         clipboard.partAudioFile = projectPackage::resolve(mediaRoot(), audio->state[te::IDs::source].toString());
         clipboard.partArticulations.reset();
@@ -211,6 +212,7 @@ juce::Result ProjectSession::copyPart(const juce::ValueTree& identity)
     auto* source = findPart(identity);
     if (!source) return juce::Result::fail("Part no longer exists.");
     clipboard.range.reset();
+    clipboard.timeline.reset();
     clipboard.part = te::ClipCopy::fromClip(*source);
     clipboard.partArticulations = directions::describe(*source);
     clipboard.partLength = clipBeats(*source);

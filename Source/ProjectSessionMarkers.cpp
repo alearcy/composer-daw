@@ -209,6 +209,30 @@ juce::Result ProjectSession::addMarker(const juce::String& lane, double start, d
     return juce::Result::ok();
 }
 
+// D113: a copy of `m` at the given beats, with a new id, in the undo step the caller opened.
+te::MarkerClip* ProjectSession::placeMarker(const marker::Marker& m, double start, double end)
+{
+    auto lane = m.lane;
+    const auto lanes = markerLanes();
+    if (std::none_of(lanes.begin(), lanes.end(), [&lane](const marker::Lane& l) { return l.id == lane; }))
+        lane = lanes.empty() ? appendMarkerLane("Markers") : lanes.front().id;
+    edit->ensureMarkerTrack();
+    const auto id = marker::firstFreeId(markers());
+    auto* created = dynamic_cast<te::MarkerClip*>(edit->getMarkerTrack()->insertNewClip(te::TrackItem::Type::marker, m.name,
+        edit->tempoSequence.toTime(te::BeatRange { te::BeatPosition::fromBeats(start), te::BeatPosition::fromBeats(m.range ? end : start + 1.0) }),
+        nullptr));
+    if (created == nullptr) return nullptr;
+    auto& undo = edit->getUndoManager();
+    created->setMarkerID(id);
+    created->setName(m.name);
+    created->setSyncType(te::Clip::syncBarsBeats);
+    created->state.setProperty(markerLane, lane, &undo);
+    created->state.setProperty(markerPoint, !m.range, &undo);
+    if (!m.colour.isTransparent()) created->state.setProperty(markerColour, static_cast<juce::int64>(m.colour.getARGB()), &undo);
+    modified = true;
+    return created;
+}
+
 juce::Result ProjectSession::updateMarker(int original, const marker::Marker& changed, const juce::String& undoName)
 {
     if (!edit) return juce::Result::fail("No composition is open.");

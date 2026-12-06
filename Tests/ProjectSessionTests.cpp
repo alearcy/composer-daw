@@ -93,6 +93,8 @@ void require(bool condition, const char* message)
 #include "StretchChecks.h"
 #include "RangeSelectionChecks.h"
 #include "RangeSelectionUIChecks.h"
+#include "TimelineSelectionChecks.h"
+#include "TimelineSelectionUIChecks.h"
 #include "AudioQuantiseChecks.h"
 #include "AudioQuantiseUIChecks.h"
 #include "StretchUIChecks.h"
@@ -285,6 +287,12 @@ int main(int argc, char** argv)
             directory.deleteRecursively();
             return 0;
         }
+        if (argc > 1 && juce::String(argv[1]) == "--timeline")
+        {
+            composer::TimelineSelectionChecks::run(directory);
+            directory.deleteRecursively();
+            return 0;
+        }
         if (argc > 1 && juce::String(argv[1]) == "--stretch")
         {
             composer::StretchChecks::run(directory);
@@ -372,6 +380,12 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--range-ui")
         {
             composer::RangeSelectionUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--timeline-ui")
+        {
+            composer::TimelineSelectionUIChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }
@@ -1669,15 +1683,19 @@ int main(int argc, char** argv)
             // Beat positions come from the live fixed column width, not a remembered 130 pixels.
             const float column = static_cast<float>(arrangement.trackColumnWidth());
             const auto beatAt = [column](double beat) { return column + static_cast<float>(beat * 18.0); };
+            // D113: a click on the ruler locates the playhead on release; only the playhead's grip scrubs.
             timeline->mouseDown(rulerEvent({beatAt(4), 10.0f}));
-            require(std::abs(session.positionInBeats() - 4) < 1e-6 && seeks == 1, "Ruler press seeks and reports navigation");
+            require(std::abs(session.positionInBeats()) < 1e-6 && seeks == 0, "Ruler press alone does not seek");
+            timeline->mouseUp(rulerEvent({beatAt(4), 10.0f}));
+            require(std::abs(session.positionInBeats() - 4) < 1e-6 && seeks == 1, "Ruler click seeks and reports navigation");
+            timeline->mouseDown(rulerEvent({beatAt(4), 10.0f}));
             timeline->mouseDrag(rulerEvent({beatAt(8.5), 10.0f}));
-            require(std::abs(session.positionInBeats() - 8.5) < 1e-6 && seeks == 2, "Ruler drag follows the pointer");
+            require(std::abs(session.positionInBeats() - 8.5) < 1e-6 && seeks == 3, "Playhead drag follows the pointer");
             timeline->mouseDrag(rulerEvent({beatAt(12), 10.0f}));
-            require(std::abs(session.positionInBeats() - 12) < 1e-6 && seeks == 3, "Ruler drag seeks continuously");
+            require(std::abs(session.positionInBeats() - 12) < 1e-6 && seeks == 4, "Playhead drag seeks continuously");
             timeline->mouseUp(rulerEvent({beatAt(12), 10.0f}));
             timeline->mouseDrag(rulerEvent({beatAt(2), 10.0f}));
-            require(std::abs(session.positionInBeats() - 12) < 1e-6 && seeks == 3, "Dragging after release does not seek");
+            require(std::abs(session.positionInBeats() - 12) < 1e-6 && seeks == 4, "Dragging after release does not seek");
             require(!session.isModified() && !session.canUndo() && session.selectedPart() == part,
                     "Ruler drag leaves musical history and selection unchanged");
             timeline->mouseDown(rulerEvent({column + 20.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
@@ -1685,6 +1703,12 @@ int main(int argc, char** argv)
             timeline->mouseUp(rulerEvent({column + 56.0f, 34.0f + locator::bandHeight + session.tempoTrackHeight() + style::trackBandHeight}));
             require(std::abs(session.parts()[0].start - 2) < 1e-6 && std::abs(session.positionInBeats() - 12) < 1e-6,
                     "Drag that starts on a part still moves the part without seeking");
+            // D113: a drag elsewhere on the ruler selects time and leaves the playhead where it is.
+            timeline->mouseDown(rulerEvent({beatAt(2), 10.0f}));
+            timeline->mouseDrag(rulerEvent({beatAt(6), 10.0f}));
+            timeline->mouseUp(rulerEvent({beatAt(6), 10.0f}));
+            require(session.timelineSelection() && std::abs(session.positionInBeats() - 12) < 1e-6 && seeks == 4,
+                    "Ruler drag away from the playhead selects timeline time without seeking");
         }
         {
             ProjectSession session(directory.getChildFile("RollKeybed"));

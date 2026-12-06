@@ -2,7 +2,7 @@
 #include "Commands.h"
 
 // D112: the range gestures (the Range tool, Control-drag and the part zones of Select) and how the range and the
-// cursor are drawn.
+// cursor are drawn. D113: the ruler gesture that selects timeline time, how it is drawn, and the commands that act on it.
 namespace composer
 {
 bool Arrangement::Timeline::rangeRow(int row) const
@@ -144,6 +144,85 @@ void Arrangement::Timeline::paintRangeRuler(juce::Graphics& g)
     g.fillRect(static_cast<float>(from), 0.0f, static_cast<float>(to - from), static_cast<float>(rowsHeight()));
 }
 
+bool Arrangement::Timeline::playheadGripAt(float x) const
+{
+    return std::abs(x - xOfBeat(owner.session.positionInBeats())) <= 5.0f;
+}
+
+void Arrangement::Timeline::beginTimeline(const juce::MouseEvent& e)
+{
+    // Nothing happens to the playhead or the transport on the press: a click locates on release.
+    timelineDrag = TimelineDrag { e.position, std::max(0.0, snapAudio(beatAt(e.position.x), e.mods.isAltDown())), false };
+}
+
+void Arrangement::Timeline::dragTimeline(const juce::MouseEvent& e)
+{
+    if (!timelineDrag->moved && e.position.getDistanceFrom(timelineDrag->down) <= 3.0f) return;
+    const auto first = !timelineDrag->moved;
+    const auto armed = *timelineDrag;
+    timelineDrag->moved = true;
+    const auto end = std::max(0.0, snapAudio(beatAt(e.position.x), e.mods.isAltDown()));
+    partKeyboardTarget = true;
+    // A drag back to its start selects nothing.
+    if (std::abs(end - armed.anchor) < range::epsilon) owner.session.clearRange();
+    else owner.session.selectTimeline(armed.anchor, end);
+    if (first && owner.onChanged)
+    {
+        owner.onChanged();
+        timelineDrag = armed; // the refresh cancels gestures: arm the drag afterwards
+        timelineDrag->moved = true;
+    }
+    owner.repaint();
+    repaint();
+}
+
+void Arrangement::Timeline::finishTimeline(const juce::MouseEvent&)
+{
+    const auto drag = *timelineDrag;
+    timelineDrag.reset();
+    if (!drag.moved)
+    {
+        scrubTo(drag.down.x, true); // a click locates the playhead
+        return;
+    }
+    if (owner.onChanged) owner.onChanged();
+    // The status bar names what the selection takes, with the live bindings.
+    const auto selection = owner.session.timelineSelection();
+    if (selection && owner.onReadout && owner.commandShortcut)
+    {
+        auto text = juce::String("Timeline");
+        for (const auto& [id, label] : { std::pair { int(command::deleteSelection), "Delete" }, std::pair { int(command::rangeDeleteCloseGap), "Delete and close gap" },
+                                         std::pair { int(command::cutSelection), "Cut" }, std::pair { int(command::copy), "Copy" },
+                                         std::pair { int(command::duplicate), "Duplicate" } })
+            if (const auto key = owner.commandShortcut(id).upToFirstOccurrenceOf(" / ", false, false); key.isNotEmpty())
+                text << juce::String::fromUTF8(" · ") << key << " " << label;
+        owner.onReadout(text + juce::String::fromUTF8(" · Esc Clear"));
+    }
+    repaint();
+}
+
+// The selection over the ruler, the global lanes and every row, from the label column to the right edge.
+void Arrangement::Timeline::paintTimeline(juce::Graphics& g)
+{
+    const auto selection = owner.session.timelineSelection();
+    if (!selection) return;
+    const auto x = static_cast<float>(std::clamp(xOfBeatExact(selection->start), -farEdge, getWidth() + farEdge));
+    const auto right = static_cast<float>(std::clamp(xOfBeatExact(selection->end), -farEdge, getWidth() + farEdge));
+    const auto y = static_cast<float>(owner.viewport.getViewPositionY());
+    style::paintRangeOverlay(g, { x, y, std::max(1.0f, right - x), static_cast<float>(getHeight()) - y }, true);
+    const auto position = [this](double beat) { return owner.session.formatPosition(timecode::Format::bars, beat); };
+    const auto meter = owner.session.timeSignatureAt(selection->start);
+    const auto unit = 4.0 / meter.denominator;
+    auto ticks = static_cast<std::int64_t>(std::llround(selection->length() * 960.0));
+    const auto perBeat = static_cast<std::int64_t>(std::llround(unit * 960.0)), perBar = perBeat * meter.numerator;
+    const auto bars = ticks / perBar;
+    ticks %= perBar;
+    const auto length = juce::String(bars) + "." + juce::String(ticks / perBeat) + "." + juce::String(ticks % perBeat).paddedLeft('0', 3);
+    paintFadeChip(g, x, static_cast<float>(bodyTop()) + 6.0f,
+                  "Timeline" + juce::String::fromUTF8(" · ") + position(selection->start) + juce::String::fromUTF8(" → ") + position(selection->end)
+                  + juce::String::fromUTF8(" · ") + length);
+}
+
 std::vector<juce::ValueTree> Arrangement::rangePasteTracks() const
 {
     std::vector<juce::ValueTree> result;
@@ -188,6 +267,7 @@ bool Arrangement::performRangeCommand(int id)
     // The chord, transpose and automation selections keep their own edit commands.
     if (tempoKeysTarget() || markerKeysTarget() || chordKeysTarget() || transposeKeysTarget() || hasAutomationSelection()
         || timeline->gainPointsSelected()) return false;
+    if (performTimelineCommand(id)) return true;
     if (id == command::paste)
     {
         if (!session.canPasteRange()) return false;
@@ -232,6 +312,41 @@ bool Arrangement::performRangeCommand(int id)
         if (!cursor)
             askRangeNotes(session.rangeCrossesNotes(), [this](bool cutNotes) { apply(session.duplicateRange(cutNotes)); });
     }
+    else return false;
+    return true;
+}
+
+// D113: the existing edit commands act on the timeline selection when there is one.
+bool Arrangement::performTimelineCommand(int id)
+{
+    if (id == command::paste)
+    {
+        if (!session.canPasteTimeline()) return false;
+        const auto at = session.positionInBeats();
+        askRangeNotes(session.pasteTimelineCrossesNotes(at), [this, at](bool cutNotes) { apply(session.pasteTimeline(at, cutNotes)); });
+        timeline->partKeyboardTarget = true;
+        return true;
+    }
+    const auto selection = session.timelineSelection();
+    if (!selection || !timeline->partKeyboardTarget) return false;
+    const auto notes = [this](std::function<void(bool)> then) { askRangeNotes(session.timelineCrossesNotes(), std::move(then)); };
+    if (id == command::splitAtPlayhead) notes([this](bool cutNotes) { apply(session.splitTimeline(cutNotes)); });
+    else if (id == command::copy) notes([this](bool cutNotes) { apply(session.copyTimeline(cutNotes)); });
+    else if (id == command::deleteSelection || id == command::cutSelection)
+        notes([this, cut = id == command::cutSelection](bool cutNotes)
+        {
+            if (cut)
+                if (const auto copied = session.copyTimeline(cutNotes); copied.failed()) { apply(copied); return; }
+            apply(session.deleteTimeline(cutNotes));
+        });
+    else if (id == command::rangeDeleteCloseGap || id == command::rangeCutCloseGap)
+        notes([this, cut = id == command::rangeCutCloseGap](bool cutNotes)
+        {
+            if (cut)
+                if (const auto copied = session.copyTimeline(cutNotes); copied.failed()) { apply(copied); return; }
+            apply(session.deleteTimelineAndCloseGap(cutNotes));
+        });
+    else if (id == command::duplicate) notes([this](bool cutNotes) { apply(session.duplicateTimeline(cutNotes)); });
     else return false;
     return true;
 }

@@ -96,6 +96,7 @@ friend struct TemplateUIChecks;
     friend struct UIPerformanceChecks;
     friend struct StretchUIChecks;
     friend struct RangeSelectionUIChecks;
+    friend struct TimelineSelectionUIChecks; // D113
     friend struct StretchModeUIChecks;
     friend struct AudioQuantiseUIChecks;
     friend struct GainCurveUIChecks;

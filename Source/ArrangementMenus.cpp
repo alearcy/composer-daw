@@ -217,7 +217,7 @@ juce::PopupMenu Arrangement::partMenu(const juce::ValueTree& identity) const
         addAction(4, "Delete");
         menu.addSeparator();
     }
-    addAction(5, "Paste", session.canPastePart() || session.canPasteRange());
+    addAction(5, "Paste", session.canPastePart() || session.canPasteRange() || session.canPasteTimeline());
     return menu;
 }
 juce::PopupMenu Arrangement::stretchModeMenu() const
@@ -314,7 +314,7 @@ void Arrangement::performPartAction(int action, const juce::ValueTree& identity,
     {
         int index = 0;
         while (index < session.trackNames().size() && session.trackIdentity(index) != track) ++index;
-        if (session.canPasteRange()) performRangeCommand(command::paste); // D112: a copied range, at the playhead
+        if (session.canPasteRange() || session.canPasteTimeline()) performRangeCommand(command::paste); // D112, D113: a copied range or stretch, at the playhead
         else apply(session.pastePart(index, start));
     }
 }

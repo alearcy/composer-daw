@@ -764,6 +764,7 @@ void Arrangement::Timeline::paintOverChildren(juce::Graphics& g)
         const juce::Graphics::ScopedSaveState saved(g);
         const int laneX = owner.viewport.getViewPositionX() + labelWidth;
         g.reduceClipRegion(laneX, 0, std::max(0, getWidth() - laneX), getHeight());
+        paintTimeline(g); // D113
         drawPlayhead(g, static_cast<float>(xOfBeatExact(playheadBeat)), static_cast<float>(owner.viewport.getViewPositionY()),
                      static_cast<float>(getHeight()), palette::accent);
     }

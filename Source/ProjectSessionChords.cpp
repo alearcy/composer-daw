@@ -149,6 +149,98 @@ static void storeChords(juce::ValueTree list, const std::vector<chord::Event>& e
     for (const auto& e : events) list.appendChild(chordTree(e), &undo);
 }
 
+static void storeScales(juce::ValueTree list, const std::vector<chord::ScaleEvent>& scales, juce::UndoManager& undo)
+{
+    for (int i = list.getNumChildren(); --i >= 0;)
+        if (list.getChild(i).hasType(scaleItem)) list.removeChild(i, &undo);
+    for (const auto& s : scales)
+        list.appendChild(juce::ValueTree(scaleItem, { { idProperty, s.id }, { startProperty, s.start },
+            { keyProperty, s.scale.key }, { modeProperty, static_cast<int>(s.scale.mode) } }), &undo);
+}
+
+// D113: chords and scale changes move with whole-project time. A chord that straddles inserted time is split around
+// it, the second piece with a new id.
+void ProjectSession::shiftChordTime(const range::TimeEdit& time)
+{
+    auto list = chordList(false);
+    if (!list.isValid()) return;
+    auto& undo = edit->getUndoManager();
+    const auto existing = chords();
+    int fresh = 1;
+    for (const auto& e : existing) fresh = std::max(fresh, e.id + 1);
+    std::vector<chord::Event> kept;
+    for (const auto& event : existing)
+    {
+        bool first = true;
+        for (const auto& [from, to] : range::pieces(event.start, event.end, time))
+        {
+            auto piece = event;
+            piece.start = from;
+            piece.end = to;
+            if (!first) piece.id = fresh++;
+            first = false;
+            kept.push_back(piece);
+        }
+    }
+    if (kept != existing) storeChords(list, kept, undo);
+    const auto scales = scaleChanges();
+    const auto moved = range::events(scales, &chord::ScaleEvent::start, time);
+    if (moved != scales) storeScales(list, moved, undo);
+}
+
+// D113: Delete takes the chords out of [from, to); one that straddles it is cut around it, the later piece with a new id.
+void ProjectSession::clearChordTime(double from, double to)
+{
+    auto list = chordList(false);
+    if (!list.isValid()) return;
+    const auto existing = chords();
+    int fresh = 1;
+    for (const auto& e : existing) fresh = std::max(fresh, e.id + 1);
+    std::vector<chord::Event> kept;
+    for (const auto& event : existing)
+    {
+        bool first = true;
+        for (const auto& [start, end] : range::outside(event.start, event.end, from, to))
+        {
+            auto piece = event;
+            piece.start = start;
+            piece.end = end;
+            if (!first) piece.id = fresh++;
+            first = false;
+            kept.push_back(piece);
+        }
+    }
+    if (kept != existing) storeChords(list, kept, edit->getUndoManager());
+}
+
+// D113: a copy's chords and scale changes written into the time an insert opened at `at`. `scaleBefore` is the scale
+// that was in force at `at`, which takes over again after the slot.
+void ProjectSession::placeChordTime(const std::vector<chord::Event>& chordsCopied, const std::vector<chord::ScaleEvent>& scalesCopied,
+                                    double at, double length, const chord::Scale& scaleBefore)
+{
+    auto& undo = edit->getUndoManager();
+    auto list = chordList(true);
+    const auto existing = chords();
+    int fresh = 1;
+    for (const auto& e : existing) fresh = std::max(fresh, e.id + 1);
+    std::vector<chord::Event> placed;
+    for (auto event : chordsCopied)
+    {
+        event.id = fresh++;
+        event.start += at;
+        event.end += at;
+        placed.push_back(event);
+    }
+    if (!placed.empty()) storeChords(list, chord::place(existing, placed), undo);
+    const auto current = scaleChanges();
+    int freshScale = 1;
+    for (const auto& s : current) freshScale = std::max(freshScale, s.id + 1);
+    const auto result = range::slot<chord::ScaleEvent>(current, &chord::ScaleEvent::start, scalesCopied, { 0, at, scaleBefore }, at, length,
+        [](const chord::ScaleEvent& a, const chord::ScaleEvent& b) { return a.scale == b.scale; },
+        [&](chord::ScaleEvent& e) { e.id = freshScale++; });
+    if (result != current) storeScales(list, result, undo);
+}
+
 juce::Result ProjectSession::addChord(double start, double end, const chord::Chord& value, int* createdId)
 {
     if (!edit) return juce::Result::fail("No composition is open.");
