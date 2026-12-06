@@ -233,6 +233,7 @@ private:
     friend struct AudioFadeUIChecks; // D70: fade handles, gestures, chips and snapshots
     friend struct AudioTakesUIChecks; // D76: take lanes, cut crossfades and slip
     friend struct AudioQuantiseUIChecks; // D73: the audio part menu rows
+    friend struct TimelineSelectionUIChecks; // D113: the ruler gesture and its snapshot
     friend struct RangeSelectionUIChecks; // D112: the range gestures and its snapshot
     friend struct StretchUIChecks; // D71: the Control-drag stretch, its preview, badge and snapshots
     friend struct SlipUIChecks; // D104: the Cmd + Option slip, its ghosts, readout and snapshots
@@ -342,6 +343,7 @@ private:
     void confirmDeleteTracks(const std::vector<juce::ValueTree>&);
     // D112 (ArrangementTimelineRange.cpp): the commands that act on a range; false leaves them to the parts.
     bool performRangeCommand(int id);
+    bool performTimelineCommand(int id); // D113
     void askRangeNotes(bool crosses, std::function<void(bool cutNotes)>);
     // The channels from the selected one downward, as shown: where a copied range goes.
     std::vector<juce::ValueTree> rangePasteTracks() const;

@@ -1,6 +1,6 @@
 # D113 — Timeline selection
 
-Status: spec and mockup approved 2026-12-05; not implemented. Mockup:
+Status: spec and mockup approved 2026-12-05; implemented 2026-12-06, composer acceptance pending. Mockup:
 [Timeline Selection (D113)](https://claude.ai/artifact/MymSN641W82wXUy4i6uFmV). Builds on
 [D112](D112-Range-Selection.md) (range selection), [D90](D90-Locators.md) (locators) and
 [D53](D53-Arrangement-Track.md) (arrangement track).
@@ -27,7 +27,7 @@ markers, form and conductor together. D112 stays the way to act on some tracks o
 ### What it covers
 
 Every track (hidden ones included), track and plugin automation, tempo, meter, markers, chords, scale changes,
-transposition and arrangement blocks. Markers locked to timecode never move.
+transposition and arrangement blocks. Markers locked to timecode are neither moved, removed nor copied.
 
 ### Editing
 

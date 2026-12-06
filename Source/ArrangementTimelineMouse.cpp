@@ -57,8 +57,9 @@ void Arrangement::Timeline::mouseMove(const juce::MouseEvent& e)
     }
     setMouseCursor(edgeAt(e.position) >= 0 || laneEdgeAt(e.position) >= 0 || takeEdgeAt(e.position) >= 0 || inlineLaneEdgeAt(e.position) ? juce::MouseCursor::UpDownResizeCursor
                   : noteEdge             ? juce::MouseCursor::LeftRightResizeCursor
-                  : inRuler(e.position)  ? juce::MouseCursor::PointingHandCursor
+                  : inRuler(e.position)  ? (playheadGripAt(e.position.x) ? juce::MouseCursor::PointingHandCursor : style::toolCursor(style::Icon::range)) // D113
                   : partEnd              ? juce::MouseCursor::LeftRightResizeCursor
+                  : inTrackColumn(e.position) ? juce::MouseCursor::NormalCursor // the tool's pointer belongs to the sequencer only
                                          : style::toolCursor(owner.currentToolIcon()));
 }
 
@@ -536,6 +537,8 @@ void Arrangement::Timeline::mouseDown(const juce::MouseEvent& e)
     }
     if (inRuler(e.position))
     {
+        // D113: only the playhead's grip scrubs; elsewhere a drag selects time and a click locates on release.
+        if (!playheadGripAt(e.position.x)) { beginTimeline(e); return; }
         scrubbingPlayhead = true;
         scrubTo(e.position.x, true);
         return;
@@ -705,9 +708,10 @@ bool Arrangement::Timeline::keyPressed(const juce::KeyPress& key)
         owner.refresh();
         return true;
     }
-    if (key == juce::KeyPress(juce::KeyPress::escapeKey) && owner.session.rangeSelection())
+    if (key == juce::KeyPress(juce::KeyPress::escapeKey) && (owner.session.rangeSelection() || owner.session.timelineSelection() || timelineDrag))
     {
         rangeDrag.reset();
+        timelineDrag.reset(); // D113
         owner.session.clearRange();
         if (owner.onChanged) owner.onChanged();
         repaint();
@@ -737,6 +741,7 @@ bool Arrangement::Timeline::keyPressed(const juce::KeyPress& key)
 void Arrangement::Timeline::mouseDrag(const juce::MouseEvent& e)
 {
     if (rangeDrag) { dragRange(e); return; } // D112
+    if (timelineDrag) { dragTimeline(e); return; } // D113
     if (stretchDrag) { dragStretch(e); return; } // D71
     if (slipDrag) { dragSlip(e); return; } // D104
     if (gainDrag) { dragGain(e); return; } // D77
@@ -880,9 +885,10 @@ void Arrangement::Timeline::mouseDrag(const juce::MouseEvent& e)
     repaint();
 }
 
-void Arrangement::Timeline::mouseUp(const juce::MouseEvent&)
+void Arrangement::Timeline::mouseUp(const juce::MouseEvent& e)
 {
     if (rangeDrag) { finishRange(); return; } // D112
+    if (timelineDrag) { finishTimeline(e); return; } // D113
     if (stretchDrag) { finishStretch(); return; } // D71
     if (slipDrag) { finishSlip(); return; } // D104
     if (draggingFade)
@@ -1099,6 +1105,7 @@ void Arrangement::Timeline::cancel()
     automationEditor.cancel();
     gainDrag.reset();
     if (rangeDrag) { rangeDrag.reset(); repaint(); } // D112
+    if (timelineDrag) { timelineDrag.reset(); repaint(); } // D113
     if (compRow >= 0) { compRow = -1; repaint(); }
     if (draggingCut) { draggingCut.reset(); repaint(); }
     if (draggingFade || takeSlip) { draggingFade.reset(); takeSlip.reset(); repaint(); } // D76

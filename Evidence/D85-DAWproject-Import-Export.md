@@ -25,3 +25,10 @@
   state as JUCE stores it; import converts a `.vstpreset` back into JUCE's VST3 state and matches the class ID
   through JUCE's `deprecatedUid` hash, else name and vendor. A plugin not installed stays as a missing plugin.
 - Keyswitches written for articulations: 1/64 beat before the span, 1/16 beat long, the row's Sends velocity.
+
+## Closure (2026-12-04)
+
+- The composer: "D85 puoi chiuderlo con prove fatte da me" (D85 can be closed on tests done by me).
+- The DAWs, directions and individual results of those tests, and the GUI check of menus and report dialog,
+  were not reported to the agent; no target DAW is recorded as verified individually.
+- CI: green on the D85 pull request (run 46973117472) and on main afterwards (run 47158666578).

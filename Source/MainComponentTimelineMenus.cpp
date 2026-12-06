@@ -140,6 +140,7 @@ std::optional<locator::Range> MainComponent::selectionRange() const
         return range;
     }
     if (context != CommandContext::parts) return {};
+    if (const auto timeline = session.timelineSelection()) return locator::Range { timeline->start, timeline->end }; // D113
     std::optional<locator::Range> range;
     for (const auto& part : session.parts())
         if (session.isPartSelected(part.identity))

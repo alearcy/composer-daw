@@ -187,7 +187,7 @@ std::optional<ProjectSession::AudioPartView> ProjectSession::readAudioPart(const
 }
 std::vector<juce::ValueTree> ProjectSession::selectedArrangementParts() const
 {
-    if (rangeSelection()) return {}; // D112: the range is the arrangement selection
+    if (rangeSelection() || timelineSelection()) return {}; // D112, D113: the range is the arrangement selection
     // As selectedParts(): an active MIDI part outside the stored selection is the whole selection.
     if (clip && std::find(partSelection.begin(), partSelection.end(), clip->state) == partSelection.end()) return { clip->state };
     std::vector<juce::ValueTree> result;
@@ -198,7 +198,7 @@ std::vector<juce::ValueTree> ProjectSession::selectedArrangementParts() const
 }
 juce::ValueTree ProjectSession::activeArrangementPart() const
 {
-    if (rangeSelection()) return {};
+    if (rangeSelection() || timelineSelection()) return {};
     if (clip) return clip->state;
     const auto selection = selectedArrangementParts();
     if (std::find(selection.begin(), selection.end(), activeAudioPart) != selection.end()) return activeAudioPart;

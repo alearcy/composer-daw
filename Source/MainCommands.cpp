@@ -53,7 +53,7 @@ void MainComponent::initialiseCommands()
     {
         if (!editable() || commandContext() != CommandContext::parts) return false;
         const auto range = session.rangeSelection();
-        return range && !range->cursor();
+        return (range && !range->cursor()) || session.timelineSelection().has_value(); // D113: the timeline selection takes the same commands
     };
     const auto selection = [this, hasArrangementPart, notes, hasRange]
     {
@@ -984,7 +984,7 @@ void MainComponent::initialiseCommands()
         if (commandContext() == CommandContext::chords) return arrangement.chordCanPaste();
         return (midiTrack() && session.canPastePart() && commandContext() != CommandContext::notes)
                              // D112: a copied range pastes from any track downward.
-                             || (session.canPasteRange() && (commandContext() == CommandContext::parts || commandContext() == CommandContext::tracks))
+                             || ((session.canPasteRange() || session.canPasteTimeline()) && (commandContext() == CommandContext::parts || commandContext() == CommandContext::tracks))
                              || (commandContext() != CommandContext::notes && arrangement.canPasteAutomation())
                              || (commandContext() == CommandContext::notes && (roll.canPasteAutomation() || roll.canPasteControllerPoints())); });
     add(command::selectAll, "Select all", "Piano Roll", "Select every note in the part, or every point of the focused controller lane", {key('A', cmd)}, [this]
