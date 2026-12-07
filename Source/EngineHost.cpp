@@ -7,6 +7,7 @@
 #include "InputTrimPlugin.h"
 #include "MasterMonoPlugin.h"
 #include "PartGainPlugin.h"
+#include "PlaybackSequenceCache.h"
 #include "RackModulatorNodes.h"
 #include "StereoWidthPlugin.h"
 #include <ComposerStyle.h>
@@ -138,8 +139,10 @@ struct EditorBehaviour : te::EngineBehaviour
     // D28: controller segments ramp (and bend) in every sequence Tracktion builds to play or export a clip.
     juce::MidiMessageSequence createPlaybackMidiSequence(const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase timeBase, bool mpe) override
     {
-        return controller::withRamps(list, clip, timeBase, te::MidiList::createDefaultPlaybackMidiSequence(list, clip, timeBase, mpe));
+        return sequences.get(list, clip, timeBase, mpe, [&]
+            { return controller::withRamps(list, clip, timeBase, te::MidiList::createDefaultPlaybackMidiSequence(list, clip, timeBase, mpe)); });
     }
+    PlaybackSequenceCache sequences; // F07
     // D25 input trim is a project-local channel stage, not a bundled effect: Tracktion asks the
     // host behaviour for the plugin type it does not know, and the saved state round-trips.
     te::Plugin::Ptr createCustomPlugin(te::PluginCreationInfo info) override

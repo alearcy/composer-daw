@@ -94,6 +94,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${_te_module}/tracktion_engine_playback.cpp" "${_te_module}/tracktion_engine_plugins.cpp"
     "${_te_module}/playback/graph/tracktion_EditNodeBuilder.cpp"
     "${_te_module}/playback/graph/tracktion_PluginNode.cpp"
+    "${_te_module}/playback/graph/tracktion_CombiningNode.cpp"
     "${_te_module}/plugins/external/tracktion_ExternalPlugin.cpp")
 file(READ "${_te_module}/playback/graph/tracktion_EditNodeBuilder.cpp" builder)
 set(before "    node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);")
@@ -158,6 +159,13 @@ file(READ "${_te_module}/playback/graph/tracktion_RackNode.cpp" rackNode)
 composer_replace_unique(rackNode "        if (finalOutput->getDirectInputNodes().size() > 0)"
     "        for (auto plugin : rack.getPlugins())\n            if (dynamic_cast<::composer::modulation::Output*> (plugin) != nullptr && getConnectionsFrom (rack, plugin->itemID).empty())\n                if (auto composerNode = itemNodes[plugin->itemID])\n                    finalOutput->addInput (makeNode<ComposerModulatorSinkNode> (composerNode, (size_t) plugin->itemID.getRawID()));\n\n        if (finalOutput->getDirectInputNodes().size() > 0)")
 file(WRITE "${_te_generated}/ComposerRackNode.cpp" "${rackNode}")
+# F07: each track's CombiningNode finds its counterpart in the replaced graph through an index built once,
+# instead of a scan of the whole old graph per track (quadratic in the track count on every rebuild).
+file(READ "${_te_module}/playback/graph/tracktion_CombiningNode.cpp" combiningNode)
+composer_replace_unique(combiningNode "        if (auto oldNode = findNode<CombiningNode> (*info.nodeGraphToReplace,\n                                                    [id = itemID] (auto& cn) { return cn.itemID == id; }))"
+    "        if (auto oldNode = composerFindCombiningNode<CombiningNode> (*info.nodeGraphToReplace, itemID,\n                                                                    [] (CombiningNode& cn) { return cn.itemID; }))")
+composer_absolute_includes(combiningNode "${_te_module}/playback/graph")
+composer_write_if_changed("${_te_generated}/ComposerCombiningNode.cpp" "${combiningNode}")
 file(READ "${_te_module}/playback/tracktion_MPEStartTrimmer.h" mpeTrimmer)
 composer_replace_unique(mpeTrimmer
     "mpeMessagesToAddAtStart.add (juce::MidiMessage::noteOn (channel, noteOn.getNoteNumber(), noteOn.getVelocity()));"
@@ -210,6 +218,8 @@ composer_replace_unique(playback "#include \"playback/graph/tracktion_EditNodeBu
     "#include \"${CMAKE_SOURCE_DIR}/Source/TrackMidiMuteNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/MidiStateChaseNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ChordPlaybackNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TranspositionNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioInputRouting.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackKindNodes.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/FreezeNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackDisable.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/TrackLatencyNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/ClipAdvanceNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/CountInGateNode.h\"\n#include \"${CMAKE_SOURCE_DIR}/Source/AudioFades.h\"\n#include \"${_te_generated}/ComposerEditNodeBuilder.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_PluginNode.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/RackPerformanceNodes.h\"\n#include \"${_te_generated}/ComposerPluginNode.cpp\"")
+composer_replace_unique(playback "#include \"playback/graph/tracktion_CombiningNode.cpp\""
+    "#include \"${CMAKE_SOURCE_DIR}/Source/CombiningNodeLookup.h\"\n#include \"${_te_generated}/ComposerCombiningNode.cpp\"")
 composer_replace_unique(playback "#include \"playback/graph/tracktion_RackNode.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/ModulatorSinkNode.h\"\n#include \"${_te_generated}/ComposerRackNode.cpp\"")
 # D65: read access to the retrospective MIDI buffer, whose type is private to this TU.

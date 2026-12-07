@@ -4,6 +4,7 @@
 #include "UIPerformanceChecks.h"
 #include "LoadTestInstrument.h"
 #include <mach/mach.h>
+#include <map>
 
 namespace composer
 {
@@ -497,6 +498,20 @@ struct LoadTestChecks
         require(static_cast<int>(s.trackNames().size()) >= trackCount, "E08: every track reopens");
         std::printf("  memory: %.0f MB after open (%.0f MB before)\n", memoryMB(), before);
     }
+    // F07: what an edit costs in playback graph: a full rebuild, and a selection moved to another track.
+    static void graphRebuild(ProjectSession& s)
+    {
+        std::printf("Playback graph\n");
+        print("graph rebuild", frames(10, [&](int) { s.edit->restartPlayback(); s.edit->dispatchPendingUpdatesSynchronously(); }), frameBudget);
+        std::map<int, juce::ValueTree> firstPart; // the first part of each track
+        for (const auto& part : s.parts()) firstPart.emplace(part.track, part.identity);
+        std::vector<juce::ValueTree> spread; // 10 of them, spread across the project, each on another track
+        const auto step = std::max<size_t>(1, firstPart.size() / 10);
+        size_t n = 0;
+        for (const auto& [track, identity] : firstPart) if (n++ % step == 0 && spread.size() < 10) spread.push_back(identity);
+        print("part selection on another track", frames(static_cast<int>(spread.size()), [&](int i) { require(s.selectPart(spread[static_cast<size_t>(i)]), "F07: select a part"); }), frameBudget);
+    }
+
     // The front project goes to a second tab and comes back: graph released, rebuilt, first block played.
     static void tabSwitch(const std::shared_ptr<EngineHost>& host, ProjectSession& s, tracktion::HostedAudioDeviceInterface& io)
     {
@@ -574,6 +589,40 @@ struct LoadTestChecks
                 main.removeFromDesktop();
                 return;
             }
+            // F07: E08_PROFILE=graph-rebuild, tab-switch or part-move: the opened project's graph rebuild, tab switch or audio part move and undo, repeated for 20 s under a sampler.
+            if (juce::SystemStats::getEnvironmentVariable("E08_PROFILE", {}) == "graph-rebuild")
+            {
+                std::printf("profiling graph-rebuild\n");
+                for (const auto until = now() + 20000; now() < until;) { s.edit->restartPlayback(); s.edit->dispatchPendingUpdatesSynchronously(); }
+                return;
+            }
+            if (juce::SystemStats::getEnvironmentVariable("E08_PROFILE", {}) == "part-move" && fixture.audioPart.isValid())
+            {
+                main.setSize(1600, 1000);
+                main.addToDesktop(0);
+                main.setVisible(true);
+                main.refresh();
+                pump(300);
+                std::printf("profiling part-move\n");
+                for (const auto until = now() + 20000; now() < until;)
+                {
+                    const auto parts = s.parts();
+                    const auto part = std::find_if(parts.begin(), parts.end(), [&](const auto& p) { return p.identity == fixture.audioPart; });
+                    require(part != parts.end() && s.movePart(fixture.audioPart, part->track, part->start + 4).wasOk(), "E08: move the audio part");
+                    main.refresh();
+                    require(s.undo(), "E08: undo the move");
+                    main.refresh();
+                }
+                main.removeFromDesktop();
+                return;
+            }
+            if (juce::SystemStats::getEnvironmentVariable("E08_PROFILE", {}) == "tab-switch")
+            {
+                std::printf("profiling tab-switch\n");
+                for (const auto until = now() + 20000; now() < until;) tabSwitch(host, s, io);
+                return;
+            }
+            graphRebuild(s);
             std::printf("Audio (block 256 at 48 kHz, budget %.2f ms)\n", audioBudget);
             const auto peak = play(s, io, seconds, "playback with automation");
             require(peak > 1.0e-4f, "E08: the instruments are heard");

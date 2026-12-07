@@ -1,6 +1,7 @@
 #pragma once
 // D28 — controller lanes: model checks. Pointer gestures and listening stay the composer's evidence.
 #include "ControllerCurve.h"
+#include "ControllerRamps.h"
 
 static void checkControllerLanes (const juce::File& directory)
 {
@@ -398,6 +399,41 @@ static void checkControllerCurvature (const juce::File& directory)
              && count (raw, [] (const juce::MidiMessage& m) { return m.isProgramChange(); }) == 2,
              "Switches, flat segments, RPN data entry and program changes get no invented ramp");
     require (session.controllerPoints (part, 1).size() == 2, "Ramps are playback data, never saved as points");
+
+    // F07: a part's playback sequence is kept between graph rebuilds; any change it is made of gives a new one.
+    {
+        const auto fresh = [&] (te::MidiList::TimeBase timeBase)
+        {
+            return controller::withRamps (clip->getSequence(), *clip, timeBase,
+                                          te::MidiList::createDefaultPlaybackMidiSequence (clip->getSequence(), *clip, timeBase, false));
+        };
+        const auto matches = [&] (te::MidiList::TimeBase timeBase)
+        {
+            const auto played = clip->getSequence().exportToPlaybackMidiSequence (*clip, timeBase, false);
+            const auto expected = fresh (timeBase);
+            if (played.getNumEvents() != expected.getNumEvents()) return false;
+            for (int i = 0; i < played.getNumEvents(); ++i)
+            {
+                const auto& a = played.getEventPointer (i)->message;
+                const auto& b = expected.getEventPointer (i)->message;
+                if (std::abs (a.getTimeStamp() - b.getTimeStamp()) > 1.0e-9 || a.getRawDataSize() != b.getRawDataSize()
+                    || std::memcmp (a.getRawData(), b.getRawData(), static_cast<size_t> (a.getRawDataSize())) != 0) return false;
+            }
+            return true;
+        };
+        const auto both = [&] { return matches (te::MidiList::TimeBase::beatsRaw) && matches (te::MidiList::TimeBase::seconds); };
+        require (both(), "F07: the kept sequence is the generated one");
+        require (session.setControllerPoints (part, 1, { { 1.0, 20 }, { 2.0, 90 } }).wasOk() && both(), "F07: a controller edit gives a new sequence");
+        require (session.undo() && both(), "F07: undo gives the previous sequence back");
+        const auto parts = session.parts();
+        const auto self = std::find_if (parts.begin(), parts.end(), [&] (const auto& p) { return p.identity == part; });
+        require (self != parts.end() && session.movePart (part, self->track, self->start + 2).wasOk() && both(), "F07: moving the part gives a new sequence");
+        require (session.undo() && both(), "F07: undoing the move");
+        edit.tempoSequence.getTempo (0)->setBpm (97.0);
+        require (both(), "F07: a tempo change gives a new sequence");
+        clip->getTrack()->setName ("F07 unrelated");
+        require (both(), "F07: an unrelated change keeps a correct sequence");
+    }
 
     // A looped clip: each repetition ramps, a repetition is never joined to the next.
     require (session.setControllerPoints (part, 11, { { 1.0, 0 }, { 3.0, 127 } }).wasOk(), "Write a CC11 ramp inside the loop");

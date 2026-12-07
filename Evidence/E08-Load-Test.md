@@ -68,3 +68,25 @@
   mixer refresh. ctest (70, without the load tests) green.
 - 2026-12-07: CI run 47841607198 green on a75489a (E08 + F08), merged into `main` with PR #26; E08 closed. The first run,
   47836785350, was cancelled because no macOS arm64 runner took the job.
+- 2026-12-07: F07 (a localized fix, no spec). Profile (`E08_PROFILE=graph-rebuild`, 100 tracks): 71 % of a rebuild was
+  regenerating every MIDI part's playback sequence with its D28 ramps, 21 % the per-track latency walk of
+  `ComposerTrackLatencyNode::prepareToPlay`; at 380 tracks Tracktion's `CombiningNode::prepareToPlay` (a scan of the
+  whole replaced graph per track) led. Changes: `Source/PlaybackSequenceCache.h` keeps each part's sequence until its
+  own tree or the tempo sequence changes (message thread only); one pass per graph gives every channel's PDC wait;
+  `Source/CombiningNodeLookup.h` indexes the replaced graph once (D21 patch in `cmake/TracktionMidiSafety.cmake`, a
+  found node used only after confirming it is still in that graph). Checks added: the kept sequence equals a fresh
+  one after CC, move, undo, tempo and unrelated edits (`ControllerLaneChecks.h`); a deleted part's held note is
+  released after the rebuild (`TrackStatePlaybackTests.cpp`); both fail when the cache or the lookup is broken on
+  purpose. New load-test lines: graph rebuild and part selection on another track; `E08_PROFILE` gains
+  `graph-rebuild`, `tab-switch` and `part-move`.
+  RelWithDebInfo, `--load-test <n> <s> 50 4`: 100 tracks: build 26.5 → 3.3 s, graph rebuild 13 ms, part selection on
+  another track 0.08 ms, audio part move refresh 0.36 s → 18 ms, its undo 0.31 + 0.39 s → 14 + 18 ms, track creation
+  0.33 s → 14 ms, 1 of 5,625 blocks over budget (7.3 ms). 380 tracks: build 1,095 → 160 s, graph rebuild 67 ms, part
+  move refresh 3.9 → 0.44 s, undo 2.4 + 3.7 → 0.32 + 0.44 s, track creation 1.8 → 0.31 s, 4 of 11,250 blocks over
+  budget. Tab switch back to playing 0.31 s (100) and 0.59 s (380), of which up to 200 ms is Tracktion's
+  `DeviceManager::addContext` waiting for an audio callback the hosted test device does not give; the rest is
+  mostly `refreshMidiChase`. ctest (70, without the load tests) green.
+- 2026-12-07: the composer accepts F07 at this point ("chiudi"): fluid at 100 tracks, 0.3–0.45 s per edit at 380.
+  What remains at 380 goes to `TECH_DEBT.md`, to be measured again after D114 changes the graph; 380 stays out of CI
+  (160 s to build in RelWithDebInfo). Debug `ctest -R LoadTest100`: passed in 163 s (580 s before; build 71.5 s); its
+  timeout goes from 1,800 to 900 s.
