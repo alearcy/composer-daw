@@ -78,6 +78,7 @@ private:
     void syncMacroColumns();
     friend struct MixerChecks;
     friend struct UIPerformanceChecks;
+    friend struct LoadTestChecks; // E08
     friend struct TrackKindChecks;
     friend struct SidechainChecks;
     struct Painted : juce::Component

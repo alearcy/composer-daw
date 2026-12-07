@@ -2138,6 +2138,7 @@ private:
     mutable std::vector<std::pair<juce::String, juce::String>> cachedAudioInputKeys;
     void cancelInstrumentLoad();
     void rememberDocument(const juce::File&);
+    friend struct LoadTestChecks; // E08: times the recovery checkpoint and waits for plugins
     friend struct RangeSelectionChecks; // D112: reads the history around an ARA plugin that does not open
     friend struct ChordChecks; // D06.1: writes damaged chord items straight into the edit state
     friend struct TakesChecks; // D66: drives the Stop placement without a MIDI device

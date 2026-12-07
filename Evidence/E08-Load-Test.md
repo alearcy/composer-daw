@@ -1,0 +1,58 @@
+# E08 — Load test: history and evidence
+
+- 2026-12-07: reprioritisation. The composer's sessions stay around 100 tracks, but Clef must scale to 500–1,000.
+  Load test before the instrument host (D114), measured again after it. Fear stated: slow UI while editing and
+  scrolling, endless loading; nothing slow observed today beyond the audio-part move and undo noted in `todo.txt`.
+- 2026-12-07: interview. Reference machine: Mac mini M4 Pro, 24 GB, Audient EVO 16 at 48 kHz / 24 bit, buffer 256.
+  Templates: one instance per track, mixed libraries and samplers (Kontakt, Spitfire, SINE, Opus). Proposals
+  accepted: thresholds (no dropout in 10 minutes, 16 ms UI frames, open/save in seconds; usable at 1,000), a
+  synthetic instrument with set CPU and memory at 100/250/500/1,000 tracks without disk streaming, the scenario
+  list, a report with fixes as separate tasks, CI that prints and fails only on certain errors.
+- 2026-12-07: spec approved ("Approvo").
+- 2026-12-07: first local runs, RelWithDebInfo build (`build-release`), generated project, instrument 50 µs/block
+  and 4 MB, `ProjectSessionTests --load-test <tracks> <seconds>`.
+  - 100 tracks (30 s): build 26.5 s; save 0.17 s, checkpoint 0.18 s, open to playable 0.54 s, 950 MB.
+    Audio blocks median 0.69 / p99 0.81 / max 1.97 ms, none over 5.33 ms; Tracktion CPU 13 %. MIDI recording while
+    all play: 156 sent, 156 kept. Tab switch back to playing 0.41 s. UI paints, scroll, zoom, piano roll and mixer
+    all under 16 ms. Slow: audio part move 0.36 s (window refresh), its undo 0.31 s model + 0.39 s refresh, track
+    creation 0.33 s model + 0.10 s refresh, selecting a part on another track up to 0.33 s.
+  - 250 tracks (60 s): build 360 s (parts 141 s, notes 212 s); save 0.45 s, checkpoint 0.42 s, open 1.1 s, 2.4 GB.
+    Audio median 1.56 / p99 1.76 ms, none over budget; CPU 29 %; recording 157/157. Tab switch back 0.8–3.1 s.
+    UI over 16 ms: window refresh 363 ms, arrangement refresh 36 ms, scroll median 15–16 ms (about half the steps
+    over), zoom 201 ms, playhead tick p99 226 ms, mixer refresh 40 ms and scroll 23 ms, audio part move refresh
+    1.55 s, its undo 1.17 s + 1.59 s, track creation 1.12 s + 0.44 s, part selection on another track up to 1.09 s.
+    Piano roll and paints stay under 16 ms.
+  - 500 and 1,000 tracks: not reachable. Track creation fails past about 400 tracks: Tracktion's default
+    `EditLimits::maxNumTracks` is 400 (all tracks of the Edit) and Clef does not override
+    `EngineBehaviour::getEditLimits()`. Same struct: 16 plugins per track, 4 master plugins.
+  - Profile (`sample` during the 250 build): selection changes reach `setActiveTrack` →
+    `refreshAutoMonitoringAfterSelection` → `updateMidiInputs`/`updateAudioInputs` → `Edit::timerCallback` →
+    `TransportControl::ensureContextAllocated` → a full playback graph rebuild, most of it in the recursive walk of
+    `ComposerTrackLatencyNode::prepareToPlay`. Edits, undo, track creation and tab switching pay the same rebuild;
+    its cost grows faster than the track count.
+- 2026-12-07: the composer keeps Tracktion's 400-track limit ("va bene 400 come imposto da tracktion"). Scales become
+  100, 250 and 380; CI runs 100 only until the graph rebuild is fixed (F07, added to TASKS).
+- 2026-12-07: the real template is dropped from the acceptance: no Clef project or DP cue to export yet ("per ora
+  basiamoci su dati di test"); real-use problems will be reported as they come.
+- 2026-12-07: 380 tracks (60 s): build 1,095 s (parts 430 s, notes 653 s; a part selection on another track up to
+  6.2 s); save 0.79 s, checkpoint 0.63 s, open to playable 1.9 s, 3.5 GB (4.5 GB peak resident). Audio median 2.34 /
+  p99 2.56 / max 5.52 ms, 1 block of 11,250 over 5.33 ms; Tracktion CPU 45 %; recording 157/157. Tab switch back to
+  playing 2.4–4.6 s. UI over 16 ms: window refresh 1.08 s with nothing changed, arrangement refresh 105 ms, mixer
+  refresh 366 ms, zoom 575 ms, playhead tick median 17 ms (p99 550 ms), scroll median 15–18 ms, audio part move
+  refresh 3.9 s, its undo 2.4 s + 3.7 s, track creation 1.8 s + 1.1 s. Paints, piano roll (9 ms) and note edits stay
+  under 16 ms.
+- 2026-12-07: profile of the window refresh (`E08_PROFILE=window-refresh`, 250 tracks, `sample` 15 s): every
+  `MainComponent::refresh` runs `Arrangement::refresh` twice (`MainComponent.cpp:1796` and `:1804`); in each, about
+  83 % of the time is `Timeline::Controls::refresh` → `ProjectSession::freezeRefusal` (`ProjectSessionFreeze.cpp:136`)
+  → `AudioTrack::getInputTracks` → `findTrackForID` over every track, for every track: quadratic in the track count.
+  It is separate from the graph rebuild and gets its own fix (F08).
+- 2026-12-07: Debug build (`build-tracktion-matched`, -O0), `ctest -R LoadTest100`: passed in 580 s (the first try
+  hit the 600 s timeout at its last step; timeout raised to 1,800 s). Build 299 s, open 7.7 s, audio median 1.5 ms
+  (7 of 5,625 blocks over budget, unoptimised), recording 157/157. Assertions printed: the app's existing
+  construction-time ones (`juce_String.cpp:314`, `juce_PopupMenu.cpp:1953`, `juce_MainMenu_mac.mm:731`, as in
+  `AudioEditingUI`) and, at exit, leaked `CoreGraphicsPixelData`, `ImagePixelData` and `PathStrokeType`: the
+  existing `--ui-performance` run reports the same leaks, so they come from the window itself, not from E08.
+  `LoadTemplate` reports skipped without `CLEF_LOAD_TEMPLATE`.
+- 2026-12-07: local acceptance met; the report is the entries above. Bottlenecks and decisions: F07 (full playback
+  graph rebuild on selection, edits, undo and tab switch) and F08 (quadratic freeze check in every window refresh)
+  added to TASKS; the 400-track limit kept. Audio at the limit: 1 block of 11,250 over budget at 380 tracks.
