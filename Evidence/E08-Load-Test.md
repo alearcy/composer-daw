@@ -56,3 +56,13 @@
 - 2026-12-07: local acceptance met; the report is the entries above. Bottlenecks and decisions: F07 (full playback
   graph rebuild on selection, edits, undo and tab switch) and F08 (quadratic freeze check in every window refresh)
   added to TASKS; the 400-track limit kept. Audio at the limit: 1 block of 11,250 over budget at 380 tracks.
+- 2026-12-07: F08 done (a localized fix, no spec). `ProjectSession::freezeRefusal` asks `takesInput`: one visit of
+  the edit comparing each track's output destination ID, read live (Tracktion can resolve a destination again
+  without a change to the edit's state, so a generation-keyed cache was tried and dropped), instead of
+  `AudioTrack::getInputTracks()`. `MainComponent::refresh` calls `Arrangement::refresh(false)` and lets
+  `updateTransport()` refresh the track headers once. Check added: `FreezePlayback` routes a track into another and
+  back (refusal follows, agreeing with Tracktion). RelWithDebInfo, `--load-test`: 100 tracks window refresh 12 →
+  5.4 ms, arrangement refresh 3.2 ms; 380 tracks window refresh 1.08 s → 23 ms, arrangement refresh 105 → 15 ms,
+  mixer refresh 366 → 21 ms, zoom 575 → 93 ms, playhead tick median 17 → 33 ms (p99 550 → 129 ms), audio part move
+  refresh 3.9 → 2.1 s (the rest is F07's graph rebuild). Still over 16 ms at 380: window refresh, zoom, playhead tick,
+  mixer refresh. ctest (70, without the load tests) green.

@@ -124,6 +124,25 @@ bool ProjectSession::trackFrozen(const juce::ValueTree& identity) const
 
 bool ProjectSession::partFrozen(const juce::ValueTree& part) const { return part.isValid() && static_cast<bool>(part.getParent()[frozenID]); }
 
+bool ProjectSession::takesInput(te::AudioTrack& track) const
+{
+    // AudioTrack::getInputTracks() follows every track's output chain, resolving each destination by a walk of the
+    // edit: quadratic per track, and a header refresh asks it for every track (F08). A chain that reaches this track
+    // ends with a track routed straight into it, so the direct destinations, compared by ID, give the same answer.
+    // They are read live: Tracktion can resolve a destination again without a change to the edit's state.
+    // One visit of the edit, without a list: a header refresh calls this for every track.
+    bool fed = false;
+    edit->visitAllTracksRecursive([&](te::Track& source)
+    {
+        te::TrackOutput* output = nullptr;
+        if (auto* audio = dynamic_cast<te::AudioTrack*>(&source)) output = &audio->getOutput();
+        else if (auto* folder = dynamic_cast<te::FolderTrack*>(&source)) output = folder->getOutput();
+        fed = &source != &track && output != nullptr && output->outputsToDestTrack(track) && !source.isPartOfSubmix();
+        return !fed;
+    });
+    return fed;
+}
+
 juce::String ProjectSession::freezeRefusal(const juce::ValueTree& identity) const
 {
     auto* track = channelOf(identity);
@@ -133,7 +152,7 @@ juce::String ProjectSession::freezeRefusal(const juce::ValueTree& identity) cons
     if (isRecording()) return "Stop recording before freezing.";
     if (trackDisabled(identity)) return name + " is disabled. Enable it to freeze."; // D83
     if (track->getClips().isEmpty()) return name + " has no parts to freeze.";
-    if (!track->getInputTracks().isEmpty()) return name + " takes other tracks' output and cannot be frozen.";
+    if (takesInput(*track)) return name + " takes other tracks' output and cannot be frozen.";
     if (slotQuarantine(-1, track->state).isNotEmpty()) return name + ": its plugin is quarantined.";
     const auto boundary = frozen(*track) ? frozenBoundary(*track) : boundaryFor(*track);
     int index = 0;

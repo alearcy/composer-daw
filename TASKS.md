@@ -40,7 +40,6 @@ If Tracktion cannot support the host model, stop and decide with the composer; t
 track whose output plays an instrument loaded on another track, on a chosen MIDI channel.
 - [E08 — Probe: load test with many virtual instruments](Specs/E08-Load-Test.md)
 - F07 — Selection, edits, undo and tab switches without a full playback graph rebuild (found by E08: 0.3–0.7 s at 100 tracks, 1–3 s at 250)
-- F08 — Window refresh without the per-track freeze check over every track, and one arrangement refresh instead of two (found by E08: 12 ms at 100 tracks, 1.1 s at 380)
 - D114 — Instrument host per project: multi-output instruments and multi-timbral MIDI (port and channel per track)
 - E04 — Probe: one plugin instance shared by projects in several tabs
 - D84 — Instrument host shared across projects; automation stays per project, the project keeps a copy of the host's state

@@ -258,6 +258,20 @@ void checkFreezePlayback()
     juce::ValueTree bus;
     for (auto* t : composer::channelTracks(freezeEdit())) if (session.role(t->state) == composer::trackRole::Role::bus) bus = t->state;
     check(bus.isValid() && session.freezeRefusal(bus).isNotEmpty() && session.freezeTracks({ bus }).failed(), "D81 a bus cannot be frozen");
+    {
+        // F08: the refusal agrees with Tracktion's input tracks, read live as ProjectSession::routeOutputTo resolves them.
+        te::AudioTrack *to = nullptr, *from = nullptr;
+        for (auto* t : te::getAudioTracks(freezeEdit())) { if (t->state == first) to = t; if (t->state == second) from = t; }
+        check(to != nullptr && from != nullptr && session.freezeRefusal(first).isEmpty(), "F08 the first track can be frozen");
+        const auto was = from->getOutput().getOutputDeviceID();
+        from->getOutput().setOutputToTrack(to);
+        from->getOutput().updateOutput();
+        check(!to->getInputTracks().isEmpty() && session.freezeRefusal(first).contains("takes other tracks' output"),
+              "F08 a track fed by another cannot be frozen");
+        from->getOutput().setOutputToDeviceID(was);
+        from->getOutput().updateOutput();
+        check(to->getInputTracks().isEmpty() && session.freezeRefusal(first).isEmpty(), "F08 the refusal ends with the routing");
+    }
     const auto both = renderBuffer(freezeEdit(), rate, 512, seconds);
     int done = 0;
     check(session.freezeTracks({ first, second, bus }, {}, &done).wasOk() && done == 2 && session.trackFrozen(first) && session.trackFrozen(second),

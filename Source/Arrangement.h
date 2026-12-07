@@ -19,7 +19,8 @@ public:
     ~Arrangement() override;
     void resized() override;
     void paint(juce::Graphics&) override;
-    void refresh();
+    // F08: trackControls false leaves the track headers to the caller, which refreshes them once right after.
+    void refresh(bool trackControls = true);
     void setPlayhead(double projectBeat);
     // Follow playhead: scrolls by a page when the playhead leaves the visible time range.
     void revealPlayhead(double projectBeat);
