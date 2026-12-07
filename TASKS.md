@@ -35,9 +35,26 @@ Done.
 
 **9 Render and resources.** Done.
 
-**10 Interop, notation, infrastructure** — each needs its probe first
-- E06 — Probe: notation scope
+**10 Scale and instrument host** — fluid at 100 tracks, usable up to Tracktion's 400; a small VE Pro inside Clef.
+If Tracktion cannot support the host model, stop and decide with the composer; the fallback is classic: a MIDI
+track whose output plays an instrument loaded on another track, on a chosen MIDI channel.
+- [E08 — Probe: load test with many virtual instruments](Specs/E08-Load-Test.md)
+- F07 — Selection, edits, undo and tab switches without a full playback graph rebuild (found by E08: 0.3–0.7 s at 100 tracks, 1–3 s at 250)
+- D114 — Instrument host per project: multi-output instruments and multi-timbral MIDI (port and channel per track)
+- E04 — Probe: one plugin instance shared by projects in several tabs
+- D84 — Instrument host shared across projects; automation stays per project, the project keeps a copy of the host's state
+
+**11 Stems and notation**
+- D116 — BWF timecode in rendered stems, so Digital Performer places them on import
+- E06 — Probe: display quantisation and MusicXML export
+- D117 — MusicXML export: multi-instrument score, transposing instruments, a notation-only dynamics lane, articulations from expression maps
 - D86 — Score / notation view
+
+**12 Picture**
+- E09 — Probe: video playback in sync with the transport
+- D118 — Video track
+
+**13 Plugin hosting**
 - E03 — Probe: out-of-process plugin hosting
 - [D09 — CLAP instruments](Specs/D09-CLAP-Instruments.md) — deferred until a hosting adapter exists
 
@@ -46,8 +63,6 @@ Done.
 - D107 — Groove: extract from audio or MIDI, apply to MIDI and audio, a groove library across projects (split from D73)
 - E07 — Probe: whisper.cpp word timestamps on sung vocals, local model
 - D95 — Lyric lane: words extracted from a vocal clip, edges snapped to transients, a word selects its range for editing
-- E04 — Probe: shared plugin instances across documents
-- D84 — Virtual rack shared across projects
 
 Working rules for this list:
 

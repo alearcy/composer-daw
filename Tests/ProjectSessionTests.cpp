@@ -40,6 +40,7 @@ void require(bool condition, const char* message)
 #include "TrackRenameChecks.h"
 #include "TrackStateChecks.h"
 #include "UIPerformanceChecks.h"
+#include "LoadTestChecks.h"
 #include "TrackColourChecks.h"
 #include "PartRenameChecks.h"
 #include "TrackRoutingChecks.h"
@@ -400,6 +401,22 @@ int main(int argc, char** argv)
             composer::UIPerformanceChecks::runProject(juce::File(juce::String(argv[2])), argc > 3 ? juce::String(argv[3]) : juce::String());
             directory.deleteRecursively();
             return 0;
+        }
+        // E08: --load-test <tracks> [seconds] [instrument us per block] [instrument MB]
+        if (argc > 2 && juce::String(argv[1]) == "--load-test")
+        {
+            composer::LoadTestChecks::run(directory, juce::String(argv[2]).getIntValue(), argc > 3 ? juce::String(argv[3]).getDoubleValue() : 600.0,
+                                          argc > 4 ? juce::String(argv[4]).getDoubleValue() : 50.0, argc > 5 ? juce::String(argv[5]).getDoubleValue() : 4.0);
+            directory.deleteRecursively();
+            return 0;
+        }
+        // E08: --load-template [minutes]; the project is CLEF_LOAD_TEMPLATE. 77 = skipped without one.
+        if (argc > 1 && juce::String(argv[1]) == "--load-template")
+        {
+            const auto code = composer::LoadTestChecks::runTemplate(directory, juce::File(juce::SystemStats::getEnvironmentVariable("CLEF_LOAD_TEMPLATE", {})),
+                                                                    argc > 2 ? juce::String(argv[2]).getDoubleValue() : 10.0);
+            directory.deleteRecursively();
+            return code;
         }
         if (argc > 1 && juce::String(argv[1]) == "--ui-performance")
         {

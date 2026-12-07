@@ -1235,7 +1235,7 @@ void Arrangement::showNoteLength(double beats)
     for (int i = 0; i < 5; ++i)
         if (std::abs(values[i] - beats) < 1.0e-9) noteLengthBox.setSelectedId(i + 1, juce::dontSendNotification);
 }
-void Arrangement::refresh()
+void Arrangement::refresh(bool trackControls)
 {
     bool inlineTrack = false;
     for (int i = 0; i < session.trackNames().size(); ++i) inlineTrack |= session.inlineEditing(session.trackIdentity(i));
@@ -1262,7 +1262,7 @@ void Arrangement::refresh()
     timeline->axisEnd = end;
     timeline->setSize(timeline->getWidth(), std::max(viewport.getMaximumVisibleHeight(), timeline->contentHeight()));
     layoutAxis(horizontalView());
-    timeline->updateControls();
+    if (trackControls) timeline->updateControls();
     timeline->repaint();
     updateFitButtons();
 }

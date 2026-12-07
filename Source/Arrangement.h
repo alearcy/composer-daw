@@ -19,7 +19,8 @@ public:
     ~Arrangement() override;
     void resized() override;
     void paint(juce::Graphics&) override;
-    void refresh();
+    // F08: trackControls false leaves the track headers to the caller, which refreshes them once right after.
+    void refresh(bool trackControls = true);
     void setPlayhead(double projectBeat);
     // Follow playhead: scrolls by a page when the playhead leaves the visible time range.
     void revealPlayhead(double projectBeat);
@@ -242,6 +243,7 @@ private:
     friend struct AudioProcessUIChecks; // D72: reverse, gain badges, the call-outs, the strip preview and snapshots
     friend struct GainCurveUIChecks; // D77: the gain lines, the Part Gain call-out and snapshots
     friend struct UIPerformanceChecks; // scrolls the view to measure its paints
+    friend struct LoadTestChecks; // E08: the same, at project scale
     friend struct GlueUIChecks; // D79: the Glue stroke and snapshots
     // D05 check hooks into the timeline: part geometry, the left trim, the drop ghosts and the call-out.
     juce::Rectangle<float> partBounds(const PartInfo&) const;

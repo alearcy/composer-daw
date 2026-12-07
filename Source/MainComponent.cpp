@@ -1793,7 +1793,7 @@ void MainComponent::refresh()
     arrangement.setPlaylistShown(playlistVisible);
     updateMonitorFx();
     resized();
-    arrangement.refresh();
+    arrangement.refresh(false); // F08: updateTransport() below refreshes the track headers, once
     updateToolStates();
     repaint();
     const auto name = session.file() == juce::File() ? "Senza titolo" : session.file().getFileName();
