@@ -670,8 +670,54 @@ static void checkChordPlayViaRender()
         check(session.notes(part.identity).empty(), "D06.2 nothing is written into the target's parts");
 }
 
+// F07: a part deleted while its note sounds is released once the graph is rebuilt (Tracktion's own release, kept). The rebuilt track finds its node
+// in the replaced graph through an index (Source/CombiningNodeLookup.h); the graph is rebuilt twice in a row, so the
+// second lookup starts from an index built for the first.
+static void checkRemovedPartReleasesNote()
+{
+    composer::ProjectSession session(juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("F07Release-" + juce::Uuid().toString()));
+    auto& engine = *te::Engine::getEngines()[0];
+    auto& edit = *engine.getActiveEdits().getEdits()[0];
+    auto& track = *te::getAudioTracks(edit)[0];
+    for (auto* channel : te::getAudioTracks(edit)) channel->getOutput().setOutputToDefaultDevice(false);
+    const auto part = session.selectedPart();
+    std::vector<juce::ValueTree> added;
+    check(session.addNotes({{0.0, 8.0, 90, 100}, {0.0, 8.0, 91, 100}}, added).wasOk(), "F07 two long notes");
+    check(session.addPart(0, 16, 4).wasOk(), "F07 a later part on the same track");
+    // Tracktion releases the notes of a vanished part only for parts played by its looping MIDI node (no proxy).
+    for (auto* clip : track.getClips()) if (auto* midi = dynamic_cast<te::MidiClip*>(clip)) midi->setUsesProxy(false);
+    edit.dispatchPendingUpdatesSynchronously();
+    const double rate = 48000.0;
+    const int block = 256;
+    GraphRunner runner(track, rate, block);
+    const auto rebuild = [&]
+    {
+        te::CreateNodeParams params {runner.processState};
+        params.sampleRate = rate; params.blockSize = block; params.includeMasterPlugins = false;
+        juce::Array<te::Track*> allowed {&track}; params.allowedTracks = &allowed;
+        params.implicitlyIncludeSubmixChildTracks = false;
+        runner.player.setNode(te::createNodeForEdit(edit, params), rate, block);
+    };
+    const auto heard = [&](int blocks, const std::function<bool(const juce::MidiMessage&)>& wanted)
+    {
+        bool found = false;
+        for (int i = 0; i < blocks; ++i) { runner.step(); found |= has(runner.midi, wanted); }
+        return found;
+    };
+    check(heard(40, [](const auto& m) { return m.isNoteOn() && m.getNoteNumber() == 90; }), "F07 the note sounds");
+    rebuild(); // the index now describes this graph
+    check(!heard(4, [](const auto& m) { return m.isNoteOff() || m.isAllNotesOff(); }), "F07 a rebuild alone releases nothing");
+    check(session.deleteParts({part}).wasOk(), "F07 delete the sounding part");
+    edit.dispatchPendingUpdatesSynchronously();
+    rebuild();
+    check(heard(4, [](const auto& m) { return (m.isNoteOff() && m.getNoteNumber() == 90) || m.isAllNotesOff(); }),
+          "F07 the deleted part's note is released");
+}
+
 void checkTrackStatePlayback()
 {
+    checkRemovedPartReleasesNote();
     checkControllerRampRender();
     checkGateBoundaries();
     for (bool solo : {false, true}) for (int pedal : {64, 66}) checkMpePedal(solo, pedal);
@@ -684,7 +730,8 @@ void checkTrackStatePlayback()
     std::cout << "D21 playback safety PASS: " << cases << " mute/solo rate/block cases\n"
               << "D31 MIDI state chase render PASS\n"
               << "D06.2 chord Play via render PASS\n"
-              << "D28 controller ramp render PASS\n";
+              << "D28 controller ramp render PASS\n"
+              << "F07 deleted part releases its note PASS\n";
 }
 
 #include "LatencyPlaybackChecks.h"

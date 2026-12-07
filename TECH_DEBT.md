@@ -6,6 +6,24 @@ starts to hurt); when it is taken up it becomes a task in `TASKS.md` and its ent
 
 One entry per item, newest first: what is slow or weak, what was measured, why it was postponed, where to start.
 
+## Edits at 380 tracks still rebuild the whole playback graph (F07, 2026-12-07)
+
+- **What**: every edit, undo and track creation rebuilds Tracktion's whole playback graph. After F07 it is fast at
+  100 tracks but noticeable near Tracktion's 400-track limit. A tab switch also rebuilds the MIDI chase snapshot of
+  every part twice (`refreshMidiChase` on activate and on play).
+- **Measured**: E08 load test, 380 tracks (RelWithDebInfo): part move refresh 0.44 s, its undo 0.32 + 0.44 s, track
+  creation 0.31 s, graph rebuild with nothing changed 67 ms, tab switch back to playing about 0.4 s on a real device
+  (Evidence/E08-Load-Test.md). Profile: about 35 % copying cached MIDI sequences into new nodes and destroying the
+  old ones, the rest Tracktion's own per-track searches (`TrackList::visitAllRecursive`,
+  `getTrackContainingPlugin`, `TrackMuteState`).
+- **Why postponed**: the composer's sessions are about 100 tracks, where edits take under 20 ms; the next gain means
+  patching Tracktion's MIDI playback nodes (close to the audio thread) for about a third less, and D114 will change
+  the graph anyway (composer, 2026-12-07).
+- **Where to start**: measure again after D114 (`ProjectSessionTests --load-test 380 60 50 4`,
+  `E08_PROFILE=part-move`). Then share the sequences from `Source/PlaybackSequenceCache.h` with `MidiNode` and
+  `LoopingMidiNode` (already generated TUs in `cmake/TracktionMidiSafety.cmake`) instead of copying them, and cache
+  the chase snapshot per part like the playback sequence.
+
 ## Audible real-time render capture (D80, 2026-11-19)
 
 - **What**: D80's Real time mode is Tracktion's paced render: it runs at play speed but is not heard. Capturing

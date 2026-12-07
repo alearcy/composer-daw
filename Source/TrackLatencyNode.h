@@ -31,31 +31,8 @@ public:
     bool isReadyToProcess() override { return input->hasProcessed(); }
     void prepareToPlay(const tracktion::graph::PlaybackInitialisationInfo& info) override
     {
-        // Count actual balancing LatencyNodes downstream, not downstream plugin processing time.
-        // Sends can give one channel several output paths; report the largest balancing wait.
         preparedMidi.reserve(4096);
-        std::unordered_map<Node*, int> memo;
-        const auto visit = [&](auto&& self, Node* node) -> int
-        {
-            if (node == this) return 0;
-            if (auto found = memo.find(node); found != memo.end()) return found->second;
-            int result = -1;
-            for (auto* child : node->getDirectInputNodes())
-            {
-                const auto below = self(self, child);
-                if (below < 0) continue;
-                // D100: the delay that aligns audio parts with the Plugin slot is within the channel, not a wait.
-                auto delay = dynamic_cast<tracktion::graph::LatencyNode*>(node) && !dynamic_cast<ComposerAudioPartTapNode*>(child)
-                    ? node->getNodeProperties().latencyNumSamples - child->getNodeProperties().latencyNumSamples : 0;
-                // A downstream channel's deliberate delay is not a balancing wait.
-                if (auto* manual = dynamic_cast<ComposerTrackLatencyNode*>(node); manual && manual->latencyAdjustment < 0)
-                    delay += manual->latencyAdjustment;
-                result = std::max(result, below + delay);
-            }
-            memo[node] = result;
-            return result;
-        };
-        reading->wait.store(visit(visit, info.nodeGraph.rootNode.get()));
+        reading->wait.store(downstreamWait(info.nodeGraph));
         composer::latency::Readings::instance().publish(trackKey, &info.nodeGraph, info.nodeGraphToReplace, reading);
     }
     void process(ProcessContext& pc) override
@@ -66,6 +43,47 @@ public:
         pc.buffers.midi.copyFrom(source.midi);
     }
 private:
+    // Count actual balancing LatencyNodes downstream, not downstream plugin processing time.
+    // Sends can give one channel several output paths; report the largest balancing wait.
+    // F07: one pass over the graph gives every channel's wait (the longest path from the root, parents first);
+    // each channel takes its own and leaves it, so a graph rebuild no longer walks the graph once per track.
+    int downstreamWait(tracktion::graph::NodeGraph& graph)
+    {
+        thread_local struct { const void* graph = nullptr; std::unordered_map<const Node*, int> waits; } computed;
+        if (computed.graph != &graph || !computed.waits.contains(this))
+        {
+            computed.graph = &graph;
+            computed.waits.clear();
+            std::unordered_map<const Node*, int> distance; // absent: not reachable from the root
+            distance[graph.rootNode.get()] = 0;
+            for (auto it = graph.orderedNodes.rbegin(); it != graph.orderedNodes.rend(); ++it) // outputs before inputs
+            {
+                auto* node = *it;
+                const auto found = distance.find(node);
+                if (found == distance.end()) continue;
+                const auto here = found->second;
+                if (auto* channel = dynamic_cast<ComposerTrackLatencyNode*>(node)) computed.waits[channel] = here;
+                for (auto* child : node->getDirectInputNodes())
+                {
+                    // D100: the delay that aligns audio parts with the Plugin slot is within the channel, not a wait.
+                    auto delay = dynamic_cast<tracktion::graph::LatencyNode*>(node) && !dynamic_cast<ComposerAudioPartTapNode*>(child)
+                        ? node->getNodeProperties().latencyNumSamples - child->getNodeProperties().latencyNumSamples : 0;
+                    // A downstream channel's deliberate delay is not a balancing wait.
+                    if (auto* manual = dynamic_cast<ComposerTrackLatencyNode*>(node); manual && manual->latencyAdjustment < 0)
+                        delay += manual->latencyAdjustment;
+                    // A partial sum can be negative on a reachable path (a channel's deliberate delay above it).
+                    if (const auto [it2, added] = distance.try_emplace(child, here + delay); !added)
+                        it2->second = std::max(it2->second, here + delay);
+                }
+            }
+        }
+        const auto mine = computed.waits.find(this);
+        if (mine == computed.waits.end()) return -1; // not reachable from the root
+        const auto wait = mine->second;
+        computed.waits.erase(mine);
+        return wait;
+    }
+
     std::unique_ptr<Node> input;
     const void* trackKey;
     std::shared_ptr<composer::latency::Reading> reading;

@@ -158,8 +158,8 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         # E08: the load test at 100 tracks, 30 s of playback. It prints its numbers and fails only on a crash, a build,
         # save or open that does not finish, or silent output (Specs/E08-Load-Test.md). Larger scales run locally.
         add_test(NAME LoadTest100 COMMAND ProjectSessionTests --load-test 100 30 50 1)
-        # About 10 minutes in a Debug build while every selection and edit rebuilds the playback graph (F07, F08).
-        set_tests_properties(LoadTest100 PROPERTIES TIMEOUT 1800)
+        # About 3 minutes in a local Debug build (163 s after F07); the runner is slower.
+        set_tests_properties(LoadTest100 PROPERTIES TIMEOUT 900)
         # E08: the composer's own template with the real device and plugins (CLEF_LOAD_TEMPLATE); 77 = skipped.
         add_test(NAME LoadTemplate COMMAND ProjectSessionTests --load-template 10)
         set_tests_properties(LoadTemplate PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS needs-plugins)

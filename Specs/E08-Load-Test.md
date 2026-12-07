@@ -74,9 +74,8 @@ Labelled `needs-plugins` (the runner has no third-party instruments; recorded in
 
 The generated project runs in CI at 100 tracks with a shortened playback (30 s) and 1 MB per instrument: numbers
 are printed, never compared, because runner timings are unreliable. It fails only on certain errors: a crash, a load or save
-that does not finish, silent output. The larger scales, the full 10-minute runs and the real template run locally. Building the 380-track project takes
-longer than a CI run while every selection and edit rebuilds the playback graph (Evidence); the 380 scale joins CI
-once that is fixed.
+that does not finish, silent output. The larger scales, the full 10-minute runs and the real template run locally. The 380-track project takes minutes
+to build even after F07 (Evidence), so the 380 scale runs locally only.
 
 ## Acceptance
 
