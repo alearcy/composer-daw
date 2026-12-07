@@ -1,6 +1,6 @@
 # E08 — Probe: load test with many virtual instruments
 
-Status: approved 2026-12-07; local acceptance met 2026-12-07, CI run pending. History: [Evidence/E08-Load-Test.md](../Evidence/E08-Load-Test.md).
+Status: done 2026-12-07 (CI green on the merged commit). History: [Evidence/E08-Load-Test.md](../Evidence/E08-Load-Test.md).
 
 Builds on the existing UI measure (`Tests/UIPerformanceChecks.h`, `--ui-performance` and
 `--ui-performance-project`), the in-test hosted instrument pattern (`StripTestInstrument`, injected through

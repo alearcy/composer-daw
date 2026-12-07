@@ -38,7 +38,6 @@ Done.
 **10 Scale and instrument host** — fluid at 100 tracks, usable up to Tracktion's 400; a small VE Pro inside Clef.
 If Tracktion cannot support the host model, stop and decide with the composer; the fallback is classic: a MIDI
 track whose output plays an instrument loaded on another track, on a chosen MIDI channel.
-- [E08 — Probe: load test with many virtual instruments](Specs/E08-Load-Test.md)
 - F07 — Selection, edits, undo and tab switches without a full playback graph rebuild (found by E08: 0.3–0.7 s at 100 tracks, 1–3 s at 250)
 - D114 — Instrument host per project: multi-output instruments and multi-timbral MIDI (port and channel per track)
 - E04 — Probe: one plugin instance shared by projects in several tabs

@@ -66,3 +66,5 @@
   mixer refresh 366 → 21 ms, zoom 575 → 93 ms, playhead tick median 17 → 33 ms (p99 550 → 129 ms), audio part move
   refresh 3.9 → 2.1 s (the rest is F07's graph rebuild). Still over 16 ms at 380: window refresh, zoom, playhead tick,
   mixer refresh. ctest (70, without the load tests) green.
+- 2026-12-07: CI run 47841607198 green on a75489a (E08 + F08), merged into `main` with PR #26; E08 closed. The first run,
+  47836785350, was cancelled because no macOS arm64 runner took the job.
