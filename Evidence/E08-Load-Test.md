@@ -90,3 +90,4 @@
   What remains at 380 goes to `TECH_DEBT.md`, to be measured again after D114 changes the graph; 380 stays out of CI
   (160 s to build in RelWithDebInfo). Debug `ctest -R LoadTest100`: passed in 163 s (580 s before; build 71.5 s); its
   timeout goes from 1,800 to 900 s.
+- 2026-12-07: CI run 47887293398 green on cede7d2 (F07), PR #28.
