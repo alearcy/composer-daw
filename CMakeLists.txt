@@ -35,6 +35,12 @@ if(BUILD_TESTING)
     add_test(NAME MidiFunctions COMMAND MidiFunctionsTests)
 endif()
 
+# E06: the score probe (display quantisation and score rendering); needs Bravura from cmake/fetch-dependencies.sh.
+option(SCORE_PROBE "Build the E06 score probe" OFF)
+if(SCORE_PROBE)
+    add_subdirectory(Research/ScoreProbe)
+endif()
+
 # The Tracktion app is optional; the historical editing-only tests still build without it.
 set(TRACKTION_ENGINE_SOURCE_DIR "" CACHE PATH "Path to a Tracktion Engine checkout for the app and probe")
 if(TRACKTION_ENGINE_SOURCE_DIR)

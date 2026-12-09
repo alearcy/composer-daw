@@ -41,3 +41,6 @@ fetch "$root/melatonin_blur" https://github.com/sudara/melatonin_blur.git fcc185
 
 # D85: the DAWproject schema (Project.xsd, MetaData.xsd) the DawProject test validates exports against. Not built.
 fetch "$root/dawproject" https://github.com/bitwig/dawproject.git ee4dcdde75940f30e14e55401a26955a58b8322b
+
+# E06/D86: Bravura, the SMuFL music font (SIL Open Font License 1.1) and its metadata, for the score lane.
+fetch "$root/bravura" https://github.com/steinbergmedia/bravura.git 37b194378b710cc40e406ab6c4b07608bb9548ae # bravura-1.482

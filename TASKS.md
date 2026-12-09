@@ -35,14 +35,12 @@ Done.
 
 **9 Render and resources.** Done.
 
-**10 Scale** — fluid at 100 tracks, usable up to Tracktion's 400.
-- E04 — Probe: one plugin instance shared by projects in several tabs
+**10 Scale** — fluid at 100 tracks, usable up to Tracktion's 400. Done.
 
 **11 Stems and notation**
+- [D86 — Score lane in the MIDI editor](Specs/D86-Score-Lane.md) — spec and mockup approved; ready (E06 accepted)
 - D116 — BWF timecode in rendered stems, so Digital Performer places them on import
-- E06 — Probe: display quantisation and MusicXML export
 - D117 — MusicXML export: multi-instrument score, transposing instruments, a notation-only dynamics lane, articulations from expression maps
-- [D86 — Score lane in the MIDI editor](Specs/D86-Score-Lane.md) — spec and mockup approved; implementation deferred
 
 **12 Picture**
 - E09 — Probe: video playback in sync with the transport

@@ -55,6 +55,7 @@ jobs:
           -DJUCE_SOURCE_DIR="$PWD/.dependencies/tracktion_engine/modules/juce"
           -DTRACKTION_ENGINE_SOURCE_DIR="$PWD/.dependencies/tracktion_engine"
           -DARA_SDK_DIR="$PWD/.dependencies/ARA_SDK"
+          -DSCORE_PROBE=ON
 
       - name: Build
         run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
