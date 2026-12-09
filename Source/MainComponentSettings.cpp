@@ -58,6 +58,8 @@ void MainComponent::bindToRegistry(juce::PopupMenu& menu)
 void MainComponent::installMacMenu()
 {
    #if JUCE_MAC
+    // Only an application owns the macOS menu bar; test hosts build the window without one (JUCE asserts).
+    if (!juce::JUCEApplicationBase::isStandaloneApp()) return;
     // The app menu carries the settings entries, after About and before Services.
     auto settings = settingsMenu(false);
     bindToRegistry(settings);

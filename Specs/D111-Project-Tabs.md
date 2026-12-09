@@ -5,7 +5,7 @@ the transport" and "Tab states and flows") approved 2026-12-03. Done and accepte
 Builds on [D97](D97-Startup-Session.md) and [D98](D98-Startup-Chooser.md) (startup), [D108](D108-Session-Recovery.md)
 (recovery per document), [D110](D110-Project-Templates-And-Track-Presets.md) (untitled documents),
 [D85](D85-DAWproject-Import-Export.md) (import) and [D17](D17-Commands-And-Keybindings.md) (commands).
-Prerequisite of E04 and D84 (plugins and rack shared across projects).
+Prerequisite of E04 (plugins shared across projects).
 
 ## Goal
 

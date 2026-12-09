@@ -35,18 +35,14 @@ Done.
 
 **9 Render and resources.** Done.
 
-**10 Scale and instrument host** — fluid at 100 tracks, usable up to Tracktion's 400; a small VE Pro inside Clef.
-If Tracktion cannot support the host model, stop and decide with the composer; the fallback is classic: a MIDI
-track whose output plays an instrument loaded on another track, on a chosen MIDI channel.
-- D114 — Instrument host per project: multi-output instruments and multi-timbral MIDI (port and channel per track)
+**10 Scale** — fluid at 100 tracks, usable up to Tracktion's 400.
 - E04 — Probe: one plugin instance shared by projects in several tabs
-- D84 — Instrument host shared across projects; automation stays per project, the project keeps a copy of the host's state
 
 **11 Stems and notation**
 - D116 — BWF timecode in rendered stems, so Digital Performer places them on import
 - E06 — Probe: display quantisation and MusicXML export
 - D117 — MusicXML export: multi-instrument score, transposing instruments, a notation-only dynamics lane, articulations from expression maps
-- D86 — Score / notation view
+- [D86 — Score lane in the MIDI editor](Specs/D86-Score-Lane.md) — spec and mockup approved; implementation deferred
 
 **12 Picture**
 - E09 — Probe: video playback in sync with the transport

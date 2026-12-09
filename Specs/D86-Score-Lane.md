@@ -1,0 +1,86 @@
+# D86 — Score lane in the MIDI editor
+
+Status: spec and
+[mockup](https://claude.ai/artifact/EYLyY5XGusMrDGNun4KReb) (boards "MIDI editor · score lane" and "Score settings · per track") approved 2026-12-09.
+Implementation is deferred. Depends on [E06](../TASKS.md) (display quantisation probe), which also chooses the
+rendering engine. Builds on [D28](D28-MIDI-Controller-Lanes.md) (lane stack), [D46](D46-Multi-Part-Editor.md)
+(several parts open), [D63](D63-Articulation-Lanes.md) (articulations), [D06](D06-Chords.md) (chords and key),
+[D43](D43-Meter-Track.md) (meter) and [D17](D17-Commands-And-Keybindings.md) (commands). D117 (MusicXML export)
+reuses its display quantisation, spelling, transposition and dynamics lane.
+
+## Goal
+
+While editing MIDI the composer reads what they wrote as notation, directly under the piano roll, without leaving
+the editor and without the score ever changing what plays. The written result can be made cleaner or more faithful
+to the performance, and when wanted, that written timing can be applied to the MIDI.
+
+## Behaviour
+
+### Placement and layout
+- The score is a lane in the MIDI editor's lane stack (D28), resizable and collapsible like the other lanes, with
+  its header in the keybed column. It is hidden until shown with **Show score lane**.
+- One staff per track that has a part open in the editor (D46), in track order. Parts of the same track share the
+  staff. When the staves do not fit the lane height, the lane scrolls vertically.
+- Horizontal position is the piano roll's time axis: each written note sits under the note it comes from; bar
+  lines sit under the piano roll's bar lines. The lane follows the piano roll's scroll, zoom and playhead follow;
+  it has no horizontal scroll of its own. Where notes are too dense to read, the composer zooms in.
+
+### Read-only, with two interactions
+- The score never edits notes. A click on a written note selects the MIDI note(s) it comes from in the piano roll
+  (shift adds to the selection); a selected MIDI note is highlighted in the score.
+- A click elsewhere in a bar moves the playhead to that position.
+- During playback the playhead crosses the lane and the notes sounding are highlighted.
+
+### What is written
+- Rhythm: notes, rests, ties, beams, tuplets, time signatures and meter changes from the meter track (D43).
+- Pitch: key signature and enharmonic spelling from the key and chords (D06); otherwise inferred from the notes.
+- Several voices on one staff (stems up/down), separated automatically.
+- Articulation marks from the D63 articulation lanes.
+- Dynamics (p, mf, f, hairpins) only from a **notation dynamics lane**: a lane where the composer writes dynamics
+  that change the score and never the sound. Nothing is inferred from CC or velocity.
+- Clef: chosen automatically from the range of the notes; a wide range gives a grand staff with an automatic
+  hand split. A per-track override fixes the clef or the grand staff.
+- Transposing instruments: concert pitch by default; **Transposed score** shows the written part for the
+  instrument (the instrument's transposition is set per track).
+
+### Display quantisation
+- Per track and saved with the project: a **Clean ↔ Faithful** slider, plus advanced settings: smallest note
+  value, tuplets allowed, removal of very short notes and of overlaps. Changing them never creates an undo step on
+  the MIDI and never changes playback; it marks the document modified.
+- **Apply written timing to MIDI** writes the displayed start and length of the selected notes (all notes of the
+  open parts when nothing is selected) back to the MIDI, in one undo step. It is the only path from the score to
+  the MIDI.
+
+### Visual style
+- Dark, in the Composer style kit: light staff lines and glyphs on the dark lane background (SMuFL font),
+  selected and sounding notes in the accent colours, no paper look.
+
+### Commands
+In the shared registry, with Actions entries, Commands search and user-assignable keystrokes, no default
+keystrokes: Show/hide score lane, Concert pitch / transposed score, Cleaner score, More faithful score, Apply
+written timing to MIDI. Availability follows context (no open part: the score commands are disabled).
+
+## Out of scope
+Editing in the score, page/print layout, part extraction, lyrics, chord symbols, MusicXML export (D117),
+dynamics inferred from CC or velocity, percussion notation.
+
+## Acceptance
+1. A freely played piano sketch (no strict metronome) reads cleanly at the default slider position: correct
+   meter, readable rhythms, sensible hand split and spelling, judged by the composer.
+2. Moving the slider or toggling transposed score never changes playback or the MIDI; only **Apply written timing
+   to MIDI** does, in one undo step.
+3. Clicking a written note selects its MIDI note; clicking in a bar moves the playhead; sounding notes highlight.
+4. Written notes stay aligned with the piano roll at every zoom and scroll position.
+5. Every command is in Actions and Commands search and accepts a user keystroke.
+6. A real-component snapshot matches the approved mockup.
+
+## Resolved points
+- Display only, plus an explicit apply command (the composer asked for both: the view never edits, the command
+  does).
+- Time-aligned spacing over typographic spacing, so the score reads against the piano roll; this probably rules
+  out a page-layout engine such as Verovio for this lane (E06 decides).
+- Dynamics come only from the notation dynamics lane.
+
+## Evidence
+
+[History and evidence](../Evidence/D86-Score-Lane.md).

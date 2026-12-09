@@ -5,8 +5,7 @@ Status: done 2026-12-07 (CI green on the merged commit). History: [Evidence/E08-
 Builds on the existing UI measure (`Tests/UIPerformanceChecks.h`, `--ui-performance` and
 `--ui-performance-project`), the in-test hosted instrument pattern (`StripTestInstrument`, injected through
 `PluginManager::createPluginInstance`), [D38](D38-Latency-Compensation.md), [D108](D108-Session-Recovery.md)
-and [D111](D111-Project-Tabs.md). Gates [D114](../TASKS.md) (instrument host): the numbers taken here are the
-baseline the host is measured against.
+and [D111](D111-Project-Tabs.md).
 
 ## Goal
 
