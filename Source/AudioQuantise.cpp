@@ -332,7 +332,10 @@ bool renderStretch(const juce::File& source, const juce::File& destination, cons
         }
     }
 
-    signalsmith::stretch::SignalsmithStretch<float> stretcher;
+    // A fixed seed: above a 2× stretch the stretcher randomises phases, and a seed from std::random_device would
+    // render the same plan differently each time (and an incremental render would blend against a different copy).
+    constexpr long stretchSeed = 2;
+    signalsmith::stretch::SignalsmithStretch<float> stretcher(stretchSeed);
     if (plan.mode == stretch::Mode::light) stretcher.presetCheaper(channels, static_cast<float>(rate));
     else stretcher.presetDefault(channels, static_cast<float>(rate));
     const auto inputLatency = stretcher.inputLatency(), outputLatency = stretcher.outputLatency();

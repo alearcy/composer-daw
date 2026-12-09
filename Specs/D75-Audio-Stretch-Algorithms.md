@@ -47,6 +47,9 @@ warped to the grid, a temp track slowed like a tape — per part, with sensible 
 | Light        | Signalsmith Stretch, cheaper preset     | Many long parts, lower CPU and faster preparing  |
 | Tape         | Resampling, no pitch preservation       | Varispeed effects and sound design               |
 
+- A stretch renders deterministically: the same plan gives the same copy. Signalsmith Stretch randomises phases
+  past 2×, so it runs with a fixed seed.
+
 - **Auto** is not a mode but the absence of one: the part (or track) follows the level above. The project's
   default is always a mode, initially **Polyphonic** — what D71 and D73 use today, so existing projects sound
   unchanged.

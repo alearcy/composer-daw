@@ -50,3 +50,13 @@
   `↔ 200 % · −12 st`, the drawer's Mode/Stretch/engine lines match.
 - Full suite: `ctest -j6` in `build-tracktion-matched`, 42/42 passed (StretchModesSession, StretchModesUI and
   StretchModesPlayback new; D71, D72, D73, D87, D98 and command-count expectations updated for D75).
+
+## 2026-12-09 — Deterministic render
+
+- CI on `main` (run 48360895234, merge of PR 31) failed `StretchModesPlayback`: Polyphonic 400 % half-peak rise
+  20.017 ms against the 20 ms limit. Twenty local runs of the same binary gave 3.9–19.9 ms: Signalsmith Stretch
+  seeds its phase randomisation (above 2×) from `std::random_device`.
+- Fix: a fixed seed in `renderStretch`. Seeds 1–5 gave Polyphonic / Light 400 % rises of 9.6/4.3, 6.8/6.4,
+  12.9/4.1, 19.7/2.8, 3.9/5.0 ms; seed 2 was kept as typical of the earlier spread (not the best case). New check:
+  the same plan renders the same copy, sample for sample. Local: 5 runs identical; `ctest -R "Stretch|Quantise|Warp"`
+  9/9 passed.
