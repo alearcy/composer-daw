@@ -98,3 +98,4 @@
   evidence were removed. Kept from that work: the D59 rack undo/redo fixes (PluginCache and EditItem patches, with
   `RackUndoPlayback`) and three JUCE assertions in the window harness.
 - 2026-12-09: CI run 48283852072 green on 165cec8 (D114/D84 withdrawal, D86 spec, harness assertion fixes), PR #29.
+- 2026-12-09: CI run 48287183711 green on c67e4b9 (PR #29 after merging main with D59), PR #29.
