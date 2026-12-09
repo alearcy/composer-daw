@@ -94,3 +94,5 @@ Implementation:
   the spec.
 - Criteria 1–6: `ctest -R ScoreProbe` passes in Release (`build-score`) and Debug -O1 (`build-score-debug`).
 - Open: the CI run on the branch before the merge.
+- CI: `gh workflow run CI --ref e06-score-probe`, run 48356271911, success on 2e2882a (with `-DSCORE_PROBE=ON`).
+  Moses.mid stays local (git-ignored; the repository is public); CI times the generated sketch instead.
