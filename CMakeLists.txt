@@ -266,6 +266,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         add_test(NAME RenderPlayback COMMAND TransportTests --render)
         set_tests_properties(RenderPlayback PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         # D81: freeze and unfreeze; fails on any assertion.
+        # D59: a rack brought back by undo or redo plays again; fails on any assertion (the EditItem patch).
+        add_test(NAME RackUndoPlayback COMMAND TransportTests --rack-undo)
+        set_tests_properties(RackUndoPlayback PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         add_test(NAME FreezePlayback COMMAND TransportTests --freeze)
         set_tests_properties(FreezePlayback PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "JUCE Assertion failure")
         # D83: disable and enable tracks; fails on any assertion.

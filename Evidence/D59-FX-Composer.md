@@ -383,3 +383,6 @@ D59.5 (2026-11-05):
   (`ctest`). `RackBrowser.png` (`COMPOSER_NODE_SNAPSHOTS`) checked against board 13.
 - GUI launch: the app starts and stays up. Gestures by hand (drag from the list, Finder reveal, Trash), listening and
   hardware: not yet.
+- 2026-12-09: rack undo/redo — Tracktion EditItem patch (a rebuilt item keeps its ID; the older object no longer erases
+  it) and `RackUndoPlayback` (`TransportTests --rack-undo`). CI run 48274474087 green on f849ddc (branch
+  `d59-rack-undo`).
