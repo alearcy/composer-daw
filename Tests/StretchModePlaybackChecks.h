@@ -98,6 +98,17 @@ void checkStretchModePlayback()
             if (mode == Mode::rhythmic || mode == Mode::tape) check(error < 0.001, ("D75 every attack within 1 ms: " + name).toRawUTF8());
             check(riseError < (ratio <= 2.0 || mode == Mode::rhythmic || mode == Mode::tape ? 0.001 : 0.02),
                   ("D75 every attack rises where the ratio puts it: " + name).toRawUTF8());
+            // The same plan renders the same copy, also past 2× where the stretcher randomises phases.
+            {
+                const auto again = folder.getChildFile("again " + composer::stretch::idOf(mode) + juce::String(ratio) + ".wav");
+                check(aq::renderStretch(bursts, again, plan, cancel, progress), ("D75 renders again " + name).toRawUTF8());
+                double againRate = 0;
+                const auto second = readWhole(again, againRate);
+                bool same = second.getNumChannels() == audio.getNumChannels() && second.getNumSamples() == audio.getNumSamples();
+                for (int c = 0; same && c < audio.getNumChannels(); ++c)
+                    same = std::equal(audio.getReadPointer(c), audio.getReadPointer(c) + audio.getNumSamples(), second.getReadPointer(c));
+                check(same, ("D75 the same plan renders the same copy: " + name).toRawUTF8());
+            }
 
             const auto toneFile = folder.getChildFile("tone " + composer::stretch::idOf(mode) + juce::String(ratio) + ".wav");
             plan.attacks.clear();
