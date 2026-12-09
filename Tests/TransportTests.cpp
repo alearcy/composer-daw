@@ -50,6 +50,7 @@ void checkGluePlayback();
 void checkRenderPlayback();
 void checkFreezePlayback();
 void checkDisablePlayback(); // D83
+void checkRackUndoPlayback(); // D59
 void checkBouncePlayback();
 void checkPlaybackStartup();
 #include "TapTempoChecks.h"
@@ -591,6 +592,11 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--render")
         {
             checkRenderPlayback();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--rack-undo")
+        {
+            checkRackUndoPlayback();
             return 0;
         }
         if (argc > 1 && juce::String(argv[1]) == "--freeze")

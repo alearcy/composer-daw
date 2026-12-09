@@ -748,6 +748,7 @@ void checkTrackStatePlayback()
 #include "GluePlaybackChecks.h"
 #include "RenderPlaybackChecks.h"
 #include "FreezePlaybackChecks.h"
+#include "RackUndoPlaybackChecks.h"
 #include "BouncePlaybackChecks.h"
 #include "TrackDisable.h"
 #include "DisablePlaybackChecks.h"
