@@ -2,8 +2,7 @@
 
 Status: spec and
 [mockup](https://claude.ai/artifact/EYLyY5XGusMrDGNun4KReb) (boards "MIDI editor · score lane" and "Score settings · per track") approved 2026-12-09.
-Implementation is deferred. Depends on [E06](../TASKS.md) (display quantisation probe), which also chooses the
-rendering engine. Builds on [D28](D28-MIDI-Controller-Lanes.md) (lane stack), [D46](D46-Multi-Part-Editor.md)
+Implementation is deferred. Depends on [E06](E06-Display-Quantisation-Probe.md) (display quantisation probe). Builds on [D28](D28-MIDI-Controller-Lanes.md) (lane stack), [D46](D46-Multi-Part-Editor.md)
 (several parts open), [D63](D63-Articulation-Lanes.md) (articulations), [D06](D06-Chords.md) (chords and key),
 [D43](D43-Meter-Track.md) (meter) and [D17](D17-Commands-And-Keybindings.md) (commands). D117 (MusicXML export)
 reuses its display quantisation, spelling, transposition and dynamics lane.
@@ -38,14 +37,17 @@ to the performance, and when wanted, that written timing can be applied to the M
 - Articulation marks from the D63 articulation lanes.
 - Dynamics (p, mf, f, hairpins) only from a **notation dynamics lane**: a lane where the composer writes dynamics
   that change the score and never the sound. Nothing is inferred from CC or velocity.
-- Clef: chosen automatically from the range of the notes; a wide range gives a grand staff with an automatic
-  hand split. A per-track override fixes the clef or the grand staff.
+- Clef: chosen automatically: treble or bass by fewer ledger lines, a grand staff with an automatic hand split for
+  a keyboard texture (never for a melodic part). A per-track override chooses treble, bass, alto, tenor, grand staff
+  or a one-line rhythmic staff (rhythm only, for percussion and other rhythmic tracks).
+- Notes more than three ledger lines outside the staff are written under an 8va / 8vb line.
 - Transposing instruments: concert pitch by default; **Transposed score** shows the written part for the
   instrument (the instrument's transposition is set per track).
 
 ### Display quantisation
 - Per track and saved with the project: a **Clean ↔ Faithful** slider, plus advanced settings: smallest note
-  value, tuplets allowed, removal of very short notes and of overlaps. Changing them never creates an undo step on
+  value (1/4 to 1/64), tuplets allowed (one switch: triplets within a beat or across two or four beats,
+  quintuplets, sextuplets, septuplets), removal of very short notes and of overlaps. Changing them never creates an undo step on
   the MIDI and never changes playback; it marks the document modified.
 - **Apply written timing to MIDI** writes the displayed start and length of the selected notes (all notes of the
   open parts when nothing is selected) back to the MIDI, in one undo step. It is the only path from the score to
@@ -62,7 +64,7 @@ written timing to MIDI. Availability follows context (no open part: the score co
 
 ## Out of scope
 Editing in the score, page/print layout, part extraction, lyrics, chord symbols, MusicXML export (D117),
-dynamics inferred from CC or velocity, percussion notation.
+dynamics inferred from CC or velocity, percussion maps (drum notation per pitch).
 
 ## Acceptance
 1. A freely played piano sketch (no strict metronome) reads cleanly at the default slider position: correct
@@ -77,8 +79,8 @@ dynamics inferred from CC or velocity, percussion notation.
 ## Resolved points
 - Display only, plus an explicit apply command (the composer asked for both: the view never edits, the command
   does).
-- Time-aligned spacing over typographic spacing, so the score reads against the piano roll; this probably rules
-  out a page-layout engine such as Verovio for this lane (E06 decides).
+- Time-aligned spacing over typographic spacing, so the score reads against the piano roll: our own renderer with
+  the SMuFL font Bravura, no page-layout engine such as Verovio (composer, 2026-12-09).
 - Dynamics come only from the notation dynamics lane.
 
 ## Evidence
