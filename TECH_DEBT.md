@@ -17,9 +17,8 @@ One entry per item, newest first: what is slow or weak, what was measured, why i
   old ones, the rest Tracktion's own per-track searches (`TrackList::visitAllRecursive`,
   `getTrackContainingPlugin`, `TrackMuteState`).
 - **Why postponed**: the composer's sessions are about 100 tracks, where edits take under 20 ms; the next gain means
-  patching Tracktion's MIDI playback nodes (close to the audio thread) for about a third less, and D114 will change
-  the graph anyway (composer, 2026-12-07).
-- **Where to start**: measure again after D114 (`ProjectSessionTests --load-test 380 60 50 4`,
+  patching Tracktion's MIDI playback nodes (close to the audio thread) for about a third less (composer, 2026-12-07).
+- **Where to start**: measure again (`ProjectSessionTests --load-test 380 60 50 4`,
   `E08_PROFILE=part-move`). Then share the sequences from `Source/PlaybackSequenceCache.h` with `MidiNode` and
   `LoopingMidiNode` (already generated TUs in `cmake/TracktionMidiSafety.cmake`) instead of copying them, and cache
   the chase snapshot per part like the playback sequence.

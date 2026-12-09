@@ -389,9 +389,9 @@ void MainComponent::initialiseCommands()
         add(id, label, "Transport", "The click alone before Record (and Play, when chosen) starts", {},
             [this, bars = bars] { showResult(session.setCountIn(bars)); updateTransport(); },
             [this] { return !session.isPlaying() && !session.isRecording(); });
-    add(command::toggleFollowPlayhead, "Follow playhead", "View", "Arrangement and piano roll scroll to keep the playhead in view (Settings › General)", {},
+    add(command::toggleFollowPlayhead, "Follow playhead", "View", juce::String::fromUTF8("Arrangement and piano roll scroll to keep the playhead in view (Settings › General)"), {},
         [this] { showResult(session.setFollowPlayhead(!session.followPlayhead())); showStatus(session.followPlayhead() ? "Follow playhead on" : "Follow playhead off"); });
-    add(command::toggleOpenPluginOnLoad, "Open plugin window on load", "Track", "A loaded instrument or effect opens its window at once (Settings › General)", {},
+    add(command::toggleOpenPluginOnLoad, "Open plugin window on load", "Track", juce::String::fromUTF8("A loaded instrument or effect opens its window at once (Settings › General)"), {},
         [this] { showResult(session.setOpenPluginOnLoad(!session.openPluginOnLoad()));
                  showStatus(session.openPluginOnLoad() ? "Plugin windows open on load" : "Plugin windows open on double-click only"); });
     add(command::countInOnPlay, "Count-in: also on Play", "Transport", "Count in before Play too, not only before Record; never while the loop is on", {},
@@ -1613,7 +1613,7 @@ void MainComponent::initialiseCommands()
             return session.midiPreview() == ProjectSession::MidiFunction::legato
                 || (hasPart() && (editorOpen || commandContext() == CommandContext::inlineNotes) && !roll.selectedNotes().empty());
         });
-    add(command::editVelocity, juce::String::fromUTF8("Edit velocity value…"), "Piano Roll", "Type the velocity of the selected notes (1–127) over the dot; Enter applies, Escape cancels", {},
+    add(command::editVelocity, juce::String::fromUTF8("Edit velocity value…"), "Piano Roll", juce::String::fromUTF8("Type the velocity of the selected notes (1–127) over the dot; Enter applies, Escape cancels"), {},
         [this]
         {
             if (commandContext() == CommandContext::inlineNotes) { if (!arrangement.editVelocity()) showStatus("Show the inline velocity lane to type a velocity", true); }

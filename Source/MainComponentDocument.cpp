@@ -421,7 +421,7 @@ juce::PopupMenu MainComponent::recentMenu()
         item.action = [safe, file = recent.file] { if (safe) safe->openRecent(file); };
         menu.addItem(std::move(item));
     }
-    if (menu.getNumItems() == 0) menu.addItem(juce::PopupMenu::Item("No recent sessions").setID(0).setEnabled(false));
+    if (menu.getNumItems() == 0) menu.addSectionHeader("No recent sessions"); // a disabled row would need an ID; JUCE asserts on 0
     menu.addSeparator();
     if (commands.find(command::clearRecentSessions) != nullptr)
     {

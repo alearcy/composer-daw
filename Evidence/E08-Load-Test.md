@@ -91,3 +91,11 @@
   (160 s to build in RelWithDebInfo). Debug `ctest -R LoadTest100`: passed in 163 s (580 s before; build 71.5 s); its
   timeout goes from 1,800 to 900 s.
 - 2026-12-07: CI run 47887293398 green on cede7d2 (F07), PR #28.
+- 2026-12-09: the instrument host (D114) was built and measured against this baseline (RelWithDebInfo, host mode of
+  the load test): audio stayed within budget, but an edit's refresh roughly doubled up to 90 linked tracks and jumped
+  to about 250 ms at 100 (43 ms without host at the same 213 tracks), inside Tracktion's rack graph; no Tracktion or
+  JUCE update changed that code. The composer withdrew D114 and D84 ("togliamo l'host dei VI"); the code, spec and
+  evidence were removed. Kept from that work: the D59 rack undo/redo fixes (PluginCache and EditItem patches, with
+  `RackUndoPlayback`) and three JUCE assertions in the window harness.
+- 2026-12-09: CI run 48283852072 green on 165cec8 (D114/D84 withdrawal, D86 spec, harness assertion fixes), PR #29.
+- 2026-12-09: CI run 48287183711 green on c67e4b9 (PR #29 after merging main with D59), PR #29.
