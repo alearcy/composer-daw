@@ -69,6 +69,16 @@ function(composer_absolute_includes variable directory)
     endforeach()
     set(${variable} "${absolute}" PARENT_SCOPE)
 endfunction()
+# D59: an edit item can be built again while its previous object is still alive (a rack's macro list after undo and
+# redo of the rack, held by Tracktion's plugin cache). The newer object takes the ID, and the older one, destroyed
+# later, no longer erases the newer one's entry.
+file(READ "${_te_module}/model/edit/tracktion_EditItem.h" composerEditItem)
+composer_replace_unique(composerEditItem "        jassert (knownEditItems.find (item.itemID) == knownEditItems.end());\n\n        if (item.itemID.isValid())\n            knownEditItems[item.itemID] = &item;"
+    "        if (item.itemID.isValid())\n            knownEditItems[item.itemID] = &item;")
+composer_replace_unique(composerEditItem "        if (item.itemID.isValid())\n            knownEditItems.erase (item.itemID);"
+    "        if (auto found = knownEditItems.find (item.itemID); found != knownEditItems.end() && found->second == &item)\n            knownEditItems.erase (found);")
+composer_write_if_changed("${_composer_modules}/ComposerEditItem.h" "${composerEditItem}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_te_module}/model/edit/tracktion_EditItem.h")
 foreach(module tracktion_graph tracktion_engine)
     set(moduleDir "${TRACKTION_ENGINE_SOURCE_DIR}/modules/${module}")
     file(READ "${moduleDir}/${module}.h" umbrella)
@@ -81,6 +91,7 @@ foreach(module tracktion_graph tracktion_engine)
         composer_replace_unique(umbrella "#include \"../tracktion_graph/utilities/tracktion_MidiMessageWithSource.h\""
             "#include <ComposerMidiMessageWithSource.h>")
         composer_replace_unique(umbrella "#include \"../tracktion_graph/utilities/tracktion_MidiMessageArray.h\"" "#include <ComposerMidiMessageArray.h>")
+        composer_replace_unique(umbrella "#include \"model/edit/tracktion_EditItem.h\"" "#include <ComposerEditItem.h>")
     endif()
     composer_absolute_includes(umbrella "${moduleDir}")
     composer_write_if_changed("${_composer_modules}/${module}/${module}.h" "${umbrella}")
@@ -281,9 +292,20 @@ composer_replace_unique(external "            if (m.isNoteOff() || m.isAllNotesO
 composer_replace_unique(external "        if (isFlushingLayoutToState)\n            return;\n\n        if (auto ap = getAudioPluginInstance())\n        {\n            auto stateLayout"
     "        if (isFlushingLayoutToState || ! v.hasProperty (IDs::layout))\n            return;\n\n        if (auto ap = getAudioPluginInstance())\n        {\n            auto stateLayout")
 file(WRITE "${_te_generated}/ComposerExternalPlugin.cpp" "${external}")
+# D59: Tracktion's plugin cache hands back a rack instance it kept after its RackType was removed and added back
+# (undo and redo of a rack): that instance still holds the old RackType object, so its rack is never built and it is
+# silent. A stale instance leaves the cache and a fresh one, resolving the current RackType, takes its place.
+file(READ "${_te_module}/plugins/tracktion_PluginManager.cpp" pluginManager)
+composer_replace_unique(pluginManager "    const juce::ScopedLock sl (lock);\n\n    if (auto f = getPluginFor (v))\n        return f;\n"
+    "    const juce::ScopedLock sl (lock);\n\n    if (auto f = getPluginFor (v))\n    {\n        auto* composerRack = dynamic_cast<RackInstance*> (f.get());\n        if (composerRack == nullptr || composerRack->type == edit.getRackList().getRackTypeForID (composerRack->rackTypeID))\n            return f;\n        activePlugins.removeObject (f.get());\n    }\n")
+composer_absolute_includes(pluginManager "${_te_module}/plugins")
+composer_write_if_changed("${_te_generated}/ComposerPluginManager.cpp" "${pluginManager}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_te_module}/plugins/tracktion_PluginManager.cpp")
 file(READ "${_te_module}/tracktion_engine_plugins.cpp" plugins)
 composer_replace_unique(plugins "#include \"plugins/external/tracktion_ExternalPlugin.cpp\""
     "#include \"${CMAKE_SOURCE_DIR}/Source/TracktionMpeOwnership.h\"\n#include \"${_te_generated}/ComposerExternalPlugin.cpp\"")
+composer_replace_unique(plugins "#include \"plugins/tracktion_PluginManager.cpp\""
+    "#include \"${_te_generated}/ComposerPluginManager.cpp\"")
 file(WRITE "${_te_generated}/ComposerTracktionPlugins.cpp" "${plugins}")
 file(READ "${_te_module}/model/automation/tracktion_AutomatableParameter.cpp" parameter)
 # D59.4: COMPOSERMOD assignments (Source/Modulation.h) are modifier sources like Tracktion's own.
