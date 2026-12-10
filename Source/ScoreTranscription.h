@@ -35,6 +35,13 @@ struct KeySignature
     bool operator==(const KeySignature&) const = default;
 };
 
+// The key in force from `bar` (0-based) on.
+struct KeyChange
+{
+    int bar = 0;
+    KeySignature key;
+};
+
 // A chord symbol in force over [start, end): its root spelled (step 0 = C … 6 = B) and its tones as
 // (semitones above the root, degree 1…13), so a chord tone takes the letter of its degree.
 struct ChordSymbol
@@ -63,6 +70,7 @@ struct Input
     std::vector<MeterChange> meters;
     std::optional<KeySignature> key; // Inferred from the notes when missing.
     std::vector<ChordSymbol> chords;
+    std::vector<KeyChange> keys; // D117: later key changes, sorted; before the first one, `key`.
     double length = 0; // Quarters the bars cover even after the last note.
 };
 
@@ -132,6 +140,7 @@ struct Bar
     bool meterChange = false;
     int beatLength = 0;
     bool compound = false;
+    KeySignature key; // In force in this bar.
 };
 
 // Where a source note is written: its first (or only) head; tied continuations carry the same sourceId.

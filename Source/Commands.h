@@ -220,7 +220,7 @@ enum ID
     arrangementRange, tabTargetNext, tabForward, tabBack, tabExtendForward, tabExtendBack, rangeDeleteCloseGap, rangeCutCloseGap,
     // D86: the score lane.
     toggleScoreLane, toggleScoreTransposed, scoreCleaner, scoreMoreFaithful, applyScoreTiming, scoreSettings,
-    insertScoreDynamic, reverseScoreHairpin, deleteScoreDynamic
+    insertScoreDynamic, reverseScoreHairpin, deleteScoreDynamic, exportMusicXml
 };
 }
 

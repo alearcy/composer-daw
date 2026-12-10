@@ -1,6 +1,8 @@
 // D86: the data the score lane writes. Display only: nothing here changes playback, and the one path back to the
 // MIDI is applyWrittenTiming.
 #include "ProjectSession.h"
+#include "ArticulationDirections.h"
+#include "MusicXml.h"
 #include <map>
 #include <set>
 
@@ -75,6 +77,313 @@ score::ChordSymbol symbolOf(const chord::Event& event, const chord::Scale& scale
         symbol.tones.emplace_back(interval % 12, degreeOf(chord, interval));
     return symbol;
 }
+
+// What a track plays: its unmuted notes at their project beats (loops unrolled, trimmed notes left out), the
+// notation dynamics and the articulation in force, all in project beats and at concert pitch.
+struct Played
+{
+    std::vector<score::SourceNote> notes;
+    std::vector<dynamics::Mark> dynamics;
+    std::vector<std::pair<double, juce::String>> articulations; // row identity from a beat on
+};
+
+Played playedOf(te::AudioTrack& track)
+{
+    Played result;
+    auto& tempo = track.edit.tempoSequence;
+    std::vector<te::MidiClip*> clips;
+    for (auto* item : track.getClips())
+        if (auto* clip = dynamic_cast<te::MidiClip*>(item); clip != nullptr && !clip->isMuted()) clips.push_back(clip);
+    std::stable_sort(clips.begin(), clips.end(), [](auto* a, auto* b) { return a->getPosition().getStart() < b->getPosition().getStart(); });
+    for (auto* clip : clips)
+    {
+        const auto part = directions::describe(*clip);
+        const auto base = directions::origin(part, tempo);
+        auto changes = part.changes;
+        std::stable_sort(changes.begin(), changes.end(), [](const auto& a, const auto& b) { return a.beat < b.beat; });
+        const bool looped = part.loopLength > 0;
+        const int first = looped ? static_cast<int>(std::floor((part.start - base) / part.loopLength)) : 0;
+        const int last = looped ? static_cast<int>(std::ceil((part.end - base) / part.loopLength)) : 0;
+        for (int repeat = first; repeat <= last; ++repeat)
+        {
+            const auto shift = looped ? base + repeat * part.loopLength - part.loopStart : base;
+            const auto from = looped ? std::max(part.start, shift + part.loopStart) : part.start;
+            const auto to = looped ? std::min(part.end, shift + part.loopStart + part.loopLength) : part.end;
+            if (to - from <= 1.0e-6) continue;
+            for (auto* note : clip->getSequence().getNotes())
+            {
+                const auto start = shift + note->getStartBeat().inBeats();
+                if (note->isMute() || start < from - 1.0e-6 || start >= to - 1.0e-6) continue;
+                result.notes.push_back({ static_cast<int>(result.notes.size()), start,
+                                         std::min(note->getLengthBeats().inBeats(), to - start),
+                                         note->getNoteNumber(), note->getVelocity() });
+            }
+            juce::String row;
+            for (const auto& change : changes)
+                if (shift + change.beat <= from + 1.0e-6) row = change.row;
+            result.articulations.emplace_back(from, row);
+            for (const auto& change : changes)
+                if (shift + change.beat > from + 1.0e-6 && shift + change.beat < to) result.articulations.emplace_back(shift + change.beat, change.row);
+        }
+        for (auto mark : dynamics::read(clip->state))
+            if (mark.beat >= 0 && part.start + mark.beat < part.end)
+            {
+                mark.beat += part.start;
+                result.dynamics.push_back(mark);
+            }
+    }
+    return result;
+}
+
+juce::String staffName(const score::Score& written, int transposition)
+{
+    static const char* const names[] { "Treble", "Bass", "Alto", "Tenor", "Rhythm" };
+    juce::String text = written.staves.size() > 1 ? "Grand staff" : names[static_cast<int>(written.staves.front().clef)];
+    if (transposition != 0)
+        text << juce::String::fromUTF8(" \xc2\xb7 transposing ") << (transposition > 0 ? "+" : "") << transposition;
+    return text;
+}
+
+// The project beats of whole bars covering [from, to).
+std::vector<meter::Bar> barsCovering(const std::vector<meter::Change>& changes, double from, double to)
+{
+    return to > from ? meter::barsBetween(changes, from, to - 1.0e-6) : std::vector<meter::Bar>();
+}
+
+juce::String kindOf(const chord::Chord& c)
+{
+    using chord::Quality;
+    using chord::Extension;
+    if (c.quality == Quality::power) return "power";
+    if (c.quality == Quality::sus2) return "suspended-second";
+    if (c.quality == Quality::sus4) return "suspended-fourth";
+    if (c.quality == Quality::augmented) return c.extension == Extension::seventh ? "augmented-seventh" : "augmented";
+    if (c.quality == Quality::diminished)
+    {
+        const auto tones = chord::intervals(c);
+        if (std::find(tones.begin(), tones.end(), 10) != tones.end()) return "half-diminished";
+        return c.extension == Extension::seventh ? "diminished-seventh" : "diminished";
+    }
+    const bool minor = c.quality == Quality::minor;
+    const juce::String quality = c.majorSeventh ? (minor ? "major-minor" : "major") : minor ? "minor" : "dominant";
+    switch (c.extension)
+    {
+        case Extension::sixth: case Extension::sixNine: return minor ? "minor-sixth" : "major-sixth";
+        case Extension::seventh: return c.majorSeventh && minor ? "major-minor" : quality + "-seventh";
+        case Extension::ninth: return quality + "-ninth";
+        case Extension::eleventh: return quality + "-11th";
+        case Extension::thirteenth: return quality + "-13th";
+        default: return minor ? "minor" : "major";
+    }
+}
+}
+
+bool ProjectSession::hasScoreExportNotes() const
+{
+    for (auto* track : te::getAudioTracks(*edit))
+        for (auto* item : track->getClips())
+            if (auto* clip = dynamic_cast<te::MidiClip*>(item); clip != nullptr && !clip->isMuted() && !clip->getSequence().getNotes().isEmpty())
+                return true;
+    return false;
+}
+
+std::vector<ProjectSession::ScoreExportTrack> ProjectSession::scoreExportTracks() const
+{
+    std::vector<ScoreExportTrack> result;
+    for (auto* track : te::getAudioTracks(*edit))
+    {
+        auto played = playedOf(*track);
+        if (played.notes.empty()) continue;
+        const auto settings = scoreSettings(track->state);
+        score::Input input;
+        input.notes = played.notes;
+        const bool grand = score::transcribe(input, settings.display).staves.size() > 1;
+        auto shifted = input;
+        for (auto& note : shifted.notes) note.pitch = juce::jlimit(0, 127, note.pitch + settings.transposition);
+        ScoreExportTrack entry;
+        entry.track = track->state;
+        entry.name = track->getName();
+        entry.staff = staffName(score::transcribe(shifted, settings.display), settings.transposition);
+        entry.muted = track->isMuted(false);
+        entry.slursAllowed = !grand;
+        entry.slurs = !grand && musicxml::isSingleLine(played.notes);
+        result.push_back(std::move(entry));
+    }
+    return result;
+}
+
+std::pair<int, int> ProjectSession::scoreExportBars(bool loopRange) const
+{
+    double from = 0, to = 0;
+    if (loopRange)
+    {
+        const auto loop = loopRangeInBeats();
+        from = loop.startBeats;
+        to = loop.endBeats;
+    }
+    else
+        for (auto* track : te::getAudioTracks(*edit))
+            for (const auto& note : playedOf(*track).notes)
+                to = std::max(to, note.start + note.length);
+    const auto bars = barsCovering(timeSignatures(), from, to);
+    if (bars.empty()) return {};
+    return { bars.front().number, bars.back().number };
+}
+
+juce::Result ProjectSession::exportMusicXml(const juce::File& file, const std::vector<ScoreExportChoice>& chosen,
+                                            bool loopRange) const
+{
+    std::vector<std::pair<te::AudioTrack*, bool>> tracks;
+    for (auto* track : te::getAudioTracks(*edit))
+        for (const auto& choice : chosen)
+            if (choice.track == track->state) tracks.emplace_back(track, choice.slurs);
+    std::vector<Played> played;
+    double from = 0, to = 0;
+    for (const auto& [track, slurs] : tracks)
+    {
+        played.push_back(playedOf(*track));
+        for (const auto& note : played.back().notes) to = std::max(to, note.start + note.length);
+    }
+    if (loopRange)
+    {
+        const auto loop = loopRangeInBeats();
+        from = loop.startBeats;
+        to = loop.endBeats;
+    }
+    const auto changes = timeSignatures();
+    const auto bars = barsCovering(changes, from, to);
+    if (tracks.empty() || bars.empty()) return juce::Result::fail("There is nothing to export: choose a track with notes in the range.");
+    from = bars.front().start;
+    to = bars.back().start + bars.back().length;
+
+    std::vector<score::MeterChange> meters;
+    for (const auto& bar : bars)
+        if (meters.empty() || meters.back().numerator != bar.numerator || meters.back().denominator != bar.denominator)
+            meters.push_back({ bar.number - bars.front().number, bar.numerator, bar.denominator });
+    // The scale in force at the start, then each change at its bar.
+    std::vector<std::pair<int, chord::Scale>> scales;
+    if (!scaleChanges().empty())
+    {
+        scales.emplace_back(0, scaleAt(from));
+        for (const auto& change : scaleChanges())
+            if (change.start > from + 1.0e-6 && change.start < to)
+                if (meter::Bar bar; meter::barAt(changes, change.start, bar))
+                    scales.emplace_back(bar.number - bars.front().number, change.scale);
+    }
+
+    musicxml::Document document;
+    document.title = file.getFileNameWithoutExtension();
+    const auto map = tempoPoints();
+    document.tempos.push_back({ 0, conductor::bpmAt(map, from), false });
+    for (const auto& point : map)
+    {
+        if (point.beat <= from + 1.0e-6) document.tempos.front().ramp = point.curve == 0;
+        else if (point.beat < to) document.tempos.push_back({ point.beat - from, point.bpm, point.curve == 0 });
+    }
+
+    const auto names = [this](const juce::ValueTree& track)
+    {
+        std::map<juce::String, juce::String> result;
+        for (const auto& rack : racks(track))
+            for (const auto& node : rack.nodes)
+                for (const auto& output : node.outputs)
+                    if (output.via.isNotEmpty()) result[output.via] = output.name;
+        return result;
+    };
+
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        auto* track = tracks[i].first;
+        const auto settings = scoreSettings(track->state);
+        const auto shift = settings.transposition;
+        musicxml::Part part;
+        part.name = track->getName();
+        part.settings = settings.display;
+        part.transposition = shift;
+        part.slurs = tracks[i].second;
+        auto& input = part.input;
+        input.meters = meters;
+        input.length = to - from;
+        for (auto note : played[i].notes)
+        {
+            const auto end = std::min(note.start + note.length, to);
+            note.start = std::max(note.start, from);
+            if (end - note.start <= 1.0e-6) continue;
+            note.length = end - note.start;
+            note.start -= from;
+            note.id = static_cast<int>(input.notes.size());
+            input.notes.push_back(note);
+        }
+        if (scales.empty() && !input.notes.empty())
+        {
+            auto key = score::inferKey(input.notes);
+            key.fifths = transposedFifths(key.fifths, shift);
+            input.key = key;
+        }
+        else if (scales.empty())
+            input.key = score::KeySignature { transposedFifths(0, shift), false };
+        for (const auto& [bar, scale] : scales)
+        {
+            const score::KeySignature key { transposedFifths(fifthsOf(scale), shift), isMinor(scale.mode) };
+            if (!input.key) input.key = key;
+            input.keys.push_back({ bar, key });
+        }
+        for (auto& note : input.notes) note.pitch = juce::jlimit(0, 127, note.pitch + shift);
+        for (const auto& event : chords())
+        {
+            if (event.end <= from || event.start >= to) continue;
+            auto symbol = symbolOf(event, scaleAt(event.start), shift);
+            symbol.start -= from;
+            symbol.end -= from;
+            input.chords.push_back(symbol);
+            if (i != 0) continue;
+            musicxml::Harmony harmony;
+            harmony.beat = std::max(0.0, symbol.start);
+            harmony.rootStep = symbol.rootStep;
+            harmony.rootAlter = symbol.rootAlter;
+            auto written = event.chord;
+            written.root = chord::wrap(written.root + shift);
+            harmony.kind = kindOf(written);
+            harmony.text = chord::suffix(written);
+            if (event.chord.bass >= 0 && chord::wrap(event.chord.bass) != chord::wrap(event.chord.root))
+            {
+                auto key = scaleAt(event.start);
+                key.key = chord::wrap(key.key + shift);
+                const auto bass = chord::noteName(chord::wrap(event.chord.bass + shift), key);
+                harmony.bassStep = juce::String("CDEFGAB").indexOfChar(bass[0]);
+                harmony.bassAlter = bass.endsWithChar('#') ? 1 : bass.length() > 1 ? -1 : 0;
+            }
+            document.harmony.push_back(harmony);
+        }
+        for (auto mark : played[i].dynamics)
+        {
+            // A hairpin that starts before the range keeps what is left of it.
+            if (mark.beat < from && mark.beat + mark.length <= from) continue;
+            if (mark.beat < from) { mark.length -= from - mark.beat; mark.beat = from; }
+            if (mark.beat >= to) continue;
+            mark.beat -= from;
+            part.dynamics.push_back(mark);
+        }
+        const auto rows = names(track->state);
+        juce::String inForce;
+        for (const auto& [beat, row] : played[i].articulations)
+        {
+            if (beat >= to) continue;
+            const auto found = rows.find(row);
+            const auto name = found != rows.end() ? found->second : juce::String();
+            if (beat <= from) inForce = name;
+            else part.articulations.emplace_back(beat - from, name);
+        }
+        part.articulations.insert(part.articulations.begin(), { 0.0, inForce });
+        document.parts.push_back(std::move(part));
+    }
+
+    // Whole or not at all.
+    juce::TemporaryFile temporary(file);
+    if (!temporary.getFile().replaceWithText(musicxml::write(document), false, false, "\n")
+        || !temporary.overwriteTargetFileWithTemporary())
+        return juce::Result::fail("The MusicXML file could not be written.");
+    return juce::Result::ok();
 }
 
 ProjectSession::ScoreTrackSettings ProjectSession::scoreSettings(const juce::ValueTree& track) const

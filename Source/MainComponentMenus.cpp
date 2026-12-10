@@ -816,7 +816,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::closeDocument, true);
         add(command::importAudio, true); add(command::relinkMissingAudio); // D05
         add(command::renderDialog, true); add(command::renderAgain); add(command::cancelRender); // D80
-        add(command::importMidi, true); add(command::exportMidi);
+        add(command::importMidi, true); add(command::exportMidi); add(command::exportMusicXml);
         add(command::importDawProject); add(command::exportDawProject); // D85
         {
             // D75 board 2: the project's stretch mode, ticked (no Auto: the project always has one).

@@ -62,6 +62,7 @@ Dialog::Dialog(Options options, std::function<void(const Answer&)> done) : confi
         addAndMakeVisible(*button);
         buttons.push_back({ std::move(button), b.result });
     }
+    if (config.content != nullptr) addAndMakeVisible(*config.content);
     for (const auto& input : config.inputs)
     {
         const auto label = input.label.isNotEmpty() ? input.label : config.heading;
@@ -272,11 +273,13 @@ Dialog::Layout Dialog::layout() const
         && std::any_of(config.inputs.begin(), config.inputs.end(), [](const auto& input) { return input.label.isNotEmpty(); });
     const int heading = std::max(headingHeight, laidOutHeight(headingText(config.heading), textWidth) + 4);
     int height = pad + heading + (message > 0 ? 8 + message : 0) + 20 + rowHeight + pad;
+    if (config.content != nullptr) height += 16 + config.contentHeight;
     height += static_cast<int>(config.inputs.size()) * (12 + (captioned ? captionHeight : 0) + rowHeight);
     out.box = getLocalBounds().withSizeKeepingCentre(boxWidth, height);
     auto area = out.box.reduced(pad);
     out.heading = area.removeFromTop(heading);
     if (message > 0) { area.removeFromTop(8); out.message = area.removeFromTop(message); }
+    if (config.content != nullptr) { area.removeFromTop(16); out.content = area.removeFromTop(config.contentHeight); }
     for (size_t i = 0; i < config.inputs.size(); ++i)
     {
         area.removeFromTop(12);
@@ -294,6 +297,7 @@ void Dialog::resized()
 {
     const auto frame = layout();
     for (size_t i = 0; i < controls.size(); ++i) controls[i]->setBounds(frame.inputs[i]);
+    if (config.content != nullptr) config.content->setBounds(frame.content);
     auto row = frame.buttons;
     for (auto it = buttons.rbegin(); it != buttons.rend(); ++it)
     {

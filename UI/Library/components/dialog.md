@@ -44,7 +44,8 @@ messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("
     [safe](const style::Dialog::Answer& answer) { if (safe && answer.result == 1) safe->deleteTrack(); });
 ```
 `withTextField(id, label, text, secret)` and `withChoice(id, label, items, selected)` add inputs, read back with
-`answer.text(id)` and `answer.index(id)`; a callback may take just an `int`. The owner keeps the returned
+`answer.text(id)` and `answer.index(id)`; `withContent(component, height)` puts a body of the caller's own under the
+message, 16 below it (the [MusicXML export](../views/musicxml-export.md)'s track list); a callback may take just an `int`. The owner keeps the returned
 `ScopedDialog`: dropping or overwriting it closes the box without calling back. `Dialog::notify(anchor, heading,
 message)` shows a one-button warning nobody keeps.
 

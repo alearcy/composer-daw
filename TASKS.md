@@ -40,7 +40,7 @@ Done.
 **11 Stems and notation**
 - [D86 — Score lane in the MIDI editor](Specs/D86-Score-Lane.md) — spec and mockup approved; ready (E06 accepted)
 - D116 — BWF timecode in rendered stems, so Digital Performer places them on import
-- D117 — MusicXML export: multi-instrument score, transposing instruments, a notation-only dynamics lane, articulations from expression maps
+- [D117 — MusicXML export](Specs/D117-MusicXML-Export.md): multi-instrument score, transposing instruments, a notation-only dynamics lane, articulations from expression maps
 
 **12 Picture**
 - E09 — Probe: video playback in sync with the transport

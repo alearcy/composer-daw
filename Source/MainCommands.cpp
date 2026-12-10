@@ -768,6 +768,8 @@ void MainComponent::initialiseCommands()
     add(command::freezePointLater, "Move Freeze Point Later", "Track", "The selected track's freeze point moves one insert down: one insert more is frozen", {},
         [movePoint] { movePoint(1); }, [canMovePoint] { return canMovePoint(1); });
     add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); }, unrecorded);
+    add(command::exportMusicXml, "Export MusicXML", "File", "Export the chosen tracks as a MusicXML score for a notation program", {},
+        [this] { openMusicXmlExport(); }, [this] { return !session.isRecording() && session.hasScoreExportNotes(); });
     add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
     add(command::importDawProject, juce::String::fromUTF8("Import DAWproject\xe2\x80\xa6"), "File",
         "Open a .dawproject file from another DAW as a new untitled project, with a report of what did not carry", {},

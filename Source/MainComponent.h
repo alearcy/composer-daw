@@ -128,6 +128,7 @@ friend struct TemplateUIChecks;
     friend struct LocatorChecks;
     friend struct ArticulationLaneChecks;
     friend struct ScoreLaneChecks;
+    friend struct MusicXmlChecks;
     friend struct MixerChecks;
     friend struct TrackKindChecks;
     friend struct SidechainChecks;
@@ -296,6 +297,8 @@ friend struct TemplateUIChecks;
     void clearRecentSessions();
     juce::PopupMenu recentMenu();
     void midiDocument(bool exporting);
+    void openMusicXmlExport();
+    void chooseMusicXmlFile(std::vector<ProjectSession::ScoreExportChoice>, bool loopRange);
     void dawProjectDocument(bool exporting); // D85
     void showAudioSettings();
     // D96: the one Settings window, on a category; the legacy settings commands open their page.

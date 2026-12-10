@@ -731,10 +731,16 @@ void fillGaps(std::vector<Chord>& chords, const Settings& settings)
     }
 }
 
-void spell(std::vector<QNote>& notes, std::vector<Chord>& chords, const KeySignature& key,
+void spell(std::vector<QNote>& notes, std::vector<Chord>& chords, const std::vector<Bar>& bars,
            const std::vector<ChordSymbol>& symbols)
 {
-    const int low = key.fifths - 1, high = key.fifths + 5, leadingTone = key.fifths + 8;
+    auto keyAt = [&](int tick) {
+        KeySignature key = bars.front().key;
+        for (const auto& bar : bars)
+            if (bar.start <= tick)
+                key = bar.key;
+        return key;
+    };
     // Pass 1: chord tones and diatonic notes.
     for (auto& n : notes)
     {
@@ -745,6 +751,8 @@ void spell(std::vector<QNote>& notes, std::vector<Chord>& chords, const KeySigna
             n.spelledYet = true;
             continue;
         }
+        const KeySignature key = keyAt(n.start);
+        const int low = key.fifths - 1, high = key.fifths + 5, leadingTone = key.fifths + 8;
         for (int pos : positionsOf(n.pitch % 12))
             if ((pos >= low && pos <= high) || (key.minor && pos == leadingTone))
             {
@@ -781,7 +789,7 @@ void spell(std::vector<QNote>& notes, std::vector<Chord>& chords, const KeySigna
                     };
                     const int nextStep = i + 1 < line.size() ? neighbourStep(i + 1) : -1;
                     const int previousStep = i > 0 ? neighbourStep(i - 1) : -1;
-                    const double centre = key.fifths + 2.0;
+                    const double centre = keyAt(n.start).fifths + 2.0;
                     double bestScore = 1e9;
                     int bestPos = 0;
                     for (int pos : positionsOf(n.pitch % 12))
@@ -1155,7 +1163,14 @@ Score transcribe(const Input& input, const Settings& settings)
     }
     for (auto& c : chords)
         std::sort(c.notes.begin(), c.notes.end(), [&](int x, int y) { return notes[size_t(x)].pitch < notes[size_t(y)].pitch; });
-    spell(notes, chords, score.key, input.chords);
+    for (auto& bar : bars)
+    {
+        bar.key = score.key;
+        for (const auto& change : input.keys)
+            if (change.bar <= int(&bar - bars.data()))
+                bar.key = change.key;
+    }
+    spell(notes, chords, bars, input.chords);
 
     // Bars to the end of the last written note.
     int end = 0;
@@ -1307,7 +1322,7 @@ Score transcribe(const Input& input, const Settings& settings)
                 for (auto& h : voices[at.first].events[at.second].heads)
                 {
                     const int line = h.pitch.diatonic();
-                    const int was = current.count(line) ? current[line] : keyAlter(score.key.fifths, h.pitch.step);
+                    const int was = current.count(line) ? current[line] : keyAlter(bar.key.fifths, h.pitch.step);
                     if (! h.tiedFromPrevious && h.pitch.alter != was && out.clef != Clef::rhythm)
                         h.showAccidental = true;
                     current[line] = h.pitch.alter;

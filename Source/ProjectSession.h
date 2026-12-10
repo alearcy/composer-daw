@@ -1559,6 +1559,12 @@ public:
     std::vector<ScoreTrack> scoreTracks() const;
     // Writes the displayed start and length back to the given notes (all open ones when empty), one undo step.
     juce::Result applyWrittenTiming(const std::vector<juce::ValueTree>& notes);
+    // D117: MusicXML export. Nothing here changes the project.
+    bool hasScoreExportNotes() const;
+    std::vector<ScoreExportTrack> scoreExportTracks() const;
+    // The first and last bar (1-based) of the whole project or of the loop range; {0, 0} when there is nothing.
+    std::pair<int, int> scoreExportBars(bool loopRange) const;
+    juce::Result exportMusicXml(const juce::File&, const std::vector<ScoreExportChoice>&, bool loopRange) const;
     std::vector<NoteEdit> notes() const;
     std::vector<NoteEdit> notes(const juce::ValueTree& part) const;
     // D28 controller lanes. Points live in the part's MidiList; lane membership, height and collapse
