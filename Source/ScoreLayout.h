@@ -28,6 +28,7 @@ struct Metrics
     std::map<std::string, float> advances;
 
     static std::optional<Metrics> load(const juce::File& bravuraJson);
+    static std::optional<Metrics> parse(const juce::String& bravuraJson);
     GlyphBox box(const std::string& glyph) const;
     std::pair<float, float> anchor(const std::string& glyph, const std::string& name) const;
 };

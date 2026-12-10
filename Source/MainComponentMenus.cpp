@@ -144,12 +144,18 @@ void MainComponent::showControllerLaneMenu()
     region.itemID = command::automationAddRegionLane;
     region.shortcutKeyDescription = commands.shortcut (command::automationAddRegionLane);
     menu.addItem (std::move (region));
+    // D86: the score lane joins the same stack; ticked while it is shown.
+    juce::PopupMenu::Item notation ("Score");
+    notation.itemID = command::toggleScoreLane;
+    notation.isTicked = roll.scoreShown();
+    notation.shortcutKeyDescription = commands.shortcut (command::toggleScoreLane);
+    menu.addItem (std::move (notation));
     juce::Component::SafePointer<MainComponent> safe(this);
     const auto part = session.selectedPart();
     menu.showMenuAsync (menuAnchor::options(nullptr), [safe, part] (int id)
     {
         if (safe == nullptr || id == 0) return;
-        if (id == command::automationAddRegionLane) { safe->commands.invoke (id); return; }
+        if (id == command::automationAddRegionLane || id == command::toggleScoreLane) { safe->commands.invoke (id); return; }
         if (id == 1)
         {
             safe->messageBox = style::Dialog::showScopedAsync (style::Dialog::Options().withTitle ("Other CC")

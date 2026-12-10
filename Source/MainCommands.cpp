@@ -508,6 +508,26 @@ void MainComponent::initialiseCommands()
         [this] { showResult(roll.setControllerCurvature(0)); refresh(); }, hasCurve);
     add(command::renameControllerLane, "Rename controller lane", "View", "Edit the focused lane name inline; Enter commits, Escape cancels, Tab renames the next lane", {},
         [this] { roll.renameControllerLane(); }, hasLane);
+    // D86: the score lane. No default keystrokes.
+    const auto hasScore = [this, hasPart] { return hasPart() && roll.canUseScore(); };
+    add(command::toggleScoreLane, "Show/hide score lane", "View", "Show the open parts as notation under the piano roll, or hide it", {},
+        [this] { roll.toggleScore(); }, hasScore);
+    add(command::toggleScoreTransposed, "Concert pitch / transposed score", "View", "Switch the score between concert pitch and each track's written part", {},
+        [this] { roll.toggleScoreTransposed(); }, hasScore);
+    add(command::scoreCleaner, "Cleaner score", "View", "Write the active track's score with simpler rhythms; playback and MIDI do not change", {},
+        [this] { roll.changeScoreDetail(-0.1); }, hasScore);
+    add(command::scoreMoreFaithful, "More faithful score", "View", "Write the active track's score closer to the performance; playback and MIDI do not change", {},
+        [this] { roll.changeScoreDetail(0.1); }, hasScore);
+    add(command::applyScoreTiming, "Apply written timing to MIDI", "Piano Roll", "Give the selected notes (else all open ones) the start and length the score shows", {},
+        [this] { roll.applyScoreTiming(); }, hasScore);
+    add(command::scoreSettings, juce::String::fromUTF8("Score settings\xe2\x80\xa6"), "View", "Display quantisation, clef, hand split and transposition of the active track", {},
+        [this] { roll.editScoreSettings(); }, hasScore);
+    add(command::insertScoreDynamic, "Insert notation dynamic at playhead", "Piano Roll", "Choose a dynamic for the active part's score; the sound does not change", {},
+        [this] { roll.insertScoreDynamic(); }, hasScore);
+    add(command::reverseScoreHairpin, "Reverse notation hairpin", "Piano Roll", "Turn the hairpin pressed last from crescendo to diminuendo, or back", {},
+        [this] { roll.reverseScoreHairpin(); }, [this, hasScore] { return hasScore() && roll.hasScoreDynamic(true); });
+    add(command::deleteScoreDynamic, "Delete notation dynamic", "Piano Roll", "Delete the dynamic or hairpin pressed last", {},
+        [this] { roll.deleteScoreDynamic(); }, [this, hasScore] { return hasScore() && roll.hasScoreDynamic(false); });
     // D43: the document's meter. The command and the ruler context menu are the same menu, so the
     // meter is reachable from Commands search, from an assigned keystroke and from the bar itself.
     add(command::insertTimeSignature, juce::String::fromUTF8("Time signature…"), "Edit", "Set the meter of the bar under the playhead, or remove the change there", {},

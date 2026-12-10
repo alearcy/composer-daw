@@ -127,6 +127,7 @@ friend struct TemplateUIChecks;
     friend struct InlineEditingChecks;
     friend struct LocatorChecks;
     friend struct ArticulationLaneChecks;
+    friend struct ScoreLaneChecks;
     friend struct MixerChecks;
     friend struct TrackKindChecks;
     friend struct SidechainChecks;

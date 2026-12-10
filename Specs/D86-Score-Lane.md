@@ -2,7 +2,7 @@
 
 Status: spec and
 [mockup](https://claude.ai/artifact/EYLyY5XGusMrDGNun4KReb) (boards "MIDI editor · score lane" and "Score settings · per track") approved 2026-12-09.
-Implementation is deferred. Depends on [E06](E06-Display-Quantisation-Probe.md) (display quantisation probe). Builds on [D28](D28-MIDI-Controller-Lanes.md) (lane stack), [D46](D46-Multi-Part-Editor.md)
+In implementation. Depends on [E06](E06-Display-Quantisation-Probe.md) (display quantisation probe). Builds on [D28](D28-MIDI-Controller-Lanes.md) (lane stack), [D46](D46-Multi-Part-Editor.md)
 (several parts open), [D63](D63-Articulation-Lanes.md) (articulations), [D06](D06-Chords.md) (chords and key),
 [D43](D43-Meter-Track.md) (meter) and [D17](D17-Commands-And-Keybindings.md) (commands). D117 (MusicXML export)
 reuses its display quantisation, spelling, transposition and dynamics lane.
@@ -36,10 +36,13 @@ to the performance, and when wanted, that written timing can be applied to the M
 - Several voices on one staff (stems up/down), separated automatically.
 - Articulation marks from the D63 articulation lanes.
 - Dynamics (p, mf, f, hairpins) only from a **notation dynamics lane**: a lane where the composer writes dynamics
-  that change the score and never the sound. Nothing is inferred from CC or velocity.
+  that change the score and never the sound. Nothing is inferred from CC or velocity. It uses the editor tools: a
+  Draw click opens the ppp…fff menu, a Draw drag writes a hairpin (crescendo, reversible from its context menu),
+  Select moves and resizes, Erase deletes. Marks belong to the part and each change is one undo step.
 - Clef: chosen automatically: treble or bass by fewer ledger lines, a grand staff with an automatic hand split for
   a keyboard texture (never for a melodic part). A per-track override chooses treble, bass, alto, tenor, grand staff
-  or a one-line rhythmic staff (rhythm only, for percussion and other rhythmic tracks).
+  or a one-line rhythmic staff (rhythm only, for percussion and other rhythmic tracks). A grand staff's hand split is
+  automatic, or fixed per track at C4 or G3 (the note and those above it in the upper staff).
 - Notes more than three ledger lines outside the staff are written under an 8va / 8vb line.
 - Transposing instruments: concert pitch by default; **Transposed score** shows the written part for the
   instrument (the instrument's transposition is set per track).
@@ -60,7 +63,11 @@ to the performance, and when wanted, that written timing can be applied to the M
 ### Commands
 In the shared registry, with Actions entries, Commands search and user-assignable keystrokes, no default
 keystrokes: Show/hide score lane, Concert pitch / transposed score, Cleaner score, More faithful score, Apply
-written timing to MIDI. Availability follows context (no open part: the score commands are disabled).
+written timing to MIDI. The lane also opens and closes from the "Score" entry of the editor's "+ Add lane" menu. Availability follows context (no open part: the score commands are disabled).
+
+## Implementation limits
+- One key signature per staff: the scale in force where the editor starts (chords still guide the spelling).
+- Articulations are written as their row names over the staff.
 
 ## Out of scope
 Editing in the score, page/print layout, part extraction, lyrics, chord symbols, MusicXML export (D117),
@@ -82,6 +89,9 @@ dynamics inferred from CC or velocity, percussion maps (drum notation per pitch)
 - Time-aligned spacing over typographic spacing, so the score reads against the piano roll: our own renderer with
   the SMuFL font Bravura, no page-layout engine such as Verovio (composer, 2026-12-09).
 - Dynamics come only from the notation dynamics lane.
+- Dynamics are written with the editor tools; the hand split can be fixed (composer, 2026-12-09).
+- Where the mockup's settings differ from the behaviour above (tuplet choices, short-note thresholds), the
+  behaviour wins: one Tuplets switch and one short-note removal switch.
 
 ## Evidence
 

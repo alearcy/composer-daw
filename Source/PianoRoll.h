@@ -30,6 +30,22 @@ public:
     void articulationCommand(int);
     std::function<void(int)> onArticulationCommand;
     std::function<juce::String(int)> articulationCommandHint;
+    // D86 score lane: shown in the lane stack; its commands need an open part.
+    bool scoreShown() const;
+    bool canUseScore() const;
+    void toggleScore();
+    void toggleScoreTransposed();
+    void changeScoreDetail(double delta);
+    void applyScoreTiming();
+    void editScoreSettings();
+    // Notation dynamics of the active part: a mark at the playhead; the mark pressed last can be reversed or deleted.
+    void insertScoreDynamic();
+    bool hasScoreDynamic(bool hairpinOnly) const;
+    void reverseScoreHairpin();
+    void deleteScoreDynamic();
+    juce::Component* scoreLaneComponent() const;
+    // D86 check hook: the written noteheads painted last, in the lane's frame, with their source notes.
+    std::vector<std::pair<juce::Rectangle<float>, juce::ValueTree>> scoreHeads() const;
     // D28 controller lanes: the commands act on the focused lane, or the first one.
     int controllerLaneType() const;
     void focusControllerLane(int index);
@@ -205,6 +221,7 @@ private:
     friend struct FitViewChecks;
     friend struct LocatorChecks;
     friend struct ArticulationLaneChecks;
+    friend struct ScoreLaneChecks;
     struct Canvas;
     struct ScrollingViewport;
     struct HiddenNotes;
@@ -216,6 +233,9 @@ private:
     struct LaneHeaders;
     struct PartColumn;
     struct Articulations;
+    struct ScoreLane;
+    std::unique_ptr<ScoreLane> scoreLane;
+    int scoreHeight() const;
     std::unique_ptr<Articulations> articulations;
     int articulationHeight() const;
     int noteTop() const;

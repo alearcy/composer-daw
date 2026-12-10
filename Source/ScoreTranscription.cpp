@@ -885,7 +885,8 @@ Score transcribe(const Input& input, const Settings& settings)
     double lastEnd = 0.0;
     for (const auto& n : kept)
         lastEnd = std::max(lastEnd, (n.start + std::max(0.0, n.length)) * tpq);
-    auto bars = buildBars(input.meters, int(std::ceil(lastEnd)) + 1);
+    const int asked = int(std::ceil(input.length * tpq));
+    auto bars = buildBars(input.meters, std::max(int(std::ceil(lastEnd)) + 1, asked));
     std::vector<Beat> beats;
     std::vector<std::vector<Grid>> barCandidates;
     for (size_t b = 0; b < bars.size(); ++b)
@@ -1104,7 +1105,11 @@ Score transcribe(const Input& input, const Settings& settings)
     }
     if (clef == ClefChoice::grand)
     {
-        splitHands(notes);
+        if (settings.handSplit > 0)
+            for (auto& note : notes)
+                note.staff = note.pitch >= settings.handSplit ? 0 : 1;
+        else
+            splitHands(notes);
         score.staves = { Staff { Clef::treble, {} }, Staff { Clef::bass, {} } };
     }
     else
@@ -1156,6 +1161,7 @@ Score transcribe(const Input& input, const Settings& settings)
     int end = 0;
     for (const auto& c : chords)
         end = std::max(end, c.end);
+    end = std::max(end, asked);
     while (bars.size() > 1 && bars[bars.size() - 2].start + bars[bars.size() - 2].length >= end)
         bars.pop_back();
     score.bars = bars;
@@ -1322,5 +1328,22 @@ Score transcribe(const Input& input, const Settings& settings)
         if (written.count(n.id))
             score.written.push_back({ n.id, written[n.id] });
     return score;
+}
+
+std::map<int, std::pair<int, int>> writtenSpans(const Score& score)
+{
+    std::map<int, std::pair<int, int>> spans;
+    for (const auto& staff : score.staves)
+        for (size_t b = 0; b < staff.bars.size() && b < score.bars.size(); ++b)
+            for (const auto& voice : staff.bars[b].voices)
+                for (const auto& event : voice.events)
+                    for (const auto& head : event.heads)
+                    {
+                        const int start = score.bars[b].start + event.start;
+                        auto [at, added] = spans.try_emplace(head.sourceId, start, start + event.duration);
+                        if (!added)
+                            at->second = { std::min(at->second.first, start), std::max(at->second.second, start + event.duration) };
+                    }
+    return spans;
 }
 }

@@ -52,7 +52,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     endif()
     add_subdirectory(Research/TracktionProbe)
     include(cmake/TracktionMidiSafety.cmake)
-    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/EngineHost.cpp Source/ProjectSessionDocument.cpp Source/ProjectSessionTemplates.cpp Source/ProjectSessionEditing.cpp Source/ProjectSessionTransport.cpp Source/ProjectSessionDevices.cpp Source/ProjectSessionMixer.cpp Source/ProjectSessionFolders.cpp Source/ProjectSessionMarkers.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionMacros.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionAudioTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionTransposition.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionGainCurve.cpp Source/GainCurve.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp Source/AudioQuantise.cpp Source/ProjectSessionQuantise.cpp Source/ProjectSessionGlue.cpp Source/ProjectSessionRender.cpp Source/RenderExport.cpp Source/ProjectSessionFreeze.cpp Source/ProjectSessionBounce.cpp Source/ProjectSessionDisable.cpp Source/DawProject.cpp Source/ProjectSessionDawProject.cpp Source/ProjectSessionRange.cpp Source/ProjectSessionTimeline.cpp)
+    add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/EngineHost.cpp Source/ProjectSessionDocument.cpp Source/ProjectSessionTemplates.cpp Source/ProjectSessionEditing.cpp Source/ProjectSessionTransport.cpp Source/ProjectSessionDevices.cpp Source/ProjectSessionMixer.cpp Source/ProjectSessionFolders.cpp Source/ProjectSessionMarkers.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionMacros.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionAudioTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionTransposition.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionGainCurve.cpp Source/GainCurve.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp Source/AudioQuantise.cpp Source/ProjectSessionQuantise.cpp Source/ProjectSessionGlue.cpp Source/ProjectSessionRender.cpp Source/RenderExport.cpp Source/ProjectSessionFreeze.cpp Source/ProjectSessionBounce.cpp Source/ProjectSessionDisable.cpp Source/DawProject.cpp Source/ProjectSessionDawProject.cpp Source/ProjectSessionRange.cpp Source/ProjectSessionTimeline.cpp Source/ProjectSessionScore.cpp Source/ScoreTranscription.cpp Source/ScoreLayout.cpp)
     if(APPLE)
         target_sources(ComposerSession PRIVATE Source/AudioInputPermission.mm)
         target_link_libraries(ComposerSession PUBLIC "-framework AVFoundation")
@@ -91,6 +91,11 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     target_compile_definitions(clef-mcp PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(clef-mcp PRIVATE juce::juce_core)
 
+    # D86: Bravura (SIL OFL 1.1), the score lane's music font and its metadata, from cmake/fetch-dependencies.sh.
+    set(BRAVURA_DIR "${CMAKE_SOURCE_DIR}/.dependencies/bravura" CACHE PATH "Bravura checkout (cmake/fetch-dependencies.sh)")
+    juce_add_binary_data(ClefScoreData HEADER_NAME BinaryData.h NAMESPACE ClefScoreData SOURCES
+        "${BRAVURA_DIR}/redist/otf/Bravura.otf" "${BRAVURA_DIR}/redist/Bravura.json" "${BRAVURA_DIR}/redist/OFL.txt")
+
     juce_add_gui_app(ClefApp PRODUCT_NAME "Clef"
         BUNDLE_ID "com.arcidiaco.clef.juce" COMPANY_NAME "Alessandro Arcidiaco"
         MICROPHONE_PERMISSION_ENABLED TRUE
@@ -128,7 +133,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         </dict></plist>]])
     target_sources(ClefApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentTemplates.cpp Source/MainComponentMenus.cpp Source/MainComponentLayout.cpp Source/MainComponentAddTracks.cpp Source/MainComponentTabs.cpp Source/ProjectTabs.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/ArrangementTimelineRange.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp ${ASSISTANT_SOURCES})
     set_source_files_properties(Source/App.cpp PROPERTIES COMPILE_DEFINITIONS "CLEF_VERSION=\"${PROJECT_VERSION}\"")
-    target_link_libraries(ClefApp PRIVATE ComposerSession Composer::Style)
+    target_link_libraries(ClefApp PRIVATE ComposerSession Composer::Style ClefScoreData)
     add_dependencies(ClefApp clef-mcp)
     add_custom_command(TARGET ClefApp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:clef-mcp>" "$<TARGET_FILE_DIR:ClefApp>/clef-mcp")
@@ -138,7 +143,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     if(BUILD_TESTING)
         juce_add_console_app(ProjectSessionTests PRODUCT_NAME "Composer Session Tests")
         target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/ArrangementTimelineRange.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentTemplates.cpp Source/MainComponentMenus.cpp Source/MainComponentLayout.cpp Source/MainComponentAddTracks.cpp Source/MainComponentTabs.cpp Source/ProjectTabs.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp ${ASSISTANT_SOURCES})
-        target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style)
+        target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style ClefScoreData)
         if(APPLE)
             target_sources(ProjectSessionTests PRIVATE Source/AraKeyMonitor.mm)
         endif()
@@ -214,6 +219,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         set_tests_properties(AudioProcessUI PROPERTIES TIMEOUT 120)
         # D112: the range gestures and commands in the window; the session checks fail on any assertion, the window
         # checks share the app's.
+        # D86: the score lane in the MIDI editor; fails on any assertion.
+        add_test(NAME ScoreLane COMMAND ProjectSessionTests --score-lane)
+        set_tests_properties(ScoreLane PROPERTIES TIMEOUT 90)
         add_test(NAME RangeSelectionUI COMMAND ProjectSessionTests --range-ui)
         set_tests_properties(RangeSelectionUI PROPERTIES TIMEOUT 90)
         # D113: the ruler gesture and the commands in the window.
@@ -246,7 +254,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         set_tests_properties(D63Lanes PROPERTIES TIMEOUT 30)
         juce_add_console_app(TransportTests PRODUCT_NAME "Composer Transport Tests")
         target_sources(TransportTests PRIVATE Tests/TransportTests.cpp Tests/TrackStatePlaybackTests.cpp Source/PianoRoll.cpp Source/AutomationLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp)
-        target_link_libraries(TransportTests PRIVATE ComposerSession Composer::Style)
+        target_link_libraries(TransportTests PRIVATE ComposerSession Composer::Style ClefScoreData)
         add_test(NAME Transport COMMAND TransportTests)
         add_test(NAME PlaybackStartup COMMAND TransportTests --play-startup)
         add_test(NAME PlaylistTiming COMMAND TransportTests --playlist-timing)

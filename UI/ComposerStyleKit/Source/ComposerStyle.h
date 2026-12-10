@@ -25,6 +25,8 @@ inline const juce::Colour background { 0xff101a1c }, panel { 0xff172326 }, canva
     globalHeader { 0xff131e21 }, globalLane { 0xff14221f },
     // D61: automation lanes sit recessed under their track, one step darker than a track row.
     automationHeader { 0xff070d0f }, automationLane { 0xff0c1416 },
+    // D86: the score lane's staff lines, bar and ledger lines, and a selected note.
+    scoreStaff { 0xff6e8380 }, scoreBar { 0xff8fa39e }, scoreSelected { 0xffd9a066 },
     // D61.2: a Region lane outside every part, where no Region point can live.
     automationOutside { 0xff070d0f },
     // D58: the outline of an insert whose plugin hears a sidechain; no role or lamp uses lavender.

@@ -10,6 +10,7 @@
 #include "AutomationMenu.h"
 #include "Commands.h"
 #include "PianoRollViews.h"
+#include "PianoRollScore.h"
 
 namespace composer
 {
@@ -25,6 +26,8 @@ PianoRoll::PianoRoll(ProjectSession& s) : session(s)
     velocity = std::make_unique<Velocity>(*this);
     partColumn = std::make_unique<PartColumn>(*this);
     articulations = std::make_unique<Articulations>(*this);
+    scoreLane = std::make_unique<ScoreLane>(*this);
+    addChildComponent(*scoreLane);
     viewport->setViewedComponent(canvas.get(), false);
     foldButton.setTitle("Fold the pitch rows");
     foldButton.onClick = [this] { if (onFoldMenu) onFoldMenu(foldButton); };
@@ -115,6 +118,7 @@ void PianoRoll::setPlayhead(double projectBeat)
     if (regionChanged && laneHeaders) laneHeaders->repaint();
     // D06.3: the keybed's scale marks follow the scale at the playhead.
     if (const auto scale = session.scaleAt(projectBeat); scale != markScale) { markScale = scale; if (keyboard) keyboard->repaint(); }
+    if (scoreShown()) scoreLane->setSounding(beat);
     if (beat == playheadBeat) return;
     if (onHarmonyChanged) onHarmonyChanged();
     const auto invalidate = [this](double position)
@@ -329,6 +333,7 @@ void PianoRoll::paintOverChildren(juce::Graphics& g)
     if (playheadBeat < 0 || playheadBeat > displayLengthInBeats()) return;
     g.reduceClipRegion(ruler->getX(), 0, ruler->getWidth(), getHeight());
     g.excludeClipRegion(scrollBars->horizontalStrip());
+    if (scoreShown()) g.excludeClipRegion(scoreLane->toolbarBounds().translated(scoreLane->getX(), scoreLane->getY()));
     const auto x = static_cast<float>(leftWidth() + playheadBeat * pixelsPerQuarter - viewport->getViewPositionX());
     // D103: while step input is on, a translucent accent band one step wide follows the cursor.
     if (stepCursor)
@@ -389,6 +394,14 @@ void PianoRoll::resized()
         cursor += height;
     }
     if (laneHeaders) laneHeaders->setBounds(column, getHeight() - stack, keyWidth, stack);
+    scoreLane->setVisible(scoreShown());
+    if (scoreShown())
+    {
+        cursor += style::roll::laneGutterHeight;
+        scoreLane->setBounds(column, cursor, keyWidth + laneWidth, scoreHeight());
+        scoreLane->toFront(false); // it keeps its own header over the shared column
+        scoreLane->resized(); // the toolbar follows keyWidth, which can change under the same bounds
+    }
     canvas->setSize(std::max(viewport->getMaximumVisibleWidth(), juce::roundToInt(displayLengthInBeats() * pixelsPerQuarter)), std::max(1, rowCount()) * rowHeight);
     if (initialScroll && viewport->getHeight() > 0)
     {
@@ -497,6 +510,7 @@ void PianoRoll::repaintAll()
     for (auto& lane : laneContent) lane->repaint();
     for (auto& lane : regionContent) lane->repaint();
     if (laneHeaders) laneHeaders->repaint();
+    if (scoreLane) scoreLane->repaint();
 }
 void PianoRoll::selectionChanged()
 {
@@ -676,6 +690,7 @@ int PianoRoll::laneStackHeight() const
         total += style::roll::laneGutterHeight + (lane.collapsed ? collapsedLaneHeight : lane.height);
     for (const auto& lane : regionLanes)
         total += style::roll::laneGutterHeight + regionHeight(lane);
+    if (scoreShown()) total += style::roll::laneGutterHeight + scoreHeight();
     return total;
 }
 juce::Rectangle<int> PianoRoll::keybedBounds() const
@@ -840,6 +855,7 @@ void PianoRoll::refresh()
     syncFoldButton();
     rebuildLanes();
     articulations->read();
+    scoreLane->read();
     for (auto& lane : laneContent) { lane->readModel(); lane->repaint(); }
     if (laneHeaders) laneHeaders->repaint();
     if (partColumn) partColumn->repaint();

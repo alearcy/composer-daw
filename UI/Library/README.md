@@ -144,6 +144,7 @@ Code. Omit a section only when it would be empty.
 | [chord-lane](views/chord-lane.md) | D06 Chords lane, scale row, chord editor and Write chords to track |
 | [transpose-lane](views/transpose-lane.md) | D78 Transpose lane, its call-out, the excluded mark and the roll's Sounds badge |
 | [track-lanes](views/track-lanes.md) | Automation, take and macro lanes under a track |
+| [score-lane](views/score-lane.md) | D86 score lane of the MIDI editor and its notation dynamics |
 | [piano-roll](views/piano-roll.md) | Keybed, grid, notes, part column |
 | [midi-functions](views/midi-functions.md) | D102 drawer: Quantize, Humanize, Transpose, Note operator; collapsed rail |
 | [controller-lanes](views/controller-lanes.md) | Velocity, CC and region lanes |

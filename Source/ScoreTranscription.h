@@ -3,6 +3,7 @@
 // E06: display quantisation. MIDI notes, meter and key in; written notation out. Plain C++ with no GUI or engine
 // dependency, so D86 (score lane) and D117 (MusicXML export) can take it into the app unchanged.
 
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -53,6 +54,7 @@ struct Settings
     bool removeShortNotes = true;
     bool removeOverlaps = true;
     ClefChoice clef = ClefChoice::automatic;
+    int handSplit = 0; // Grand staff: 0 automatic, else the lowest MIDI pitch of the upper staff.
 };
 
 struct Input
@@ -61,6 +63,7 @@ struct Input
     std::vector<MeterChange> meters;
     std::optional<KeySignature> key; // Inferred from the notes when missing.
     std::vector<ChordSymbol> chords;
+    double length = 0; // Quarters the bars cover even after the last note.
 };
 
 enum class Clef { treble, bass, alto, tenor, rhythm }; // rhythm: one line, every note on it.
@@ -149,6 +152,8 @@ struct Score
 
 Score transcribe(const Input&, const Settings&);
 
+// Each written source note's first start and last tied end, in ticks from the first bar.
+std::map<int, std::pair<int, int>> writtenSpans(const Score&);
 // Ticks of a written value with dots (no tuplet).
 int writtenTicks(int value, int dots);
 // The Krumhansl–Schmuckler estimate used when the input has no key.

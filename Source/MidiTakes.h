@@ -1,5 +1,6 @@
 #pragma once
 #include <tracktion_engine/tracktion_engine.h>
+#include "ScoreDynamics.h"
 #include <algorithm>
 #include <optional>
 #include <vector>
@@ -216,6 +217,7 @@ inline void remove(te::MidiClip& clip, int take, juce::UndoManager* um)
 inline void shift(juce::ValueTree clip, double delta, juce::UndoManager* um)
 {
     if (std::abs(delta) <= epsilon) return;
+    dynamics::move(clip, delta, 1.0, um); // D86: notation dynamics keep their place too
     for (auto child : root(clip))
     {
         if (child.hasType(sectionID) && static_cast<double>(child[beatID]) > origin + 1.0)
@@ -229,6 +231,7 @@ inline void shift(juce::ValueTree clip, double delta, juce::UndoManager* um)
 inline void scale(juce::ValueTree clip, double factor, double shortest, juce::UndoManager* um)
 {
     if (std::abs(factor - 1.0) <= epsilon) return;
+    dynamics::move(clip, 0.0, factor, um);
     for (auto child : root(clip))
     {
         if (child.hasType(sectionID) && static_cast<double>(child[beatID]) > origin + 1.0)
