@@ -143,6 +143,7 @@ void ProjectSession::resetDocumentViewState()
     chordLaneView = {};
     transposeLaneView = {};
     chordRollState = {};
+    scoreRollState = {};
     chordWrite = {};
     chordPlayViaID = {};
     punchOn = false;
@@ -198,6 +199,11 @@ void ProjectSession::restoreDocumentViewState()
     chordRollState.fold = static_cast<chord::Fold>(std::clamp(static_cast<int>(edit->state["composerRollFold"]), 0, 2));
     chordRollState.scaleRows = edit->state.getProperty("composerRollScaleRows", true);
     chordRollState.transposeRow = edit->state.getProperty("composerRollTransposeRow", true);
+    scoreRollState = {};
+    scoreRollState.shown = edit->state["composerScoreShown"];
+    scoreRollState.collapsed = edit->state["composerScoreCollapsed"];
+    scoreRollState.transposed = edit->state["composerScoreTransposed"];
+    scoreRollState.height = juce::jlimit(60, 800, static_cast<int>(edit->state.getProperty("composerScoreHeight", 240)));
     readChordWriteState();
     // D45: each marker lane keeps its height and collapsed state on its own list entry.
     markerLaneViews.clear();
@@ -425,6 +431,10 @@ void ProjectSession::writeDocumentViewState(juce::ValueTree state)
     state.setProperty("composerRollFold", static_cast<int>(chordRollState.fold), nullptr);
     state.setProperty("composerRollScaleRows", chordRollState.scaleRows, nullptr);
     state.setProperty("composerRollTransposeRow", chordRollState.transposeRow, nullptr);
+    state.setProperty("composerScoreShown", scoreRollState.shown, nullptr);
+    state.setProperty("composerScoreCollapsed", scoreRollState.collapsed, nullptr);
+    state.setProperty("composerScoreTransposed", scoreRollState.transposed, nullptr);
+    state.setProperty("composerScoreHeight", scoreRollState.height, nullptr);
     state.removeProperty("composerRollChordTones", nullptr); // CHORD TONES retired (2026-11-13).
     writeChordWriteState(state);
     for (auto lane : state.getChildWithName(markerLaneList))

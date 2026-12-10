@@ -605,6 +605,12 @@ te::MidiClip* ProjectSession::joinParts(std::vector<te::MidiClip*> parts)
             std::sort(combined.begin(), combined.end(), [](const auto& a, const auto& b) { return a.beat < b.beat; });
             directions::write(target->state, combined, history);
         }
+        if (const auto moved = dynamics::read(other->state); !moved.empty()) // D86
+        {
+            auto combined = dynamics::read(target->state);
+            for (auto mark : moved) { mark.beat += delta; combined.push_back(mark); }
+            dynamics::write(target->state, combined, history);
+        }
         mergeRegionAutomation(*other, *target, delta, from, to, *history); // D79: region curves join too
         other->removeFromParent();
     }

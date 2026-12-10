@@ -7,6 +7,8 @@
 #include "ChordMap.h"
 #include "ChordVoicing.h"
 #include "ChordNotes.h"
+#include "ScoreTranscription.h"
+#include "ScoreDynamics.h"
 #include "Transposition.h"
 #include "MidiFunctions.h"
 #include "StepQueue.h"
@@ -74,6 +76,29 @@ struct RecordingPreview
 // The public nested types of ProjectSession, which inherits them: they are used as ProjectSession::X.
 struct ProjectSessionTypes
 {
+    // D86: how a track is written. Transposition is the semitones the written part sits above concert pitch.
+    struct ScoreTrackSettings { score::Settings display; int transposition = 0; };
+    // D117: a track the MusicXML export can write, and one chosen for a file.
+    struct ScoreExportTrack
+    {
+        juce::ValueTree track;
+        juce::String name, staff; // `staff` describes the clef and transposition.
+        bool muted = false, slurs = false, slursAllowed = true;
+    };
+    struct ScoreExportChoice { juce::ValueTree track; bool slurs = false; };
+    struct ScoreRollView { bool shown = false, collapsed = false, transposed = false; int height = 240; };
+    // One staff (or grand staff) of the lane: its input to the transcriber, in project beats. A source note's id
+    // indexes `notes`.
+    struct ScoreTrack
+    {
+        juce::ValueTree track;
+        juce::String name;
+        score::Input input;
+        ScoreTrackSettings settings;
+        std::vector<juce::ValueTree> notes;
+        std::vector<std::pair<double, juce::String>> directions; // D63 articulation changes: project beat, name
+        std::vector<dynamics::Mark> dynamics;                     // in project beats
+    };
     struct TrackLatency { int chainSamples = 0, pdcWaitSamples = -1; double sampleRate = 0; };
     // D88: quarantine. A quarantined plugin is loaded in no project on this computer until released;
     // its slots keep their state, an effect passes audio through and an instrument is silent.

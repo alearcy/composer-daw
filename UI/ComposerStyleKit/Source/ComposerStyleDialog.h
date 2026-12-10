@@ -4,6 +4,7 @@
 // and a row of buttons bottom right. Included at the end of ComposerStyle.h.
 #include <functional>
 #include <map>
+#include <memory>
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -43,6 +44,11 @@ public:
         std::vector<Button> buttons;
         std::vector<Input> inputs;
         juce::Component* anchor = nullptr;
+        // A body of the caller's own under the message, at the box's text width and this height.
+        std::shared_ptr<juce::Component> content;
+        int contentHeight = 0;
+        [[nodiscard]] Options withContent(std::shared_ptr<juce::Component> body, int height) const
+        { auto copy = *this; copy.content = std::move(body); copy.contentHeight = height; return copy; }
 
         [[nodiscard]] Options withTitle(juce::String text) const { auto copy = *this; copy.heading = std::move(text); return copy; }
         [[nodiscard]] Options withMessage(juce::String text) const { auto copy = *this; copy.message = std::move(text); return copy; }
@@ -97,7 +103,7 @@ private:
     friend class ScopedDialog;
     struct Layout
     {
-        juce::Rectangle<int> box, heading, message, buttons;
+        juce::Rectangle<int> box, heading, message, content, buttons;
         std::vector<juce::Rectangle<int>> captions, inputs;
     };
     Dialog(Options, std::function<void(const Answer&)>);

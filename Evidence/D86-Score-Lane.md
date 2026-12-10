@@ -21,3 +21,14 @@ Answers (Italian, summarised):
 ## 2026-12-09 — Approval
 
 The composer approved the spec and the mockup (https://claude.ai/artifact/EYLyY5XGusMrDGNun4KReb) as drafted: "Approvo". Implementation deferred.
+
+## 2026-12-09 — Implementation start (branch d86-score-lane)
+
+Composer's answers to two points the mockup and spec left open: dynamics are written with the current editor tools
+("Strumenti attuali"); the per-track settings offer a fixed hand split too ("Anche split fisso").
+
+Implemented: the lane (dynamics strip, toolbar, staves), nine registry commands, per-track settings, notation
+dynamics, apply written timing, `UI/Library/views/score-lane.md`. Automated (Debug, `build-tracktion-matched`):
+full `ctest` 74 tests, one expected failure (command count, updated; `ProjectSession` and `ScoreLane` then pass),
+`LoadTemplate` skipped; `ctest -R ScoreProbe` (`build-score`) passes. Real-component snapshots compared with the
+mockup. Open: composer acceptance in the app (criterion 1 and gestures), listening not applicable, CI, commit.

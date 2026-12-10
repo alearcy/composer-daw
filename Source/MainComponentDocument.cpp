@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "MusicXmlExportView.h"
 #include "TrackDisable.h"
 #include "ProjectPackage.h"
 #include "ProjectTemplates.h"
@@ -539,6 +540,54 @@ void MainComponent::dawProjectDocument(bool exporting)
                 [perform](int result) { if (result == 1) perform(); });
         else perform();
     });
+}
+void MainComponent::openMusicXmlExport()
+{
+    const auto loop = session.scoreExportBars(true);
+    auto view = std::make_shared<MusicXmlExportView>(session.scoreExportTracks(), session.selectedTrackIdentities(),
+                                                     session.scoreExportBars(false), loop);
+    const auto height = view->preferredHeight();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Export MusicXML")
+        .withMessage("Written with each track's score settings. The project is not changed.")
+        .withContent(view, height).withAssociatedComponent(this)
+        .withButton(juce::String::fromUTF8("Export\xe2\x80\xa6"), 1).withButton("Cancel", 0),
+        [safe, view](int result)
+        {
+            if (result != 1) return;
+            // The chooser opens once this dialog has gone.
+            juce::MessageManager::callAsync([safe, choices = view->choices(), loopRange = view->loopRange()]
+            { if (safe) safe->chooseMusicXmlFile(choices, loopRange); });
+        });
+}
+void MainComponent::chooseMusicXmlFile(std::vector<ProjectSession::ScoreExportChoice> choices, bool loopRange)
+{
+    if (choices.empty()) { showStatus("Choose at least one track to export."); return; }
+    chooser = std::make_unique<juce::FileChooser>("Export MusicXML",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Score.musicxml"),
+        "*.musicxml", true, false, this);
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser->launchAsync(juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::saveMode
+                             | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safe, choices, loopRange](const juce::FileChooser& chosen)
+        {
+            if (!safe) return;
+            const auto original = chosen.getResult();
+            if (original == juce::File()) return;
+            const auto file = original.getFileExtension().isEmpty() ? original.withFileExtension("musicxml") : original;
+            auto perform = [safe, choices, loopRange, file]
+            {
+                if (safe && safe->showResult(safe->session.exportMusicXml(file, choices, loopRange)))
+                    safe->showStatus("MusicXML score exported.");
+            };
+            // The chooser warned about the name typed, not about the one with the extension added.
+            if (file != original && file.existsAsFile())
+                safe->messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle("Replace the MusicXML file?")
+                    .withMessage(file.getFileName() + " already exists.").withAssociatedComponent(safe.getComponent())
+                    .withButton("Replace", 1).withButton("Cancel", 0),
+                    [perform](int result) { if (result == 1) perform(); });
+            else perform();
+        });
 }
 void MainComponent::midiDocument(bool exporting)
 {

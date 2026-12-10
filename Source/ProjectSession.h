@@ -1547,6 +1547,24 @@ public:
     // a new untitled document (a failure keeps the open one). The report lists what was flattened or not carried.
     juce::Result exportDawProject(const juce::File&, dawproject::Report&);
     juce::Result importDawProject(const juce::File&, dawproject::Report&);
+    // D86 score lane. Settings are per track, saved with the document, never in the history.
+    ScoreTrackSettings scoreSettings(const juce::ValueTree& track) const;
+    juce::Result setScoreSettings(const juce::ValueTree& track, const ScoreTrackSettings&);
+    const ScoreRollView& scoreRollView() const { return scoreRollState; }
+    void setScoreRollView(const ScoreRollView& view) { scoreRollState = view; }
+    // The part's notation dynamics, part-local beats; each change is one undo step.
+    std::vector<dynamics::Mark> scoreDynamics(const juce::ValueTree& part) const;
+    juce::Result setScoreDynamics(const juce::ValueTree& part, std::vector<dynamics::Mark>, const juce::String& undoName);
+    // The tracks of the shown parts, in track order.
+    std::vector<ScoreTrack> scoreTracks() const;
+    // Writes the displayed start and length back to the given notes (all open ones when empty), one undo step.
+    juce::Result applyWrittenTiming(const std::vector<juce::ValueTree>& notes);
+    // D117: MusicXML export. Nothing here changes the project.
+    bool hasScoreExportNotes() const;
+    std::vector<ScoreExportTrack> scoreExportTracks() const;
+    // The first and last bar (1-based) of the whole project or of the loop range; {0, 0} when there is nothing.
+    std::pair<int, int> scoreExportBars(bool loopRange) const;
+    juce::Result exportMusicXml(const juce::File&, const std::vector<ScoreExportChoice>&, bool loopRange) const;
     std::vector<NoteEdit> notes() const;
     std::vector<NoteEdit> notes(const juce::ValueTree& part) const;
     // D28 controller lanes. Points live in the part's MidiList; lane membership, height and collapse
@@ -1746,6 +1764,7 @@ private:
     juce::ValueTree chordAuditionTrack;
     struct ChordLaneView { int height = chord::defaultHeight; bool shown = false, collapsed = false, armed = false; } chordLaneView;
     ChordRollView chordRollState;
+    ScoreRollView scoreRollState;
     struct TransposeLaneView { int height = transpose::defaultHeight; bool shown = false, collapsed = false; } transposeLaneView;
     // D78: the notes a track held when its take began, so Stop writes only the take's notes at played − offset.
     std::vector<juce::ValueTree> notesBeforeTransposedTake;

@@ -3,6 +3,7 @@
 // E06: display quantisation. MIDI notes, meter and key in; written notation out. Plain C++ with no GUI or engine
 // dependency, so D86 (score lane) and D117 (MusicXML export) can take it into the app unchanged.
 
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -34,6 +35,13 @@ struct KeySignature
     bool operator==(const KeySignature&) const = default;
 };
 
+// The key in force from `bar` (0-based) on.
+struct KeyChange
+{
+    int bar = 0;
+    KeySignature key;
+};
+
 // A chord symbol in force over [start, end): its root spelled (step 0 = C … 6 = B) and its tones as
 // (semitones above the root, degree 1…13), so a chord tone takes the letter of its degree.
 struct ChordSymbol
@@ -53,6 +61,7 @@ struct Settings
     bool removeShortNotes = true;
     bool removeOverlaps = true;
     ClefChoice clef = ClefChoice::automatic;
+    int handSplit = 0; // Grand staff: 0 automatic, else the lowest MIDI pitch of the upper staff.
 };
 
 struct Input
@@ -61,6 +70,8 @@ struct Input
     std::vector<MeterChange> meters;
     std::optional<KeySignature> key; // Inferred from the notes when missing.
     std::vector<ChordSymbol> chords;
+    std::vector<KeyChange> keys; // D117: later key changes, sorted; before the first one, `key`.
+    double length = 0; // Quarters the bars cover even after the last note.
 };
 
 enum class Clef { treble, bass, alto, tenor, rhythm }; // rhythm: one line, every note on it.
@@ -129,6 +140,7 @@ struct Bar
     bool meterChange = false;
     int beatLength = 0;
     bool compound = false;
+    KeySignature key; // In force in this bar.
 };
 
 // Where a source note is written: its first (or only) head; tied continuations carry the same sourceId.
@@ -149,6 +161,8 @@ struct Score
 
 Score transcribe(const Input&, const Settings&);
 
+// Each written source note's first start and last tied end, in ticks from the first bar.
+std::map<int, std::pair<int, int>> writtenSpans(const Score&);
 // Ticks of a written value with dots (no tuplet).
 int writtenTicks(int value, int dots);
 // The Krumhansl–Schmuckler estimate used when the input has no key.

@@ -89,6 +89,8 @@ std::vector<StaffPlace> placeStaves(const Score& score, const View& view, float&
     float top = view.top;
     for (const auto& staff : score.staves)
     {
+        // The two staves of a grand staff stand closer than two tracks do.
+        const float aboveRoom = places.empty() ? 7.0f : 4.0f, belowRoom = places.size() + 1 < score.staves.size() ? 4.0f : 7.0f;
         int high = 8, low = 0;
         for (const auto& bar : staff.bars)
             for (const auto& v : bar.voices)
@@ -99,8 +101,8 @@ std::vector<StaffPlace> placeStaves(const Score& score, const View& view, float&
                         high = std::max(high, p);
                         low = std::min(low, p);
                     }
-        const float above = std::max(7.0f, float(high - 8) * 0.5f + 5.0f) * sp;
-        const float below = std::max(7.0f, float(-low) * 0.5f + 5.0f) * sp;
+        const float above = std::max(aboveRoom, float(high - 8) * 0.5f + 2.0f + (aboveRoom > 4.0f ? 3.0f : 0.0f)) * sp;
+        const float below = std::max(belowRoom, float(-low) * 0.5f + 2.0f + (belowRoom > 4.0f ? 3.0f : 0.0f)) * sp;
         places.push_back({ top + above, top + above + 4.0f * sp, staff.clef });
         top += above + 4.0f * sp + below;
     }
@@ -493,7 +495,12 @@ struct Builder
 
 std::optional<Metrics> Metrics::load(const juce::File& file)
 {
-    const auto json = juce::JSON::parse(file);
+    return parse(file.loadFileAsString());
+}
+
+std::optional<Metrics> Metrics::parse(const juce::String& text)
+{
+    const auto json = juce::JSON::parse(text);
     if (! json.isObject())
         return std::nullopt;
     Metrics m;

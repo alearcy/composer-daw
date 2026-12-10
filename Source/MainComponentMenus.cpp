@@ -144,12 +144,18 @@ void MainComponent::showControllerLaneMenu()
     region.itemID = command::automationAddRegionLane;
     region.shortcutKeyDescription = commands.shortcut (command::automationAddRegionLane);
     menu.addItem (std::move (region));
+    // D86: the score lane joins the same stack; ticked while it is shown.
+    juce::PopupMenu::Item notation ("Score");
+    notation.itemID = command::toggleScoreLane;
+    notation.isTicked = roll.scoreShown();
+    notation.shortcutKeyDescription = commands.shortcut (command::toggleScoreLane);
+    menu.addItem (std::move (notation));
     juce::Component::SafePointer<MainComponent> safe(this);
     const auto part = session.selectedPart();
     menu.showMenuAsync (menuAnchor::options(nullptr), [safe, part] (int id)
     {
         if (safe == nullptr || id == 0) return;
-        if (id == command::automationAddRegionLane) { safe->commands.invoke (id); return; }
+        if (id == command::automationAddRegionLane || id == command::toggleScoreLane) { safe->commands.invoke (id); return; }
         if (id == 1)
         {
             safe->messageBox = style::Dialog::showScopedAsync (style::Dialog::Options().withTitle ("Other CC")
@@ -810,7 +816,7 @@ juce::PopupMenu MainComponent::AppMenuModel::getMenuForIndex(int index, const ju
         add(command::closeDocument, true);
         add(command::importAudio, true); add(command::relinkMissingAudio); // D05
         add(command::renderDialog, true); add(command::renderAgain); add(command::cancelRender); // D80
-        add(command::importMidi, true); add(command::exportMidi);
+        add(command::importMidi, true); add(command::exportMidi); add(command::exportMusicXml);
         add(command::importDawProject); add(command::exportDawProject); // D85
         {
             // D75 board 2: the project's stretch mode, ticked (no Auto: the project always has one).
