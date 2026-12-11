@@ -32,3 +32,10 @@ dynamics, apply written timing, `UI/Library/views/score-lane.md`. Automated (Deb
 full `ctest` 74 tests, one expected failure (command count, updated; `ProjectSession` and `ScoreLane` then pass),
 `LoadTemplate` skipped; `ctest -R ScoreProbe` (`build-score`) passes. Real-component snapshots compared with the
 mockup. Open: composer acceptance in the app (criterion 1 and gestures), listening not applicable, CI, commit.
+
+## 2026-12-11 — Dynamics lane on its own
+
+Composer: "la lane dynamics non deve comparire solo quando c'è score ma anche normalmente tra le altre lane che si
+possono aggiungere"; chosen option "Solo lane autonoma" (no strip inside the score). Automated (Debug,
+`build-tracktion-matched`): `ctest -R "^(ProjectSession|ScoreLane)$"` passes; snapshots `score-lane.png` and
+`score-dynamics.png` regenerated with `ProjectSessionTests --score-lane <dir>`. Not checked by hand in the app.

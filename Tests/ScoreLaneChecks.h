@@ -78,11 +78,17 @@ struct ScoreLaneChecks
         roll.refresh();
         roll.setSize(1440, 780);
         const auto part = s.selectedPart();
+        require(!roll.dynamicsShown(), "D86: the dynamics lane is its own, hidden until shown");
+        roll.toggleScore();
+        roll.toggleDynamicsLane();
+        roll.setSize(1440, 780);
+        auto* marksLane = roll.dynamicsLaneComponent();
+        require(marksLane->isVisible() && !roll.scoreShown(), "D86: dynamics are written without the score");
         const auto strip = [&](double beat) { return juce::Point<float>((float) (originX() + beat * roll.pixelsPerQuarter), 20.0f); };
         roll.setTool(PianoRoll::Tool::draw);
-        lane->mouseDown(LocatorChecks::event(*lane, strip(4.0)));
-        lane->mouseDrag(drag(*lane, strip(4.0), strip(6.0)));
-        lane->mouseUp(drag(*lane, strip(4.0), strip(6.0)));
+        marksLane->mouseDown(LocatorChecks::event(*marksLane, strip(4.0)));
+        marksLane->mouseDrag(drag(*marksLane, strip(4.0), strip(6.0)));
+        marksLane->mouseUp(drag(*marksLane, strip(4.0), strip(6.0)));
         require(s.scoreDynamics(part) == std::vector<dynamics::Mark> { { 4.0, 2.0, 0 } }, "D86: a Draw drag writes a crescendo");
         require(roll.hasScoreDynamic(true), "D86: the new hairpin is the one commands act on");
         roll.reverseScoreHairpin();
@@ -90,8 +96,8 @@ struct ScoreLaneChecks
         require(s.undo() && s.undo() && s.scoreDynamics(part).empty(), "D86: each change is one undo step");
         require(s.setScoreDynamics(part, { { 0.0, 0.0, 3 }, { 1.0, 2.0, 0 } }, "Add dynamics").wasOk(), "D86: marks");
         roll.setTool(PianoRoll::Tool::erase);
-        lane->mouseDown(LocatorChecks::event(*lane, strip(0.2)));
-        lane->mouseUp(LocatorChecks::event(*lane, strip(0.2)));
+        marksLane->mouseDown(LocatorChecks::event(*marksLane, strip(0.2)));
+        marksLane->mouseUp(LocatorChecks::event(*marksLane, strip(0.2)));
         require(s.scoreDynamics(part).size() == 1 && s.undo(), "D86: Erase deletes");
         roll.setTool(PianoRoll::Tool::select);
         roll.refresh();
@@ -101,15 +107,16 @@ struct ScoreLaneChecks
             juce::FileOutputStream stream(images.getChildFile("score-dynamics.png"));
             stream.setPosition(0);
             stream.truncate();
-            juce::PNGImageFormat().writeImageToStream(lane->createComponentSnapshot(lane->getLocalBounds(), true, 2.0f), stream);
+            juce::PNGImageFormat().writeImageToStream(marksLane->createComponentSnapshot(marksLane->getLocalBounds(), true, 2.0f), stream);
         }
 
+        roll.toggleScore();
         const auto file = directory.getChildFile("D86.clefproject");
         require(s.save(file).wasOk(), "D86: save");
         ProjectSession reopened(directory.getChildFile("D86Reopen"));
         require(reopened.open(file).wasOk(), "D86: reopen");
         require(reopened.scoreDynamics(reopened.selectedPart()).size() == 2, "D86: dynamics reopen");
-        require(reopened.scoreRollView().shown
+        require(reopened.scoreRollView().shown && reopened.scoreRollView().dynamicsShown
                     && std::abs(reopened.scoreSettings(reopened.selectedPart().getParent()).display.faithful - 0.5) < 1.0e-9
                     && reopened.scoreSettings(reopened.selectedPart().getParent()).transposition == 2,
                 "D86: the view and the track settings reopen");

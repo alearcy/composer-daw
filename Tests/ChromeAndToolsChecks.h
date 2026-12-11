@@ -1002,6 +1002,7 @@ struct ChromeChecks
                                          command::importAudio, command::relinkMissingAudio, // D05
                                          command::renderDialog, command::renderAgain, command::cancelRender, // D80
                                          command::importMidi, command::importMidiIntoProject, command::exportMidi, command::exportMusicXml, // D117
+                                         command::scoreLayout, command::scoreExportPdf, command::scorePrint, // D120
                                          command::importDawProject, command::exportDawProject, // D85
                                          0 }; // D75: the Project Stretch Mode submenu
         // D31 adds the chase setting to the Edit menu; it stays a registry entry with a live tick.

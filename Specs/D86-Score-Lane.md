@@ -35,9 +35,11 @@ to the performance, and when wanted, that written timing can be applied to the M
 - Pitch: key signature and enharmonic spelling from the key and chords (D06); otherwise inferred from the notes.
 - Several voices on one staff (stems up/down), separated automatically.
 - Articulation marks from the D63 articulation lanes.
-- Dynamics (p, mf, f, hairpins) only from a **notation dynamics lane**: a lane where the composer writes dynamics
-  that change the score and never the sound. Nothing is inferred from CC or velocity. It uses the editor tools: a
-  Draw click opens the ppp…fff menu, a Draw drag writes a hairpin (crescendo, reversible from its context menu),
+- Dynamics (p, mf, f, hairpins) only from a **notation dynamics lane**: a lane of its own in the stack, usable with
+  or without the score (**Show/hide dynamics lane**, "Dynamics (notation)" in "+ Add lane"), where the composer
+  writes dynamics that change the score and never the sound. Nothing is inferred from CC or velocity. It uses the editor tools: a
+  Draw click opens the ppp…fff menu, which also writes a crescendo or diminuendo one bar long, a Draw drag writes a
+  hairpin (crescendo, reversible from its context menu),
   Select moves and resizes, Erase deletes. Marks belong to the part and each change is one undo step.
 - Clef: chosen automatically: treble or bass by fewer ledger lines, a grand staff with an automatic hand split for
   a keyboard texture (never for a melodic part). A per-track override chooses treble, bass, alto, tenor, grand staff
@@ -62,7 +64,7 @@ to the performance, and when wanted, that written timing can be applied to the M
 
 ### Commands
 In the shared registry, with Actions entries, Commands search and user-assignable keystrokes, no default
-keystrokes: Show/hide score lane, Concert pitch / transposed score, Cleaner score, More faithful score, Apply
+keystrokes: Show/hide score lane, Show/hide dynamics lane, Concert pitch / transposed score, Cleaner score, More faithful score, Apply
 written timing to MIDI. The lane also opens and closes from the "Score" entry of the editor's "+ Add lane" menu. Availability follows context (no open part: the score commands are disabled).
 
 ## Implementation limits
@@ -89,6 +91,7 @@ dynamics inferred from CC or velocity, percussion maps (drum notation per pitch)
 - Time-aligned spacing over typographic spacing, so the score reads against the piano roll: our own renderer with
   the SMuFL font Bravura, no page-layout engine such as Verovio (composer, 2026-12-09).
 - Dynamics come only from the notation dynamics lane.
+- The dynamics lane is separate from the score lane and is not repeated inside it (composer, 2026-12-11).
 - Dynamics are written with the editor tools; the hand split can be fixed (composer, 2026-12-09).
 - Where the mockup's settings differ from the behaviour above (tuplet choices, short-note thresholds), the
   behaviour wins: one Tuplets switch and one short-note removal switch.

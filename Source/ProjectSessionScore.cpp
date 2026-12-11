@@ -176,6 +176,195 @@ juce::String kindOf(const chord::Chord& c)
         default: return minor ? "minor" : "major";
     }
 }
+
+// One staff of a written document and the tracks it takes its notes from.
+struct Staff
+{
+    juce::String name;
+    std::vector<te::AudioTrack*> tracks;
+    std::optional<bool> slurs; // Unset: slurred when its notes are a single line.
+};
+
+// A track's articulation changes by name (the rack output the row selects).
+std::vector<std::pair<double, juce::String>> namedArticulations(const ProjectSession& session, te::AudioTrack& track,
+                                                                const Played& played)
+{
+    std::map<juce::String, juce::String> rows;
+    for (const auto& rack : session.racks(track.state))
+        for (const auto& node : rack.nodes)
+            for (const auto& output : node.outputs)
+                if (output.via.isNotEmpty()) rows[output.via] = output.name;
+    std::vector<std::pair<double, juce::String>> result;
+    for (const auto& [beat, row] : played.articulations)
+    {
+        const auto found = rows.find(row);
+        result.emplace_back(beat, found != rows.end() ? found->second : juce::String());
+    }
+    return result;
+}
+
+// What a staff plays. Merged tracks keep their own articulation where each of their notes starts.
+struct StaffMusic
+{
+    std::vector<score::SourceNote> notes;
+    std::vector<dynamics::Mark> dynamics;
+    std::vector<std::pair<double, juce::String>> articulations;
+};
+
+StaffMusic musicOf(const ProjectSession& session, const Staff& staff)
+{
+    StaffMusic result;
+    for (auto* track : staff.tracks)
+    {
+        const auto played = playedOf(*track);
+        const auto names = namedArticulations(session, *track, played);
+        result.notes.insert(result.notes.end(), played.notes.begin(), played.notes.end());
+        result.dynamics.insert(result.dynamics.end(), played.dynamics.begin(), played.dynamics.end());
+        if (staff.tracks.size() == 1) result.articulations = names;
+        else
+            for (const auto& note : played.notes)
+            {
+                juce::String name;
+                for (const auto& [beat, value] : names)
+                    if (beat <= note.start + 0.01) name = value;
+                result.articulations.emplace_back(note.start, name);
+            }
+    }
+    if (staff.tracks.size() > 1)
+    {
+        const auto byStart = [](const auto& a, const auto& b) { return a.start < b.start; };
+        std::stable_sort(result.notes.begin(), result.notes.end(), byStart);
+        std::stable_sort(result.articulations.begin(), result.articulations.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        result.articulations.erase(std::unique(result.articulations.begin(), result.articulations.end(),
+                                               [](const auto& a, const auto& b) { return a.second == b.second; }),
+                                   result.articulations.end());
+    }
+    return result;
+}
+
+// The staves over whole bars, as D117 writes them. `concert` leaves only the octave transpositions; without a scale,
+// `concertKey` is every staff's key (unset: each infers its own).
+musicxml::Document documentOf(const ProjectSession& session, const std::vector<Staff>& staves,
+                              const std::vector<meter::Bar>& bars, bool concert,
+                              std::optional<score::KeySignature> concertKey = {})
+{
+    const auto from = bars.front().start, to = bars.back().start + bars.back().length;
+    const auto changes = session.timeSignatures();
+
+    std::vector<score::MeterChange> meters;
+    for (const auto& bar : bars)
+        if (meters.empty() || meters.back().numerator != bar.numerator || meters.back().denominator != bar.denominator)
+            meters.push_back({ bar.number - bars.front().number, bar.numerator, bar.denominator });
+    // The scale in force at the start, then each change at its bar.
+    std::vector<std::pair<int, chord::Scale>> scales;
+    if (!session.scaleChanges().empty())
+    {
+        scales.emplace_back(0, session.scaleAt(from));
+        for (const auto& change : session.scaleChanges())
+            if (change.start > from + 1.0e-6 && change.start < to)
+                if (meter::Bar bar; meter::barAt(changes, change.start, bar))
+                    scales.emplace_back(bar.number - bars.front().number, change.scale);
+    }
+
+    musicxml::Document document;
+    const auto map = session.tempoPoints();
+    document.tempos.push_back({ 0, conductor::bpmAt(map, from), false });
+    for (const auto& point : map)
+    {
+        if (point.beat <= from + 1.0e-6) document.tempos.front().ramp = point.curve == 0;
+        else if (point.beat < to) document.tempos.push_back({ point.beat - from, point.bpm, point.curve == 0 });
+    }
+
+    for (size_t i = 0; i < staves.size(); ++i)
+    {
+        const auto music = musicOf(session, staves[i]);
+        const auto settings = session.scoreSettings(staves[i].tracks.front()->state);
+        const auto shift = concert && settings.transposition % 12 != 0 ? 0 : settings.transposition;
+        musicxml::Part part;
+        part.name = staves[i].name;
+        part.settings = settings.display;
+        if (staves[i].tracks.size() > 1) part.settings.removeOverlaps = false; // Overlaps become voices.
+        part.transposition = shift;
+        auto& input = part.input;
+        input.meters = meters;
+        input.length = to - from;
+        for (auto note : music.notes)
+        {
+            const auto end = std::min(note.start + note.length, to);
+            note.start = std::max(note.start, from);
+            if (end - note.start <= 1.0e-6) continue;
+            note.length = end - note.start;
+            note.start -= from;
+            note.id = static_cast<int>(input.notes.size());
+            input.notes.push_back(note);
+        }
+        part.slurs = staves[i].slurs.value_or(score::transcribe(input, part.settings).staves.size() == 1
+                                              && musicxml::isSingleLine(input.notes));
+        if (scales.empty() && concertKey)
+            input.key = score::KeySignature { transposedFifths(concertKey->fifths, shift), concertKey->minor };
+        else if (scales.empty() && !input.notes.empty())
+        {
+            auto key = score::inferKey(input.notes);
+            key.fifths = transposedFifths(key.fifths, shift);
+            input.key = key;
+        }
+        else if (scales.empty())
+            input.key = score::KeySignature { transposedFifths(0, shift), false };
+        for (const auto& [bar, scale] : scales)
+        {
+            const score::KeySignature key { transposedFifths(fifthsOf(scale), shift), isMinor(scale.mode) };
+            if (!input.key) input.key = key;
+            input.keys.push_back({ bar, key });
+        }
+        for (auto& note : input.notes) note.pitch = juce::jlimit(0, 127, note.pitch + shift);
+        for (const auto& event : session.chords())
+        {
+            if (event.end <= from || event.start >= to) continue;
+            auto symbol = symbolOf(event, session.scaleAt(event.start), shift);
+            symbol.start -= from;
+            symbol.end -= from;
+            input.chords.push_back(symbol);
+            if (i != 0) continue;
+            musicxml::Harmony harmony;
+            harmony.beat = std::max(0.0, symbol.start);
+            harmony.rootStep = symbol.rootStep;
+            harmony.rootAlter = symbol.rootAlter;
+            auto written = event.chord;
+            written.root = chord::wrap(written.root + shift);
+            harmony.kind = kindOf(written);
+            harmony.text = chord::suffix(written);
+            if (event.chord.bass >= 0 && chord::wrap(event.chord.bass) != chord::wrap(event.chord.root))
+            {
+                auto key = session.scaleAt(event.start);
+                key.key = chord::wrap(key.key + shift);
+                const auto bass = chord::noteName(chord::wrap(event.chord.bass + shift), key);
+                harmony.bassStep = juce::String("CDEFGAB").indexOfChar(bass[0]);
+                harmony.bassAlter = bass.endsWithChar('#') ? 1 : bass.length() > 1 ? -1 : 0;
+            }
+            document.harmony.push_back(harmony);
+        }
+        for (auto mark : music.dynamics)
+        {
+            // A hairpin that starts before the range keeps what is left of it.
+            if (mark.beat < from && mark.beat + mark.length <= from) continue;
+            if (mark.beat < from) { mark.length -= from - mark.beat; mark.beat = from; }
+            if (mark.beat >= to) continue;
+            mark.beat -= from;
+            part.dynamics.push_back(mark);
+        }
+        juce::String inForce;
+        for (const auto& [beat, name] : music.articulations)
+        {
+            if (beat >= to) continue;
+            if (beat <= from) inForce = name;
+            else part.articulations.emplace_back(beat - from, name);
+        }
+        part.articulations.insert(part.articulations.begin(), { 0.0, inForce });
+        document.parts.push_back(std::move(part));
+    }
+    return document;
+}
 }
 
 bool ProjectSession::hasScoreExportNotes() const
@@ -233,150 +422,23 @@ std::pair<int, int> ProjectSession::scoreExportBars(bool loopRange) const
 juce::Result ProjectSession::exportMusicXml(const juce::File& file, const std::vector<ScoreExportChoice>& chosen,
                                             bool loopRange) const
 {
-    std::vector<std::pair<te::AudioTrack*, bool>> tracks;
+    std::vector<Staff> staves;
+    double from = 0, to = 0;
     for (auto* track : te::getAudioTracks(*edit))
         for (const auto& choice : chosen)
-            if (choice.track == track->state) tracks.emplace_back(track, choice.slurs);
-    std::vector<Played> played;
-    double from = 0, to = 0;
-    for (const auto& [track, slurs] : tracks)
-    {
-        played.push_back(playedOf(*track));
-        for (const auto& note : played.back().notes) to = std::max(to, note.start + note.length);
-    }
+            if (choice.track == track->state) staves.push_back({ track->getName(), { track }, choice.slurs });
+    for (const auto& staff : staves)
+        for (const auto& note : playedOf(*staff.tracks.front()).notes) to = std::max(to, note.start + note.length);
     if (loopRange)
     {
         const auto loop = loopRangeInBeats();
         from = loop.startBeats;
         to = loop.endBeats;
     }
-    const auto changes = timeSignatures();
-    const auto bars = barsCovering(changes, from, to);
-    if (tracks.empty() || bars.empty()) return juce::Result::fail("There is nothing to export: choose a track with notes in the range.");
-    from = bars.front().start;
-    to = bars.back().start + bars.back().length;
-
-    std::vector<score::MeterChange> meters;
-    for (const auto& bar : bars)
-        if (meters.empty() || meters.back().numerator != bar.numerator || meters.back().denominator != bar.denominator)
-            meters.push_back({ bar.number - bars.front().number, bar.numerator, bar.denominator });
-    // The scale in force at the start, then each change at its bar.
-    std::vector<std::pair<int, chord::Scale>> scales;
-    if (!scaleChanges().empty())
-    {
-        scales.emplace_back(0, scaleAt(from));
-        for (const auto& change : scaleChanges())
-            if (change.start > from + 1.0e-6 && change.start < to)
-                if (meter::Bar bar; meter::barAt(changes, change.start, bar))
-                    scales.emplace_back(bar.number - bars.front().number, change.scale);
-    }
-
-    musicxml::Document document;
+    const auto bars = barsCovering(timeSignatures(), from, to);
+    if (staves.empty() || bars.empty()) return juce::Result::fail("There is nothing to export: choose a track with notes in the range.");
+    auto document = documentOf(*this, staves, bars, false);
     document.title = file.getFileNameWithoutExtension();
-    const auto map = tempoPoints();
-    document.tempos.push_back({ 0, conductor::bpmAt(map, from), false });
-    for (const auto& point : map)
-    {
-        if (point.beat <= from + 1.0e-6) document.tempos.front().ramp = point.curve == 0;
-        else if (point.beat < to) document.tempos.push_back({ point.beat - from, point.bpm, point.curve == 0 });
-    }
-
-    const auto names = [this](const juce::ValueTree& track)
-    {
-        std::map<juce::String, juce::String> result;
-        for (const auto& rack : racks(track))
-            for (const auto& node : rack.nodes)
-                for (const auto& output : node.outputs)
-                    if (output.via.isNotEmpty()) result[output.via] = output.name;
-        return result;
-    };
-
-    for (size_t i = 0; i < tracks.size(); ++i)
-    {
-        auto* track = tracks[i].first;
-        const auto settings = scoreSettings(track->state);
-        const auto shift = settings.transposition;
-        musicxml::Part part;
-        part.name = track->getName();
-        part.settings = settings.display;
-        part.transposition = shift;
-        part.slurs = tracks[i].second;
-        auto& input = part.input;
-        input.meters = meters;
-        input.length = to - from;
-        for (auto note : played[i].notes)
-        {
-            const auto end = std::min(note.start + note.length, to);
-            note.start = std::max(note.start, from);
-            if (end - note.start <= 1.0e-6) continue;
-            note.length = end - note.start;
-            note.start -= from;
-            note.id = static_cast<int>(input.notes.size());
-            input.notes.push_back(note);
-        }
-        if (scales.empty() && !input.notes.empty())
-        {
-            auto key = score::inferKey(input.notes);
-            key.fifths = transposedFifths(key.fifths, shift);
-            input.key = key;
-        }
-        else if (scales.empty())
-            input.key = score::KeySignature { transposedFifths(0, shift), false };
-        for (const auto& [bar, scale] : scales)
-        {
-            const score::KeySignature key { transposedFifths(fifthsOf(scale), shift), isMinor(scale.mode) };
-            if (!input.key) input.key = key;
-            input.keys.push_back({ bar, key });
-        }
-        for (auto& note : input.notes) note.pitch = juce::jlimit(0, 127, note.pitch + shift);
-        for (const auto& event : chords())
-        {
-            if (event.end <= from || event.start >= to) continue;
-            auto symbol = symbolOf(event, scaleAt(event.start), shift);
-            symbol.start -= from;
-            symbol.end -= from;
-            input.chords.push_back(symbol);
-            if (i != 0) continue;
-            musicxml::Harmony harmony;
-            harmony.beat = std::max(0.0, symbol.start);
-            harmony.rootStep = symbol.rootStep;
-            harmony.rootAlter = symbol.rootAlter;
-            auto written = event.chord;
-            written.root = chord::wrap(written.root + shift);
-            harmony.kind = kindOf(written);
-            harmony.text = chord::suffix(written);
-            if (event.chord.bass >= 0 && chord::wrap(event.chord.bass) != chord::wrap(event.chord.root))
-            {
-                auto key = scaleAt(event.start);
-                key.key = chord::wrap(key.key + shift);
-                const auto bass = chord::noteName(chord::wrap(event.chord.bass + shift), key);
-                harmony.bassStep = juce::String("CDEFGAB").indexOfChar(bass[0]);
-                harmony.bassAlter = bass.endsWithChar('#') ? 1 : bass.length() > 1 ? -1 : 0;
-            }
-            document.harmony.push_back(harmony);
-        }
-        for (auto mark : played[i].dynamics)
-        {
-            // A hairpin that starts before the range keeps what is left of it.
-            if (mark.beat < from && mark.beat + mark.length <= from) continue;
-            if (mark.beat < from) { mark.length -= from - mark.beat; mark.beat = from; }
-            if (mark.beat >= to) continue;
-            mark.beat -= from;
-            part.dynamics.push_back(mark);
-        }
-        const auto rows = names(track->state);
-        juce::String inForce;
-        for (const auto& [beat, row] : played[i].articulations)
-        {
-            if (beat >= to) continue;
-            const auto found = rows.find(row);
-            const auto name = found != rows.end() ? found->second : juce::String();
-            if (beat <= from) inForce = name;
-            else part.articulations.emplace_back(beat - from, name);
-        }
-        part.articulations.insert(part.articulations.begin(), { 0.0, inForce });
-        document.parts.push_back(std::move(part));
-    }
 
     // Whole or not at all.
     juce::TemporaryFile temporary(file);
@@ -384,6 +446,101 @@ juce::Result ProjectSession::exportMusicXml(const juce::File& file, const std::v
         || !temporary.overwriteTargetFileWithTemporary())
         return juce::Result::fail("The MusicXML file could not be written.");
     return juce::Result::ok();
+}
+
+print::Settings ProjectSession::scorePrintSettings() const
+{
+    const auto state = edit->state.getChildWithName(print::stateType);
+    auto settings = print::fromState(state);
+    if (!state.isValid()) settings.title = documentFile.getFileNameWithoutExtension();
+
+    // Deleted tracks leave their instrument; tracks that gained notes join at the end.
+    std::set<juce::String> existing, listed;
+    for (auto* track : te::getAudioTracks(*edit)) existing.insert(track->state[te::IDs::id].toString());
+    for (auto& instrument : settings.instruments)
+        for (int i = instrument.tracks.size(); --i >= 0;)
+        {
+            if (existing.count(instrument.tracks[i]) == 0 || !listed.insert(instrument.tracks[i]).second)
+                instrument.tracks.remove(i);
+        }
+    std::erase_if(settings.instruments, [](const auto& instrument) { return instrument.tracks.isEmpty(); });
+    for (const auto& track : scoreExportTracks())
+        if (const auto id = track.track[te::IDs::id].toString(); listed.count(id) == 0)
+            settings.instruments.push_back({ track.name, { id }, !track.muted });
+    return settings;
+}
+
+void ProjectSession::setScorePrintSettings(const print::Settings& settings)
+{
+    if (settings == scorePrintSettings() && edit->state.getChildWithName(print::stateType).isValid()) return;
+    edit->state.removeChild(edit->state.getChildWithName(print::stateType), nullptr);
+    edit->state.appendChild(print::toState(settings), nullptr);
+    modified = true;
+}
+
+print::Source ProjectSession::scorePrintSource(const print::Settings& settings, int instrument) const
+{
+    // The range is the project's, so the score and every part number their bars alike.
+    std::vector<Staff> all;
+    std::vector<int> indices;
+    for (int i = 0; i < static_cast<int>(settings.instruments.size()); ++i)
+    {
+        const auto& wanted = settings.instruments[static_cast<size_t>(i)];
+        Staff staff { wanted.name, {}, std::nullopt };
+        for (const auto& id : wanted.tracks)
+            for (auto* track : te::getAudioTracks(*edit))
+                if (track->state[te::IDs::id].toString() == id) staff.tracks.push_back(track);
+        if (staff.tracks.empty() || (instrument >= 0 ? i != instrument && !wanted.included : !wanted.included)) continue;
+        all.push_back(std::move(staff));
+        indices.push_back(i);
+    }
+    double from = 0, to = 0;
+    std::vector<score::SourceNote> sounding;
+    for (const auto& staff : all)
+        for (const auto& note : musicOf(*this, staff).notes)
+        {
+            to = std::max(to, note.start + note.length);
+            sounding.push_back(note);
+        }
+    if (settings.loopRange)
+    {
+        const auto loop = loopRangeInBeats();
+        from = loop.startBeats;
+        to = loop.endBeats;
+    }
+    print::Source source;
+    const auto bars = barsCovering(timeSignatures(), from, to);
+    if (instrument >= 0)
+        for (size_t i = all.size(); i-- > 0;)
+            if (indices[i] != instrument) all.erase(all.begin() + static_cast<std::ptrdiff_t>(i));
+    if (all.empty() || bars.empty()) return source;
+
+    // One key for the whole piece, so the score and the parts agree.
+    std::optional<score::KeySignature> key;
+    if (!sounding.empty()) key = score::inferKey(sounding);
+    auto& document = source.document = documentOf(*this, all, bars, instrument < 0 && !settings.transposedScore, key);
+    document.firstBar = bars.front().number;
+    document.multiRests = instrument >= 0;
+    document.hideEmptyStaves = instrument < 0 && settings.hideEmptyStaves;
+    if (!settings.chords) document.harmony.clear();
+    if (instrument < 0)
+        for (size_t i = 0; i < all.size();)
+        {
+            const auto family = print::familyOf(all[i].name);
+            auto end = i + 1;
+            while (end < all.size() && print::familyOf(all[end].name) == family) ++end;
+            if (family != print::Family::other && end - i > 1) document.brackets.emplace_back(static_cast<int>(i), static_cast<int>(end - 1));
+            i = end;
+        }
+    from = bars.front().start;
+    if (settings.rehearsalMarks)
+        for (const auto& marker : markers())
+            if (marker.start >= from - 1.0e-6 && marker.start < bars.back().start + bars.back().length)
+                document.rehearsals.emplace_back(marker.start - from, marker.name);
+    if (settings.timecode)
+        for (const auto& bar : bars)
+            source.timecodes[bar.number] = formatPosition(timecode::Format::timecode, bar.start);
+    return source;
 }
 
 ProjectSession::ScoreTrackSettings ProjectSession::scoreSettings(const juce::ValueTree& track) const

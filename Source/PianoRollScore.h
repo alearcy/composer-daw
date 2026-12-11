@@ -8,8 +8,7 @@ namespace composer
 {
 struct PianoRoll::ScoreLane : juce::Component
 {
-    static constexpr int dynamicsStrip = 40, toolbar = 28, collapsedHeight = toolbar;
-    static constexpr float markWidth = 34.0f;
+    static constexpr int toolbar = 28, collapsedHeight = toolbar;
     static constexpr float staffSpace = 8.0f;
 
     struct Written
@@ -121,7 +120,7 @@ struct PianoRoll::ScoreLane : juce::Component
 
     void resized() override
     {
-        auto bar = getLocalBounds().withTrimmedTop(stripHeight()).removeFromTop(toolbar).reduced(4, 3);
+        auto bar = toolbarBounds().reduced(4, 3);
         fold.setBounds(bar.removeFromLeft(22));
         // "Score" stays in the header column; the controls start on the roll's time area.
         bar = bar.withLeft(owner.keyWidth + 8);
@@ -143,152 +142,14 @@ struct PianoRoll::ScoreLane : juce::Component
              - (owner.session.editorOriginInBeats() - owner.displayShiftInBeats()) * owner.pixelsPerQuarter;
     }
 
-    int stripHeight() const { return collapsed() ? 0 : dynamicsStrip; }
-    juce::Rectangle<int> toolbarBounds() const { return { 0, stripHeight(), getWidth(), toolbar }; }
-    juce::Rectangle<int> body() const { return getLocalBounds().withTrimmedTop(stripHeight() + toolbar); }
-
-    // ---- The dynamics strip edits the active part, with the editor's tools. -----------------------------------
-    double partStart() const { return owner.session.editorOriginInBeats() + owner.activeOffsetInBeats(); }
-    float markX(double beat) const { return (float) (originX() + (partStart() + beat) * owner.pixelsPerQuarter); }
-    juce::Rectangle<float> markBounds(const dynamics::Mark& mark) const
-    {
-        const auto width = mark.hairpin() ? std::max(8.0f, (float) (mark.length * owner.pixelsPerQuarter)) : markWidth;
-        return { markX(mark.beat), 9.0f, width, 22.0f };
-    }
-    int markAt(juce::Point<float> point) const
-    {
-        const auto marks = owner.session.scoreDynamics(owner.session.selectedPart());
-        for (int i = (int) marks.size() - 1; i >= 0; --i)
-            if (markBounds(marks[(size_t) i]).contains(point)) return i;
-        return -1;
-    }
-    // The part-local beat under an x, on the grid unless bypassed.
-    double beatAt(float x, bool alt) const
-    {
-        const auto local = (x - originX()) / owner.pixelsPerQuarter - partStart();
-        return std::max(0.0, owner.quantise(local, alt));
-    }
-    void writeMarks(std::vector<dynamics::Mark> marks, const juce::String& name, std::optional<dynamics::Mark> focus)
-    {
-        const auto part = owner.session.selectedPart();
-        const auto result = owner.session.setScoreDynamics(part, std::move(marks), name);
-        owner.report(result);
-        focused = focus;
-        if (result.wasOk() && owner.onEdited) owner.onEdited();
-        read();
-    }
-    int focusedMark() const
-    {
-        if (!focused) return -1;
-        const auto marks = owner.session.scoreDynamics(owner.session.selectedPart());
-        const auto found = std::find(marks.begin(), marks.end(), *focused);
-        return found == marks.end() ? -1 : (int) (found - marks.begin());
-    }
-    // The level menu: adds a mark at `beat`, or changes the mark at `index`.
-    void chooseLevel(double beat, int index)
-    {
-        juce::PopupMenu menu;
-        menu.setLookAndFeel(&getLookAndFeel());
-        const auto marks = owner.session.scoreDynamics(owner.session.selectedPart());
-        for (int level = 0; level < dynamics::levels; ++level)
-            menu.addItem(level + 1, dynamics::names[level], true, index >= 0 && marks[(size_t) index].value == level);
-        if (index >= 0)
-        {
-            menu.addSeparator();
-            menu.addItem(100, "Delete dynamic");
-        }
-        menu.showMenuAsync(juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<ScoreLane>(this), beat, index](int chosen)
-        {
-            if (safe == nullptr || chosen == 0) return;
-            auto marks = safe->owner.session.scoreDynamics(safe->owner.session.selectedPart());
-            if (chosen == 100) { safe->focused = marks[(size_t) index]; safe->deleteDynamic(); return; }
-            dynamics::Mark mark { beat, 0.0, chosen - 1 };
-            if (index >= 0 && index < (int) marks.size()) { mark = marks[(size_t) index]; mark.value = chosen - 1; marks[(size_t) index] = mark; }
-            else marks.push_back(mark);
-            safe->writeMarks(std::move(marks), index >= 0 ? "Change dynamic" : "Add dynamic", mark);
-        });
-    }
-    void hairpinMenu(int index)
-    {
-        juce::PopupMenu menu;
-        menu.setLookAndFeel(&getLookAndFeel());
-        menu.addItem(1, "Reverse hairpin");
-        menu.addItem(2, "Delete dynamic");
-        focused = owner.session.scoreDynamics(owner.session.selectedPart())[(size_t) index];
-        menu.showMenuAsync(juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<ScoreLane>(this)](int chosen)
-        {
-            if (safe == nullptr) return;
-            if (chosen == 1) safe->reverseHairpin();
-            if (chosen == 2) safe->deleteDynamic();
-        });
-    }
-    void reverseHairpin()
-    {
-        const auto index = focusedMark();
-        auto marks = owner.session.scoreDynamics(owner.session.selectedPart());
-        if (index < 0 || !marks[(size_t) index].hairpin()) return;
-        marks[(size_t) index].value = 1 - marks[(size_t) index].value;
-        const auto changed = marks[(size_t) index];
-        writeMarks(std::move(marks), "Reverse hairpin", changed);
-    }
-    void deleteDynamic()
-    {
-        const auto index = focusedMark();
-        auto marks = owner.session.scoreDynamics(owner.session.selectedPart());
-        if (index < 0) return;
-        marks.erase(marks.begin() + index);
-        writeMarks(std::move(marks), "Delete dynamic", {});
-    }
-
-    void paintDynamicsStrip(juce::Graphics& g) const
-    {
-        g.setColour(style::colours::automationLane);
-        g.fillRect(owner.keyWidth, 0, getWidth() - owner.keyWidth, dynamicsStrip);
-        g.setColour(style::colours::secondary);
-        g.setFont(style::font(style::metrics::small));
-        g.drawText("Dynamics", 6, 6, owner.keyWidth - 10, 14, juce::Justification::centredLeft);
-        g.setFont(style::font(9.0f));
-        g.drawText("notation", 6, 20, owner.keyWidth - 10, 12, juce::Justification::centredLeft);
-        const auto part = owner.session.selectedPart();
-        if (!part.isValid()) return;
-        const juce::Graphics::ScopedSaveState saved(g);
-        g.reduceClipRegion(owner.keyWidth, 0, getWidth() - owner.keyWidth, dynamicsStrip);
-        auto marks = owner.session.scoreDynamics(part);
-        if (preview)
-        {
-            if (dragging >= 0 && dragging < (int) marks.size()) marks[(size_t) dragging] = *preview;
-            else marks.push_back(*preview);
-        }
-        for (const auto& mark : marks)
-        {
-            const auto box = markBounds(mark);
-            const auto lit = focused && mark == *focused;
-            g.setColour(juce::Colour(style::colours::panel).brighter(0.08f));
-            g.fillRoundedRectangle(box, 2.0f);
-            g.setColour(lit ? style::colours::accent : style::colours::barLine);
-            g.drawRoundedRectangle(box.reduced(0.5f), 2.0f, 1.0f);
-            g.setColour(style::colours::text);
-            if (mark.hairpin()) paintHairpin(g, box.getX() + 4.0f, box.getRight() - 4.0f, box.getCentreY(), mark.value == 1);
-            else
-            {
-                g.setFont(style::font(style::metrics::body).italicised().boldened());
-                g.drawText(dynamics::names[mark.value], box.withTrimmedLeft(6.0f), juce::Justification::centredLeft);
-            }
-        }
-    }
-    static void paintHairpin(juce::Graphics& g, float from, float to, float y, bool diminuendo)
-    {
-        const auto tip = diminuendo ? to : from, open = diminuendo ? from : to;
-        g.drawLine(tip, y, open, y - 5.0f, 1.3f);
-        g.drawLine(tip, y, open, y + 5.0f, 1.3f);
-    }
+    juce::Rectangle<int> toolbarBounds() const { return { 0, 0, getWidth(), toolbar }; }
+    juce::Rectangle<int> body() const { return getLocalBounds().withTrimmedTop(toolbar); }
 
     void paint(juce::Graphics& g) override
     {
         g.fillAll(style::colours::automationHeader);
         paintCaptions(g);
         if (collapsed()) return;
-        paintDynamicsStrip(g);
         const auto area = body();
         g.setColour(style::colours::canvas);
         g.fillRect(area.withTrimmedLeft(owner.keyWidth));
@@ -382,7 +243,7 @@ struct PianoRoll::ScoreLane : juce::Component
         {
             const auto x = (float) view.timeX(mark.beat);
             if (mark.hairpin())
-                paintHairpin(g, x, (float) view.timeX(mark.beat + mark.length) - 4.0f, y - 0.5f * staffSpace, mark.value == 1);
+                DynamicsLane::paintHairpin(g, x, (float) view.timeX(mark.beat + mark.length) - 4.0f, y - 0.5f * staffSpace, mark.value == 1);
             else
             {
                 juce::GlyphArrangement text;
@@ -432,7 +293,7 @@ struct PianoRoll::ScoreLane : juce::Component
 
     void paintCaptions(juce::Graphics& g) const
     {
-        const auto row = stripHeight();
+        const auto row = 0;
         g.setColour(style::colours::text);
         g.setFont(style::font(style::metrics::small));
         g.drawText("Score", fold.getRight() + 4, row, 46, toolbar, juce::Justification::centredLeft);
@@ -445,7 +306,7 @@ struct PianoRoll::ScoreLane : juce::Component
             g.drawText(note, from, row, to - from, toolbar, juce::Justification::centredLeft);
     }
 
-    // The top edge resizes the lane.
+    // The top edge resizes the lane; the staves only select and seek, whatever tool is armed.
     void mouseMove(const juce::MouseEvent& e) override
     {
         setMouseCursor(e.y < 4 && !collapsed() ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
@@ -456,14 +317,10 @@ struct PianoRoll::ScoreLane : juce::Component
         resizing = e.y < 4 && !collapsed();
         heightAtDown = owner.scoreHeight();
         screenDown = e.getScreenY();
-        dragging = -1;
-        preview.reset();
-        drawing = false;
         if (resizing || e.x < owner.keyWidth) return;
         owner.focusEditor();
         owner.cancelGesture();
-        if (e.y < stripHeight()) { pressDynamic(e); return; }
-        if (e.mods.isPopupMenu() || e.y < stripHeight() + toolbar) return;
+        if (e.mods.isPopupMenu() || e.y < toolbar) return;
         for (const auto& hit : hits)
             if (hit.area.expanded(1.5f).contains(e.position))
             {
@@ -478,58 +335,8 @@ struct PianoRoll::ScoreLane : juce::Component
         else if (owner.onSeek) owner.onSeek();
     }
 
-    void pressDynamic(const juce::MouseEvent& e)
-    {
-        const auto part = owner.session.selectedPart();
-        if (!part.isValid()) return;
-        const auto index = markAt(e.position);
-        const auto marks = owner.session.scoreDynamics(part);
-        focused = index >= 0 ? std::optional(marks[(size_t) index]) : std::nullopt;
-        repaint();
-        if (e.mods.isPopupMenu())
-        {
-            if (index < 0) return;
-            if (marks[(size_t) index].hairpin()) hairpinMenu(index);
-            else chooseLevel(marks[(size_t) index].beat, index);
-        }
-        else if (owner.tool == Tool::erase)
-        {
-            if (index >= 0) deleteDynamic();
-        }
-        else if (index >= 0)
-        {
-            dragging = index;
-            resizingMark = marks[(size_t) index].hairpin() && e.position.x > markBounds(marks[(size_t) index]).getRight() - 8.0f;
-        }
-        else if (owner.tool == Tool::draw || owner.tool == Tool::paint)
-        {
-            drawing = true;
-            pressBeat = beatAt(e.position.x, e.mods.isAltDown());
-        }
-    }
-
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (drawing)
-        {
-            const auto beat = beatAt(e.position.x, e.mods.isAltDown());
-            if (std::abs(e.getDistanceFromDragStartX()) > 4 && beat != pressBeat)
-                preview = dynamics::Mark { std::min(beat, pressBeat), std::abs(beat - pressBeat), 0 };
-            else preview.reset();
-            repaint();
-            return;
-        }
-        if (dragging >= 0)
-        {
-            auto mark = owner.session.scoreDynamics(owner.session.selectedPart())[(size_t) dragging];
-            if (resizingMark)
-                mark.length = std::max(0.125, beatAt(e.position.x, e.mods.isAltDown()) - mark.beat);
-            else
-                mark.beat = beatAt(markX(mark.beat) + (float) e.getDistanceFromDragStartX(), e.mods.isAltDown());
-            preview = mark;
-            repaint();
-            return;
-        }
         if (!resizing) return;
         auto view = owner.session.scoreRollView();
         view.height = juce::jlimit(80, 800, heightAtDown - (e.getScreenY() - screenDown));
@@ -540,17 +347,6 @@ struct PianoRoll::ScoreLane : juce::Component
 
     void mouseUp(const juce::MouseEvent&) override
     {
-        const auto drawn = std::exchange(drawing, false);
-        const auto index = std::exchange(dragging, -1);
-        const auto made = std::exchange(preview, std::nullopt);
-        if (made)
-        {
-            auto marks = owner.session.scoreDynamics(owner.session.selectedPart());
-            if (index >= 0 && index < (int) marks.size()) marks[(size_t) index] = *made;
-            else marks.push_back(*made);
-            writeMarks(std::move(marks), index >= 0 ? "Move dynamic" : "Add hairpin", *made);
-        }
-        else if (drawn) chooseLevel(pressBeat, -1);
         if (std::exchange(resizing, false) && owner.scoreHeight() != heightAtDown && owner.onPartsChanged) owner.onPartsChanged();
     }
 
@@ -576,11 +372,7 @@ struct PianoRoll::ScoreLane : juce::Component
     std::vector<Hit> hits;
     std::vector<juce::ValueTree> sounding;
     int scroll = 0, contentHeight = 0, heightAtDown = 0, screenDown = 0;
-    bool resizing = false, drawing = false, resizingMark = false;
-    // Dynamics gestures: the mark pressed last (commands act on it), the one being dragged and its preview.
-    std::optional<dynamics::Mark> focused, preview;
-    int dragging = -1;
-    double pressBeat = 0;
+    bool resizing = false;
     style::ScopedDialog dialog;
 };
 
@@ -601,26 +393,6 @@ int PianoRoll::scoreHeight() const
     // The notes keep at least a third of the editor. noteTop() depends on the lane stack, so it is not used here.
     return std::min(view.height, std::max(80, (getHeight() - rulerHeight() - transposeRowExtent()) * 2 / 3 - velocityLaneHeight));
 }
-
-bool PianoRoll::hasScoreDynamic(bool hairpinOnly) const
-{
-    return scoreShown() && scoreLane->focusedMark() >= 0 && (!hairpinOnly || scoreLane->focused->hairpin());
-}
-void PianoRoll::insertScoreDynamic()
-{
-    if (!canUseScore()) return;
-    if (!scoreShown() || session.scoreRollView().collapsed)
-    {
-        auto view = session.scoreRollView();
-        view.shown = true;
-        view.collapsed = false;
-        scoreLane->apply(view);
-    }
-    const auto local = session.positionInBeats() - scoreLane->partStart();
-    scoreLane->chooseLevel(std::max(0.0, quantise(local)), -1);
-}
-void PianoRoll::reverseScoreHairpin() { scoreLane->reverseHairpin(); }
-void PianoRoll::deleteScoreDynamic() { scoreLane->deleteDynamic(); }
 
 void PianoRoll::toggleScore()
 {

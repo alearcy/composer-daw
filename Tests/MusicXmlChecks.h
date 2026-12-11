@@ -89,11 +89,20 @@ struct MusicXmlChecks
         require(count(*root, "staccato") == 1 && count(*root, "words", "Pizzicato") == 1 && count(*root, "words", "arco") == 1,
                 "D117: marks, text and arco");
         require(count(*root, "slur") >= 4, "D117: slurs from playing and from legato");
-        require(count(*root, "words", "rit.") == 1 && count(*root, "per-minute", "90") == 1 && count(*root, "per-minute", "60") == 1,
+        require(count(*root, "words", "rallentando") == 1 && count(*root, "per-minute", "90") == 1 && count(*root, "per-minute", "60") == 1,
                 "D117: tempo and ramp");
         require(count(*root, "harmony") == 1 && count(*root, "wedge") == 2 && count(*root, "mf") == 0 && count(*root, "mp") == 1,
                 "D117: chords and dynamics");
         require(count(*root, "tuplet") >= 4 && count(*root, "time-modification") >= 6, "D117: triplets");
+        // A drawn curve: steps down every eighth of a quarter, then a quick return.
+        document.tempos = { { 0, 85 } };
+        for (int i = 0; i <= 16; ++i) document.tempos.push_back({ 2 + i * 0.125, 84.0 - i * 0.25 });
+        document.tempos.push_back({ 4.125, 82 });
+        document.tempos.push_back({ 4.25, 85 });
+        const auto curve = wellFormed(musicxml::write(document));
+        require(count(*curve, "words", "rallentando") == 1 && count(*curve, "words", "accelerando") == 0
+                    && count(*curve, "per-minute") == 3 && count(*curve, "per-minute", "80") == 1,
+                "D117: a drawn tempo curve is its two ends and a word");
         require(count(*root, "transpose") == 1 && count(*root, "chromatic", "-7") == 1 && count(*root, "diatonic", "-4") == 1,
                 "D117: transposition declared");
         require(count(*root, "key") == 3, "D117: a key change is written");

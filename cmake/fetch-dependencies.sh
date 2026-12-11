@@ -44,3 +44,6 @@ fetch "$root/dawproject" https://github.com/bitwig/dawproject.git ee4dcdde75940f
 
 # E06/D86: Bravura, the SMuFL music font (SIL Open Font License 1.1) and its metadata, for the score lane.
 fetch "$root/bravura" https://github.com/steinbergmedia/bravura.git 37b194378b710cc40e406ab6c4b07608bb9548ae # bravura-1.482
+
+# E10/D120: Verovio (LGPL-3.0), the engraving engine of the printed score (cmake/Verovio.cmake).
+fetch "$root/verovio" https://github.com/rism-digital/verovio.git fbe8f4695ab0a123cb096e0cf92354b44f7a2fb8 # version-6.4.1

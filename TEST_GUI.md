@@ -129,7 +129,7 @@ Prima volta soltanto: Settings › Plugins, togliere Melodyne dall'elenco e rifa
 4. Con **Erase**, cliccare o trascinare sulle note: vengono segnate e cancellate al rilascio; un solo Annulla le riporta.
 5. Con **Select**, provare il riquadro di selezione. Maiusc+clic aggiunge o toglie una nota; Cmd+A seleziona tutte le note quando il piano roll ha il focus. Il riquadro resta da confermare nell'uso manuale: la simulazione CUA non ha dato una prova conclusiva di questo gesto nella build finale.
 6. Provare **Snap**, **Durata**, zoom +/-, **Duplica**, **Elimina**. Cmd+Z annulla, Cmd+Maiusc+Z ripete, Cmd+D duplica. Fare prima clic nel piano roll per dare il focus all'editor.
-7. Tab scorre le note; F6 passa ai campi numerici. Nell'ispettore, **Invio applica** il valore a tutte le note selezionate. Escape ripristina il campo e riporta il focus al piano roll. Inizio è espresso in quarti a partire da 1, durata in quarti, pitch MIDI 0-127 e velocity 1-127.
+7. Tab scorre le note.
 8. **File > Salva come** per una propria copia `.clefproject`, poi chiudere e riaprire con **Apri**. Provare **File > Nuovo** o la chiusura dopo una modifica: **Annulla** deve lasciare la composizione aperta, **Salva** deve salvare prima di proseguire.
 
 ## Progetto e arrangiamento D03
@@ -198,3 +198,14 @@ Open **FX Racks** on a track: the panel opens at the tallest the window allows; 
 ## D110 — Project templates and track presets
 
 Follow [D110](Specs/D110-Project-Templates-And-Track-Presets.md). Save a project with **File › Save as Template…** twice, once with Include parts off and once on; in the chooser's Templates segment check both rows ("Structure only", "Includes parts") and their plugins. Set one as default (context menu), press Cmd-N: the panel opens on Templates with it selected, Escape keeps the document, Return creates an untitled project that asks for a path on Save and copies its audio. Try File › New from Template, New from Default Template, Edit Template… (title "Template: name", Save writes back, Save As leaves template mode). Rename, move and trash a template and a category; trash the default and see the status notice. In the track band's "+" and the empty-space menus of the arrangement and the mixer open **New from Track Preset** and recall a preset; run *Tracks: New from Track Preset…* from Commands. Compare the chooser, the Save dialog and the menus with the approved boards.
+
+## D120 — Printed score and parts
+
+Follow [D120](Specs/D120-Printed-Score.md). On a project with piano, B♭ clarinet, horn in F and strings open **File ›
+Score Layout…**. Fill the texts, tick and untick instruments, select two tracks and **Merge**, then **Split**; reorder
+by dragging and with ▲▼. Change paper, margins, staff size, bars per system; right-click a bar and add a system and a
+page break, then remove them from the Page tab. Switch to a part (transposed, multiple rests) and to a transposed
+score; try markers, chords, timecode and the loop range. **Export PDF…** into a folder twice (it asks before
+replacing) and **Print…** one part on paper. Save, reopen: the layout is as left, the notes unchanged. Run the three
+commands from Commands search and assign a keystroke to one. Judge the printed pages: no collisions, nothing a player
+could not read.

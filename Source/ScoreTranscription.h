@@ -19,12 +19,14 @@ struct SourceNote
     int id = 0;
     double start = 0.0, length = 0.0;
     int pitch = 60, velocity = 100;
+    bool operator==(const SourceNote&) const = default;
 };
 
 // The meter in force from `bar` (0-based) on. A missing or late first entry means 4/4 from bar 0.
 struct MeterChange
 {
     int bar = 0, numerator = 4, denominator = 4;
+    bool operator==(const MeterChange&) const = default;
 };
 
 // `fifths` counts sharps (positive) or flats (negative) of the key signature; a minor key uses its relative major's.
@@ -40,6 +42,7 @@ struct KeyChange
 {
     int bar = 0;
     KeySignature key;
+    bool operator==(const KeyChange&) const = default;
 };
 
 // A chord symbol in force over [start, end): its root spelled (step 0 = C … 6 = B) and its tones as
@@ -49,6 +52,7 @@ struct ChordSymbol
     double start = 0.0, end = 0.0;
     int rootStep = 0, rootAlter = 0;
     std::vector<std::pair<int, int>> tones;
+    bool operator==(const ChordSymbol&) const = default;
 };
 
 enum class ClefChoice { automatic, treble, bass, grand, alto, tenor, rhythm };
@@ -62,6 +66,7 @@ struct Settings
     bool removeOverlaps = true;
     ClefChoice clef = ClefChoice::automatic;
     int handSplit = 0; // Grand staff: 0 automatic, else the lowest MIDI pitch of the upper staff.
+    bool operator==(const Settings&) const = default;
 };
 
 struct Input
@@ -72,6 +77,7 @@ struct Input
     std::vector<ChordSymbol> chords;
     std::vector<KeyChange> keys; // D117: later key changes, sorted; before the first one, `key`.
     double length = 0; // Quarters the bars cover even after the last note.
+    bool operator==(const Input&) const = default;
 };
 
 enum class Clef { treble, bass, alto, tenor, rhythm }; // rhythm: one line, every note on it.

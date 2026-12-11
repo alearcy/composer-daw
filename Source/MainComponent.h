@@ -4,6 +4,7 @@
 #include "AraEditorPanel.h"
 #include "GlueRenderBar.h"
 #include "RenderDialog.h"
+#include "ScoreLayoutWindow.h"
 #include "BounceDialog.h"
 #include "RenderStatusView.h"
 #include "AudioEditorPanel.h"
@@ -129,6 +130,7 @@ friend struct TemplateUIChecks;
     friend struct ArticulationLaneChecks;
     friend struct ScoreLaneChecks;
     friend struct MusicXmlChecks;
+    friend struct ScorePrintChecks;
     friend struct MixerChecks;
     friend struct TrackKindChecks;
     friend struct SidechainChecks;
@@ -228,8 +230,6 @@ friend struct TemplateUIChecks;
     void locateMarker(std::optional<marker::Marker>, const juce::String& missing);
     void showGoToMarker();
     void showMarkerList();
-    void updateInspector();
-    void applyField(size_t);
     void showStatus(juce::String, bool error = false);
     bool showResult(const juce::Result&);
     void confirmDiscard(std::function<void()>);
@@ -301,6 +301,7 @@ friend struct TemplateUIChecks;
     juce::PopupMenu recentMenu();
     void midiDocument(bool exporting);
     void openMusicXmlExport();
+    void openScoreLayout();
     void chooseMusicXmlFile(std::vector<ProjectSession::ScoreExportChoice>, bool loopRange);
     void dawProjectDocument(bool exporting); // D85
     void showAudioSettings();
@@ -529,8 +530,7 @@ friend struct TemplateUIChecks;
     style::ScopedDialog templateDialog; // D110: Save as Template, rename, new category and their questions
     void updateMonitorFx();
     bool inspectorVisible = true;
-    juce::Label subtitle, selectedCount, inspectorTitle, status, help, snapLabel, lengthLabel;
-    juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" };
+    juce::Label subtitle, status, snapLabel, lengthLabel;
     // D06.3: the piano roll's harmony controls: the Selection readout, the Fold menu and two chips.
     juce::Label rollHarmonyCaption, rollHarmony;
     juce::TextButton rollScaleButton { "SCALE" };
@@ -594,11 +594,11 @@ friend struct TemplateUIChecks;
     juce::TextEditor positionField, tempoField;
     bool wasRecording = false;
     juce::ComboBox snapBox, feelBox, lengthBox;
-    std::array<juce::Label, 4> fieldLabels;
-    std::array<juce::TextEditor, 4> fields;
     std::unique_ptr<juce::FileChooser> chooser;
     style::ScopedDialog messageBox;
     std::unique_ptr<juce::DialogWindow> settingsWindow, markerListWindow, addTracksWindow;
+    std::unique_ptr<ScoreLayoutWindow> scoreLayoutWindow; // D120
+    int scoreLayoutDocument = 0;
     int lastSettingsCategory = settingsAudio;
     std::unique_ptr<juce::Component> loadingView; // D97
     // D97 revision: the async open in flight behind the loading screen; released first on destruction.

@@ -16,7 +16,9 @@ enum ID
     addPart, movePart, // Retired: reserve its persisted ID; never register or reuse it.
     copy, openPart, duplicate, deleteSelection, paste, selectAll,
     toggleEditor, closeEditor, arrangementSelect, arrangementDraw, noteSelect, noteDraw,
-    zoomIn, zoomOut, focusInspector, addNote,
+    zoomIn, zoomOut,
+    focusInspector, // Retired: reserve its persisted ID; never register or reuse it.
+    addNote,
     trackMicro, trackMini, trackNormal, trackBig, trackJumbo, trackHeightIncrease, trackHeightDecrease,
     trackArm, trackInput, trackOutput,
     trackColumnWider, trackColumnNarrower, trackColumnReset,
@@ -223,6 +225,10 @@ enum ID
     insertScoreDynamic, reverseScoreHairpin, deleteScoreDynamic, exportMusicXml,
     // D119: MIDI files into the open project.
     importMidiIntoProject,
+    // D86: the notation dynamics lane on its own.
+    toggleDynamicsLane,
+    // D120: the printed score and parts.
+    scoreLayout, scoreExportPdf, scorePrint,
 };
 }
 

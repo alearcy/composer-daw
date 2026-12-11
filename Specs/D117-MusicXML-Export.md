@@ -24,7 +24,9 @@ readable parts, not from raw MIDI. The file must open well in any common program
 - Rhythm, voices, clefs, hand split, spelling and 8va as the D86 score lane writes them, with each track's saved
   score settings.
 - Time signatures, every key change from the scale track (inferred per track when there is none), and tempo: a
-  metronome mark at each tempo step; a ramp adds "rit." or "accel." and the mark it arrives at.
+  metronome mark at each tempo step. A ramp, or a drawn curve (steps in one direction no more than a quarter apart,
+  spanning at least a quarter), is "rallentando" or "accelerando" with the marks it leaves and arrives at; steps all
+  within a quarter are one jump.
 - Transposing instruments are always written transposed, with the transposition declared so the orchestrator can
   switch to concert pitch.
 - Dynamics and hairpins only from the notation dynamics lane.

@@ -11,8 +11,8 @@ snapshot: snapshots/kit-gallery.png
 
 - Velocity opens the stack and is always present (72 default); one lane per MIDI controller follows
   it downwards (64 default, 40–240), each opened by a 4-pixel resize gutter. A new lane appears
-  directly under velocity; "+ Add lane" is the last strip of the stack; its menu also holds "Score",
-  ticked while the [score lane](score-lane.md) is shown.
+  directly under velocity; "+ Add lane" is the last strip of the stack; its menu also holds
+  "Dynamics (notation)" and "Score", ticked while the [dynamics or score lane](score-lane.md) is shown.
 - Lane headers live in the keybed column (as wide as the longest name): name with number
   ("Modulation CC1"; a custom name replaces only the controller part), top/bottom values, collapse
   chevron, remove target when removable. Name click focuses, double-click renames, Tab moves on.

@@ -6,7 +6,7 @@ Status: CLOSED 2026-10-26 — user acceptance after six feedback rounds. Impleme
 
 ![Logic inspector reference](Assets/D25/logic-inspector-reference.png)
 
-Place the selected track's complete channel strip to the left of the sequencer, separate from the fixed arrangement track-header column and the piano-roll note inspector. Use Logic's channel-strip organization as a functional reference, not its dark theme: retain PRODUCT.md and DESIGN.md's native ivory/green/rust system. Full region-inspector parity and a second output strip are not required by this request.
+Place the selected track's complete channel strip to the left of the sequencer, separate from the fixed arrangement track-header column and the piano roll. Use Logic's channel-strip organization as a functional reference, not its dark theme: retain PRODUCT.md and DESIGN.md's native ivory/green/rust system. Full region-inspector parity and a second output strip are not required by this request.
 
 ## Scope
 

@@ -3,7 +3,7 @@ name: Score lane
 kind: view
 kit: colours scoreStaff, scoreBar, scoreSelected; Dialog
 status: app-local
-source: [Source/PianoRollScore.h, Source/ScoreLayout.cpp, Source/PianoRoll*]
+source: [Source/PianoRollScore.h, Source/PianoRollDynamics.h, Source/ScoreLayout.cpp, Source/PianoRoll*]
 components: [dialog, menus, text-button, segmented-control]
 views: [piano-roll, controller-lanes, articulation-band]
 snapshot: snapshots/score-lane.png
@@ -19,9 +19,6 @@ key and meter sit in the header column.
 
 From the top, all in the lane:
 
-- **Dynamics strip** (40 px, header "Dynamics / notation"): the active part's marks and hairpins as chips; the one
-  pressed last is outlined in the accent. Draw click opens the ppp…fff menu, Draw drag writes a crescendo, Select
-  drags a chip (a hairpin's right edge resizes it), Erase or the context menu deletes.
 - **Toolbar** (28 px): collapse chevron, Concert / Transposed, the Clean–Faithful slider and Advanced… (both act on
   the active part's track), a "Display only" caption when it fits, Apply written timing to MIDI, close. Collapsed,
   only this row remains.
@@ -36,3 +33,12 @@ top edge resizes the lane (80–800 px); the notes keep at least a third of the 
 
 The track settings are the kit dialog: smallest value, tuplets, short notes, overlaps, clef, hand split,
 transposition; Done, Reset to defaults, Cancel.
+
+## Dynamics lane
+
+A lane of its own in the stack (`Source/PianoRollDynamics.h`, 40 px, snapshot `snapshots/score-dynamics.png`), above
+the score and usable without it: **Show/hide dynamics lane** or "Dynamics (notation)" in "+ Add lane". The lane header
+reads "Dynamics / notation", with the collapse chevron and close. The active part's marks and hairpins are chips; the
+one pressed last is outlined in the accent. Draw click opens the ppp…fff menu with Crescendo and Diminuendo (one bar
+long), Draw drag writes a crescendo, Select drags a chip (a hairpin's right edge resizes it), Erase or the context
+menu deletes. The pointer is the armed tool (Draw, Paint, Erase).

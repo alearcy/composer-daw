@@ -9,6 +9,7 @@
 #include "ChordNotes.h"
 #include "ScoreTranscription.h"
 #include "ScoreDynamics.h"
+#include "ScorePrintSettings.h"
 #include "Transposition.h"
 #include "MidiFunctions.h"
 #include "StepQueue.h"
@@ -86,7 +87,7 @@ struct ProjectSessionTypes
         bool muted = false, slurs = false, slursAllowed = true;
     };
     struct ScoreExportChoice { juce::ValueTree track; bool slurs = false; };
-    struct ScoreRollView { bool shown = false, collapsed = false, transposed = false; int height = 240; };
+    struct ScoreRollView { bool shown = false, collapsed = false, transposed = false; int height = 240; bool dynamicsShown = false, dynamicsCollapsed = false; };
     // One staff (or grand staff) of the lane: its input to the transcriber, in project beats. A source note's id
     // indexes `notes`.
     struct ScoreTrack

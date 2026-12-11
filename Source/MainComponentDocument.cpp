@@ -541,6 +541,31 @@ void MainComponent::dawProjectDocument(bool exporting)
         else perform();
     });
 }
+void MainComponent::openScoreLayout()
+{
+    if (scoreLayoutWindow)
+    {
+        scoreLayoutWindow->view().reload();
+        scoreLayoutWindow->toFront(true);
+        return;
+    }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto close = [safe]
+    { juce::MessageManager::callAsync([safe] { if (safe) { safe->scoreLayoutWindow.reset(); safe->focusEditor(); } }); };
+    // The window's own commands and Save work from it; editing keys stay with the project.
+    const auto forward = [safe](const juce::KeyPress& key)
+    {
+        if (!safe) return false;
+        const auto id = safe->commands.manager.getKeyMappings()->findCommandForKeyPress(key);
+        const bool own = id == command::scoreExportPdf || id == command::scorePrint || id == command::scoreLayout || id == command::save;
+        return own && safe->keyPressed(key);
+    };
+    scoreLayoutDocument = session.documentNumber();
+    scoreLayoutWindow = std::make_unique<ScoreLayoutWindow>(session, tabName(), close, forward);
+    scoreLayoutWindow->centreAroundComponent(this, scoreLayoutWindow->getWidth(), scoreLayoutWindow->getHeight());
+    scoreLayoutWindow->setVisible(true);
+    scoreLayoutWindow->toFront(true);
+}
 void MainComponent::openMusicXmlExport()
 {
     const auto loop = session.scoreExportBars(true);
