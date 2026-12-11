@@ -462,7 +462,7 @@ bool ToolLayer::commandHidden(int id)
 bool ToolLayer::commandWritesFiles(int id)
 {
     using namespace command;
-    static const std::set<int> files { save, saveAs, importMidi, exportMidi, importAudio, relinkMissingAudio, renderDialog, renderAgain,
+    static const std::set<int> files { save, saveAs, importMidi, importMidiIntoProject, exportMidi, importAudio, relinkMissingAudio, renderDialog, renderAgain,
         bounceInPlace, bounceAgain, rackSavePreset, saveTrackPreset, browserAddAudioFolder, glueParts, freezeTrack, toggleFreeze,
         refreezeStale, openRecoveryCopy, saveAsTemplate, importDawProject, exportDawProject };
     return files.count(id) > 0;

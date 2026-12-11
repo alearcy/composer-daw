@@ -1257,29 +1257,35 @@ void Arrangement::Timeline::updateAudioDrop(juce::Point<float> at, bool free)
     audioDrop.row = -1;
     audioDrop.track = {};
     const int row = rowAt(at.y);
-    if (audioDrop.items.empty()) audioDrop.refusal = audioDrop.files.size() == 1 ? juce::String("Not an audio file that can be imported") : juce::String("None of these files can be imported");
+    const juce::String what = audioDrop.midi ? "MIDI" : "audio";
+    if (audioDrop.mixed) audioDrop.refusal = "Drop MIDI and audio files separately.";
+    else if (audioDrop.items.empty())
+        audioDrop.refusal = audioDrop.files.size() > 1 ? juce::String("None of these files can be imported")
+                          : audioDrop.midi ? audioDrop.midiError : juce::String("Not an audio file that can be imported");
     else if (row >= 0)
     {
         const auto& data = rows[static_cast<size_t>(row)];
         if (data.track < 0 || data.automationLane() || data.takeLane() || data.laneOf >= 0 || data.addLane)
-            audioDrop.refusal = data.isFolder ? "Folders don't hold audio parts." : "Drop audio on a track.";
+            audioDrop.refusal = data.isFolder ? "Folders don't hold " + what + " parts." : "Drop " + what + " on a track.";
         else
         {
             const auto track = owner.session.trackIdentity(data.track);
             const auto role = owner.session.role(track);
-            if (role == ProjectSession::TrackRole::hybrid) { audioDrop.row = row; audioDrop.track = track; }
-            else audioDrop.refusal = role == ProjectSession::TrackRole::fx ? "FX tracks don't hold audio parts."
-                                   : role == ProjectSession::TrackRole::bus ? "Bus tracks don't hold audio parts."
-                                   : "The master doesn't hold audio parts.";
+            if (role == ProjectSession::TrackRole::hybrid && audioDrop.midi && trackKind::isAudio(track))
+                audioDrop.refusal = trackKind::midiPartRefusal;
+            else if (role == ProjectSession::TrackRole::hybrid) { audioDrop.row = row; audioDrop.track = track; }
+            else audioDrop.refusal = role == ProjectSession::TrackRole::fx ? "FX tracks don't hold " + what + " parts."
+                                   : role == ProjectSession::TrackRole::bus ? "Bus tracks don't hold " + what + " parts."
+                                   : "The master doesn't hold " + what + " parts.";
         }
     }
-    else if (at.y < bodyTop()) audioDrop.refusal = "Drop audio on a track or below the tracks.";
+    else if (at.y < bodyTop()) audioDrop.refusal = "Drop " + what + " on a track or below the tracks.";
     const auto beat = beatAt(at.x);
     audioDrop.beat = std::max(0.0, free ? beat : owner.session.snapToGrid(beat, scale));
     repaint();
 }
 
-void Arrangement::Timeline::paintGhostHeader(juce::Graphics& g, juce::Rectangle<float> row)
+void Arrangement::Timeline::paintGhostHeader(juce::Graphics& g, juce::Rectangle<float> row, bool midi)
 {
     const auto header = row.withWidth(static_cast<float>(labelWidth)).reduced(12, 6);
     g.setColour(palette::background);
@@ -1292,11 +1298,11 @@ void Arrangement::Timeline::paintGhostHeader(juce::Graphics& g, juce::Rectangle<
     g.setColour(palette::barLine);
     g.fillPath(dashed);
     auto line = header.reduced(8, 0);
-    style::drawIcon(g, style::Icon::trackAudio, line.removeFromLeft(14).withSizeKeepingCentre(14, 14), palette::secondary);
+    style::drawIcon(g, midi ? style::Icon::trackMidi : style::Icon::trackAudio, line.removeFromLeft(14).withSizeKeepingCentre(14, 14), palette::secondary);
     line.removeFromLeft(6);
     g.setColour(palette::secondary);
     g.setFont(style::font(style::metrics::small));
-    g.drawText("New audio track", line.toNearestInt(), juce::Justification::centredLeft, true);
+    g.drawText(midi ? "New MIDI track" : "New audio track", line.toNearestInt(), juce::Justification::centredLeft, true);
 }
 
 void Arrangement::Timeline::paintGhostPart(juce::Graphics& g, juce::Rectangle<float> rect, const juce::String& name, const juce::String& detail,
@@ -1350,14 +1356,20 @@ void Arrangement::Timeline::paintAudioDrop(juce::Graphics& g)
     for (int k = 0; k < count; ++k)
     {
         const auto row = ghostRow(audioDrop.row, k);
-        if (audioDrop.row < 0 || k > 0) paintGhostHeader(g, row);
+        if (audioDrop.row < 0 || k > 0) paintGhostHeader(g, row, audioDrop.midi);
         else
         {
             g.setColour(palette::accent);
             g.drawRect(row.withTrimmedLeft(static_cast<float>(labelWidth)).reduced(0.75f), 1.5f);
         }
-        const auto& [name, seconds] = audioDrop.items[static_cast<size_t>(k)];
-        paintGhostPart(g, ghostPart(row, audioDrop.beat, seconds), name, lengthText(seconds), palette::accent);
+        const auto& [name, length] = audioDrop.items[static_cast<size_t>(k)];
+        if (!audioDrop.midi) { paintGhostPart(g, ghostPart(row, audioDrop.beat, length), name, lengthText(length), palette::accent); continue; }
+        // D119: a MIDI part ends with the bar that holds its last event.
+        const auto bars = owner.session.barsInRange(audioDrop.beat, audioDrop.beat + length + 1.0e-9);
+        const auto end = bars.empty() ? audioDrop.beat + length : bars.back().start + bars.back().length;
+        const auto count_ = static_cast<int>(bars.size());
+        paintGhostPart(g, { xOfBeat(audioDrop.beat), row.getY() + 3, static_cast<float>(std::max(6.0, (end - audioDrop.beat) * scale)), row.getHeight() - 6 },
+                       name, juce::String(count_) + (count_ == 1 ? " bar" : " bars"), palette::accent);
     }
     const auto first = ghostRow(audioDrop.row, 0), last = ghostRow(audioDrop.row, count - 1);
     g.setColour(palette::accent);
@@ -1366,7 +1378,7 @@ void Arrangement::Timeline::paintAudioDrop(juce::Graphics& g)
     {
         // The drag badge: how many files, where they start.
         const auto bars = owner.session.barsInRange(audioDrop.beat, audioDrop.beat + 1.0e-6);
-        const auto label = juce::String(count) + juce::String::fromUTF8(" files · bar ") + juce::String(bars.empty() ? 1 : bars.front().number);
+        const auto label = juce::String(count) + juce::String::fromUTF8(audioDrop.midi ? " parts · bar " : " files · bar ") + juce::String(bars.empty() ? 1 : bars.front().number);
         g.setFont(style::font(10.0f));
         const int w = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), label)) + 16;
         const auto chip = juce::Rectangle<float>(audioDrop.at.x + 14, audioDrop.at.y + 8, static_cast<float>(w), 20.0f);

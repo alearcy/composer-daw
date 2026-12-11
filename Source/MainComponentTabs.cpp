@@ -98,7 +98,8 @@ void MainComponent::openProject(const juce::File& file)
 void MainComponent::importInto(const juce::File& file, bool midi)
 {
     dawproject::Report found;
-    const auto result = midi ? session.importMidi(file) : session.importDawProject(file, found);
+    int overlaps = 0;
+    const auto result = midi ? session.importMidi(file, &overlaps) : session.importDawProject(file, found);
     if (result.failed())
     {
         if (tabs && madeForNewProject && isBlank()) tabs->closeTab(*this, result.getErrorMessage());
@@ -114,7 +115,7 @@ void MainComponent::importInto(const juce::File& file, bool midi)
         roll.resetProposedNoteLength();
         clearTrackSearches();
         refresh();
-        showStatus("MIDI imported as a new project. Save it as a .clefproject document.");
+        showStatus("MIDI imported as a new project. Save it as a .clefproject document." + midiFile::overlapNotice(overlaps));
         return;
     }
     documentOpened();

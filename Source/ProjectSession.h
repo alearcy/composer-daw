@@ -3,6 +3,7 @@
 #include "DawProject.h"
 #include "AppClipboard.h"
 #include "RangeSelection.h"
+#include "MidiFileContent.h"
 #include "EngineHost.h"
 
 namespace composer
@@ -1541,7 +1542,14 @@ public:
     juce::Result deleteArticulationDirections(const juce::ValueTree& part, const std::vector<juce::String>& ids);
     juce::Result compiledArticulationSpans(std::vector<directions::Span>&) const;
     juce::String partName(const juce::ValueTree&) const;
-    juce::Result importMidi(const juce::File&);
+    juce::Result importMidi(const juce::File&, int* overlaps = nullptr);
+    // D119: adds the files' parts at `startBeat` in one undo step. The first part goes on `track` (a MIDI track),
+    // the others on new MIDI tracks below it; with no track every part gets a new track at the end. The choice says
+    // which of the files' tempo, time signatures and markers come too.
+    struct MidiImportChoice { bool tempo = false, meters = false, markers = false; };
+    juce::Result importMidiParts(const std::vector<midiFile::Content>&, const juce::ValueTree& track, double startBeat,
+                                 const MidiImportChoice&);
+    bool startsBar(double beat) const;
     juce::Result exportMidi(const juce::File&);
     // D85: DAWproject interchange. Export writes the open document without changing it; import opens the file as
     // a new untitled document (a failure keeps the open one). The report lists what was flattened or not carried.
@@ -1902,6 +1910,7 @@ private:
     void conductTap(double seconds);
     void closeConductorPass();
     void writeTempoMap(const std::vector<conductor::Point>&);
+    bool writeTimeSignatures(const std::vector<meter::Change>&);
     juce::Result validateMidiOwnership() const;
     // D37: field checks for note edits; part bounds may grow as a consequence, so they are separate.
     static juce::Result validateNoteFields(const NoteValue&);

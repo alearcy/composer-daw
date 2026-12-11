@@ -1913,7 +1913,10 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     struct AudioDrop
     {
         juce::Array<juce::File> files;
-        std::vector<std::pair<juce::String, double>> items; // name, seconds (importable files only)
+        // name, length (importable files only): seconds, or beats for the parts of MIDI files (D119).
+        std::vector<std::pair<juce::String, double>> items;
+        bool midi = false, mixed = false;
+        juce::String midiError;
         int row = -1;            // the target track's row; -1 over empty space
         juce::ValueTree track;
         double beat = 0;
@@ -1925,6 +1928,20 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
     {
         audioDrop = {};
         audioDrop.files = files;
+        const auto midiFiles = std::count_if(files.begin(), files.end(), [](const juce::File& f) { return midiFile::isMidiFile(f); });
+        audioDrop.midi = midiFiles > 0;
+        audioDrop.mixed = midiFiles > 0 && midiFiles < files.size();
+        if (audioDrop.midi)
+        {
+            for (const auto& file : files)
+            {
+                if (audioDrop.mixed) break;
+                midiFile::Content content;
+                if (const auto read = midiFile::read(file, content); read.failed()) audioDrop.midiError = read.getErrorMessage();
+                else for (const auto& part : content.parts) audioDrop.items.emplace_back(part.name, part.events.getEndTime());
+            }
+            return;
+        }
         if (thumbnailFormats.getNumKnownFormats() == 0) thumbnailFormats.registerBasicFormats();
         for (const auto& file : files)
             if (const auto probe = audioMedia::probe(thumbnailFormats, file); probe.ok()) audioDrop.items.emplace_back(file.getFileName(), probe.seconds);
@@ -1941,6 +1958,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto drop = audioDrop;
         clearAudioDrop();
         if (drop.refusal.isNotEmpty()) { if (owner.onError) owner.onError(drop.refusal); return; }
+        if (drop.midi) { if (owner.onMidiDropped) owner.onMidiDropped(drop.files, drop.track, drop.beat); return; }
         if (owner.onAudioDropped) owner.onAudioDropped(drop.files, drop.track, drop.beat);
     }
     bool isInterestedInFileDrag(const juce::StringArray& files) override { return !files.isEmpty(); }
@@ -1984,7 +2002,7 @@ struct Arrangement::Timeline : juce::Component, juce::Timer, juce::DragAndDropTa
         const auto end = owner.session.beatAtSeconds(owner.session.secondsAtBeat(beat) + seconds);
         return { xOfBeat(beat), row.getY() + 3, static_cast<float>(std::max(6.0, (end - beat) * scale)), row.getHeight() - 6 };
     }
-    void paintGhostHeader(juce::Graphics& g, juce::Rectangle<float> row);
+    void paintGhostHeader(juce::Graphics& g, juce::Rectangle<float> row, bool midi = false);
     void paintGhostPart(juce::Graphics& g, juce::Rectangle<float> rect, const juce::String& name, const juce::String& detail,
                         juce::Colour edge, std::optional<float> progress = {});
     static juce::String lengthText(double seconds)

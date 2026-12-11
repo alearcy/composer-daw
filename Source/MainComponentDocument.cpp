@@ -608,12 +608,14 @@ void MainComponent::midiDocument(bool exporting)
         auto perform = [safe, exporting, file]
         {
             if (!safe) return;
-            const auto result = exporting ? safe->session.exportMidi(file) : safe->session.importMidi(file);
+            int overlaps = 0;
+            const auto result = exporting ? safe->session.exportMidi(file) : safe->session.importMidi(file, &overlaps);
             if (safe->showResult(result))
             {
                 if (!exporting) { safe->roll.resetProposedNoteLength(); safe->clearTrackSearches(); }
                 safe->refresh();
-                safe->showStatus(exporting ? "MIDI arrangement exported." : "MIDI imported as a new project. Save it as a .clefproject document.");
+                safe->showStatus(exporting ? juce::String("MIDI arrangement exported.")
+                                           : "MIDI imported as a new project. Save it as a .clefproject document." + midiFile::overlapNotice(overlaps));
             }
         };
         if (!exporting && safe->tabs)

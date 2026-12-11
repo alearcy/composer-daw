@@ -286,7 +286,6 @@ void ProjectSession::reshapeBlocks(const std::function<Pieces(double, double)>& 
 juce::Result ProjectSession::shiftProject(const range::TimeEdit& time, const TimelineSlot* slot)
 {
     auto& undo = edit->getUndoManager();
-    auto& sequence = edit->tempoSequence;
     // Everything is read in beats before the tempo map changes, then written against the new one.
     struct Placed { te::Clip* clip; double start, end; te::ClipPosition position; bool audio; };
     std::vector<Placed> clips;
@@ -329,19 +328,9 @@ juce::Result ProjectSession::shiftProject(const range::TimeEdit& time, const Tim
     }
     newMeters = range::barLines(newMeters, time.at);
     if (!std::equal(meters.begin(), meters.end(), newMeters.begin(), newMeters.end(), [](const meter::Change& a, const meter::Change& b)
-        { return std::abs(a.startBeat - b.startBeat) < range::epsilon && a.numerator == b.numerator && a.denominator == b.denominator; }))
-    {
-        const AudioTimeLock audioLock(*edit); // D05
-        for (int i = sequence.getNumTimeSigs(); --i > 0;) sequence.removeTimeSig(i);
-        for (size_t i = 0; i < newMeters.size(); ++i)
-        {
-            auto setting = i == 0 ? te::TimeSigSetting::Ptr(sequence.getTimeSig(0))
-                                  : sequence.insertTimeSig(te::BeatPosition::fromBeats(std::ceil(newMeters[i].startBeat - range::epsilon)));
-            if (setting == nullptr) return juce::Result::fail("The time signatures could not be moved.");
-            setting->numerator = newMeters[i].numerator;
-            setting->denominator = newMeters[i].denominator;
-        }
-    }
+        { return std::abs(a.startBeat - b.startBeat) < range::epsilon && a.numerator == b.numerator && a.denominator == b.denominator; })
+        && !writeTimeSignatures(newMeters))
+        return juce::Result::fail("The time signatures could not be moved.");
 
     const auto boundary = time.insert ? time.at : time.end();
     const auto delta = time.insert ? time.length : -time.length;
@@ -477,5 +466,22 @@ juce::Result ProjectSession::placeTimeline(const AppClipboard::Timeline& copy, d
     restoreSelection();
     modified = true;
     return juce::Result::ok();
+}
+
+bool ProjectSession::writeTimeSignatures(const std::vector<meter::Change>& map)
+{
+    auto& sequence = edit->tempoSequence;
+    const AudioTimeLock audioLock(*edit); // D05: audio parts stay in real time
+    for (int i = sequence.getNumTimeSigs(); --i > 0;) sequence.removeTimeSig(i);
+    for (size_t i = 0; i < map.size(); ++i)
+    {
+        auto setting = i == 0 ? te::TimeSigSetting::Ptr(sequence.getTimeSig(0))
+                              : sequence.insertTimeSig(te::BeatPosition::fromBeats(std::ceil(map[i].startBeat - range::epsilon)));
+        if (setting == nullptr) return false;
+        setting->numerator = map[i].numerator;
+        setting->denominator = map[i].denominator;
+    }
+    modified = true;
+    return true;
 }
 }

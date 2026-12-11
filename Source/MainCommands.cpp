@@ -708,6 +708,9 @@ void MainComponent::initialiseCommands()
     add(command::importAudio, juce::String::fromUTF8("Import Audio…"), "File",
         "Import audio files (WAV, AIFF, CAF, MP3, M4A, FLAC, Ogg) onto the selected track at the playhead; with no audio or MIDI track selected, each file gets a new audio track",
         {}, [this] { chooseAudioToImport(); }, [this, editable] { return editable() && !session.importing() && !session.isRecording(); });
+    add(command::importMidiIntoProject, juce::String::fromUTF8("Import MIDI into Project…"), "File",
+        "Add the parts of Standard MIDI Files to this project, on the selected MIDI track at the playhead; with no MIDI track selected, each part gets a new track",
+        {}, [this] { chooseMidiToImport(); }, [this, editable] { return editable() && !session.isRecording(); });
     add(command::relinkMissingAudio, juce::String::fromUTF8("Relink Missing Audio…"), "File",
         "Locate a missing audio file; the other missing files are looked for by name in the same folder and copied into the project",
         {}, [this] { relinkMissingAudio(); }, [this, editable] { return editable() && !session.importing() && !session.missingAudio().empty(); });

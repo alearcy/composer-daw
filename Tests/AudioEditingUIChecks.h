@@ -217,6 +217,44 @@ struct AudioEditingUIChecks
             main.arrangement.onError = previousError;
         }
 
+        // ---- D119: MIDI drops ghost like audio, and ask what else to import ----
+        {
+            const auto midiDrop = directory.getChildFile("DropUI.mid");
+            {
+                juce::MidiMessageSequence sequence;
+                sequence.addEvent(juce::MidiMessage::tempoMetaEvent(1000000));
+                sequence.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(90)));
+                sequence.addEvent(juce::MidiMessage::noteOff(1, 60), 1920.0);
+                juce::MidiFile midi;
+                midi.setTicksPerQuarterNote(480);
+                midi.addTrack(sequence);
+                juce::FileOutputStream out(midiDrop);
+                require(out.openedOk() && midi.writeTo(out, 1), "D119 UI: write the fixture");
+            }
+            const int x = juce::roundToInt(main.arrangement.timelineX(24.3));
+            const auto fxRow = main.arrangement.rowOfTrackIndex(indexOf(session, fxTrack));
+            files->fileDragMove({ midiDrop.getFullPathName() }, x, main.arrangement.rowTop(fxRow) + 4);
+            require(main.arrangement.audioDropState().refusal == "FX tracks don't hold MIDI parts.", "D119 UI: an FX track refuses MIDI");
+            files->fileDragMove({ midiDrop.getFullPathName(), horn.getFullPathName() }, x, main.arrangement.rowTop(fxRow) + 4);
+            require(main.arrangement.audioDropState().refusal == "Drop MIDI and audio files separately.", "D119 UI: mixed drops are refused");
+            files->fileDragExit({});
+            const int partsBefore = static_cast<int>(session.parts().size());
+            const int below = main.arrangement.rowTop(fxRow) + main.arrangement.rowHeight(fxRow) + 4 * trackHeight::normal;
+            files->fileDragMove({ midiDrop.getFullPathName() }, x, below);
+            require(main.arrangement.audioDropState().refusal.isEmpty(), "D119 UI: below the tracks takes MIDI");
+            if (renders != juce::File())
+                write(main.arrangement.createComponentSnapshot(main.arrangement.getLocalBounds()), renders.getChildFile("midi-drop.png"));
+            files->filesDropped({ midiDrop.getFullPathName() }, x, below);
+            auto* box = style::Dialog::frontmost();
+            require(box != nullptr && static_cast<int>(session.parts().size()) == partsBefore, "D119 UI: the drop asks before importing");
+            if (renders != juce::File())
+                write(box->createComponentSnapshot(box->getLocalBounds()), renders.getChildFile("midi-drop-dialog.png"));
+            require(box->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)) && static_cast<int>(session.parts().size()) == partsBefore + 1,
+                    "D119 UI: Import adds the part");
+            require(session.undo(), "D119 UI: undo the import");
+            main.refresh();
+        }
+
         // ---- A long import: the pending part and its call-out; Cancel removes what it wrote ----
         {
             const int partsBefore = static_cast<int>(session.parts().size());

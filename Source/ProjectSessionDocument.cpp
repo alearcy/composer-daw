@@ -710,68 +710,21 @@ juce::Result ProjectSession::adoptOpened(std::unique_ptr<te::Edit> candidate, co
     return juce::Result::ok();
 }
 
-juce::Result ProjectSession::importMidi(const juce::File& file)
+juce::Result ProjectSession::importMidi(const juce::File& file, int* overlaps)
 {
-    if (!file.existsAsFile() || file.getSize() > 64 * 1024 * 1024)
-        return juce::Result::fail("MIDI file missing or larger than 64 MB.");
-    juce::FileInputStream input(file);
-    juce::MidiFile midi;
-    int type = 0;
-    if (!input.openedOk() || !midi.readFrom(input, false, &type) || type == 2 || midi.getTimeFormat() <= 0)
-        return juce::Result::fail("Import MIDI format 0 or 1 with PPQ timing; SMPTE and format 2 are not supported.");
-    // JUCE decodes channel messages without enforcing their 7-bit data-byte range.
-    for (int track = 0; track < midi.getNumTracks(); ++track)
-        for (const auto* event : *midi.getTrack(track))
-        {
-            const auto& message = event->message;
-            const auto* bytes = message.getRawData();
-            if (bytes[0] >= 0x80 && bytes[0] < 0xf0)
-                for (int i = 1; i < message.getRawDataSize(); ++i)
-                    if (bytes[i] > 127) return juce::Result::fail("Invalid MIDI data byte: expected a value from 0 to 127.");
-        }
-    const double ppq = midi.getTimeFormat();
+    midiFile::Content content;
+    if (const auto read = midiFile::read(file, content); read.failed()) return read;
+    if (overlaps) *overlaps = content.overlaps;
     auto candidate = te::createEmptyEdit(*engine, {});
     if (!candidate) return juce::Result::fail("Could not create the MIDI project.");
     candidate->tempoSequence.getTempo(0)->setBpm(120);
     candidate->tempoSequence.getTempo(0)->setCurve(1.0f);
-    juce::MidiMessageSequence tempos;
-    midi.findAllTempoEvents(tempos);
-    for (int i = 0; i < tempos.getNumEvents(); ++i)
-    {
-        const auto& message = tempos.getEventPointer(i)->message;
-        const double bpm = 60.0 / message.getTempoSecondsPerQuarterNote();
-        if (!std::isfinite(bpm) || bpm < te::TempoSetting::minBPM || bpm > te::TempoSetting::maxBPM)
-            return juce::Result::fail("MIDI tempo outside the supported 20-300 BPM range.");
-        const auto beat = te::BeatPosition::fromBeats(message.getTimeStamp() / ppq);
-        if (beat.inBeats() == 0) candidate->tempoSequence.getTempo(0)->setBpm(bpm);
-        else candidate->tempoSequence.insertTempo(beat, bpm, 1.0f);
-    }
-    // D43: any meter and any sequence of meter changes is accepted; they land on the document's own
-    // meter map, so the bar grid, the click accent and a later export all agree with the source file.
-    juce::MidiMessageSequence signatures;
-    midi.findAllTimeSigEvents(signatures);
-    std::vector<meter::Change> meters;
-    for (int i = 0; i < signatures.getNumEvents(); ++i)
-    {
-        int numerator = 0, denominator = 0;
-        signatures.getEventPointer(i)->message.getTimeSignatureInfo(numerator, denominator);
-        if (!meter::isValid(numerator, denominator))
-            return juce::Result::fail("A MIDI time signature is outside 1-64 over 1, 2, 4, 8, 16 or 32.");
-        const auto beat = signatures.getEventPointer(i)->message.getTimeStamp() / ppq;
-        if (!std::isfinite(beat) || beat < 0 || beat > 1000000.0)
-            return juce::Result::fail("A MIDI time signature is placed outside the project.");
-        // A later event at the same beat replaces the earlier one, exactly as a MIDI player would read it.
-        const auto snapped = std::round(beat);
-        if (!meters.empty() && std::abs(snapped - meters.back().startBeat) < 1.0e-9)
-            meters.back() = { snapped, numerator, denominator };
-        else
-            meters.push_back({ snapped, numerator, denominator });
-    }
-    std::stable_sort(meters.begin(), meters.end(), [](const meter::Change& a, const meter::Change& b)
-    { return a.startBeat < b.startBeat; });
-    // A document always owns a meter at beat 0, even when the file never states one.
-    if (meters.empty() || meters.front().startBeat > 1.0e-9)
-        meters.insert(meters.begin(), { 0, 4, 4 });
+    for (const auto& point : content.tempo)
+        if (point.beat <= 0) candidate->tempoSequence.getTempo(0)->setBpm(point.bpm);
+        else candidate->tempoSequence.insertTempo(te::BeatPosition::fromBeats(point.beat), point.bpm, point.curve);
+    // The imported changes land on the document's own meter map, so the bar grid, the click accent and a later
+    // export all agree with the source file. A document always owns a meter at beat 0.
+    const auto meters = content.meters.empty() ? std::vector<meter::Change> { { 0, 4, 4 } } : content.meters;
     for (const auto& change : meters)
     {
         auto setting = change.startBeat <= 0 ? te::TimeSigSetting::Ptr(candidate->tempoSequence.getTimeSig(0))
@@ -781,80 +734,27 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
         setting->denominator = change.denominator;
     }
     te::MidiClip::Ptr first;
-    // D45: Marker and Cue point meta events from every track become point markers on one new lane.
-    std::vector<std::pair<double, juce::String>> importedMarkers;
-    for (int i = 0; i < midi.getNumTracks(); ++i)
-        for (const auto* event : *midi.getTrack(i))
-            if (const auto& message = event->message; message.isMetaEvent() && (message.getMetaEventType() == 6 || message.getMetaEventType() == 7))
-            {
-                const auto beat = message.getTimeStamp() / ppq;
-                if (!std::isfinite(beat) || beat < 0 || beat > 1000000.0)
-                    return juce::Result::fail("A MIDI marker is placed outside the project.");
-                importedMarkers.push_back({ beat, message.getTextFromTextMetaEvent().trim() });
-            }
-    for (int i = 0; i < midi.getNumTracks(); ++i)
+    for (const auto& source : content.parts)
     {
-        const auto& source = *midi.getTrack(i);
-        juce::String name = "Track " + juce::String(i + 1);
-        for (int e = 0; e < source.getNumEvents(); ++e)
-            if (source.getEventPointer(e)->message.isTrackNameEvent())
-                name = source.getEventPointer(e)->message.getTextFromTextMetaEvent();
-        for (int channel = 1; channel <= 16; ++channel)
-        {
-            juce::MidiMessageSequence sequence;
-            source.extractMidiChannelMessages(channel, sequence, false);
-            if (channel == 1) source.extractSysExMessages(sequence);
-            if (sequence.getNumEvents() == 0) continue;
-            sequence.sort();
-            std::array<bool, 128> active {};
-            for (int e = 0; e < sequence.getNumEvents(); ++e)
-            {
-                const auto& message = sequence.getEventPointer(e)->message;
-                if (message.isNoteOn())
-                {
-                    if (active[static_cast<size_t>(message.getNoteNumber())])
-                        return juce::Result::fail("Overlapping notes with the same pitch and channel: separate them before importing.");
-                    active[static_cast<size_t>(message.getNoteNumber())] = true;
-                }
-                else if (message.isNoteOff()) active[static_cast<size_t>(message.getNoteNumber())] = false;
-            }
-            if (std::any_of(active.begin(), active.end(), [](bool value) { return value; }))
-                return juce::Result::fail("The MIDI file has notes without a note-off.");
-            sequence.updateMatchedPairs();
-            for (int e = 0; e < sequence.getNumEvents(); ++e)
-            {
-                auto* event = sequence.getEventPointer(e);
-                const auto time = event->message.getTimeStamp() / ppq;
-                if (!std::isfinite(time) || time < 0 || time > 1000000)
-                    return juce::Result::fail("MIDI position outside the project limits.");
-                if (event->message.isNoteOn()
-                    && (!event->noteOffObject || event->noteOffObject->message.getTimeStamp() <= event->message.getTimeStamp()))
-                    return juce::Result::fail("The MIDI file has notes without a note-off or with zero length.");
-                event->message.setTimeStamp(time);
-            }
-            // Match again after converting all event timestamps to beats.
-            sequence.updateMatchedPairs();
-            candidate->ensureNumberOfAudioTracks(te::getAudioTracks(*candidate).size() + 1);
-            auto* track = te::getAudioTracks(*candidate).getLast();
-            track->setName(name + " | ch " + juce::String(channel));
-            // Round up to the end of the bar that holds the last event, in the imported meter.
-            auto length = meter::barLength(meters.front());
-            for (const auto& bar : meter::barsBetween(meters, 0, sequence.getEndTime() + 1.0e-9))
-                length = bar.start + bar.length;
-            if (!validPartRange(*candidate, 0, length))
-                return juce::Result::fail("The MIDI length exceeds the engine's time limit.");
-            auto part = te::insertMIDIClip(*track, name, candidate->tempoSequence.toTime(
-                te::BeatRange { te::BeatPosition(), te::BeatPosition::fromBeats(length) }));
-            if (!part) return juce::Result::fail("Could not create a part from the MIDI file.");
-            part->getSequence().setMidiChannel(te::MidiChannel(static_cast<uint8_t>(channel)));
-            part->getSequence().importMidiSequence(sequence, nullptr, te::TimePosition(), nullptr);
-            for (auto* note : part->getSequence().getNotes())
-                if (auto result = validate({note->getStartBeat().inBeats(), note->getLengthBeats().inBeats(),
-                                           note->getNoteNumber(), note->getVelocity()}, length); result.failed()) return result;
-            if (!first) first = part;
-        }
+        candidate->ensureNumberOfAudioTracks(te::getAudioTracks(*candidate).size() + 1);
+        auto* track = te::getAudioTracks(*candidate).getLast();
+        track->setName(source.name + " | ch " + juce::String(source.channel));
+        // Round up to the end of the bar that holds the last event, in the imported meter.
+        auto length = meter::barLength(meters.front());
+        for (const auto& bar : meter::barsBetween(meters, 0, source.events.getEndTime() + 1.0e-9))
+            length = bar.start + bar.length;
+        if (!validPartRange(*candidate, 0, length))
+            return juce::Result::fail("The MIDI length exceeds the engine's time limit.");
+        auto part = te::insertMIDIClip(*track, source.name, candidate->tempoSequence.toTime(
+            te::BeatRange { te::BeatPosition(), te::BeatPosition::fromBeats(length) }));
+        if (!part) return juce::Result::fail("Could not create a part from the MIDI file.");
+        part->getSequence().setMidiChannel(te::MidiChannel(static_cast<uint8_t>(source.channel)));
+        part->getSequence().importMidiSequence(source.events, nullptr, te::TimePosition(), nullptr);
+        for (auto* note : part->getSequence().getNotes())
+            if (auto result = validate({note->getStartBeat().inBeats(), note->getLengthBeats().inBeats(),
+                                       note->getNoteNumber(), note->getVelocity()}, length); result.failed()) return result;
+        if (!first) first = part;
     }
-    if (!first) return juce::Result::fail("The file has no importable MIDI events.");
     candidate->state.setProperty("composerSchemaVersion", 3, nullptr);
     // Track construction during Undo must not lazily create the scene tree through the undo manager.
     candidate->getSceneList();
@@ -893,11 +793,11 @@ juce::Result ProjectSession::importMidi(const juce::File& file)
     documentFile = juce::File();
     modified = true;
     resetDocumentViewState();
-    if (!importedMarkers.empty())
+    if (!content.markers.empty())
     {
         juce::String lane;
         addMarkerLane(file.getFileNameWithoutExtension().isNotEmpty() ? file.getFileNameWithoutExtension() : "Markers", &lane);
-        for (const auto& [beat, name] : importedMarkers)
+        for (const auto& [beat, name] : content.markers)
         {
             int id = 0;
             if (addMarker(lane, beat, beat, false, &id).failed() || name.isEmpty()) continue;

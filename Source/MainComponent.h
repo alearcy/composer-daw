@@ -256,6 +256,9 @@ friend struct TemplateUIChecks;
     // missing-audio notice a project opens with, relinking, and the Browser's audio folders.
     void chooseAudioToImport();
     void importAudioFiles(const juce::Array<juce::File>&, const juce::ValueTree& track, double beat);
+    // D119: MIDI files into the open project; asks first what else the files carry should come.
+    void chooseMidiToImport();
+    void importMidiFiles(const juce::Array<juce::File>&, const juce::ValueTree& track, double beat);
     void updateAudioImport();
     void showRefusedFiles(const ProjectSession::ImportReport&);
     void showMissingAudioNotice();
