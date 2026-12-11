@@ -239,6 +239,8 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
     // D05: Finder and Browser drops of audio files; the progress call-out's Cancel.
     arrangement.onAudioDropped = [this](const juce::Array<juce::File>& files, const juce::ValueTree& track, double beat)
     { importAudioFiles(files, track, beat); };
+    arrangement.onMidiDropped = [this](const juce::Array<juce::File>& files, const juce::ValueTree& track, double beat)
+    { importMidiFiles(files, track, beat); };
     arrangement.onCancelImport = [this] { commands.invoke(command::cancelAudioImport); };
     arrangement.onRackPresetDropped = [this](const juce::ValueTree& preset, const juce::String& name, const juce::ValueTree& track, int index, const juce::String& folder)
     { dropRackPreset(preset, name, track, index, folder); };
@@ -1114,6 +1116,107 @@ void MainComponent::importAudioFiles(const juce::Array<juce::File>& files, const
 {
     if (!showResult(session.importAudio(files, track, std::max(0.0, beat)))) return;
     arrangement.updatePendingImport();
+}
+void MainComponent::chooseMidiToImport()
+{
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chooser = std::make_unique<juce::FileChooser>("Import MIDI into the project", juce::File(), "*.mid;*.midi", true, false, this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                         | juce::FileBrowserComponent::canSelectMultipleItems,
+        [safe](const juce::FileChooser& chosen)
+        {
+            if (!safe || chosen.getResults().isEmpty()) return;
+            const auto track = safe->session.selectedTrackIdentity();
+            const bool holds = track.isValid() && safe->session.role(track) == ProjectSession::TrackRole::hybrid
+                            && !trackKind::isAudio(track);
+            safe->importMidiFiles(chosen.getResults(), holds ? track : juce::ValueTree(), safe->session.positionInBeats());
+        });
+}
+namespace
+{
+// D119: one box per kind of project data the files carry.
+struct MidiImportChoices final : juce::Component
+{
+    juce::ToggleButton tempo, meters, markers;
+    MidiImportChoices() { for (auto* box : { &tempo, &meters, &markers }) addChildComponent(box); }
+    void offer(juce::ToggleButton& box, const juce::String& text, bool on)
+    {
+        box.setButtonText(text);
+        box.setToggleState(on, juce::dontSendNotification);
+        box.setVisible(true);
+    }
+    int height() const { return 24 * (static_cast<int>(tempo.isVisible()) + static_cast<int>(meters.isVisible()) + static_cast<int>(markers.isVisible())); }
+    void resized() override
+    {
+        auto area = getLocalBounds();
+        for (auto* box : { &tempo, &meters, &markers })
+            if (box->isVisible()) box->setBounds(area.removeFromTop(24));
+    }
+};
+}
+void MainComponent::importMidiFiles(const juce::Array<juce::File>& files, const juce::ValueTree& track, double beat)
+{
+    std::vector<midiFile::Content> contents;
+    juce::StringArray refused;
+    for (const auto& file : files)
+    {
+        midiFile::Content content;
+        if (const auto read = midiFile::read(file, content); read.failed())
+            refused.add(file.getFileName() + ": " + read.getErrorMessage());
+        else contents.push_back(std::move(content));
+    }
+    if (contents.empty()) { showStatus(refused.joinIntoString("  "), true); return; }
+    beat = std::max(0.0, beat);
+    int parts = 0, tempos = 0, markers = 0, overlaps = 0;
+    juce::StringArray signatures;
+    for (const auto& content : contents)
+    {
+        parts += static_cast<int>(content.parts.size());
+        overlaps += content.overlaps;
+        markers += static_cast<int>(content.markers.size());
+        if (tempos == 0) tempos = static_cast<int>(content.tempo.size());
+        if (signatures.isEmpty())
+            for (const auto& change : content.meters)
+                signatures.addIfNotAlreadyThere(juce::String(change.numerator) + "/" + juce::String(change.denominator));
+    }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto document = session.documentNumber();
+    auto apply = [safe, document, contents, refused, track, beat, parts, overlaps](ProjectSession::MidiImportChoice choice)
+    {
+        if (!safe || safe->session.documentNumber() != document) return;
+        if (!safe->showResult(safe->session.importMidiParts(contents, track, beat, choice))) return;
+        safe->refresh();
+        auto message = "Imported " + juce::String(parts) + (parts == 1 ? " MIDI part." : " MIDI parts.");
+        message << midiFile::overlapNotice(overlaps);
+        if (!refused.isEmpty()) message << " Not imported: " << refused.joinIntoString("  ");
+        safe->showStatus(message, !refused.isEmpty());
+    };
+    if (tempos == 0 && signatures.isEmpty() && markers == 0) { apply({}); return; }
+    // On by default only for a project with no parts, filled from its start.
+    const bool fresh = session.parts().empty() && beat <= 0;
+    auto view = std::make_shared<MidiImportChoices>();
+    if (tempos > 0) view->offer(view->tempo, "Tempo (" + juce::String(tempos) + (tempos == 1 ? " value)" : " changes)"), fresh);
+    if (!signatures.isEmpty())
+    {
+        const bool onBar = session.startsBar(beat);
+        view->offer(view->meters, onBar ? "Time signatures (" + signatures.joinIntoString(", ") + ")"
+                                        : juce::String("Time signatures: drop at the start of a bar"), fresh && onBar);
+        view->meters.setEnabled(onBar);
+    }
+    if (markers > 0) view->offer(view->markers, "Markers (" + juce::String(markers) + ", on a new lane)", fresh);
+    const auto bars = session.barsInRange(beat, beat + 1.0e-6);
+    const auto title = contents.size() == 1 ? juce::String::fromUTF8("Import from “") + files.getFirst().getFileName() + juce::String::fromUTF8("”")
+                                            : "Import from " + juce::String(static_cast<int>(contents.size())) + " MIDI files";
+    messageBox = style::Dialog::showScopedAsync(style::Dialog::Options().withTitle(title)
+        .withMessage(juce::String(parts) + (parts == 1 ? " part" : " parts") + " will be added at bar "
+                     + juce::String(bars.empty() ? 1 : bars.front().number) + ". Also import:")
+        .withContent(view, view->height()).withAssociatedComponent(this)
+        .withButton("Import", 1).withButton("Cancel", 0),
+        [apply, view](int result)
+        {
+            if (result != 1) return;
+            apply({ view->tempo.getToggleState(), view->meters.getToggleState(), view->markers.getToggleState() });
+        });
 }
 void MainComponent::updateAudioImport()
 {

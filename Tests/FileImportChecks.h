@@ -160,9 +160,100 @@ inline void checkXmlFileImports(const juce::File& directory)
     unchanged();
 }
 
+// D119: MIDI files into the open project.
+inline void checkMidiPartImports(const juce::File& directory)
+{
+    const auto file = directory.getChildFile("Drop.mid");
+    {
+        juce::MidiMessageSequence conductor, horns;
+        conductor.addEvent(juce::MidiMessage::tempoMetaEvent(1000000));      // 60 BPM
+        conductor.addEvent(juce::MidiMessage::timeSignatureMetaEvent(3, 4));
+        conductor.addEvent(juce::MidiMessage::textMetaEvent(6, "Theme"), 480.0);
+        horns.addEvent(juce::MidiMessage::textMetaEvent(3, "Horns"));
+        for (const int channel : { 1, 2 })
+        {
+            horns.addEvent(juce::MidiMessage::noteOn(channel, 60, juce::uint8(90)), 480.0);
+            horns.addEvent(juce::MidiMessage::noteOff(channel, 60), 2400.0);
+        }
+        juce::MidiFile midi;
+        midi.setTicksPerQuarterNote(480);
+        midi.addTrack(conductor);
+        midi.addTrack(horns);
+        juce::FileOutputStream out(file);
+        require(out.openedOk() && midi.writeTo(out, 1), "D119: write the fixture");
+    }
+    midiFile::Content content;
+    require(midiFile::read(file, content).wasOk() && content.parts.size() == 2 && content.parts[0].channel == 1
+        && content.parts[1].channel == 2 && content.tempo.size() == 1 && content.meters.size() == 1 && content.markers.size() == 1,
+        "D119: one part per track and channel, with the maps and markers apart");
+
+    ProjectSession session(directory.getChildFile("MidiDrop"));
+    require(session.newComposition(false).wasOk(), "D119: empty project");
+    require(session.addTrack().wasOk(), "D119: target track");
+    const auto target = session.selectedTrackIdentity();
+    const auto tracks = session.trackNames().size();
+    const auto tempo = session.tempoPoints();
+    const auto meters = session.timeSignatures().size();
+
+    require(session.importMidiParts({ content }, target, 8, {}).wasOk(), "D119: import at bar 3");
+    require(session.parts().size() == 2 && session.trackNames().size() == tracks + 1 && session.tempoPoints() == tempo
+        && session.timeSignatures().size() == meters && session.markers().empty(),
+        "D119: the first part on the target, the next on a new track, no project data unless chosen");
+    require(session.notes().size() == 1 && std::abs(session.notes()[0].value.start - 1.0) < 1.0e-6, "D119: notes keep their beats");
+    require(session.undo() && session.parts().empty() && session.trackNames().size() == tracks, "D119: one undo step");
+
+    require(!session.startsBar(9) && session.importMidiParts({ content }, target, 9, { false, true, false }).failed()
+        && session.parts().empty(), "D119: time signatures need a bar line");
+
+    require(session.importMidiParts({ content }, {}, 8, { true, true, true }).wasOk(), "D119: import with everything");
+    const auto points = session.tempoPoints();
+    const auto changes = session.timeSignatures();
+    // Two bars of 3/4 hold the last event: [8, 14), then the project's own values return.
+    require(points.size() == 3 && std::abs(points[1].beat - 8) < 1.0e-6 && std::abs(points[1].bpm - 60) < 1.0e-6
+        && std::abs(points[2].beat - 14) < 1.0e-6 && std::abs(points[2].bpm - tempo[0].bpm) < 1.0e-6, "D119: tempo over the file's span");
+    require(changes.size() == 3 && changes[1].numerator == 3 && std::abs(changes[1].startBeat - 8) < 1.0e-6
+        && changes[2].numerator == 4 && std::abs(changes[2].startBeat - 14) < 1.0e-6, "D119: meter over the file's span");
+    require(session.markers().size() == 1 && session.markers()[0].name == "Theme" && std::abs(session.markers()[0].start - 9) < 1.0e-6,
+        "D119: markers offset by the drop position");
+    require(session.undo() && session.parts().empty() && session.tempoPoints() == tempo && session.timeSignatures().size() == meters
+        && session.markers().empty() && session.markerLanes().empty(), "D119: one undo restores everything");
+}
+
+// Notes that overlap on one pitch and channel are separated instead of refusing the file.
+inline void checkMidiOverlaps(const juce::File& directory)
+{
+    const auto file = directory.getChildFile("Overlaps.mid");
+    {
+        juce::MidiMessageSequence sequence;
+        const auto note = [&](int pitch, double on, double off)
+        {
+            sequence.addEvent(juce::MidiMessage::noteOn(1, pitch, juce::uint8(90)), on * 480.0);
+            sequence.addEvent(juce::MidiMessage::noteOff(1, pitch), off * 480.0);
+        };
+        note(60, 0, 2); note(60, 1, 3); // staggered
+        note(62, 0, 4); note(62, 1, 2); // one inside the other
+        note(64, 0, 1); note(64, 0, 2); // starting together
+        juce::MidiFile midi;
+        midi.setTicksPerQuarterNote(480);
+        midi.addTrack(sequence);
+        juce::FileOutputStream out(file);
+        require(out.openedOk() && midi.writeTo(out, 0), "Overlaps: write the fixture");
+    }
+    ProjectSession session(directory.getChildFile("MidiOverlaps"));
+    int overlaps = 0;
+    require(session.importMidi(file, &overlaps).wasOk() && overlaps == 3, "Overlapping notes import and are counted");
+    std::vector<std::array<double, 3>> notes;
+    for (const auto& n : session.notes()) notes.push_back({ double(n.value.pitch), n.value.start, n.value.duration });
+    std::sort(notes.begin(), notes.end());
+    require(notes == std::vector<std::array<double, 3>> { { 60, 0, 1 }, { 60, 1, 2 }, { 62, 0, 1 }, { 62, 1, 3 }, { 64, 0, 2 } },
+            "A note ends where the next on its pitch starts, the last holds to the last note-off, a doubled start is one note");
+}
+
 inline void checkFileImports(const juce::File& directory)
 {
     checkMidiFileImports(directory);
+    checkMidiPartImports(directory);
+    checkMidiOverlaps(directory);
     checkXmlFileImports(directory);
 }
 }

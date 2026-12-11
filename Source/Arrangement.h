@@ -195,6 +195,7 @@ public:
     // D05: audio files dropped from Finder or the Browser: the first on `track` (invalid: new tracks at the
     // end), at `beat`; and the progress call-out's Cancel.
     std::function<void(const juce::Array<juce::File>&, const juce::ValueTree& track, double beat)> onAudioDropped;
+    std::function<void(const juce::Array<juce::File>&, const juce::ValueTree& track, double beat)> onMidiDropped; // D119
     std::function<void()> onCancelImport;
     // D05: follows the session's pending import (parts, progress call-out); the screen area of its first part.
     void updatePendingImport();

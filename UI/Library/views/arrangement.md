@@ -84,6 +84,12 @@ Approved boards: [Audio Editing (D05)](https://claude.ai/artifact/YAjpNzUt5aBSYY
   last track over empty space. With several files a `field` badge by the pointer reads "N files · bar B". Over a
   track that refuses audio there is no ghost: a `field` chip by the pointer gives the reason in `danger`, which
   the status line repeats on drop.
+- **MIDI drops** (D119, `.mid`): the same ghosts, one per file track and channel, captioned name · N bars and as
+  long as the bars they fill, on "New MIDI track" rows; the badge reads "N parts · bar B". On release, if the files
+  carry project data, a [dialog](../components/dialog.md) titled "Import from “file”" says where the parts go and
+  offers one checkbox per kind (Tempo, Time signatures, Markers), with Cancel and the primary Import. The time
+  signature box is disabled, and says why, off a bar line. Snapshots: `snapshots/midi-drop.png`,
+  `midi-drop-dialog.png`.
 - **Pending import**: each file waits at its place with the track colour at 30 % and a 55 % progress fill.
   After half a second the import call-out (`ImportProgressView`, 380 wide, panel with a divider edge and an
   arrow at the first pending part, kept inside the visible timeline, above the timeline in the arrangement)

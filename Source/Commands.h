@@ -220,7 +220,9 @@ enum ID
     arrangementRange, tabTargetNext, tabForward, tabBack, tabExtendForward, tabExtendBack, rangeDeleteCloseGap, rangeCutCloseGap,
     // D86: the score lane.
     toggleScoreLane, toggleScoreTransposed, scoreCleaner, scoreMoreFaithful, applyScoreTiming, scoreSettings,
-    insertScoreDynamic, reverseScoreHairpin, deleteScoreDynamic, exportMusicXml
+    insertScoreDynamic, reverseScoreHairpin, deleteScoreDynamic, exportMusicXml,
+    // D119: MIDI files into the open project.
+    importMidiIntoProject,
 };
 }
 
