@@ -263,24 +263,9 @@ void MainComponent::resized()
     araPanel.setBounds(seqX, panelTop + 12, centreWidth, std::max(0, getHeight() - panelTop - 12 - 44));
     audioPanel.setBounds(araPanel.getBounds()); // D73: the audio editor's header takes the same place
     rackEditor.setBounds(mixer.getBounds());
-    // The note inspector column keeps the roll's right edge, inside the shared width.
-    const int inspectorX = seqX + centreWidth - 218;
     // D102: the drawer takes the editor's left edge, from below the tool row; the roll keeps the rest.
     const int drawerWidth = functionsDrawer.preferredWidth();
     functionsDrawer.setBounds(seqX, rollY, drawerWidth, std::max(0, getHeight() - rollY - 44));
-    roll.setBounds(seqX + drawerWidth + 8, rollY, std::max(0, centreWidth - 248 - drawerWidth - 8), getHeight() - rollY - 44);
-    if (!visible) return;
-    inspectorTitle.setBounds(inspectorX, rollY, 204, 26);
-    selectedCount.setBounds(inspectorX, rollY + 27, 204, 26);
-    int y = rollY + 58;
-    for (size_t i = 0; i < fields.size(); ++i)
-    {
-        fieldLabels[i].setBounds(inspectorX, y, 200, 20);
-        fields[i].setBounds(inspectorX, y + 24, 192, 28);
-        y += 52;
-    }
-    duplicateButton.setBounds(inspectorX, y + 4, 92, 28);
-    deleteButton.setBounds(inspectorX + 100, y + 4, 92, 28);
-    help.setBounds(inspectorX, y + 48, 200, std::max(0, getHeight() - y - 96));
+    roll.setBounds(seqX + drawerWidth + 8, rollY, std::max(0, centreWidth - drawerWidth - 8), getHeight() - rollY - 44);
 }
 }

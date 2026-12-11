@@ -1573,6 +1573,11 @@ public:
     // The first and last bar (1-based) of the whole project or of the loop range; {0, 0} when there is nothing.
     std::pair<int, int> scoreExportBars(bool loopRange) const;
     juce::Result exportMusicXml(const juce::File&, const std::vector<ScoreExportChoice>&, bool loopRange) const;
+    // D120: the printed score and parts. The settings follow the project's tracks and are saved with it; a source is
+    // one instrument's document, or the full score's (-1), empty without notes in the range.
+    print::Settings scorePrintSettings() const;
+    void setScorePrintSettings(const print::Settings&);
+    print::Source scorePrintSource(const print::Settings&, int instrument) const;
     std::vector<NoteEdit> notes() const;
     std::vector<NoteEdit> notes(const juce::ValueTree& part) const;
     // D28 controller lanes. Points live in the part's MidiList; lane membership, height and collapse

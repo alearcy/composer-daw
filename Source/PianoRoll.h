@@ -34,6 +34,9 @@ public:
     bool scoreShown() const;
     bool canUseScore() const;
     void toggleScore();
+    bool dynamicsShown() const;
+    void toggleDynamicsLane();
+    juce::Component* dynamicsLaneComponent() const;
     void toggleScoreTransposed();
     void changeScoreDetail(double delta);
     void applyScoreTiming();
@@ -164,7 +167,7 @@ public:
     void focusEditor();
     void setKeyboardHelp(const juce::String&);
     void cancelGesture();
-    std::function<void()> onSelectionChanged, onEdited, onFocusInspector, onSeek, onLocatorsChanged;
+    std::function<void()> onSelectionChanged, onEdited, onSeek, onLocatorsChanged;
     std::function<void(juce::String)> onStatus;
     // D49: neutral readouts (the velocity under the pointer or being dragged) for the status bar.
     std::function<void(juce::String)> onReadout;
@@ -236,6 +239,9 @@ private:
     struct ScoreLane;
     std::unique_ptr<ScoreLane> scoreLane;
     int scoreHeight() const;
+    struct DynamicsLane;
+    std::unique_ptr<DynamicsLane> dynamicsLane;
+    int dynamicsHeight() const;
     std::unique_ptr<Articulations> articulations;
     int articulationHeight() const;
     int noteTop() const;

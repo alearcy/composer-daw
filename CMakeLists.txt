@@ -52,6 +52,7 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     endif()
     add_subdirectory(Research/TracktionProbe)
     include(cmake/TracktionMidiSafety.cmake)
+    include(cmake/Verovio.cmake)
     add_library(ComposerSession STATIC Source/ProjectSession.cpp Source/EngineHost.cpp Source/ProjectSessionDocument.cpp Source/ProjectSessionMidiImport.cpp Source/ProjectSessionTemplates.cpp Source/ProjectSessionEditing.cpp Source/ProjectSessionTransport.cpp Source/ProjectSessionDevices.cpp Source/ProjectSessionMixer.cpp Source/ProjectSessionFolders.cpp Source/ProjectSessionMarkers.cpp Source/ProjectSessionRacks.cpp Source/ProjectSessionMacros.cpp Source/ProjectSessionAutomation.cpp Source/ProjectSessionArticulations.cpp Source/ProjectSessionCapture.cpp Source/ProjectSessionTakes.cpp Source/ProjectSessionAudioTakes.cpp Source/ProjectSessionChords.cpp Source/ProjectSessionTransposition.cpp Source/ProjectSessionMidiFunctions.cpp Source/MonitorFx.cpp Source/PluginQuarantine.cpp Source/ProjectSessionQuarantine.cpp Source/Latency.cpp Source/ArrangementTrack.cpp Source/ProjectSessionAudio.cpp Source/ProjectSessionFades.cpp Source/ProjectSessionStretch.cpp Source/ProjectSessionSlip.cpp Source/ProjectSessionRecording.cpp Source/ProjectSessionAudioProcess.cpp Source/ProjectSessionGainCurve.cpp Source/GainCurve.cpp Source/ProjectSessionAra.cpp Source/AudioAnalysis.cpp Source/AudioMedia.cpp Source/AudioQuantise.cpp Source/ProjectSessionQuantise.cpp Source/ProjectSessionGlue.cpp Source/ProjectSessionRender.cpp Source/RenderExport.cpp Source/ProjectSessionFreeze.cpp Source/ProjectSessionBounce.cpp Source/ProjectSessionDisable.cpp Source/DawProject.cpp Source/ProjectSessionDawProject.cpp Source/ProjectSessionRange.cpp Source/ProjectSessionTimeline.cpp Source/ProjectSessionScore.cpp Source/ScoreTranscription.cpp Source/MusicXml.cpp Source/ScoreLayout.cpp)
     if(APPLE)
         target_sources(ComposerSession PRIVATE Source/AudioInputPermission.mm)
@@ -96,6 +97,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     juce_add_binary_data(ClefScoreData HEADER_NAME BinaryData.h NAMESPACE ClefScoreData SOURCES
         "${BRAVURA_DIR}/redist/otf/Bravura.otf" "${BRAVURA_DIR}/redist/Bravura.json" "${BRAVURA_DIR}/redist/OFL.txt")
 
+    # D120: the printed score: engraving, its window, PDF and print.
+    set(SCORE_PRINT_SOURCES Source/ScoreEngraver.cpp Source/ScoreLayoutWindow.cpp Source/ScorePdf.mm)
+
     juce_add_gui_app(ClefApp PRODUCT_NAME "Clef"
         BUNDLE_ID "com.arcidiaco.clef.juce" COMPANY_NAME "Alessandro Arcidiaco"
         MICROPHONE_PERMISSION_ENABLED TRUE
@@ -131,9 +135,21 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
                 </dict>
             </dict></array>
         </dict></plist>]])
-    target_sources(ClefApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentTemplates.cpp Source/MainComponentMenus.cpp Source/MainComponentLayout.cpp Source/MainComponentAddTracks.cpp Source/MainComponentTabs.cpp Source/ProjectTabs.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/ArrangementTimelineRange.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp ${ASSISTANT_SOURCES})
+    target_sources(ClefApp PRIVATE Source/App.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentTemplates.cpp Source/MainComponentMenus.cpp Source/MainComponentLayout.cpp Source/MainComponentAddTracks.cpp Source/MainComponentTabs.cpp Source/ProjectTabs.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/ArrangementTimelineRange.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp ${ASSISTANT_SOURCES} ${SCORE_PRINT_SOURCES})
     set_source_files_properties(Source/App.cpp PROPERTIES COMPILE_DEFINITIONS "CLEF_VERSION=\"${PROJECT_VERSION}\"")
     target_link_libraries(ClefApp PRIVATE ComposerSession Composer::Style ClefScoreData)
+    clef_bundle_verovio(ClefApp)
+    target_link_libraries(ClefApp PRIVATE "-framework PDFKit")
+    if(BUILD_TESTING)
+        juce_add_console_app(EngravingTests)
+        target_sources(EngravingTests PRIVATE Tests/EngravingTests.cpp Source/MusicXml.cpp Source/ScoreTranscription.cpp)
+        target_compile_features(EngravingTests PRIVATE cxx_std_20)
+        target_include_directories(EngravingTests PRIVATE Source)
+        target_compile_definitions(EngravingTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            VEROVIO_RESOURCES="${VEROVIO_RESOURCES}")
+        target_link_libraries(EngravingTests PRIVATE juce::juce_core verovio)
+        add_test(NAME Engraving COMMAND EngravingTests)
+    endif()
     add_dependencies(ClefApp clef-mcp)
     add_custom_command(TARGET ClefApp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:clef-mcp>" "$<TARGET_FILE_DIR:ClefApp>/clef-mcp")
@@ -142,8 +158,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
     endif()
     if(BUILD_TESTING)
         juce_add_console_app(ProjectSessionTests PRODUCT_NAME "Composer Session Tests")
-        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/ArrangementTimelineRange.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentTemplates.cpp Source/MainComponentMenus.cpp Source/MainComponentLayout.cpp Source/MainComponentAddTracks.cpp Source/MainComponentTabs.cpp Source/ProjectTabs.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp ${ASSISTANT_SOURCES})
-        target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style ClefScoreData)
+        target_sources(ProjectSessionTests PRIVATE Tests/ProjectSessionTests.cpp Source/Arrangement.cpp Source/ArrangementMenus.cpp Source/ArrangementTimelineHeaders.cpp Source/ArrangementTimelineLanes.cpp Source/ArrangementTimelineMouse.cpp Source/ArrangementTimelinePaint.cpp Source/ArrangementTimelineInline.cpp Source/ArrangementTimelineAudio.cpp Source/ArrangementTimelineRange.cpp Source/TransposeLane.cpp Source/AutomationLane.cpp Source/AutomationControls.cpp Source/TempoLane.cpp Source/MarkerLanes.cpp Source/ChordLane.cpp Source/ArrangementLane.cpp Source/PlaylistPanel.cpp Source/MonitorFxPanel.cpp Source/MarkerList.cpp Source/MainComponent.cpp Source/MainComponentTimelineMenus.cpp Source/MainComponentDocument.cpp Source/MainComponentTemplates.cpp Source/MainComponentMenus.cpp Source/MainComponentLayout.cpp Source/MainComponentAddTracks.cpp Source/MainComponentTabs.cpp Source/ProjectTabs.cpp Source/MainComponentRender.cpp Source/MainComponentSettings.cpp Source/MainCommands.cpp Source/Commands.cpp Source/PianoRoll.cpp Source/MidiFunctionsDrawer.cpp Source/AudioEditorPanel.cpp Source/ChannelStrip.cpp Source/Mixer.cpp Source/RackEditor.cpp Source/RackEditorNodeView.cpp Source/PresetList.cpp Source/PluginList.cpp Source/Browser.cpp Source/AudioFileList.cpp Source/RenderDialog.cpp Source/BounceDialog.cpp ${ASSISTANT_SOURCES} ${SCORE_PRINT_SOURCES})
+        target_link_libraries(ProjectSessionTests PRIVATE ComposerSession Composer::Style ClefScoreData verovio "-framework PDFKit")
+        target_compile_definitions(ProjectSessionTests PRIVATE VEROVIO_RESOURCES="${VEROVIO_RESOURCES}")
         if(APPLE)
             target_sources(ProjectSessionTests PRIVATE Source/AraKeyMonitor.mm)
         endif()
@@ -224,6 +241,9 @@ if(TRACKTION_ENGINE_SOURCE_DIR)
         set_tests_properties(ScoreLane PROPERTIES TIMEOUT 90)
         add_test(NAME MusicXml COMMAND ProjectSessionTests --musicxml)
         set_tests_properties(MusicXml PROPERTIES TIMEOUT 90)
+        # D120: the printed score and its window.
+        add_test(NAME ScorePrint COMMAND ProjectSessionTests --score-print)
+        set_tests_properties(ScorePrint PROPERTIES TIMEOUT 180)
         add_test(NAME RangeSelectionUI COMMAND ProjectSessionTests --range-ui)
         set_tests_properties(RangeSelectionUI PROPERTIES TIMEOUT 90)
         # D113: the ruler gesture and the commands in the window.

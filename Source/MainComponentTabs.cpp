@@ -19,6 +19,7 @@ void MainComponent::setActive(bool active)
         addTracksWindow.reset();
         renderWindow.reset();
         bounceWindow.reset();
+        scoreLayoutWindow.reset();
         if (hasKeyboardFocus(true)) juce::Component::unfocusAllComponents();
         session.deactivate();
         setVisible(false);

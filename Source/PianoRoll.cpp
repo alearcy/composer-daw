@@ -10,6 +10,7 @@
 #include "AutomationMenu.h"
 #include "Commands.h"
 #include "PianoRollViews.h"
+#include "PianoRollDynamics.h"
 #include "PianoRollScore.h"
 
 namespace composer
@@ -28,6 +29,8 @@ PianoRoll::PianoRoll(ProjectSession& s) : session(s)
     articulations = std::make_unique<Articulations>(*this);
     scoreLane = std::make_unique<ScoreLane>(*this);
     addChildComponent(*scoreLane);
+    dynamicsLane = std::make_unique<DynamicsLane>(*this);
+    addChildComponent(*dynamicsLane);
     viewport->setViewedComponent(canvas.get(), false);
     foldButton.setTitle("Fold the pitch rows");
     foldButton.onClick = [this] { if (onFoldMenu) onFoldMenu(foldButton); };
@@ -394,6 +397,14 @@ void PianoRoll::resized()
         cursor += height;
     }
     if (laneHeaders) laneHeaders->setBounds(column, getHeight() - stack, keyWidth, stack);
+    dynamicsLane->setVisible(dynamicsShown());
+    if (dynamicsShown())
+    {
+        cursor += style::roll::laneGutterHeight;
+        dynamicsLane->setBounds(column, cursor, keyWidth + laneWidth, dynamicsHeight());
+        dynamicsLane->toFront(false); // it keeps its own header over the shared column
+        cursor += dynamicsHeight();
+    }
     scoreLane->setVisible(scoreShown());
     if (scoreShown())
     {
@@ -510,6 +521,7 @@ void PianoRoll::repaintAll()
     for (auto& lane : laneContent) lane->repaint();
     for (auto& lane : regionContent) lane->repaint();
     if (laneHeaders) laneHeaders->repaint();
+    if (dynamicsLane) dynamicsLane->repaint();
     if (scoreLane) scoreLane->repaint();
 }
 void PianoRoll::selectionChanged()
@@ -690,6 +702,7 @@ int PianoRoll::laneStackHeight() const
         total += style::roll::laneGutterHeight + (lane.collapsed ? collapsedLaneHeight : lane.height);
     for (const auto& lane : regionLanes)
         total += style::roll::laneGutterHeight + regionHeight(lane);
+    if (dynamicsShown()) total += style::roll::laneGutterHeight + dynamicsHeight();
     if (scoreShown()) total += style::roll::laneGutterHeight + scoreHeight();
     return total;
 }
@@ -879,6 +892,8 @@ void PianoRoll::applyToolCursor()
 {
     if (canvas) canvas->setMouseCursor(style::toolCursor(currentToolIcon()));
     // Lane cursors follow the same armed tool.
+    if (velocity) velocity->applyCursor();
+    if (dynamicsLane) dynamicsLane->applyCursor(dynamicsLane->getMouseXYRelative());
     for (auto& lane : laneContent) lane->applyCursor();
     for (auto& lane : regionContent) lane->applyCursor();
 }
@@ -1396,7 +1411,6 @@ bool PianoRoll::handleKey(const juce::KeyPress& key)
     if (onCommandKey && onCommandKey(key)) return true;
     if (onUserKey) onUserKey();
     if (code == juce::KeyPress::escapeKey) { cancelGesture(); return true; }
-    if (!onCommandKey && code == juce::KeyPress::F6Key) { if (onFocusInspector) onFocusInspector(); return true; }
     if (!onCommandKey && key.getModifiers().isCommandDown())
     {
         if (code == 'A') { selectAll(); return true; }

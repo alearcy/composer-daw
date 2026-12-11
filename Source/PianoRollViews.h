@@ -33,7 +33,7 @@ struct PianoRoll::Canvas : juce::Component
     {
         setWantsKeyboardFocus(true);
         setTitle("Piano roll");
-        setDescription("N adds a note. Tab cycles notes. F6 opens the numeric values. Arrows move the selection. Delete removes. Shift extends the selection.");
+        setDescription("N adds a note. Tab cycles notes. Arrows move the selection. Delete removes. Shift extends the selection.");
         setMouseCursor(style::toolCursor(owner.currentToolIcon()));
     }
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
@@ -838,7 +838,9 @@ struct PianoRoll::Velocity : juce::Component
         addChildComponent(field);
         field.onCommit = [this](int value) { apply(value); };
         field.onClose = [this] { owner.focusEditor(); };
+        applyCursor();
     }
+    void applyCursor() { setMouseCursor(style::toolCursor(owner.currentToolIcon())); }
     float xOf(const NoteValue& n) const { return static_cast<float>(n.start * owner.pixelsPerQuarter - owner.viewport->getViewPositionX()); }
     float yOf(int value) const { return getHeight() - (getHeight() - 12.0f) * value / 127.0f; }
     void paint(juce::Graphics& g) override
@@ -1065,8 +1067,7 @@ struct PianoRoll::Controller : juce::Component
     }
     void applyCursor()
     {
-        setMouseCursor(owner.tool == Tool::select ? juce::MouseCursor::NormalCursor
-                                                  : juce::MouseCursor::CrosshairCursor);
+        setMouseCursor(style::toolCursor(owner.currentToolIcon()));
     }
     void readModel()
     {
@@ -1413,7 +1414,7 @@ struct PianoRoll::RegionLane : juce::Component
     }
     void applyCursor()
     {
-        setMouseCursor(owner.tool == Tool::select ? juce::MouseCursor::NormalCursor : juce::MouseCursor::CrosshairCursor);
+        setMouseCursor(style::toolCursor(owner.currentToolIcon()));
     }
     void paint(juce::Graphics& g) override
     {

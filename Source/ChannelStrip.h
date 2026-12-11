@@ -41,7 +41,7 @@ inline std::optional<juce::Colour> channelColour(const ProjectSession& session, 
 // left half; a second ChannelStrip with a channel source is a column only and fills the right half.
 //
 // D25: the selected channel's complete strip, placed left of the sequencer and independent of
-// the fixed arrangement header column and of the piano-roll note inspector.
+// the fixed arrangement header column and of the piano roll.
 //
 // The strip is a view of the Tracktion channel, never a parallel model: names, roles, insert
 // chains, sends, output, trim, pan, fader, mute/solo and meters are all read from and written to

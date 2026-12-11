@@ -203,6 +203,8 @@ void ProjectSession::restoreDocumentViewState()
     scoreRollState.shown = edit->state["composerScoreShown"];
     scoreRollState.collapsed = edit->state["composerScoreCollapsed"];
     scoreRollState.transposed = edit->state["composerScoreTransposed"];
+    scoreRollState.dynamicsShown = edit->state["composerDynamicsShown"];
+    scoreRollState.dynamicsCollapsed = edit->state["composerDynamicsCollapsed"];
     scoreRollState.height = juce::jlimit(60, 800, static_cast<int>(edit->state.getProperty("composerScoreHeight", 240)));
     readChordWriteState();
     // D45: each marker lane keeps its height and collapsed state on its own list entry.
@@ -435,6 +437,8 @@ void ProjectSession::writeDocumentViewState(juce::ValueTree state)
     state.setProperty("composerScoreCollapsed", scoreRollState.collapsed, nullptr);
     state.setProperty("composerScoreTransposed", scoreRollState.transposed, nullptr);
     state.setProperty("composerScoreHeight", scoreRollState.height, nullptr);
+    state.setProperty("composerDynamicsShown", scoreRollState.dynamicsShown, nullptr);
+    state.setProperty("composerDynamicsCollapsed", scoreRollState.dynamicsCollapsed, nullptr);
     state.removeProperty("composerRollChordTones", nullptr); // CHORD TONES retired (2026-11-13).
     writeChordWriteState(state);
     for (auto lane : state.getChildWithName(markerLaneList))

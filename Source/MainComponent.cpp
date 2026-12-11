@@ -42,12 +42,6 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
     addAndMakeVisible(menuBar);
    #endif
     addAndMakeVisible(commandsButton);
-    for (auto* button : { &duplicateButton, &deleteButton })
-    {
-        addAndMakeVisible(button);
-        button->setTitle(button->getButtonText());
-        button->setMouseClickGrabsKeyboardFocus(false);
-    }
     for (auto* button : { &rewindButton, &playButton, &playModeButton, &stopButton, &recordButton, &captureButton, &punchButton, &loopButton, &metronomeButton })
     {
         addAndMakeVisible(button);
@@ -73,7 +67,7 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
         updateToolStates();
     };
     rollShapeMenu.shortcut = [this](int id) { return commands.shortcut(id); };
-    for (auto* label : { &subtitle, &selectedCount, &inspectorTitle, &status, &help, &snapLabel, &lengthLabel })
+    for (auto* label : { &subtitle, &status, &snapLabel, &lengthLabel })
         addAndMakeVisible(label);
    #if JUCE_MAC
     subtitle.setVisible(false); // F05: the window title carries the project name.
@@ -284,12 +278,8 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
     addAndMakeVisible(lengthBox);
     subtitle.setFont(juce::Font(juce::FontOptions(13.0f)));
     subtitle.setJustificationType(juce::Justification::centredRight);
-    inspectorTitle.setFont(juce::Font(juce::FontOptions(17.0f).withStyle("Bold")));
     status.setFont(juce::Font(juce::FontOptions(13.0f)));
     status.setJustificationType(juce::Justification::centredRight);
-    help.setFont(juce::Font(juce::FontOptions(13.0f)));
-    help.setJustificationType(juce::Justification::topLeft);
-    inspectorTitle.setText("Selected notes", juce::dontSendNotification);
     snapLabel.setText("Snap", juce::dontSendNotification);
     lengthLabel.setText("Length", juce::dontSendNotification);
     const auto changeSetting = [this](std::function<void(grid::Setting&)> change) { changeGrid(change); };
@@ -320,7 +310,6 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
     arrangement.onGlue = [this](std::vector<juce::ValueTree> parts) { glueParts(parts); }; // D79
     roll.onReadout = [this](juce::String text) { showStatus(text); };
     arrangement.onDrawLength = [this](double beats) { roll.rememberDrawLength(beats); };
-    duplicateButton.onClick = [this] { roll.duplicateSelection(); };
     for (auto* c : std::initializer_list<juce::Component*> { &rollHarmonyCaption, &rollHarmony, &rollScaleButton })
         addAndMakeVisible(*c);
     // D06.3: the harmony controls; the chips and the menu only invoke registry commands.
@@ -351,7 +340,6 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
                            [safe](int id) { if (safe && id != 0) safe->commands.invoke(id); });
     };
     syncHarmonyControls();
-    deleteButton.onClick = [this] { roll.deleteSelection(); };
     for (auto* button : { &rollFitWidthButton, &rollFitHeightButton })
     {
         addChildComponent(button);
@@ -364,7 +352,7 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
         rollFitWidthButton.setToggleState(roll.fitActive(true), juce::dontSendNotification);
         rollFitHeightButton.setToggleState(roll.fitActive(false), juce::dontSendNotification);
     };
-    roll.onSelectionChanged = [this] { updateInspector(); arrangement.repaint(); syncFunctionsDrawer(); };
+    roll.onSelectionChanged = [this] { arrangement.repaint(); syncFunctionsDrawer(); };
     // D102: the MIDI functions drawer.
     functionsDrawer.setSettings(MidiFunctionsDrawer::fromJson(session.midiFunctionSettings()));
     functionsDrawer.setLegatoOverlap(session.legatoOverlapTicks());
@@ -421,7 +409,6 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
     roll.onPartsChanged = [this] { refresh(); };
     // D06.2: chords dropped from the chord lane onto the open part are written at once, no dialog.
     roll.onChordsDropped = [this](std::vector<chord::Event> events) { writeChordsIntoOpenPart(std::move(events)); };
-    roll.onFocusInspector = [this] { if (fields[0].isEnabled()) fields[0].grabKeyboardFocus(); else arrangement.focusTimeline(); };
     roll.onAddControllerLane = [this] { showControllerLaneMenu(); };
     roll.onControllerLaneMenu = [this](int) { showControllerLaneContextMenu(); };
     roll.onRegionLaneMenu = [this](const juce::ValueTree& track, const juce::String& key, juce::Point<int> screen)
@@ -429,19 +416,6 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
     roll.onRegionPointEdit = [this](const juce::ValueTree& track, const juce::String& key, size_t index, juce::Point<int> screen,
                                     const juce::ValueTree& part)
     { arrangement.editAutomationPoint(track, key, index, screen, part); };
-    const juce::String names[] { "MIDI pitch", "Start (beats, from 1)", "Length (beats)", "Velocity" };
-    for (size_t i = 0; i < fields.size(); ++i)
-    {
-        addAndMakeVisible(fieldLabels[i]);
-        addAndMakeVisible(fields[i]);
-        fieldLabels[i].setText(names[i], juce::dontSendNotification);
-        fieldLabels[i].setFont(juce::Font(juce::FontOptions(13.0f)));
-        fields[i].setTitle(names[i]);
-        fields[i].setInputRestrictions(14, "0123456789.-");
-        fields[i].setFont(juce::Font(juce::FontOptions(15.0f)));
-        fields[i].setDescription("Return applies the value to the selection. Escape restores it.");
-        fields[i].addKeyListener(this);
-    }
     for (auto* component : std::initializer_list<juce::Component*> { &positionFormatButton, &positionField,
             &secondaryPosition, &tempoLabel, &tempoField, &recordButton }) addAndMakeVisible(component);
     tempoLabel.setText("BPM", juce::dontSendNotification);
@@ -1842,6 +1816,8 @@ void MainComponent::refresh()
     roll.refresh();
     syncFunctionsDrawer();
     syncHarmonyControls();
+    // D120: another document, another score.
+    if (scoreLayoutWindow && scoreLayoutDocument != session.documentNumber()) scoreLayoutWindow.reset();
     if (markerListWindow)
         if (auto* list = dynamic_cast<MarkerList*>(markerListWindow->getContentComponent()))
         {
@@ -1871,7 +1847,7 @@ void MainComponent::refresh()
     racksButton.setToggleState(visible && racksTab, juce::dontSendNotification);
     editorDivider.setVisible(visible);
     for (auto* control : std::initializer_list<juce::Component*> {
-            &roll, &functionsDrawer, &inspectorTitle, &selectedCount, &help, &duplicateButton, &deleteButton,
+            &roll, &functionsDrawer,
             &rollSelectButton, &rollDrawButton, &rollPaintButton, &rollEraseButton, &rollCutButton, &rollShapeButton, &rollShapeMenu,
             &snapLabel, &snapBox, &feelBox, &lengthLabel, &lengthBox,
             &rollFitWidthButton, &rollFitHeightButton,
@@ -1882,8 +1858,6 @@ void MainComponent::refresh()
     for (auto* control : std::initializer_list<juce::Component*> { &lengthLabel, &lengthBox })
         control->setVisible(rollShown && !stepInput.active());
     syncStepControls();
-    for (auto& field : fields) field.setVisible(rollShown);
-    for (auto& label : fieldLabels) label.setVisible(rollShown);
     closeEditorButton.setVisible(visible);
     mixerSectionsButton.setVisible(visible && mixerTab);
     mixer.setVisible(visible && mixerTab);
@@ -1903,44 +1877,7 @@ void MainComponent::refresh()
     subtitle.setText(name + (session.isModified() ? " *" : ""), juce::dontSendNotification);
     subtitle.setTooltip(session.file() == juce::File() ? "Untitled composition" : session.file().getFullPathName());
     if (onTitleChanged) onTitleChanged(name + (session.isModified() ? " *" : "") + " - Clef");
-    updateInspector();
     updateTransport();
-}
-void MainComponent::updateInspector()
-{
-    const auto notes = roll.selectedNotes();
-    selectedCount.setText(notes.empty() ? "No notes" : juce::String(static_cast<int>(notes.size())) + (notes.size() == 1 ? " note" : " notes"), juce::dontSendNotification);
-    const auto valueFor = [](const NoteValue& v, size_t i)
-    { return i == 0 ? static_cast<double>(v.pitch) : i == 1 ? v.start + 1 : i == 2 ? v.duration : static_cast<double>(v.velocity); };
-    for (size_t i = 0; i < fields.size(); ++i)
-    {
-        fields[i].setEnabled(!notes.empty());
-        if (notes.empty()) { fields[i].setText({}, false); continue; }
-        const auto value = valueFor(notes.front().value, i);
-        const bool mixed = std::any_of(notes.begin(), notes.end(), [&](const auto& note) { return valueFor(note.value, i) != value; });
-        fields[i].setText(mixed ? juce::String() : juce::String(value, i == 0 || i == 3 ? 0 : 3), false);
-        fields[i].setTextToShowWhenEmpty("Mixed values", palette::secondary);
-    }
-    duplicateButton.setEnabled(!notes.empty());
-    deleteButton.setEnabled(!notes.empty());
-}
-void MainComponent::applyField(size_t index)
-{
-    const auto text = fields[index].getText().trim().toStdString();
-    double value = 0;
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (parsed.ec != std::errc() || parsed.ptr != text.data() + text.size() || !std::isfinite(value)
-        || ((index == 0 || index == 3) && (value != std::floor(value) || value < 0 || value > 127)))
-    { showStatus("Enter a valid number and press Return.", true); return; }
-    auto notes = roll.selectedNotes();
-    for (auto& note : notes)
-    {
-        if (index == 0) note.value.pitch = static_cast<int>(value);
-        else if (index == 1) note.value.start = value - 1;
-        else if (index == 2) note.value.duration = value;
-        else note.value.velocity = static_cast<int>(value);
-    }
-    if (showResult(session.editNotes(notes))) { refresh(); showStatus("Value applied to the selection."); }
 }
 bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component* source)
 {
@@ -1970,13 +1907,6 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component* sourc
         { roll.focusEditor(); refresh(); }
         return true;
     }
-    // TextEditor's return callback is deferred; commit before a following Save can refresh the fields.
-    for (size_t i = 0; i < fields.size(); ++i)
-        if (source == &fields[i])
-        {
-            if (key.getKeyCode() == juce::KeyPress::returnKey) { applyField(i); return true; }
-            if (key.getKeyCode() == juce::KeyPress::escapeKey) { updateInspector(); roll.focusEditor(); return true; }
-        }
     return false;
 }
 void MainComponent::undo()

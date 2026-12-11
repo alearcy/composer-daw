@@ -103,6 +103,41 @@ std::unique_ptr<XmlElement> metronome(double bpm)
     return result;
 }
 
+// A change of tempo as the page names it: one jump, or a rallentando or accelerando from `start` to `end`.
+struct TempoChange
+{
+    double start, end, from, to;
+    bool glide;
+};
+
+// A drawn tempo curve is many small steps: changes in one direction no more than a quarter apart are one change.
+std::vector<TempoChange> tempoChanges(const std::vector<Tempo>& tempos)
+{
+    std::vector<TempoChange> result;
+    for (size_t i = 0; i < tempos.size(); ++i)
+    {
+        const bool ramp = tempos[i].ramp && i + 1 < tempos.size();
+        const bool step = i > 0 && !tempos[i - 1].ramp;
+        for (const bool glide : { false, true })
+        {
+            if (glide ? !ramp : !step) continue;
+            const TempoChange next { tempos[i].beat, tempos[glide ? i + 1 : i].beat, tempos[glide ? i : i - 1].bpm,
+                                     tempos[glide ? i + 1 : i].bpm, glide };
+            if (std::abs(next.to - next.from) <= 0.005) continue;
+            if (!result.empty() && next.start - result.back().end <= 1.0 + 1.0e-6
+                && (result.back().to > result.back().from) == (next.to > next.from))
+            {
+                result.back().end = next.end;
+                result.back().to = next.to;
+                result.back().glide = result.back().glide || next.glide;
+            }
+            else
+                result.push_back(next);
+        }
+    }
+    return result;
+}
+
 std::unique_ptr<XmlElement> harmonyElement(const Harmony& h)
 {
     auto result = std::make_unique<XmlElement>("harmony");
@@ -187,10 +222,10 @@ Slurs slursOf(const Part& part, const score::Score& written)
     return result;
 }
 
-void writeAttributes(XmlElement& measure, const Part& part, const score::Score& written, size_t index)
+void writeAttributes(XmlElement& measure, const Part& part, const score::Score& written, size_t index, size_t begin)
 {
     const auto& bar = written.bars[index];
-    const bool first = index == 0;
+    const bool first = index == begin;
     const bool newKey = first || !(bar.key == written.bars[index - 1].key);
     if (!first && !newKey && !bar.meterChange) return;
     auto* attributes = child(measure, "attributes");
@@ -379,42 +414,69 @@ void writeVoice(XmlElement& measure, const VoiceContext& context, const score::V
         while (next < directions->size()) measure.addChildElement((*directions)[next++].element.release());
 }
 
-// The directions of one part, by measure, each list in time order.
-std::vector<std::vector<Direction>> directionsOf(const Document& document, size_t index, const score::Score& written)
+bool silent(const score::Score& written, size_t bar)
+{
+    for (const auto& staff : written.staves)
+        for (const auto& voice : staff.bars[bar].voices)
+            for (const auto& event : voice.events)
+                if (!event.rest) return false;
+    return true;
+}
+
+// The directions of one part, by measure, each list in time order. `carriers` names the part that holds the score's
+// own marks (tempo, chords, rehearsal marks, bar texts) in each bar.
+std::vector<std::vector<Direction>> directionsOf(const Document& document, size_t index, const score::Score& written,
+                                                 const std::vector<size_t>& carriers)
 {
     const auto& part = document.parts[index];
     std::vector<std::vector<Direction>> result(written.bars.size());
     const int end = written.bars.back().start + written.bars.back().length;
     // `closing` places a position on a bar line at the end of the earlier measure (a hairpin or word that stops there).
-    auto add = [&](double beat, std::unique_ptr<XmlElement> element, bool closing = false)
+    auto add = [&](double beat, std::unique_ptr<XmlElement> element, bool closing = false, bool shared = false)
     {
         const int at = ticks(beat);
         if (at < 0 || at > end || (at == end && !closing)) return;
         size_t bar = 0;
         while (bar + 1 < written.bars.size() && (closing ? written.bars[bar + 1].start < at : written.bars[bar + 1].start <= at)) ++bar;
+        if (shared && carriers[bar] != index) return;
         result[bar].push_back({ at - written.bars[bar].start, std::move(element) });
     };
-    if (index == 0)
+    const auto everyone = [&](double beat, std::unique_ptr<XmlElement> element) { add(beat, std::move(element), false, true); };
+    double marked = -1;
+    const auto mark = [&](double beat, double bpm)
     {
-        double previous = -1;
-        for (size_t i = 0; i < document.tempos.size(); ++i)
+        if (std::abs(bpm - marked) > 0.005) everyone(beat, metronome(bpm));
+        marked = bpm;
+    };
+    if (!document.tempos.empty()) mark(document.tempos.front().beat, document.tempos.front().bpm);
+    for (const auto& change : tempoChanges(document.tempos))
+    {
+        // Steps all within one quarter read as a jump: only where they arrive is written.
+        if (change.glide || change.end - change.start >= 1.0 - 1.0e-6)
         {
-            const auto& tempo = document.tempos[i];
-            if (std::abs(tempo.bpm - previous) > 0.005) add(tempo.beat, metronome(tempo.bpm));
-            previous = tempo.bpm;
-            if (tempo.ramp && i + 1 < document.tempos.size() && std::abs(document.tempos[i + 1].bpm - tempo.bpm) > 0.005)
-                add(tempo.beat, direction("above", words(document.tempos[i + 1].bpm < tempo.bpm ? "rit." : "accel.")));
+            mark(change.start, change.from);
+            everyone(change.start, direction("above", words(change.to < change.from ? "rallentando" : "accelerando")));
         }
-        for (const auto& harmony : document.harmony)
-            add(harmony.beat, harmonyElement(harmony));
+        mark(change.end, change.to);
     }
+    for (const auto& harmony : document.harmony)
+        everyone(harmony.beat, harmonyElement(harmony));
+    for (const auto& [beat, text] : document.rehearsals)
+    {
+        auto mark = std::make_unique<XmlElement>("rehearsal");
+        mark->addTextElement(text);
+        everyone(beat, direction("above", std::move(mark)));
+    }
+    for (const auto& [number, text] : document.barTexts)
+        if (const auto bar = number - document.firstBar; bar >= 0 && bar < (int) written.bars.size())
+            everyone(static_cast<double>(written.bars[(size_t) bar].start) / tpq, direction("above", words(text)));
     juce::String previous;
     for (const auto& [beat, name] : part.articulations)
     {
-        if (name.isEmpty() || name.equalsIgnoreCase(previous)) continue;
+        if (name.equalsIgnoreCase(previous)) continue;
         if (previous.startsWithIgnoreCase("pizz") && !name.startsWithIgnoreCase("pizz") && !name.equalsIgnoreCase("arco"))
             add(beat, direction("above", words("arco")));
-        if (markFor(name).group == nullptr) add(beat, direction("above", words(name)));
+        if (name.isNotEmpty() && markFor(name).group == nullptr) add(beat, direction("above", words(name)));
         previous = name;
     }
     for (const auto& mark : part.dynamics)
@@ -439,6 +501,36 @@ std::vector<std::vector<Direction>> directionsOf(const Document& document, size_
     }
     for (auto& measure : result)
         std::stable_sort(measure.begin(), measure.end(), [](const auto& a, const auto& b) { return a.tick < b.tick; });
+    return result;
+}
+
+// The runs of two or more empty bars, by first bar. A run ends before anything the player must see where it happens.
+std::map<size_t, int> multiRestsOf(const Document& document, const score::Score& written,
+                                   const std::vector<std::vector<Direction>>& directions, size_t begin, size_t last)
+{
+    const auto empty = [&](size_t bar) { return silent(written, bar); };
+    const auto marked = [&](size_t bar)
+    {
+        const auto number = document.firstBar + (int) bar;
+        return !directions[bar].empty() || written.bars[bar].meterChange || !(written.bars[bar].key == written.bars[bar - 1].key)
+            || document.systemBreaks.count(number) != 0 || document.pageBreaks.count(number) != 0;
+    };
+    // Verovio keeps only the tempo on a multiple rest: a bar with any other mark stays a bar of its own.
+    const auto tempoOnly = [&](size_t bar)
+    {
+        for (const auto& direction : directions[bar])
+            if (direction.element->getChildByName("sound") == nullptr) return false;
+        return true;
+    };
+    std::map<size_t, int> result;
+    for (size_t first = begin; first < last;)
+    {
+        size_t end = first + 1;
+        if (empty(first) && tempoOnly(first))
+            while (end < last && empty(end) && !marked(end)) ++end;
+        if (end - first > 1) result[first] = (int) (end - first);
+        first = end;
+    }
     return result;
 }
 }
@@ -475,26 +567,94 @@ juce::String write(const Document& document)
     root.setAttribute("version", "4.0");
     child(*child(root, "work"), "work-title", document.title);
     child(*child(*child(root, "identification"), "encoding"), "software", "Clef");
+    // The engraver only keeps the room: the application draws the title block itself.
+    for (int line = 0; line < document.headerLines; ++line)
+    {
+        auto* credit = child(root, "credit");
+        credit->setAttribute("page", 1);
+        auto* text = child(*credit, "credit-words", juce::String::charToString(0xa0));
+        text->setAttribute("default-x", 0);
+        text->setAttribute("default-y", 3000 - line * 40);
+        text->setAttribute("valign", "top");
+    }
     auto* list = child(root, "part-list");
+    const auto group = [&list](size_t number, const char* type)
+    {
+        auto* element = child(*list, "part-group");
+        element->setAttribute("type", type);
+        element->setAttribute("number", (int) number + 1);
+        return element;
+    };
+    // Verovio hides staves only in a score with two group symbols or more: two that draw nothing.
+    const auto invisible = [&](const char* type)
+    {
+        if (!document.hideEmptyStaves) return;
+        for (const auto number : { 90, 91 })
+        {
+            auto* element = group((size_t) number, type);
+            if (juce::String(type) == "start") child(*element, "group-symbol", "none");
+        }
+    };
+    invisible("start");
     for (size_t i = 0; i < document.parts.size(); ++i)
     {
+        for (size_t g = 0; g < document.brackets.size(); ++g)
+            if (document.brackets[g].first == (int) i)
+            {
+                auto* start = group(g, "start");
+                child(*start, "group-symbol", "bracket");
+                child(*start, "group-barline", "yes");
+            }
         auto* entry = child(*list, "score-part");
         entry->setAttribute("id", "P" + juce::String((int) i + 1));
         child(*entry, "part-name", document.parts[i].name);
+        // With staves hidden every system must say which are left.
+        if (const auto& name = document.parts[i].name; document.hideEmptyStaves)
+            child(*entry, "part-abbreviation", name.length() > 14 ? name.substring(0, 13).trimEnd() + "." : name);
+        for (size_t g = 0; g < document.brackets.size(); ++g)
+            if (document.brackets[g].second == (int) i) group(g, "stop");
     }
+    invisible("stop");
+    // A hidden staff takes its marks with it: they go on one that plays in their bar. Where none does, the first part
+    // keeps them, and a note that does not print keeps its staff.
+    std::vector<size_t> carriers(scores.front().bars.size(), 0);
+    std::vector<bool> allSilent(carriers.size(), false);
+    if (document.hideEmptyStaves)
+        for (size_t b = 0; b < carriers.size(); ++b)
+        {
+            while (carriers[b] < scores.size() && silent(scores[carriers[b]], b)) ++carriers[b];
+            if (carriers[b] == scores.size())
+            {
+                carriers[b] = 0;
+                allSilent[b] = true;
+            }
+        }
     for (size_t i = 0; i < document.parts.size(); ++i)
     {
         const auto& part = document.parts[i];
         const auto& written = scores[i];
         const auto slurs = slursOf(part, written);
-        auto directions = directionsOf(document, i, written);
+        auto directions = directionsOf(document, i, written, carriers);
+        const auto count = written.bars.size();
+        const auto begin = std::min(count - 1, (size_t) std::max(0, document.fromBar - document.firstBar));
+        const auto end = document.toBar > 0 ? std::min(count, (size_t) std::max(0, document.toBar - document.firstBar + 1)) : count;
+        const auto rests = document.multiRests && document.parts.size() == 1 ? multiRestsOf(document, written, directions, begin, end)
+                                                                              : std::map<size_t, int>();
         auto* element = child(root, "part");
         element->setAttribute("id", "P" + juce::String((int) i + 1));
-        for (size_t b = 0; b < written.bars.size(); ++b)
+        for (size_t b = begin; b < end; ++b)
         {
             auto* measure = child(*element, "measure");
-            measure->setAttribute("number", (int) b + 1);
-            writeAttributes(*measure, part, written, b);
+            const auto number = document.firstBar + (int) b;
+            measure->setAttribute("number", number);
+            const bool newPage = document.pageBreaks.count(number) != 0;
+            if (i == 0 && b > begin && (newPage || document.systemBreaks.count(number) != 0))
+                child(*measure, "print")->setAttribute(newPage ? "new-page" : "new-system", "yes");
+            writeAttributes(*measure, part, written, b, begin);
+            // Its own element: Verovio repeats the clef when it shares one with it.
+            if (const auto found = rests.find(b); found != rests.end())
+                child(*child(*child(*measure, "attributes"), "measure-style"), "multiple-rest", found->second);
+            const bool holdsStaff = i == 0 && allSilent[b] && !directions[b].empty();
             bool firstVoice = true;
             for (size_t s = 0; s < written.staves.size(); ++s)
             {
@@ -506,6 +666,18 @@ juce::String write(const Document& document)
                                firstVoice ? &directions[b] : nullptr);
                     firstVoice = false;
                 }
+            }
+            if (holdsStaff)
+            {
+                child(*child(*measure, "backup"), "duration", written.bars[b].length);
+                auto* note = child(*measure, "note");
+                note->setAttribute("print-object", "no");
+                auto* pitch = child(*note, "pitch");
+                child(*pitch, "step", "B");
+                child(*pitch, "octave", 4);
+                child(*note, "duration", written.bars[b].length);
+                child(*note, "voice", 4);
+                child(*note, "type", "whole");
             }
         }
     }

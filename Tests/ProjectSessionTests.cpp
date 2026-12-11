@@ -86,6 +86,7 @@ void require(bool condition, const char* message)
 #include "ArticulationLaneChecks.h"
 #include "ScoreLaneChecks.h"
 #include "MusicXmlChecks.h"
+#include "ScorePrintChecks.h"
 #include "TakesChecks.h"
 #include "FileImportChecks.h"
 #include "AudioEditingChecks.h"
@@ -447,6 +448,12 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--score-lane")
         {
             composer::ScoreLaneChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
+            directory.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--score-print")
+        {
+            composer::ScorePrintChecks::run(directory, argc > 2 ? juce::File(argv[2]) : juce::File());
             directory.deleteRecursively();
             return 0;
         }

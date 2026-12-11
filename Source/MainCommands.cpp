@@ -512,6 +512,8 @@ void MainComponent::initialiseCommands()
     const auto hasScore = [this, hasPart] { return hasPart() && roll.canUseScore(); };
     add(command::toggleScoreLane, "Show/hide score lane", "View", "Show the open parts as notation under the piano roll, or hide it", {},
         [this] { roll.toggleScore(); }, hasScore);
+    add(command::toggleDynamicsLane, "Show/hide dynamics lane", "View", "Write the active part's notation dynamics in a lane of the piano roll, or hide it", {},
+        [this] { roll.toggleDynamicsLane(); }, hasScore);
     add(command::toggleScoreTransposed, "Concert pitch / transposed score", "View", "Switch the score between concert pitch and each track's written part", {},
         [this] { roll.toggleScoreTransposed(); }, hasScore);
     add(command::scoreCleaner, "Cleaner score", "View", "Write the active track's score with simpler rhythms; playback and MIDI do not change", {},
@@ -773,6 +775,13 @@ void MainComponent::initialiseCommands()
     add(command::importMidi, "Import MIDI", "File", "Import Standard MIDI File arrangement", {key('I', cmd | shift)}, [this] { midiDocument(false); }, unrecorded);
     add(command::exportMusicXml, "Export MusicXML", "File", "Export the chosen tracks as a MusicXML score for a notation program", {},
         [this] { openMusicXmlExport(); }, [this] { return !session.isRecording() && session.hasScoreExportNotes(); });
+    const auto printable = [this] { return !session.isRecording() && session.hasScoreExportNotes(); };
+    add(command::scoreLayout, juce::String::fromUTF8("Score Layout\xe2\x80\xa6"), "File",
+        "Lay out the score and the parts on pages, in a window of their own", {}, [this] { openScoreLayout(); }, printable);
+    add(command::scoreExportPdf, juce::String::fromUTF8("Export Score PDF\xe2\x80\xa6"), "File",
+        "Write the full score and every part as PDF files", {}, [this] { openScoreLayout(); scoreLayoutWindow->view().exportPdf(); }, printable);
+    add(command::scorePrint, juce::String::fromUTF8("Print Score\xe2\x80\xa6"), "File",
+        "Print the score or part shown in Score Layout", {}, [this] { openScoreLayout(); scoreLayoutWindow->view().print(); }, printable);
     add(command::exportMidi, "Export MIDI", "File", "Export arrangement as Standard MIDI File", {key('X', cmd | shift)}, [this] { midiDocument(true); }, hasPart);
     add(command::importDawProject, juce::String::fromUTF8("Import DAWproject\xe2\x80\xa6"), "File",
         "Open a .dawproject file from another DAW as a new untitled project, with a report of what did not carry", {},
@@ -1645,7 +1654,6 @@ void MainComponent::initialiseCommands()
             else roll.editVelocity();
         },
         [this, notes] { return notes() && !roll.selectedNotes().empty(); });
-    add(command::focusInspector, "Focus note inspector", "Piano Roll", "Edit pitch start duration velocity values", {key(juce::KeyPress::F6Key)}, [this] { roll.onFocusInspector(); }, [this, notes] { return notes() && !roll.selectedNotes().empty(); });
     // D39: the project grid, shared by the piano roll and the arrangement.
     const auto feelToggle = [this](grid::Feel feel)
     { return [this, feel] { changeGrid([feel](grid::Setting& s) { s.feel = s.feel == feel ? grid::Feel::straight : feel; }); }; };
@@ -1798,7 +1806,6 @@ void MainComponent::showCommandPalette()
     if (paletteContext == CommandContext::text)
     {
         paletteContext = arrangement.partKeysTarget() ? CommandContext::parts : CommandContext::tracks;
-        for (auto& field : fields) if (palettePreviousFocus.getComponent() == &field) paletteContext = CommandContext::notes;
     }
     commandPalette->setBounds(getLocalBounds());
     commandPalette->setVisible(true);
@@ -1852,7 +1859,6 @@ void MainComponent::updateCommandHints()
     hint(rollSelectButton, command::noteSelect); hint(rollDrawButton, command::noteDraw);
     hint(rollPaintButton, command::notePaint); hint(rollEraseButton, command::noteErase); hint(rollCutButton, command::noteCut);
     hint(rollShapeButton, command::noteShape);
-    hint(duplicateButton, command::duplicate); hint(deleteButton, command::deleteSelection);
     hint(rollFitWidthButton, command::fitRollWidth); hint(rollFitHeightButton, command::fitRollHeight);
     {
         juce::StringArray grid;
@@ -1865,13 +1871,9 @@ void MainComponent::updateCommandHints()
             box->setTooltip("Grid feel  |  " + withShortcut("Triplet", commands.shortcut(command::gridTriplet))
                 + "  |  " + withShortcut("Dotted", commands.shortcut(command::gridDotted)));
     }
-    help.setText("Tab: cycle notes | Arrows: move\nEscape: cancel gesture"
-        + withShortcut({}, commands.shortcut(command::duplicate), "\nDuplicate: ", {})
-        + withShortcut({}, commands.shortcut(command::palette), "\nSearch: ", {}) + "\nKeyboard... edits shortcuts", juce::dontSendNotification);
     const auto spoken = [this](const char* name, int id) { return withShortcut({}, commands.shortcut(id), juce::String(name) + ": ", ". "); };
     roll.setKeyboardHelp(spoken("Add note", command::addNote) + spoken("Select all", command::selectAll)
         + spoken("Duplicate", command::duplicate) + spoken("Delete", command::deleteSelection)
-        + spoken("Inspector", command::focusInspector)
         + "Tab cycles notes. Arrows move notes. Escape cancels a gesture.");
     arrangement.updateCommandHints();
     mixer.setSearchHint(commands.shortcut(command::findTrack));
