@@ -257,6 +257,7 @@ MainComponent::MainComponent(std::shared_ptr<EngineHost> engineHost, const juce:
         if (delta == 0) dragStartHeight = lowerPanelHeight();
         const int height = std::clamp(dragStartHeight - delta, editorMinimum(), std::max(editorMinimum(), getHeight() - 394));
         (session.racksShown() ? racksHeight : araShown() ? araHeight : editorHeight) = height;
+        lowerShown.jump(static_cast<float>(lowerPanelHeight())); // a drag stays one to one with the pointer
         resized();
         repaint();
     };
@@ -1756,6 +1757,10 @@ int MainComponent::lowerPanelHeight() const
 void MainComponent::showLowerTab(LowerTab tab)
 {
     roll.cancelGesture();
+    // UI13: switching tabs in an open lower panel cross-fades its content.
+    const auto shownTab = session.mixerShown() ? LowerTab::mixer : session.racksShown() ? LowerTab::racks : LowerTab::roll;
+    if (editorOpen && tab != shownTab)
+        style::motion::crossFade(*this, { 0, panelTop, getWidth(), getHeight() - 44 - panelTop });
     session.setMixerShown(tab == LowerTab::mixer);
     session.setRacksShown(tab == LowerTab::racks);
     setEditorOpen(true);

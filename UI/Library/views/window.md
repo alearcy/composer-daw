@@ -35,3 +35,6 @@ snapshot: snapshots/window.png
 - Regions are separated by spacing and background roles only, never rules.
 - The project name lives in the window title on macOS.
 - Open issue: the app still keeps its own grid instead of `layoutWorkspace` (tracked since UI03).
+- Motion (UI13): the channel strip and the right dock slide in and out over `slow` and the centre
+  resizes with them; the lower panel opens, closes and changes height over `slow` (a divider drag
+  stays one to one); switching lower-panel tabs cross-fades over `base`. A window resize never animates.

@@ -155,12 +155,39 @@ void MainComponent::resized()
                              style::metrics::toolTarget, style::metrics::toolTarget);
    #endif
     monitorBypassButton.setBounds(112 - monitorHeight, 0, monitorHeight, monitorHeight);
-    const int toolbarY = getHeight() - 44 - lowerPanelHeight() + 12;
+    // UI13: the drawers and the lower panel glide to their sizes; a window resize lands at once.
+    const bool windowChanged = laidOutSize != juce::Point<int>(getWidth(), getHeight());
+    laidOutSize = { getWidth(), getHeight() };
+    const auto glide = [windowChanged](style::motion::Tween& t, float target)
+    { if (windowChanged) t.jump(target); else t.set(target, style::motion::slow); };
+    juce::Component* const dock = playlistVisible ? static_cast<juce::Component*>(&playlistPanel)
+                                : monitorFxVisible ? static_cast<juce::Component*>(&monitorFxPanel)
+                                : browserVisible ? static_cast<juce::Component*>(&browser)
+                                : assistantVisible ? static_cast<juce::Component*>(&assistantPanel) : nullptr;
+    if (dock != nullptr)
+    {
+        lastDock = dock;
+        lastDockWidth = dock == &browser ? browser.preferredWidth() : dock == &assistantPanel ? AssistantPanel::width
+                                                                     : style::metrics::inspectorWidth;
+    }
+    glide(leftDrawerShown, inspectorVisible ? 1.0f : 0.0f);
+    glide(dockShown, dock != nullptr ? 1.0f : 0.0f);
+    glide(lowerShown, editorOpen ? static_cast<float>(lowerPanelHeight()) : 0.0f);
+    const float leftShown = leftDrawerShown.value(), rightShown = dockShown.value();
+    const int shownLower = juce::roundToInt(lowerShown.value());
+    // The lower panel's content follows the glide; at rest, open or closed, it keeps the open
+    // geometry, so commands and checks that read it while the panel is hidden stay meaningful.
+    const int lowerTop = lowerShown.moving() ? getHeight() - 44 - shownLower : getHeight() - 44 - lowerPanelHeight();
+    const int toolbarY = lowerTop + 12;
     // The lower panels live between the side drawers, which take the whole height.
-    const int lowerLeft = inspectorVisible ? 18 + style::metrics::inspectorWidth + 12 : 18;
-    const int dockWidth = browserVisible ? browser.preferredWidth() : style::metrics::inspectorWidth;
-    const int lowerRight = getWidth() - 18 - (playlistVisible || monitorFxVisible || browserVisible ? dockWidth + 12
-        : assistantVisible ? AssistantPanel::width + 12 : 0);
+    const int lowerLeft = 18 + juce::roundToInt((style::metrics::inspectorWidth + 12) * leftShown);
+    const int dockWidth = lastDockWidth;
+    const int lowerRight = getWidth() - 18 - juce::roundToInt((dockWidth + 12) * rightShown);
+    // A closing drawer slides out past the window edge.
+    const int leftSlide = juce::roundToInt((1.0f - leftShown) * (style::metrics::inspectorWidth + 18));
+    const int rightSlide = juce::roundToInt((1.0f - rightShown) * (dockWidth + 18));
+    const auto docked = [&](const juce::Component& panel)
+    { return &panel == dock || (dock == nullptr && &panel == lastDock && rightShown > 0.0f); };
     mixerSectionsButton.setBounds(lowerLeft, toolbarY + 2, 84, style::metrics::controlHeight);
     x = lowerLeft;
     for (auto* button : { &rollSelectButton, &rollDrawButton, &rollPaintButton, &rollEraseButton, &rollCutButton, &rollShapeButton })
@@ -205,31 +232,31 @@ void MainComponent::resized()
         rollHarmonyCaption.setBounds(room ? juce::Rectangle<int>(right - 104 - 6 - 52, controlY, 52, style::metrics::controlHeight) : juce::Rectangle<int>());
     }
     contentTop = transportBounds.getBottom() + 12;
-    const bool visible = editorOpen;
-    panelTop = getHeight() - 44 - lowerPanelHeight();
-    const int rollY = panelTop + 48;
+    panelTop = getHeight() - 44 - shownLower;
+    const int panelBottom = getHeight() - 44;
+    const int rollY = lowerTop + 48;
     // Side drawers (the channel strip on the left; the playlist, Monitor FX and the Browser docked
     // right) take the whole height between the transport bar and the status row. The arrangement and
     // the lower panels (MIDI editor, Mixer, FX Racks) share the width between them.
     const int drawerHeight = getHeight() - contentTop - 44;
     const int seqX = lowerLeft;
-    const int sequenceHeight = visible ? panelTop - contentTop : drawerHeight;
-    inspectorViewport.setVisible(inspectorVisible);
-    if (inspectorVisible) layoutStrips(18, contentTop, drawerHeight);
+    const int sequenceHeight = panelTop - contentTop;
+    inspectorViewport.setVisible(leftShown > 0.0f);
+    if (leftShown > 0.0f) layoutStrips(18 - leftSlide, contentTop, drawerHeight);
     // D53: the playlist docks right, the channel strip's mirror; the arrangement keeps the rest.
     // D60, D94: Monitor FX and the Browser take the same dock; the three panels are exclusive. The
     // Browser keeps its own width.
     const int playlistWidth = getWidth() - 18 - lowerRight;
-    playlistPanel.setVisible(playlistVisible);
-    playlistPanel.setBounds(getWidth() - 18 - style::metrics::inspectorWidth, contentTop, style::metrics::inspectorWidth, drawerHeight);
-    monitorFxPanel.setVisible(monitorFxVisible);
+    playlistPanel.setVisible(docked(playlistPanel));
+    playlistPanel.setBounds(getWidth() - 18 - style::metrics::inspectorWidth + rightSlide, contentTop, style::metrics::inspectorWidth, drawerHeight);
+    monitorFxPanel.setVisible(docked(monitorFxPanel));
     monitorFxPanel.setBounds(playlistPanel.getBounds());
-    browser.setVisible(browserVisible);
-    browser.setBounds(getWidth() - 18 - dockWidth, contentTop, dockWidth, drawerHeight);
+    browser.setVisible(docked(browser));
+    browser.setBounds(getWidth() - 18 - browser.preferredWidth() + rightSlide, contentTop, browser.preferredWidth(), drawerHeight);
     // D89: the Assistant shares the right dock; opening any other drawer closes it.
     if (playlistVisible || monitorFxVisible || browserVisible) assistantVisible = false;
-    assistantPanel.setVisible(assistantVisible);
-    assistantPanel.setBounds(getWidth() - 18 - AssistantPanel::width, contentTop, AssistantPanel::width, drawerHeight);
+    assistantPanel.setVisible(docked(assistantPanel));
+    assistantPanel.setBounds(getWidth() - 18 - AssistantPanel::width + rightSlide, contentTop, AssistantPanel::width, drawerHeight);
     assistantButton.setToggleState(assistantVisible, juce::dontSendNotification);
     const int centreWidth = getWidth() - seqX - 18 - playlistWidth;
     arrangement.setBounds(seqX, contentTop, centreWidth, sequenceHeight);
@@ -258,14 +285,14 @@ void MainComponent::resized()
     status.setBounds(racksButton.getRight() + 12, getHeight() - 33, statusEnd - racksButton.getRight() - 24, 24);
     if (assistantQuestion) assistantQuestion->setBounds(getLocalBounds());
     // Both tabs keep their geometry while hidden, so commands that read it stay meaningful.
-    mixer.setBounds(seqX, rollY, centreWidth, getHeight() - rollY - 44);
+    mixer.setBounds(seqX, rollY, centreWidth, panelBottom - rollY);
     // D87: the ARA editor's header takes the tool row's place, right under the divider.
-    araPanel.setBounds(seqX, panelTop + 12, centreWidth, std::max(0, getHeight() - panelTop - 12 - 44));
+    araPanel.setBounds(seqX, lowerTop + 12, centreWidth, std::max(0, panelBottom - lowerTop - 12));
     audioPanel.setBounds(araPanel.getBounds()); // D73: the audio editor's header takes the same place
     rackEditor.setBounds(mixer.getBounds());
     // D102: the drawer takes the editor's left edge, from below the tool row; the roll keeps the rest.
     const int drawerWidth = functionsDrawer.preferredWidth();
-    functionsDrawer.setBounds(seqX, rollY, drawerWidth, std::max(0, getHeight() - rollY - 44));
-    roll.setBounds(seqX + drawerWidth + 8, rollY, std::max(0, centreWidth - drawerWidth - 8), getHeight() - rollY - 44);
+    functionsDrawer.setBounds(seqX, rollY, drawerWidth, std::max(0, panelBottom - rollY));
+    roll.setBounds(seqX + drawerWidth + 8, rollY, std::max(0, centreWidth - drawerWidth - 8), panelBottom - rollY);
 }
 }

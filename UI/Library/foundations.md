@@ -198,7 +198,7 @@ and the 2-pixel pinned-block seam.
 | State | Rendering |
 | --- | --- |
 | normal | Role colours as specified per component |
-| hover | Glyph or text tone lifts slightly; rows lift to `field`. Never a new border |
+| hover | Glyph or text tone lifts slightly; rows lift to `field`. Never a new border. Fades in and out (`fast`, [Motion](#motion)) |
 | down | Glyph tone deepens |
 | active / on | Glyph turns `accent` (or its lamp colour); filled controls use `peacock` |
 | selected (row, header, strip) | The [selection edge](components/selection-edge.md): 1.5-pixel `accent` at 80 % inside the bounds; headers and strips keep `panel`, text-only rows add `field` |
@@ -211,6 +211,30 @@ and the 2-pixel pinned-block seam.
 Contrast (kit-tested): primary and secondary text at least 4.5:1 on every surface, text on
 `peacock` at least 4.5:1, active non-text glyphs at least 3:1, `disabled` at least 3.5:1 on `field`
 (readable but clearly below `secondary`), and the hover edge at least 1.8:1 on `panel`.
+
+## Motion
+
+UI13, `composer::style::motion` (`ComposerStyleMotion.h`, on `juce_animation`), durations in
+`tokens.json` `motion`:
+
+| Token | ms | Use |
+| --- | --- | --- |
+| fast | 120 | Hover, press, lit and focus fades; exits of dialogs, removed notes, parts and cables; cable follow |
+| base | 180 | Menus and dialogs in, tab and project cross-fades, notes and parts added, cables drawn, zoom commands and fits |
+| slow | 250 | Drawers and the lower panel opening, closing and changing height |
+
+- One ease-out curve, cubic-bezier(0.2, 0, 0, 1), for entries and moves; ease-in, cubic-bezier(0.4,
+  0, 1, 1), for exits. No springs, bounce or overshoot.
+- The model changes at once; only the picture interpolates. Input during a transition acts on the
+  final layout, and a new target retargets from where the picture is (`Tween`).
+- A press lands at once and lifts with a fade. Wheel and trackpad zoom, scroll, drags, marquees and
+  divider drags stay one to one with the pointer; a window resize never animates.
+- macOS Reduce Motion makes every move instant and keeps the `fast` colour fades.
+- Off screen (renders, snapshots, tests) every transition lands at once, so snapshots stay
+  deterministic. Above 500 notes or parts a change is instant.
+- Not animated: the playhead, meters, audio-driven displays, scrolling during playback, plugin windows.
+- Use the kit: `motion::shown` for state fades in a painter, `Tween` for a value, `crossFade` for a
+  content switch, `fadeIn` for a window or overlay. No ad-hoc timers.
 
 ## Pointer
 

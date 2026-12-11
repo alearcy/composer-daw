@@ -83,6 +83,10 @@ only: it never takes a click.
 ## Rules
 Host owns zoom, scroll and quantization; the kit paints. Several open parts keep their colours,
 non-active at 70 %, ghosts at 22 % never hit-tested.
+- Motion (UI13): notes an edit only adds fade and grow in from 60 % (`base`); notes it only
+  removes fade and shrink out (`fast`). Notes placed by a drag, and changes that both add and remove
+  (move, quantise, their undo), do not fade. Zoom commands and fits glide the view (`base`); wheel
+  and trackpad zoom stay direct.
 
 ## Transposition (D78)
 Revised by the composer on 2026-11-19 after the GUI check (replaces the mockup's board 3 badge); snapshot

@@ -321,7 +321,23 @@ private:
     // Every channel track by its id, read once for a whole fit (a fit holds every fitted track's id).
     std::map<juce::String, juce::ValueTree> tracksById() const;
     std::vector<int> fitHeightRows() const;
-    void setScale(double pixelsPerBeat, double view);
+    // UI13: a command (no pointer anchor) or a fit glides the view over `base`; the session holds the
+    // target at once.
+    void setScale(double pixelsPerBeat, double view, bool glide = false);
+    std::unique_ptr<style::motion::Tween> scaleGlide;
+    // UI13: parts an edit only adds (paste, duplicate, new) fade in, parts it only removes fade out
+    // (`base` in, `fast` out). A change that both adds and removes (a move, its undo, a split) does not.
+    struct PartKey
+    {
+        int track; double start, length;
+        auto operator<=>(const PartKey&) const = default;
+    };
+    void trackPartPresence();
+    float partArrival(const PartInfo&) const;
+    std::vector<PartKey> shownParts, arrivingParts, leavingParts;
+    bool partsSeen = false;
+    std::unique_ptr<style::motion::Tween> partArrivalFade, partLeavingFade;
+    double glideFromScale = 0, glideFromView = 0, glideToScale = 0, glideToView = 0;
     // D105: sizes the axis window around `view` (whole-arrangement pixels) and scrolls to it.
     void layoutAxis(double view);
     bool layingAxis = false;

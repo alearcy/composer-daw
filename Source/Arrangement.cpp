@@ -1240,7 +1240,7 @@ void Arrangement::refresh(bool trackControls)
     bool inlineTrack = false;
     for (int i = 0; i < session.trackNames().size(); ++i) inlineTrack |= session.inlineEditing(session.trackIdentity(i));
     noteLengthBox.setVisible(inlineTrack);
-    timeline->setScale(session.viewZoom().arrangementPixelsPerBeat);
+    if (!(scaleGlide && scaleGlide->moving())) timeline->setScale(session.viewZoom().arrangementPixelsPerBeat);
     updateWaveformZoomButton();
     gainLinesButton.setToggleState(session.showGainLines(), juce::dontSendNotification);
     syncGrid();
@@ -1253,6 +1253,7 @@ void Arrangement::refresh(bool trackControls)
     timeline->transposition.refresh();
     timeline->blocks.refresh();
     displayed = session.parts();
+    trackPartPresence();
     const auto names = session.trackNames();
     timeline->setTitle(names.isEmpty() ? "No tracks yet. Add a track or import MIDI." : "MIDI arrangement");
     double end = 32;
@@ -1266,13 +1267,64 @@ void Arrangement::refresh(bool trackControls)
     timeline->repaint();
     updateFitButtons();
 }
-void Arrangement::setScale(double pixelsPerBeat, double view)
+void Arrangement::trackPartPresence()
 {
+    std::vector<PartKey> keys;
+    keys.reserve(displayed.size());
+    for (const auto& p : displayed) keys.push_back({ p.track, p.start, p.length });
+    std::sort(keys.begin(), keys.end());
+    if (partsSeen && keys != shownParts)
+    {
+        std::vector<PartKey> arriving, leaving;
+        std::set_difference(keys.begin(), keys.end(), shownParts.begin(), shownParts.end(), std::back_inserter(arriving));
+        std::set_difference(shownParts.begin(), shownParts.end(), keys.begin(), keys.end(), std::back_inserter(leaving));
+        if (arriving.empty() != leaving.empty() && arriving.size() + leaving.size() <= 500)
+        {
+            const auto frame = [this] { timeline->repaint(); };
+            if (!partArrivalFade) partArrivalFade = std::make_unique<style::motion::Tween>(*this, frame, 1.0f);
+            if (!partLeavingFade) partLeavingFade = std::make_unique<style::motion::Tween>(*this, frame, 0.0f);
+            if (!arriving.empty()) { arrivingParts = std::move(arriving); partArrivalFade->jump(0.0f); partArrivalFade->set(1.0f, style::motion::base); }
+            if (!leaving.empty()) { leavingParts = std::move(leaving); partLeavingFade->jump(1.0f); partLeavingFade->set(0.0f, style::motion::fast, style::motion::Curve::in); }
+        }
+    }
+    partsSeen = true;
+    shownParts = std::move(keys);
+}
+float Arrangement::partArrival(const PartInfo& p) const
+{
+    if (!partArrivalFade || !partArrivalFade->moving()) return 1.0f;
+    return std::binary_search(arrivingParts.begin(), arrivingParts.end(), PartKey { p.track, p.start, p.length })
+        ? partArrivalFade->value() : 1.0f;
+}
+void Arrangement::setScale(double pixelsPerBeat, double view, bool glide)
+{
+    const double fromScale = timeline->scale, fromView = horizontalView();
+    if (scaleGlide) scaleGlide->jump(1.0f); // a glide in flight retargets from where it is shown
     auto zoom = session.viewZoom();
     zoom.arrangementPixelsPerBeat = pixelsPerBeat;
     session.setViewZoom(zoom);
     refresh();
     layoutAxis(view);
+    glideToScale = timeline->scale;
+    glideToView = horizontalView();
+    if (glide && style::motion::duration(style::motion::base) > 0 && getPeer() != nullptr
+        && (fromScale != glideToScale || fromView != glideToView))
+    {
+        if (!scaleGlide)
+            scaleGlide = std::make_unique<style::motion::Tween>(*this, [this]
+            {
+                const auto p = static_cast<double>(scaleGlide->value());
+                timeline->setScale(glideFromScale + (glideToScale - glideFromScale) * p);
+                layoutAxis(glideFromView + (glideToView - glideFromView) * p);
+                timeline->updateControls();
+                timeline->repaint();
+            });
+        glideFromScale = fromScale;
+        glideFromView = fromView;
+        scaleGlide->jump(0.0f);
+        scaleGlide->set(1.0f, style::motion::base);
+    }
+    else if (scaleGlide) scaleGlide->jump(1.0f);
 }
 double Arrangement::horizontalView() const { return viewport.getViewPositionX() + timeline->axisOffset; }
 void Arrangement::scrollHorizontally(double view) { layoutAxis(view); }
@@ -1314,10 +1366,11 @@ void Arrangement::zoom(double factor, std::optional<int> anchorX)
 {
     // The track column is sticky, so viewport x maps to content x + scroll.
     const auto anchor = anchorX.value_or(timeline->labelWidth);
-    const auto beat = timeline->beatOfX(viewport.getViewPositionX() + anchor);
-    const auto scale = std::clamp(timeline->scale * factor, ProjectSession::ViewZoom::minArrangement,
+    const auto now = fitState(true); // mid-glide, the target
+    const auto beat = (now.view + anchor - timeline->labelWidth) / now.scale;
+    const auto scale = std::clamp(now.scale * factor, ProjectSession::ViewZoom::minArrangement,
                                   ProjectSession::ViewZoom::maxArrangement);
-    setScale(scale, timeline->labelWidth + beat * scale - anchor);
+    setScale(scale, timeline->labelWidth + beat * scale - anchor, !anchorX.has_value());
 }
 void Arrangement::zoomTracks(bool in, std::optional<int> anchorY)
 {
@@ -1356,6 +1409,7 @@ std::map<juce::String, juce::ValueTree> Arrangement::tracksById() const
 }
 Arrangement::Fit Arrangement::fitState(bool width, const std::vector<juce::String>& tracks) const
 {
+    if (width && scaleGlide && scaleGlide->moving()) return { glideToScale, glideToView, viewport.getMaximumVisibleWidth(), {} };
     if (width) return { timeline->scale, horizontalView(), viewport.getMaximumVisibleWidth(), {} };
     Fit fit { 0, static_cast<double>(viewport.getViewPositionY()), viewport.getMaximumVisibleHeight(), {} };
     if (tracks.empty()) return fit;
@@ -1371,7 +1425,7 @@ bool Arrangement::restoreFit(int id)
     if (id == command::fitArrangementWidth)
     {
         fits.afterWidth.active = false;
-        setScale(fits.beforeWidth.scale, fits.beforeWidth.view);
+        setScale(fits.beforeWidth.scale, fits.beforeWidth.view, true);
     }
     else
     {
@@ -1413,7 +1467,7 @@ void Arrangement::fitWidth()
     if (!(end > 0) || width <= 0) return;
     auto& fits = session.arrangementFits();
     fits.beforeWidth = fitState(true);
-    setScale(width / end, 0);
+    setScale(width / end, 0, true);
     fits.afterWidth = fitState(true);
     fits.afterWidth.active = true;
     updateFitButtons();

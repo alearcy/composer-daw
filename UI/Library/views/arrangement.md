@@ -34,6 +34,9 @@ from a 6-pixel end band in whole beats (Alt free); a trim that would cut a note 
 status message. Folder stripes carry members' parts as dimmed miniatures (45 %), one band per
 member, clipped to the stripe, never editable. A Select drag from empty space draws the
 [range overlay](../components/range-overlay.md). Parts lift with a shadow while dragged.
+- Motion (UI13): parts an edit only adds fade in (`base`), parts it only removes fade out (`fast`);
+  a move, a split or their undo do not. Zoom commands and Fit glide the view (`base`); wheel and
+  trackpad zoom stay direct.
 
 ## Range selection (D112)
 Approved boards: [Range Selection (D112)](https://claude.ai/artifact/55M3QaNcCScFYE5vXdboAP). Snapshots:

@@ -33,6 +33,8 @@ Quarantined plugin nodes (D88): the slot's 1.5-pixel `danger` outline, name and 
 ("quarantined") in `danger`, the warning glyph in a `danger`-tinted badge in the format's place; pins
 and cables stay as saved. The glyph sits in the badge, not before the name as on the board, because
 the power glyph already leads the name. The node menu carries the same quarantine commands as a slot.
+- Motion (UI13): a dragged node's cables follow it with a short ease (`fast`); a new cable draws
+  from its source pin to its destination (`base`); a removed cable fades out (`fast`).
 
 ## Node row grammar (board 9)
 Mode row (segments up to four, a prefixed menu beyond), the display, one knob row of

@@ -391,6 +391,20 @@ private:
     juce::ValueTree primaryNote;
     std::optional<NoteValue> ghost;
     std::vector<NoteEdit> starting, preview;
+    // UI13: notes an edit only adds (a command, paste, undo of a delete) fade in over `base`; notes it
+    // only removes (delete, erase) fade out over `fast`. A note placed by a drag (draw, paint) is
+    // already on screen, and a change that both adds and removes is notes changing place: no fade.
+    struct NoteKey
+    {
+        double start, duration; int pitch; juce::uint32 colour;
+        auto operator<=>(const NoteKey&) const = default;
+    };
+    void trackNotePresence(const std::vector<NoteEdit>&);
+    float arrivalOf(const NoteValue&, juce::Colour) const;
+    std::vector<NoteKey> shownNotes, arrivingNotes, leavingNotes;
+    juce::ValueTree shownNotesPart;
+    bool noteFadesHeld = false;
+    std::unique_ptr<style::motion::Tween> arrivalFade, leavingFade;
     juce::Point<float> down;
     juce::Rectangle<float> marquee;
     NoteValue anchor;
@@ -421,7 +435,12 @@ private:
     };
     Fit fitState() const;
     bool restoreFit(bool width);
-    void setZoom(double pixelsPerQuarter, int rowHeight, juce::Point<int> view);
+    // UI13: a command (no pointer anchor) or a fit glides the view to the new zoom over `base`; the
+    // zoom itself is set at once, so every reader of the session sees the target.
+    void setZoom(double pixelsPerQuarter, int rowHeight, juce::Point<int> view, bool glide = false);
+    void showZoom(double pixelsPerQuarter, int rowHeight, juce::Point<int> view);
+    std::unique_ptr<style::motion::Tween> zoomGlide;
+    Fit zoomFrom, zoomTo;
     int fitCommand = 0; // 1 width, 2 height
     Fit beforeFit, afterFit;
     std::optional<double> drawLastLength;

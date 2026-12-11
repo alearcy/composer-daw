@@ -172,6 +172,14 @@ struct PianoRoll::Canvas : juce::Component
             auto bounds = owner.noteBounds(note.value).reduced(0.5f, 1.0f);
             if (!bounds.intersects(clip.toFloat())) continue;
             const auto noteColour = colourOf(note.identity);
+            // UI13: a note an edit just added grows in from 60 % as it fades in.
+            const float arrival = owner.arrivalOf(note.value, noteColour);
+            struct Layer { juce::Graphics& g; bool on; ~Layer() { if (on) g.endTransparencyLayer(); } } layer { g, arrival < 1.0f };
+            if (layer.on)
+            {
+                g.beginTransparencyLayer(arrival);
+                bounds = bounds.withSizeKeepingCentre(bounds.getWidth() * (0.6f + 0.4f * arrival), bounds.getHeight() * (0.6f + 0.4f * arrival));
+            }
             // Every note keeps its part's track colour; selected and transient notes add a white
             // outline (composer, 2026-11-13: no red selection). Only the primary selected note carries
             // the two handles.
@@ -220,6 +228,19 @@ struct PianoRoll::Canvas : juce::Component
                 g.setColour(fg.withAlpha(0.9f));
                 g.fillRect(bounds.getX() + 2.5f, bounds.getY() + 3, 1.5f, bounds.getHeight() - 6);
                 g.fillRect(bounds.getRight() - 4, bounds.getY() + 3, 1.5f, bounds.getHeight() - 6);
+            }
+        }
+        // UI13: notes an edit removed fade out and shrink where they were.
+        if (owner.leavingFade && owner.leavingFade->moving())
+        {
+            const float left = owner.leavingFade->value();
+            for (const auto& gone : owner.leavingNotes)
+            {
+                auto bounds = owner.noteBounds({ gone.start, gone.duration, gone.pitch, 0 }).reduced(0.5f, 1.0f);
+                if (!bounds.intersects(clip.toFloat())) continue;
+                bounds = bounds.withSizeKeepingCentre(bounds.getWidth() * (0.6f + 0.4f * left), bounds.getHeight() * (0.6f + 0.4f * left));
+                g.setColour(juce::Colour(gone.colour).withMultipliedAlpha(left));
+                g.fillRoundedRectangle(bounds, 2);
             }
         }
         if (owner.ghost)

@@ -97,6 +97,10 @@ void Arrangement::Timeline::paintTimeline(juce::Graphics& g, juce::Rectangle<int
             part.length = end - trimPreview;
         }
         const auto rect = bounds(part);
+        // UI13: a part an edit just added fades in, all its layers together.
+        const float arrival = owner.partArrival(part);
+        struct Layer { juce::Graphics& g; bool on; ~Layer() { if (on) g.endTransparencyLayer(); } } layer { g, arrival < 1.0f };
+        if (layer.on) g.beginTransparencyLayer(arrival);
         // Selection keeps the track colour and adds an outline; the hue is never replaced.
         g.setColour(part.missing ? colour.withAlpha(0.20f) : part.muted ? colour.withAlpha(0.22f) : colour);
         g.fillRoundedRectangle(rect, 2);
@@ -157,6 +161,17 @@ void Arrangement::Timeline::paintTimeline(juce::Graphics& g, juce::Rectangle<int
         else paintStretchOrigin(g, *it, rect, foregroundOn(colour));
     }
     for (const auto& painted : audioPainted) paintOverlap(g, painted.part, painted.rect, painted.colour);
+    // UI13: parts an edit removed fade out where they were.
+    if (owner.partLeavingFade && owner.partLeavingFade->moving())
+        for (const auto& gone : owner.leavingParts)
+        {
+            PartInfo shape;
+            shape.track = gone.track; shape.start = gone.start; shape.length = gone.length;
+            const auto rect = bounds(shape);
+            if (!rect.intersects(area.toFloat())) continue;
+            g.setColour(trackColourAt(gone.track).withMultipliedAlpha(owner.partLeavingFade->value()));
+            g.fillRoundedRectangle(rect, 2);
+        }
     paintFolderThumbnails(g, parts, area);
     if (const auto recording = owner.session.recordingPreview())
     {

@@ -245,6 +245,18 @@ public:
             const bool dim = bypassed(cable.source) || bypassed(cable.dest);
             const auto path = cablePath(from, to);
             g.setColour(selected ? palette::text : cableColour(cable).withAlpha(dim ? 0.35f : 1.0f));
+            const bool drawing = cableArrival && cableArrival->moving()
+                && std::find(arrivingCables.begin(), arrivingCables.end(), cable) != arrivingCables.end();
+            if (drawing)
+            {
+                // UI13: a new cable draws itself from the source pin to the destination.
+                const auto length = path.getLength();
+                const float dashes[] { length * cableArrival->value(), length + 1.0f };
+                juce::Path drawn;
+                juce::PathStrokeType(selected ? 3.0f : 2.0f).createDashedStroke(drawn, path, dashes, 2);
+                g.fillPath(drawn);
+                continue;
+            }
             g.strokePath(path, juce::PathStrokeType(selected ? 3.0f : 2.0f));
             if (playing && !dim)
             {
@@ -264,6 +276,12 @@ public:
     }
     void paintOverChildren(juce::Graphics& g) override
     {
+        if (cableLeaving && cableLeaving->moving())
+            for (const auto& gone : leavingCables)
+            {
+                g.setColour(gone.colour.withMultipliedAlpha(cableLeaving->value()));
+                g.strokePath(cablePath(gone.from, gone.to), juce::PathStrokeType(2.0f));
+            }
         // D59.4: mod cables run over the nodes, to the knob they move: dashed capDark, as on the board.
         for (const auto& m : mods)
         {
@@ -549,6 +567,48 @@ public:
         return nullptr;
     }
     juce::Rectangle<int> shown { canvasWidth, canvasHeight };
+    // UI13: cable motion. A dragged node's cables follow it with a short ease (`fast`); a new cable
+    // draws from its source to its destination (`base`); a removed one fades out (`fast`). The graph
+    // is rebuilt on every rack change, so the editor hands the change over (animateCables).
+    struct ShownCable { Cable cable; juce::Point<float> from, to; juce::Colour colour; };
+    std::vector<ShownCable> shownCables() const
+    {
+        std::vector<ShownCable> all;
+        for (const auto& cable : rack.cables)
+        {
+            const auto [from, to] = ends(cable);
+            if (!(from.isOrigin() && to.isOrigin())) all.push_back({ cable, from, to, cableColour(cable) });
+        }
+        return all;
+    }
+    void animateCables(std::vector<Cable> added, std::vector<ShownCable> removed)
+    {
+        arrivingCables = std::move(added);
+        leavingCables = std::move(removed);
+        const auto frame = [this] { repaint(); };
+        if (!cableArrival) cableArrival = std::make_unique<style::motion::Tween>(*this, frame, 1.0f);
+        if (!cableLeaving) cableLeaving = std::make_unique<style::motion::Tween>(*this, frame, 0.0f);
+        if (!arrivingCables.empty()) { cableArrival->jump(0.0f); cableArrival->set(1.0f, style::motion::base); }
+        if (!leavingCables.empty()) { cableLeaving->jump(1.0f); cableLeaving->set(0.0f, style::motion::fast, style::motion::Curve::in); }
+    }
+    void nodeMoved(const juce::String& id, juce::Point<float> delta)
+    {
+        auto& follow = lag[id];
+        const auto now = lagOf(id);
+        if (!follow.second) follow.second = std::make_unique<style::motion::Tween>(*this, [this] { repaint(); }, 1.0f);
+        follow.first = now - delta; // the cable end stays where it was drawn, then catches up
+        follow.second->jump(0.0f);
+        follow.second->set(1.0f, style::motion::fast);
+    }
+    juce::Point<float> lagOf(const juce::String& id) const
+    {
+        const auto it = lag.find(id);
+        return it == lag.end() || !it->second.second ? juce::Point<float>() : it->second.first * (1.0f - it->second.second->value());
+    }
+    std::vector<Cable> arrivingCables;
+    std::vector<ShownCable> leavingCables;
+    std::unique_ptr<style::motion::Tween> cableArrival, cableLeaving;
+    std::map<juce::String, std::pair<juce::Point<float>, std::unique_ptr<style::motion::Tween>>> lag;
     bool mapping() const { return editor.session.armedMacroRack() == rack.id && editor.session.armedMacro().isNotEmpty(); }
     std::pair<const ProjectSession::Macro*, const ProjectSession::MacroMapping*> mappingFor(const juce::String& node, const juce::String& parameter) const
     {
@@ -565,9 +625,9 @@ private:
         for (auto& view : nodes)
         {
             if (view->node.id == cable.source && cable.sourcePin < static_cast<int>(view->node.outputs.size()))
-                from = view->pinCentre(true, cable.sourcePin);
+                from = view->pinCentre(true, cable.sourcePin) + lagOf(view->node.id);
             if (view->node.id == cable.dest && cable.destPin < static_cast<int>(view->node.inputs.size()))
-                to = view->pinCentre(false, cable.destPin);
+                to = view->pinCentre(false, cable.destPin) + lagOf(view->node.id);
         }
         return { from, to };
     }

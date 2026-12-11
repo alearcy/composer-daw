@@ -23,6 +23,7 @@ off, `accent` for the shown panel, `text` on hover, a 1 × 12-pixel `divider` be
 hit targets with 10-pixel padding, keyboard focus an `accent` edge.
 
 ASSISTANT | BROWSER at the right of the status row use the same targets, gap and divider tick (UI11).
+- Motion (UI13): hover and the front tab fade (`fast`); a switch cross-fades the content (`base`).
 
 ## Legacy tab painter (drawTabButton)
 Front tab `peacock` with `text`; others `panel` with `secondary`, `field` on hover; keyboard focus an

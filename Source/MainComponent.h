@@ -651,6 +651,14 @@ friend struct TemplateUIChecks;
     std::unique_ptr<juce::Component> makeAssistantSettings();
     void reloadAssistantSettings();
     static juce::String mcpClientConfiguration();
+    // UI13: the channel strip, the right dock and the lower panel open and close over `slow`;
+    // resized() lays out their shown sizes. A window resize never animates.
+    style::motion::Tween leftDrawerShown { *this, [this] { resized(); }, 1.0f };
+    style::motion::Tween dockShown { *this, [this] { resized(); } };
+    style::motion::Tween lowerShown { *this, [this] { resized(); } };
+    juce::Component* lastDock = nullptr;
+    int lastDockWidth = 0;
+    juce::Point<int> laidOutSize;
     // Last, so it stops before anything it reads is destroyed.
     juce::VBlankAttachment readoutFrames { this, [this] { updatePositionReadouts(); } };
 };

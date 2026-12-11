@@ -1,6 +1,7 @@
 #pragma once
 #include <limits>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "ComposerStyleMotion.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -437,9 +438,7 @@ public:
     WidthKnob();
     void paint(juce::Graphics&) override;
 private:
-    void easeTowardValue();
-    float shown = 1.0f;
-    juce::VBlankAttachment vblank { this, [this] { easeTowardValue(); } };
+    motion::Tween shown { *this, [this] { repaint(); }, 1.0f };
 };
 
 // UI10: the focus ring is for keyboard navigation only. True when `c` (or, with `orChild`, one of
@@ -492,6 +491,7 @@ public:
     // Context and pop-up menus: a field surface with a divider edge, 22-pixel rows, a tick column, 1-pixel
     // divider separators, a small ▸ for submenus and destructive entries in danger.
     void drawPopupMenuBackground(juce::Graphics&, int width, int height) override;
+    void preparePopupMenuWindow(juce::Component&) override; // UI13: menus fade in
     void drawPopupMenuItem(juce::Graphics&, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
                            bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
                            const juce::String& shortcutKeyText, const juce::Drawable* icon,

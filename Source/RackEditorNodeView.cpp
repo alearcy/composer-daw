@@ -1790,8 +1790,12 @@ void RackEditor::NodeView::mouseDrag(const juce::MouseEvent& event)
     const auto canvas = juce::Rectangle<int>(canvasWidth, canvasHeight).withPosition(graph.origin()).reduced(canvasMargin)
                             .getIntersection(graph.getLocalBounds());
     for (auto& [view, origin] : moving)
+    {
+        const auto before = view->getPosition();
         view->setTopLeftPosition(juce::jlimit(canvas.getX(), canvas.getRight() - view->getWidth(), origin.x + offset.x),
                                  juce::jlimit(canvas.getY(), canvas.getBottom() - view->getHeight(), origin.y + offset.y));
+        if (view->getPosition() != before) graph.nodeMoved(view->node.id, (view->getPosition() - before).toFloat());
+    }
     // D59.5: one plugin node held over an Empty node lights it; the release puts the plugin there.
     juce::String over;
     if (moving.size() == 1 && node.plugin && !node.missing)
